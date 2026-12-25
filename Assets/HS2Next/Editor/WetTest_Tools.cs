@@ -275,7 +275,6 @@ public static partial class WetTest
 
         yield return TIn(TPt(tip, "move"));
         Check("a hover: the tool hears it, no handle lights", probe.Count("Move -1 0") >= 1 && TGizmo.HoverHandle.Kind == HandleKind.None, probe.Text + "; " + TGizmo.HoverHandle);
-        var before = probe.Calls.Count;
         yield return TIn(TDrag(tip));
         Check("a press on a handle: no drag, no entry", !TGizmo.Dragging && TUndos == undos && TCam() == cam, TUndos - undos + " entries");
         yield return TIn(TPt(tEmpty, "click"));
@@ -661,7 +660,6 @@ public static partial class WetTest
     {
         var ui = TUi;
         var real = TApp.Runtime.FindChara(tA);
-        var cc = real.Context;
         // a known triangle: the body's, skinned, facing the camera; the ray goes through a point of it by known weights
         var targets = WetTargets.Collect(real);
         var shown = targets.Where(t => t.Shown && t.Renderer is SkinnedMeshRenderer && t.State == WetTargetStates.Ok).ToList();
@@ -722,7 +720,7 @@ public static partial class WetTest
         Check("the local point goes back to the point", (last.Bone.TransformPoint(last.BoneLocal) - last.Point).magnitude < 1e-3f);
         Check("a character's pick names its node and no map", last.NodeId == tA && !last.OnMap);
 
-        // against a ray test of its own: every shown target of the character, posed triangles; a click tests 8 boxes and answers the box beyond them, a press must land on a triangle
+        // against a ray test of its own: every shown target of the character, posed triangles; a click tests 32 boxes and answers the box beyond them, a press must land on a triangle
         var cray = Vp.RayAt(tOnA);
         var click = Vp.Picker.PickRay(cray);
         var surf = ui.Tools.Pick(cray);

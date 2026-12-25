@@ -166,7 +166,7 @@ namespace HS2Next.Scenes.Runtime
         public Color Glass;
         public Color EmissionColor;
         public float EmissionStrength, LightCancel;
-        public bool GlassFound, EmissionColorFound, EmissionStrengthFound, LightCancelFound;
+        public bool EmissionColorFound, EmissionStrengthFound, LightCancelFound;
 
         public static bool Declares(Material m, string property) => m && m.shader && m.shader.FindPropertyIndex(property) >= 0;
 
@@ -205,8 +205,8 @@ namespace HS2Next.Scenes.Runtime
                     if (mi == null || mi.isGlass == 0) continue;
                     var m = material(ri.renderer, i);
                     if (!m) continue;
-                    if (Declares(m, "_Color4")) { d.Glass = m.GetColor("_Color4"); d.GlassFound = true; }
-                    else if (Declares(m, "_Color")) { d.Glass = m.GetColor("_Color"); d.GlassFound = true; }
+                    if (Declares(m, "_Color4")) d.Glass = m.GetColor("_Color4");
+                    else if (Declares(m, "_Color")) d.Glass = m.GetColor("_Color");
                 }
                 break;
             }

@@ -39,6 +39,7 @@ Shader "HS2Next/Compatible/Water Particles Foam"
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile _ _LIGHT_LAYERS
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #include "HS2NextLights.hlsl"
             #include "HS2NextFog.hlsl"
             TEXTURE2D(_ParticleTexture); SAMPLER(sampler_ParticleTexture);
@@ -65,7 +66,7 @@ Shader "HS2Next/Compatible/Water Particles Foam"
                 float3 n = normalize(i.n) * (IS_FRONT_VFACE(face, true, false) ? 1 : -1);
                 Light main = GetMainLight(TransformWorldToShadowCoord(i.wpos));
                 main.color *= HS2LightLayerWeight(main.layerMask);
-                half3 c = albedo * (SampleSH(n) + main.color * main.shadowAttenuation * saturate(dot(n, main.direction)));
+                half3 c = albedo * (SampleSH(n) + main.color * main.distanceAttenuation * main.shadowAttenuation * saturate(dot(n, main.direction)));
 #if defined(_ADDITIONAL_LIGHTS)
                 HS2LightIter it = HS2LightIterInit(i.wpos, GetNormalizedScreenSpaceUV(i.pos));
                 uint lightIndex;

@@ -3,7 +3,8 @@
 // half size of its outline) is split at its midpoint when one of its ends lies within the band (1.5 × amplitude + the edge's
 // length) of the unragged surface or the edge crosses it; a midpoint is made once per edge (all attributes at t = 0.5, weights
 // merged) and the triangles are split by how many of their edges were marked (1 → 2, 2 → 3, 3 → 4, winding kept). Up to 6
-// passes; a pass that would take the mesh over 400,000 vertices is not made.
+// passes; a pass that would take the mesh over 400,000 vertices is not made. An opening with a zero X or Z size is empty and
+// is not refined.
 using System;
 using System.Collections.Generic;
 
@@ -21,8 +22,8 @@ namespace HS2Next.Scenes.Cut
     {
         public const int MaxPasses = 6, MaxVertices = 400000;
 
-        /// <summary>Ragged cuts and openings are refined; a clean plane or box is not.</summary>
-        public static bool Applies(CutSurface s) => s.Ragged || s.IsOpening;
+        /// <summary>Ragged cuts and openings are refined; a clean plane or box, and an empty opening, are not.</summary>
+        public static bool Applies(CutSurface s) => (s.Ragged || s.IsOpening) && !s.IsEmptyOpening;
 
         public static double TargetLength(CutSurface s)
         {
@@ -41,6 +42,7 @@ namespace HS2Next.Scenes.Cut
         public static CutRefineStats Run(CutVerts v, List<CutSubMesh> subs, CutSurface s)
         {
             var st = new CutRefineStats { Target = TargetLength(s) };
+            if (s.IsEmptyOpening) return st;
             double target = st.Target, amp15 = 1.5 * s.Amp;
             var region = new List<double>();
             double Reg(int i)

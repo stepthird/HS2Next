@@ -161,15 +161,6 @@ namespace HS2Next.Motion.Look
             Record();
         }
 
-        /// <summary>One step with skipCalc (blend and smoothing complete at once, runs at dt = 0): ChaControl's mannequin switch.</summary>
-        public void ForceStep(float dt)
-        {
-            bool old = SkipCalc;
-            SkipCalc = true;
-            try { Step(new MotionFrame(dt, dt, 0f, 0)); }
-            finally { SkipCalc = old; }
-        }
-
         void Latch()
         {
             foreach (var b in Bones)

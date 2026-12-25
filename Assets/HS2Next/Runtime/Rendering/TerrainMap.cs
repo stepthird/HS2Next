@@ -6,11 +6,12 @@
 // that is not a terrain shader keeps that entry instead (a custom template on a plain surface shader draws the whole terrain
 // with one material, as in Built-in). The terrain's tree prototypes and detail-mesh prototypes are bundle prefabs the terrain
 // draws with their own materials (no renderer slot of the scene): their materials get tracked copies mapped through ShaderMap
-// (MapMaterials.Apply on the prefabs, in memory only), then the terrains refresh their prototypes. Grass-texture details
-// draw with URP's own detail shaders.
+// (MapMaterials.Apply on the prefabs, in memory only; the originals are put back when the load's materials are released),
+// then the terrains refresh their prototypes. Grass-texture details draw with URP's own detail shaders.
 // Called through MapHooks.Terrains after the materials step (4) of the map post-load pipeline.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace HS2Next.Scenes.Runtime
@@ -61,7 +62,10 @@ namespace HS2Next.Scenes.Runtime
             }
             // tree and detail-mesh prototypes: prefabs of the bundle drawn by the terrain with their own materials (not renderer
             // slots of the scene): their materials get tracked copies mapped like the scene's (MapMaterials.Apply on the
-            // prototype prefabs, in memory only; the bundle's assets go with the map)
+            // prototype prefabs, in memory only). A prefab can outlive the map (a dependency bundle, or the same bundle requested
+            // again before its unload completed), so each renderer's bundle materials are recorded first and put back when this
+            // load's materials are released, unless a later load wrote the renderer since; a later load starts again from the
+            // recorded bundle materials, never from another load's copies.
             var protos = new List<GameObject>();
             foreach (var t in s.Terrains)
             {
@@ -73,7 +77,21 @@ namespace HS2Next.Scenes.Runtime
             if (protos.Count > 0)
             {
                 LastPrototypes = protos.Count;
-                map.Materials.Apply(protos);
+                var mats = map.Materials;
+                foreach (var dead in pristine.Keys.Where(r => !r).ToList()) pristine.Remove(dead);
+                var touched = new List<Renderer>();
+                foreach (var p in protos)
+                    foreach (var r in p.GetComponentsInChildren<Renderer>(true))
+                    {
+                        if (!r) continue;
+                        if (pristine.TryGetValue(r, out var was)) r.sharedMaterials = was.Originals;   // another load's copies are on it
+                        else was = new Pristine { Originals = r.sharedMaterials };
+                        was.Owner = mats;
+                        pristine[r] = was;
+                        touched.Add(r);
+                    }
+                mats.Apply(protos);
+                mats.Releasing += () => Restore(mats, touched);
                 foreach (var t in s.Terrains)
                     if (t && t.terrainData) { t.terrainData.RefreshPrototypes(); t.Flush(); }
             }
@@ -81,6 +99,31 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>Tree / detail-mesh prototypes mapped by the last call.</summary>
         public static int LastPrototypes { get; private set; }
+
+        /// <summary>A prototype renderer's bundle materials and the load whose copies were written on it last.</summary>
+        sealed class Pristine
+        {
+            public Material[] Originals;
+            public MapMaterials Owner;
+        }
+
+        /// <summary>The prototype renderers some load's copies are on (removed when that load's materials are released, so no
+        /// bundle asset is held once no load uses it).</summary>
+        static readonly Dictionary<Renderer, Pristine> pristine = new Dictionary<Renderer, Pristine>();
+
+        /// <summary>Puts the bundle materials back on the renderers <paramref name="mats"/> wrote last (before its copies are
+        /// destroyed); a renderer a later load wrote since is left to that load.</summary>
+        static void Restore(MapMaterials mats, List<Renderer> touched)
+        {
+            foreach (var r in touched)
+            {
+                if (!pristine.TryGetValue(r, out var p)) continue;
+                if (!r) { pristine.Remove(r); continue; }
+                if (p.Owner != mats) continue;
+                r.sharedMaterials = p.Originals;
+                pristine.Remove(r);
+            }
+        }
 
         static bool IsUrp(string n) => n.StartsWith("Universal Render Pipeline/", StringComparison.Ordinal) || n.StartsWith("HS2Next/", StringComparison.Ordinal);
 

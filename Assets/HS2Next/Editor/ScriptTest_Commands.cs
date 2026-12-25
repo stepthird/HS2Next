@@ -45,7 +45,9 @@ public static class ScriptTestG
     public sealed class Sink
     {
         public Func<string, bool, string, bool> Check;
-        public Action<string> Info, Warn, Measure;
+        public Action<string> Info;
+        /// <summary>A WARN line (not counted as a failure).</summary>
+        public Action<string> Warn;
         /// <summary>Runs a headless group (skipped when -only leaves it out).</summary>
         public Action<string, string, Action> Group;
         /// <summary>Opens a play group; false when -only leaves it out.</summary>
@@ -135,16 +137,6 @@ public static class ScriptTestG
     static string F(Vector3 v) => "(" + F(v.x) + ", " + F(v.y) + ", " + F(v.z) + ")";
     static string Key(JObject r) => (string)r?["key"] ?? (string)r?["added"]?[0]?["key"];
 
-    /// <summary>The angle between two rotations in degrees, in double (Quaternion.Angle reads 0 under about 0.16 degrees).</summary>
-    static double Deg(Quaternion a, Quaternion b)
-    {
-        double d = Math.Abs((double)a.x * b.x + (double)a.y * b.y + (double)a.z * b.z + (double)a.w * b.w);
-        double la = Math.Sqrt((double)a.x * a.x + (double)a.y * a.y + (double)a.z * a.z + (double)a.w * a.w);
-        double lb = Math.Sqrt((double)b.x * b.x + (double)b.y * b.y + (double)b.z * b.z + (double)b.w * b.w);
-        d /= la * lb;
-        return d >= 1 ? 0 : 2 * Math.Acos(d) * 180 / Math.PI;
-    }
-
     static Vector3 SlotPos(SceneRuntime rt, string id)
     {
         var w = rt.Overrides.WinnerOf(id, OverrideChannel.TransformPos);
@@ -224,7 +216,7 @@ public static class ScriptTestG
             s.Group("JC7", "fk.enable's limb names switch the Body group with a warning", () => Jc7(s, h, a ?? LoadChara(s, h, femaleRel, "female")));
             s.Group("JC8", "plugin.call, plugin.set and motion.play stay unknown", () => Jc8(s, h));
         }
-        finally { try { h.App.Dispose(); } catch (Exception e) { s.Info("host dispose threw: " + e.Message); } }
+        finally { try { h.App.Dispose(); } catch (Exception e) { s.Warn("host dispose threw: " + e); } }
     }
 
     static JObject Sync(GHost h, object request)
@@ -589,7 +581,7 @@ public static class ScriptTestG
         var q = Quaternion.Euler(rot);
         var want = s + q * new Vector3(0, 0, -dist);
         worstPos = Math.Max(worstPos, (cam.Camera.transform.position - want).magnitude);
-        worstRot = Math.Max(worstRot, Deg(cam.Camera.transform.rotation, q));
+        worstRot = Math.Max(worstRot, RotationCompare.Deg(cam.Camera.transform.rotation, q));
         if (Math.Abs(cam.Camera.fieldOfView - fov) > 1e-4f) worstRot = Math.Max(worstRot, 999);
     }
 
@@ -1020,7 +1012,7 @@ public static class ScriptTestG
 // The parts ScriptTest runs (found by name): the headless groups on a host of its own, the play groups in the app started for them.
 public static partial class ScriptTest
 {
-    static ScriptTestG.Sink GSink() => new ScriptTestG.Sink { Check = Check, Info = Info, Warn = Warn, Measure = Measure, Group = Group, Open = POpen };
+    static ScriptTestG.Sink GSink() => new ScriptTestG.Sink { Check = Check, Info = Info, Warn = Warn, Group = Group, Open = POpen };
 
     static void Headless_G_Commands()
     {

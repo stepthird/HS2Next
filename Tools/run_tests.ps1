@@ -53,7 +53,7 @@
                Builds\App through unity_batch), [PlayerSmoke] (the smoke player Builds\Smoke built through unity_batch, then
                run with -smoke), [BridgeAcceptance.player] (the app player with -bridgeAccept: A1-A14, S1-S6, E1-E3, T5 shots
                compared with BridgeAcceptance.play's, I1, M1, LT1, FX1, IK1), [BridgeChecks.player] (python -I Tools\player_checks.py against the app
-               player; WARN while the script does not exist), [EffectsPlayerCheck.player] (python -I Tools\effects_player_check.py:
+               player), [EffectsPlayerCheck.player] (python -I Tools\effects_player_check.py:
                the screen effects in the app player), [CapturePlayerCheck.player] (python -I Tools\capture_player_check.py:
                F11 / Shift+F11 through ui.input with the UI, R-M1 GPU memory of 4K / 16.6 Mpix / 8K screenshots). Players are started directly (no Unity mutex), one after the
                other, after 8 GB of free RAM; a run that passes its time limit is stopped by its PID (process tree).
@@ -63,7 +63,8 @@
                CoordApply.all, CardImport.* and LooseTextureTest.cards, which stay as opt-in rows for targeted runs),
                [MakerCoreTest.baseline] (Phase 4.0: S1 baselines kept / written), [MapTest.corpus] (results .0-.6: every map
                row in chunks of 100, play mode, -nographics), [ItemTest.corpus] (results .0-.5: M9 in six chunks of 5,000
-               rows: every Studio item row built, set, stepped, deleted; -nographics), the texture check rows
+               rows: every Studio item row built, set, stepped, deleted; -nographics; .total: the chunks' fallback rows
+               against the known missing prefabs of the list), the texture check rows
                [TextureCheckTest.*] and [BundleOwnershipTest] (Phase 5.2), [AllCards.render] (results .female / .male:
                CardImportTest -render over every card with the skip list of Tools\targets.json; not with -Quick);
                whole-suite only (a -Full without -Area / -Changed, or -Only naming the row): [MakerEditTest.fuzzfull]
@@ -108,13 +109,13 @@
   dotnet build and its samples loaded by the extracted exe, port 17388); [PluginCheck.player] builds the Sequencer against the
   1.0.0 fixtures (--api-dir) and also loads the kit's samples (PK1, PK2) and disables / enables the Sequencer (KD9).
     Phase 6.2: headless [TimelineTest] (in -Quick, a HeadlessBatch member: the runtime override layer
-  TO3-TO7, the timeline.* commands TM2-TM4 and the acceptance TA1 / TA6 / TA7 in edit mode); [BridgeCoreTest] group C41 (a
+  TO3-TO8, the timeline.* commands TM2-TM4 and the acceptance TA1 / TA6 / TA7 in edit mode); [BridgeCoreTest] group C41 (a
   plugin's runtime overrides with the probe Tests\Plugins\OverrideProbe, TX3 / TX4); graphics [TimelineTest.play] (the Timeline
   panel TU1-TU11 and the frame recording TW1-TW5 in Editor play with the UI, port 17398); player [TimelineCheck.player]
   (python -I Tools\timeline_player_check.py: TP1 the Timeline's time per frame with 9 FK bone tracks, TP2, TW6-TW8, TA1 / TA6
   of walk in the app player, port 17387).
     Phase 6.3: headless [AdvancedPoseTest] (in -Quick, a HeadlessBatch member: bone corrections
-  AB1-AB15, the order pinned AO1, jiggle values AJ1-AJ5, blend-shape overrides AL1-AL5 in edit mode); [BridgeCoreTest] group C42 (the
+  AB1-AB16, the order pinned AO1, jiggle values AJ1-AJ5, blend-shape overrides AL1-AL5 in edit mode); [BridgeCoreTest] group C42 (the
   12 pose.* commands, the promoted bones.dump and chara.bones, the Api listings); [MosaicTest] AM0-AM4 (the mosaic rule of advanced
   pose); graphics [AdvancedPoseTest.play] (AO2-AO4 in real frames, the Advanced pose tab AU1-AU9 in Editor play with the UI, port
   17398); player [AdvancedPoseCheck.player] (python -I Tools\advancedpose_player_check.py: AT1, AT2, AT3's blend half, AO2 and AA1
@@ -123,9 +124,9 @@
   as motion stages, FM1-FM12, FI12, FM15R in edit mode); opt-in [AdvancedPoseTest.recon] (the census FM14 in real frames: every
   modifier of every card shows); graphics [UiEscTest.play] (Esc during a drag on every handle and row, FE1-FE5, FI13, port 17398).
     Phase 6.4: headless [MaterialEditTest] (in -Quick, a HeadlessBatch member: the round trips ML1, MI1);
-  full [MaterialEditTest.full] (-Full only: ML2-ML6, ML8-ML11, MI2, MI3, MI5, MI7, MI8, MIQ, MT1-MT7, MJ2, MJ4; it writes the Editor's list
+  full [MaterialEditTest.full] (-Full only: ML2-ML6, ML8-ML11, ML13-ML15, MI2, MI3, MI5, MI7, MI8, MIL, MIQ, MVE, MVS, MT1-MT8, MJ2, MJ4; it writes the Editor's list
   of candidate shaders the player row reads); graphics [MaterialEditTest.play] (the map, the Materials view and Esc in Editor play: MI4,
-  MI6, MI9, MI10, MIQ, ML7, ML12, MU1-MU11, MW3, MW4, port 17410); player [MaterialEditCheck.player] (python -I
+  MI6, MI9, MI10, MIQ, ML7, ML12, MT9, MU1-MU11, MW3, MW4, port 17410); player [MaterialEditCheck.player] (python -I
   Tools\material_edit_player_check.py: MV1-MV5, MW1, MW2, MW5-MW7, MJ3 and a round trip of every target in the app player, UI off, port
   17403; a budget over its bar is WARN); opt-in [MaterialEditTest.corpus] (MY1-MY5 on every file with items) [MaterialEditTest.values]
   (the value pass against a fresh build on every card with items) [MosaicTest.render.sweep] (MO6all: the body skin on every candidate shader;
@@ -138,14 +139,14 @@
   player, UI off, port 17828; a time over its bar is WARN). C44 runs in BridgeCoreTest, CT in MosaicTest, CF in Mono.save, CM, CG, CB6
   in Mono.scene, CU0 in Mono.ui, CX2, CX3 in Mono.plugins.
     Phase 6.6: headless [WetTest] (in -Quick, a HeadlessBatch member: the encoder WF9, the map query with no device
-  WG7, the commands with no device WR5, the rig with no device WB12, WB13); graphics [WetTest.render] (the production URP asset: WD, WO,
+  WG7, the commands with no device WR5, the rig with no device WB12, WB13, WB13a); graphics [WetTest.render] (the production URP asset: WD, WO,
   WB, WF7-WF9b, WR1r-WR3r, WE1r), [WetTest.play] (the app and the UI, port 17859: WI, WY10, WY11, WG1-WG6, WG8-WG10, WO8, WR4r); player
   [WetCheck.player] (python -I Tools\wet_player_check.py: WW1-WW13, WB10, the map query's source, a trip, a recording, the dialog and the
   largest capture with a stain, port 17849 and its windowed and UI sessions on 17858, 17848; a time over its bar is WARN). C45, C46 run in
   BridgeCoreTest, WV in MosaicTest.render, WF in Mono.save, WM, WE in Mono.scene, WY10's strings in Mono.ui, WI8 in PluginLoaderTest.play,
   WY3 in PluginCheck.player.
     Phase 6.7: headless [RagdollTest] (in -Quick, a HeadlessBatch member: a body in a preview world on BR-Chan and
-  HERO107: RM2-RM5, RM8, RP, RO, RK2-RK8, RB1-RB7, RB9-RB14, RE6, RE7, RD1-RD5, RD8, RD9, RD11, RF8, RF10, RW6, RL0, RL7, RP15); graphics
+  HERO107: RM2-RM5, RM8, RP, RO, RK2-RK8, RB1-RB7, RB9-RB15, RE6, RE7, RD1-RD5, RD8, RD9, RD11, RF8, RF10, RW6, RL0, RL7, RP15); graphics
   [RagdollTest.render] (RD7, RD10, RD12, the reading RD8t), [RagdollTest.play] (the app and the UI, port 17879: RI, RY11+, RL1-RL3,
   RL5-RL9, RB8, RK1, RP15d); player [RagdollCheck.player] (python -I Tools\ragdoll_player_check.py: RW1-RW12, RK1 across processes, a trip,
   RL4 on 50 maps, RV6, RV8, RD6, RD13, obstacles and the first render after a build, ports 17869, 17878, 17868; a time over its bar is
@@ -161,12 +162,80 @@
   MosaicTest.render, BM1 and BF in Mono.save, BE0 and BE3 in Mono.scene, BY1 in ApiSurfaceTest, BY2 in ApiDocs, the kit's third sample in
   PluginKit.dist and PluginCheck.player.
     Phase 6.9: headless [ScriptTest] (in -Quick, alone outside the HeadlessBatch: its JX3 loads a test plugin;
-  the compile JM4, JM5, the edits JE2, JE3, the rebuilds JB1-JB4, the playback JP1-JP8, the executor with no listener JX1-JX3, JX5, the
+  the compile JM4, JM5, the edits JE2, JE3, the rebuilds JB1-JB5, the playback JP1-JP8, JP11-JP14, the executor with no listener JX1-JX3, JX5, the
   script commands JS1-JS8, the generic commands JC1, JC5, JC7, JC8); graphics [ScriptTest.play] (the app, port 17919: JP9, JC2-JC4, JC6,
-  JR1-JR3, JR6, JD3, JU1-JU5, JX4 the sample played by the app started with bridge.enabled false); player [ScriptCheck.player] (python -I Tools\script_player_check.py: JX6 a player with -noBridge, JR4, JR6, the
+  JR1-JR3, JR6, JR7, JD3, JU1-JU5, JX4 the sample played by the app started with bridge.enabled false); player [ScriptCheck.player] (python -I Tools\script_player_check.py: JX6 a player with -noBridge, JR4, JR6, the
   recorded plays JR5, JD1, JD2 and the bars JW1-JW9 in the app player, with the test plugin Tests\ScriptProbe, port 17909; a time over its bar
-  is WARN). C50 runs in BridgeCoreTest, JM1, JF in Mono.save, JE1, JM2, JM3, JF8, JF9 in Mono.scene; further scripts are recorded by hand
+  is WARN). C50 runs in BridgeCoreTest (with JP10, script.play refused inside a batch), JM1, JF in Mono.save, JE1, JM2, JM3, JF8, JF9 in Mono.scene; further scripts are recorded by hand
   with the check's --scripts and --expect (never a row).
+    Phase 7.1: headless [ClothKernelTest] (in -Quick, a HeadlessBatch member: the kernel alone and on the targets'
+  garments: EM2-EM9, EG1, EG2, EG4-EG10, EC1-EC5, EK1, EK3, EK6), [ClothTest] (in -Quick, a HeadlessBatch member: the runtime on BR-Chan and
+  HERO107: EG3 and EC6 reported, EC7, EC8, EC10, EC10k, the jumps EJ1-EJ6, the order EO1-EO6, the ports ER1-ER3, ER5, ER5s, ER7, ER7p, the lifecycle EL1-EL8, EL10,
+  EK7, EK9, EU2); graphics [ClothTest.render] (ER4, ER6, ER8, EV1 through MosaicTest's cloth rule), [ClothTest.play] (the app, port 17989: EK8, EC9,
+  EC13, EL9); player [ClothCheck.player] (python -I Tools\cloth_player_check.py: EK2 three player processes, EK4 against a headless Editor
+  BridgeServe on port 17978 started through unity_batch, EK5 the probe builds Builds\AppProbe72T16 / T64 when they exist, ED4, the bars
+  EW1-EW14 in the app player with the test plugin Tests\ClothProbe, EW2 against the last build (-LastBuild) when that copy exists, EW14 with Burst's
+  runtime switch --burst-disable-compilation; port 17979; a time over its bar is WARN). C51 runs in BridgeCoreTest, EM1 and ES in Mono.save, EU
+  in Mono.scene, EY1 in ApiSurfaceTest, EC11 and EY4 in PluginLoaderTest.play and PluginCheck.player, EJ1-EJ3 in RagdollTest, UiOpsTest,
+  TimelineTest, TimelineTest.play and ScriptTest.play. ScriptTest.play runs on D3D11 by its row ($RowGfx: three device losses in a week on
+  D3D12); -Gfx overrides it. PlayerBuild.app's line carries the build report's burst lines (ED1).
+    Phase 7.2: headless [DrapeKernelTest] (in -Quick, a HeadlessBatch member: the draping kernel DM1-DM18, DK4),
+  [DrapeTest] (in -Quick, a HeadlessBatch member: the drape session, the field's progress and cancel, the tools, the garment operations, the
+  re-settle, the coverage per vertex, the lifecycle, DK1, DK3, DK5, DU2, DU3, DU5, DU6, DI4R); graphics [DrapeTest.render] (DO3, DO6, DY4-DY6, DV1-DV3
+  through MosaicTest's drape walk, DD12), [DrapeTest.play] (the tool and the panel through ui.input, port 17990); player [DrapeCheck.player]
+  (python -I Tools\drape_player_check.py: DK2 three player processes and a headless Editor BridgeServe on port 17996, DW1-DW14 in the app player
+  with the test plugin Tests\DrapeProbe, DW2 against the last build; port 17999). C52 runs in BridgeCoreTest, DS1-DS8 in Mono.save, DU1 and DU4
+  in Mono.scene. -LastBuild <folder> (default Builds\AppPrev, a robocopy /XJ copy of the previous acceptance player made before a phase's first
+  build) is the last build of BakeCheck.player, ScriptCheck.player, ClothCheck.player (EW2), DrapeCheck.player (DW2), UndressCheck.player
+  (OW1, OS5) and TearLookCheck.player (QW9, QW2a, QS4); ClothCheck.player's
+  EK5 reads the probe builds Builds\AppProbe72T16 / T64. Every run of ClothTest.render, MosaicTest.render and DrapeTest.render prints "short
+  coverage moments: n of m" per walk of its report (the lead's rule after EV1-N1: a moment whose wide mosaic coverage leaves part of the dilated
+  footprint uncovered, or reads under 0.6 of the walk's median coverage) on its line and in the summary's section, with the known view moments
+  named; it changes no verdict.
+    Phase 7.3: headless [UndressKernelTest] (in -Quick, a HeadlessBatch member: openings, stages, the tear
+  report and the split choice, Detached, Weld and AttachPairs: OM1-OM4, OM7, OM9, OM11-OM13, OR5), [UndressTest] (in -Quick, a HeadlessBatch
+  member: openings, the slide, the take-off, tears, cuts, holes, pieces, mending, grabs and the follow, the lifecycle, repeatability, the
+  rehearsal OD10; every group in two variants, plain cloth.use and the panel's «Make cloth»; -Quick runs a fixed part, $UndressQuickGroups,
+  the whole row runs with -Full and -Only); graphics [UndressTest.render] (OB0g, OB5, OB6, OB8g,
+  OT10, the five walks OV1-OV5 through MosaicTest's undress judge, OV6, OV7), [UndressTest.play] (the section «Undress, tear, grab» and the tool's
+  modes through ui.input, port 17960: OP1-OP12, OP10E); player [UndressCheck.player] (python -I Tools\undress_player_check.py: OW1-OW11 in the
+  app player with the test plugin Tests\UndressProbe, OW1 against the last build, OR2 three player processes and a headless Editor BridgeServe
+  on port 17966, OV1p the five walks in the player's real frames, OS5 a 7.3 file opened, dragged and saved by the last build (-LastBuild, 7.2's
+  player) and read back, OB7's landing on the map illusion.hs2#10; port 17969) and [UndressRehearsal.player] (the same script with --rehearsal:
+  OP13, the owner's trial steps 1-5 of 17.6 through ui.input on the trial outfit; port 17969). C53 runs in BridgeCoreTest, OM5, OS1-OS4, OS6,
+  OS7 in Mono.save, OU1 and OU4 in Mono.scene.
+    Phase 7.3a: headless [TearLookKernelTest] (in -Quick, a HeadlessBatch member: the tip key QE3k, QE3f, QI6k,
+  QR3k) and [TearLookTest] (in -Quick, a HeadlessBatch member: the look stream, the look copy, the reach, 73f's files, the masks, the re-applied
+  mark, the mend brush, the hole scale, the light path, damage sets, weak spots, the running tear, shots without a device; every group in two
+  variants; -Quick runs a fixed part, $TearLookQuickGroups, the whole row runs with -Full and -Only); graphics [TearLookTest.render.look],
+  [.shots] and [.walks] (TearLookTest.RunRender's groups read from the sources and split: the bake's look, the double-sided copy, the reveal,
+  the wet film, the passes; shot holes; each walk QV<n> through Editor/MosaicTest_TearLook.cs in its own process; every line counts its groups
+  against its report's headers), [TearLookTest.render.bench] (G's swatch bench TearLookSwatch.Run: one cut-out in every pass, the look's
+  numbers QF1-QF7), [TearLookTest.swatch] (opt-in: the bench's images into $env:HS2N_SWATCH_IMAGES, a folder outside the project),
+  [TearLookTest.play] (the section «Tear look», «Damage», the tool's «Mend» and «Weak spots», the Ragdoll panel's shot holes through ui.input,
+  port 17977: QP1-QP10); player [TearLookCheck.player] (python -I Tools\tearlook_player_check.py with the test plugin Tests\TearLookProbe: QR1,
+  QR4 in three player processes and a headless Editor on port 17959, QW2-QW10 and QG10 in the app player, QW9 / QW2a and QS4 against the last
+  build, QV1p the five walks in real frames; port 17950) and [TearLookRehearsal.player] (the same script with --rehearsal: QP11, the owner's
+  trial steps 1-6 of 17.8 through ui.input on the trial outfit; port 17950). C54 runs in BridgeCoreTest, DocTests_TearLook73a in Mono.save,
+  SceneTests_TearLook73a in Mono.scene.
+    Phase 7.4: headless [ChainKernelTest] (in -Quick, a HeadlessBatch member: the chain kernel on synthetic chains,
+  fields and garments) and [ChainTest] (in -Quick, a HeadlessBatch member: hair physics at run time on BR-Chan, HERO107 and the
+  chain-rich variant; since 7.4a -Quick runs a fixed part, $ChainQuickGroups, as ClothTest and DrapeTest do, $ClothQuickGroups and $DrapeQuickGroups:
+  the lead's ruling of 2026-11-24; -Full and -Only without -Quick run every group); full [ChainKernelTest.field] (the skinned field against the posed field, IT5-IT8 in the Editor), [ChainBench] (the census
+  sample parts and synthetic rigs, no character, no image), [ChainTest.census] (IL1 over the 668 census parts; Cache/chain/census_parts.txt a
+  development input) and [ChainTest.metric] (IX1-IX7 and the acceptance line IA1: chain points inside the body and the clothes, the HS2 chains
+  against hair physics); graphics [ChainTest.render] (the mosaic walks IV1-IV5 and IV6, images in memory only) and [ChainTest.play] (port 18021:
+  IQ1c-IQ6c, IQ9c through the bridge's ui.input on the chain-rich variant, IW5p); player [ChainCheck.player] (python -I Tools\chain_player_check.py
+  with the test plugin Tests\ChainProbe: IT1-IT9, IV1p, IR2, IR4 against a headless Editor on port 18005, IR5, IS4 against the last build; port
+  18022), [ChainRehearsal.player] (--rehearsal: the owner's trial steps 1-8 of 19.9 through ui.input; port 18023) and [ChainCheck.timing] (opt-in:
+  the time rows as medians of 7, alternating with the last build). The player rows run the player of -AppDir (default Builds\App). C55 runs in
+  BridgeCoreTest, IS1-IS3, IS5-IS9 in Mono.save, U74 in UiPanelsTest.play.
+    Phase 7.4a: player [PlayerBuild.appdev] (-Full: the development player into -AppDevDir, default Builds\AppDev) [AllocCheck.devplayer] (-Full: RW7c and
+  IT1c, the allocations counted in that development player; RagdollCheck.player's RW7 and ChainCheck.player's IT1a heap form are INFO); graphics
+  [MapRenderTest.hand] (the review's hand checks 9 and 10: a map mirror through a sub-window viewport, SpeedTree billboards after a reload; renders in
+  memory only); full [UiPanelsTest.hc1] (-Full: the review's hand check 1, the UserData move's copy after Options closed, in Editor play on its own data
+  root Spike\out\ui_options_copy). The other hand checks are groups of existing rows: HC2, HC3, FE6b in UiEscTest.play, HC4, HC5 in TimelineTest.play,
+  HC6 in UiListsV12Test.play, HC7 in UiPanelsTest.play, HC8 in UiShellTest.play.
   Before the first row the offline compile check (Tools\offline_compile.py) runs once; a tree that does not compile is a
   note in the summary and a warning on the console (the first Unity row's compile failure stops the suite as before);
   every row then passes -SkipOfflineCompile to unity_batch.
@@ -221,7 +290,8 @@ param(
     [switch]$NoOfflineCompile,
     # No HeadlessBatch: every member row runs in its own Unity process as before.
     [switch]$NoBatch,
-    # The batch process's limit (minutes); a member's own limit is its row's -TimeoutMin.
+    # The batch process's least limit (minutes); each process gets max(this, the largest own -TimeoutMin of the members it
+    # still has to run + 10); a member's own limit is its row's -TimeoutMin.
     [int]$BatchTimeoutMin = 60,
     # The graphics API of the graphics rows (re-running a row that lost the device): d3d11 or d3d12; default Unity's (D3D12).
     [ValidateSet('d3d11', 'd3d12')][string]$Gfx,
@@ -229,7 +299,24 @@ param(
     # ends); -InputLock: a lock file that must be absent too. A run waits at most -LockWaitMin for both, else its row FAILs.
     [string]$GpuLock,
     [string]$InputLock,
-    [int]$LockWaitMin = 60
+    [int]$LockWaitMin = 60,
+    # The last build (Phase 7.2, ZQ50): the folder of a copy of the previous acceptance player, made (robocopy /XJ) before a phase's first build
+    # and deleted at its end; relative to the project or absolute. BakeCheck.player (BW8, YI1b-YI3), ScriptCheck.player (JW7f), ClothCheck.player
+    # (EW2) and DrapeCheck.player (DW2) compare with its HS2Next.exe; when the folder holds none they say "no last build" as before.
+    [string]$LastBuild = 'Builds\AppPrev',
+    # The app player the player rows run (Phase 7.4, the lead's ruling of 2026-11-17 19:2x: a phase's acceptance player is built under its own
+    # name, Builds\AppProbe74T, until the owner's Builds\App is replaced at its end): relative to the project or absolute; each player row's line names it
+    [string]$AppDir = 'Builds\App',
+    # Phase 7.4a: the development player of the allocation checks (PlayerBuild.appdev builds it, AllocCheck.devplayer runs on it); relative to the project
+    [string]$AppDevDir = 'Builds\AppDev',
+    # Phase 7.4a: the folder PlayerBuild.dist assembles into (package_dist.ps1 -Dist; the bare-exe rows run a copy of <it>\HS2Next); relative to the project or absolute.
+    # (Not named -DistDir: PowerShell names ignore case and the script sets $DistDir below.)
+    [string]$DistOut = 'Builds\Dist',
+    # Phase 7.4a: the runner's own checks with no Unity and no row (time budgets, the -Quick part check, ...); SUMMARY line, exit 0 / 1
+    [switch]$SelfTest,
+    # Phase 7.4a: stop the suite after so many Unity jobs in a row ended with the same environment exit (198 the licence, 125 unity_batch's
+    # stall stop or wait timeout); the rest is "not run: environment" and the runner exits 3. 0 = never stop.
+    [int]$EnvStopAfter = 3
 )
 
 $ErrorActionPreference = 'Stop'
@@ -245,10 +332,34 @@ $env:HS2NEXT_NO_PLUGINS = '1'
 Remove-Item Env:HS2NEXT_DATA_ROOT -ErrorAction SilentlyContinue
 $Project = Split-Path -Parent $PSScriptRoot
 $Batch = Join-Path $PSScriptRoot 'unity_batch.ps1'
-$Stamp = Get-Date -Format 'yyyyMMdd-HHmm'
 $TestsOut = Join-Path $Project 'Spike\out\tests'
+# The run id (Phase 7.4a): yyyyMMdd-HHmm as before; when that minute's folder exists, yyyyMMdd-HHmmss (before, a second run started in the same
+# minute overwrote the first one's reports). A run that writes (not -List, not -SelfTest) takes its folder at once: the folder, then runner.txt in it
+# created exclusively, so two runs started together never share one. Readers of run ids take both forms (Get-LastDurations, Tools\suite_ledger.py).
+function New-RunStamp([string]$testsDir, [bool]$reserve, [datetime]$now) {
+    for ($i = 0; $i -lt 60; $i++) {
+        $t = $now.AddSeconds($i)
+        foreach ($s in @(@($(if ($i -eq 0) { $t.ToString('yyyyMMdd-HHmm') })) + $t.ToString('yyyyMMdd-HHmmss'))) {
+            if (-not $s) { continue }
+            $d = Join-Path $testsDir $s
+            if (Test-Path -LiteralPath (Join-Path $d 'runner.txt')) { continue }
+            if (-not $reserve) { if (Test-Path -LiteralPath $d) { continue } else { return $s } }
+            if ((Test-Path -LiteralPath $d) -and @(Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue).Count) { continue }   # an earlier run's folder
+            try {
+                [void][IO.Directory]::CreateDirectory($d)
+                $fs = [IO.File]::Open((Join-Path $d 'runner.txt'), [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+                try { $b = [Text.UTF8Encoding]::new($false).GetBytes("run_tests $s PID $PID started $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))`n"); $fs.Write($b, 0, $b.Length) } finally { $fs.Close() }
+                return $s
+            } catch { continue }   # another run took it first
+        }
+    }
+    throw "no free run id under $testsDir"
+}
+$Stamp = New-RunStamp $TestsOut (-not ($List -or $SelfTest)) (Get-Date)
 $OutDir = Join-Path $TestsOut $Stamp
 $SpikeOut = Join-Path $Project 'Spike\out'
+# the last build's exe (-LastBuild): the player rows pass it as --baseline-exe when it exists
+$LastBuildExe = Join-Path $(if ([IO.Path]::IsPathRooted($LastBuild)) { $LastBuild } else { Join-Path $Project $LastBuild }) 'HS2Next.exe'
 function Split-List($v) { @($v | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 if ($Only) { $Only = Split-List $Only }
 if ($Area) { $Area = Split-List $Area }
@@ -271,7 +382,8 @@ if (-not (Test-Path -LiteralPath $TargetsFile)) { $TargetsFile = Join-Path $PSSc
 $Targets = if (Test-Path -LiteralPath $TargetsFile) { Get-Content -Raw -LiteralPath $TargetsFile | ConvertFrom-Json } else { $null }
 if (-not $Targets) { $Targets = [pscustomobject]@{ visual = [pscustomobject]@{ female = ''; male = '' }; cards = [pscustomobject]@{ female = ''; male = '' }; skip = @() }; $TargetsFile = $null }
 # Vanilla shader names: Tools\survey\shader_census.tsv rows of vanilla bundle groups (labels without "mod_"):
-# 'chara' for the character bundles (chara_*), else 'studio' (studio items and maps, deferred to Phase 3.1).
+# 'chara' for the character bundles (chara_*), else 'studio' (studio items and maps: fitted since Phases 3.1/3.2 but not part
+# of a card's character contract, so CardImportTest WARNs on them and FAILs only on 'chara').
 # A public checkout has no census (a development input): every unfitted shader then counts as a mod shader (a note says so).
 $VanillaShaders = @{}
 $census = Join-Path $PSScriptRoot 'survey\shader_census.tsv'
@@ -290,8 +402,24 @@ $Results = [System.Collections.Generic.List[object]]::new()
 $Notes = [System.Collections.Generic.List[string]]::new()
 
 $CompileFailed = $false
+# ---- the environment stop (Phase 7.4a): an exit that never comes from a test - 198 (the Unity licence, Tools\unity_batch.ps1) and 125 (unity_batch's
+# stall stop, lock or free-RAM wait timeout) - ending -EnvStopAfter Unity jobs in a row with the same code stops the suite: the rows after it are
+# not run ("NOT RUN", "not run: environment"), the summary says why and the runner exits 3. Before, an expired licence wrote a FAIL line per row.
+$EnvExitClass = @{ 198 = 'the Unity licence: start Unity Hub once so that it refreshes the licence, then run again'; 125 = "unity_batch's stall stop, lock wait or free-RAM wait" }
+$EnvRun = @{ Code = 0; InRow = 0; Ids = [System.Collections.Generic.List[string]]::new() }   # (not 'Count': a hashtable's own property wins)
+$EnvStop = $null
+function Register-JobExit([int]$exitCode, [string]$jobId) {
+    if ($EnvExitClass.ContainsKey($exitCode)) {
+        if ($EnvRun.Code -ne $exitCode) { $EnvRun.Code = $exitCode; $EnvRun.InRow = 0; $EnvRun.Ids.Clear() }
+        $EnvRun.InRow++; $EnvRun.Ids.Add($jobId)
+        if ($EnvStopAfter -gt 0 -and $EnvRun.InRow -ge $EnvStopAfter -and -not $script:EnvStop) {
+            $script:EnvStop = "exit $exitCode ($($EnvExitClass[$exitCode])) ended $($EnvRun.InRow) Unity jobs in a row: $($EnvRun.Ids -join ', ')"
+            Write-Host "[run_tests] environment stop: $script:EnvStop" -ForegroundColor Red
+        }
+    } else { $EnvRun.Code = 0; $EnvRun.InRow = 0; $EnvRun.Ids.Clear() }
+}
 function Want([string]$id) {
-    if ($script:CompileFailed) { return $false }
+    if ($script:CompileFailed -or $script:EnvStop) { return $false }
     if (-not $Only) { return $true }
     foreach ($p in $Only) { if ($id -like $p) { return $true } }
     return $false
@@ -304,8 +432,16 @@ function Rel([string]$p) { $p.Substring($Project.Length).TrimStart('\') }
 # the start and the expected end) and removes it when that process ends, also on failure. The rows whose script takes the
 # same locks itself (MakerSession.player, PerfCheck.player, ModSweep.player, AllCards.player) run without the runner's lock. Without -GpuLock
 # nothing is locked.
-function Enter-GpuLock([string]$id, [int]$timeoutMin) {
+$LockError = $null
+# $true when the error of creating a lock file means the file exists (another process created it first)
+function Test-LockExists($err, [string]$path) {
+    $ie = $err.Exception.GetBaseException()
+    return (($ie -is [IO.IOException]) -and (($ie.HResult -band 0xFFFF) -eq 80)) -or (Test-Path -LiteralPath $path)
+}
+# Waits at most $waitMin (default -LockWaitMin); $false when that passed or the lock file cannot be created ($LockError says why).
+function Enter-GpuLock([string]$id, [int]$timeoutMin, [double]$waitMin = $LockWaitMin) {
     if (-not $GpuLock) { return $true }
+    $script:LockError = $null
     $t0 = Get-Date
     while ($true) {
         $held = @(@($GpuLock, $InputLock) | Where-Object { $_ -and (Test-Path -LiteralPath $_) })
@@ -319,9 +455,11 @@ function Enter-GpuLock([string]$id, [int]$timeoutMin) {
                     $fs.Write($b, 0, $b.Length)
                 } finally { $fs.Close() }
                 return $true
-            } catch { }   # another process created it first: wait again
+            } catch {     # another process created it first: wait again
+                if (-not (Test-LockExists $_ $GpuLock)) { $script:LockError = "cannot create the GPU lock ${GpuLock}: $($_.Exception.GetBaseException().Message)"; return $false }
+            }
         }
-        if (((Get-Date) - $t0).TotalMinutes -ge $LockWaitMin) { return $false }
+        if (((Get-Date) - $t0).TotalMinutes -ge $waitMin) { return $false }
         Start-Sleep -Seconds 15
     }
 }
@@ -336,7 +474,7 @@ function Enter-WindowedLocks([string]$id, [int]$timeoutMin) {
     while ($true) {
         $left = $LockWaitMin - ((Get-Date) - $t0).TotalMinutes
         if ($left -le 0) { return $false }
-        if (-not (Enter-GpuLock $id $timeoutMin)) { return $false }
+        if (-not (Enter-GpuLock $id $timeoutMin $left)) { return $false }
         if (-not $InputLock) { return $true }
         try {
             $fs = [IO.File]::Open($InputLock, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
@@ -347,7 +485,11 @@ function Enter-WindowedLocks([string]$id, [int]$timeoutMin) {
                 $fs.Write($b, 0, $b.Length)
             } finally { $fs.Close() }
             return $true
-        } catch { Exit-GpuLock; Start-Sleep -Seconds 15 }
+        } catch {
+            Exit-GpuLock
+            if (-not (Test-LockExists $_ $InputLock)) { $script:LockError = "cannot create the input lock ${InputLock}: $($_.Exception.GetBaseException().Message)"; return $false }
+            Start-Sleep -Seconds 15
+        }
     }
 }
 function Exit-WindowedLocks {
@@ -365,14 +507,61 @@ function Get-GameRunning {
     return @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $n = $_.Name; @($GateNames | Where-Object { $n -like "$_*" }).Count -gt 0 } | ForEach-Object { $_.Name } | Sort-Object -Unique)
 }
 
-# True when nothing listens on 127.0.0.1:<port> (the bare-exe rows use the product port 17322); waits up to $maxMin.
+# The PIDs listening on TCP <port> (IPv4 and IPv6), read from GetExtendedTcpTable's listener class (Phase 7.4a, as Tools\player_checks.py's
+# tcp_listener_rows): the class selects the rows, so no state column is read. Get-NetTCPConnection -State Listen and netstat read a state column
+# that this kind of machine can report wrongly: a TIME_WAIT left by the previous row was taken for a listener ("not run: port 17322 busy").
+function Get-TcpListenerPids([int]$port) {
+    if (-not ('HS2NextTcpListeners' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class HS2NextTcpListeners
+{
+    [DllImport("iphlpapi.dll")]
+    static extern uint GetExtendedTcpTable(IntPtr table, ref int size, bool order, int family, int tableClass, uint reserved);
+    // (port, pid) of every TCP listener; TCP_TABLE_OWNER_PID_LISTENER = 3; AF_INET 2 (rows of 24 bytes), AF_INET6 23 (rows of 56 bytes)
+    public static int[][] Rows()
+    {
+        var rows = new List<int[]>();
+        foreach (int family in new[] { 2, 23 })
+        {
+            int size = 0;
+            GetExtendedTcpTable(IntPtr.Zero, ref size, false, family, 3, 0);
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                size += 4096;
+                IntPtr buf = Marshal.AllocHGlobal(size);
+                try
+                {
+                    uint rc = GetExtendedTcpTable(buf, ref size, false, family, 3, 0);
+                    if (rc == 122) continue;   // ERROR_INSUFFICIENT_BUFFER: the table grew
+                    if (rc != 0) throw new InvalidOperationException("GetExtendedTcpTable: " + rc);
+                    int n = Marshal.ReadInt32(buf), rowSize = family == 2 ? 24 : 56, portAt = family == 2 ? 8 : 20, pidAt = family == 2 ? 20 : 52;
+                    for (int i = 0; i < n; i++)
+                    {
+                        IntPtr r = IntPtr.Add(buf, 4 + i * rowSize);
+                        int p = Marshal.ReadInt32(r, portAt) & 0xFFFF;
+                        rows.Add(new[] { ((p & 0xFF) << 8) | (p >> 8), Marshal.ReadInt32(r, pidAt) });
+                    }
+                    break;
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            }
+        }
+        return rows.ToArray();
+    }
+}
+'@
+    }
+    return @([HS2NextTcpListeners]::Rows() | Where-Object { $_[0] -eq $port } | ForEach-Object { $_[1] } | Sort-Object -Unique)
+}
+# True when nothing listens on <port> (the bare-exe rows use the product port 17322); waits up to $maxMin.
 function Wait-PortFree([int]$port, [double]$maxMin) {
     $t0 = Get-Date
     while ($true) {
-        $l = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+        $l = @(Get-TcpListenerPids $port)
         if ($l.Count -eq 0) { return $true }
         if (((Get-Date) - $t0).TotalMinutes -ge $maxMin) { return $false }
-        Write-Host ("[run_tests] port {0} is in use (pid {1}); waiting" -f $port, (($l | ForEach-Object { $_.OwningProcess } | Sort-Object -Unique) -join ', '))
+        Write-Host ("[run_tests] port {0} is in use (pid {1}); waiting" -f $port, ($l -join ', '))
         Start-Sleep -Seconds 20
     }
 }
@@ -418,6 +607,10 @@ $EndStallWatch = {
     }
 }
 
+# The graphics API of a row that lost the device twice in a week ("its Row line gets the API"); -Gfx overrides it.
+# Phase 7.1: ScriptTest.play lost the device on D3D12 on 2026-11-08 15:33 and twice on 2026-11-10 (the lead's ruling of 02:23).
+$RowGfx = @{ 'ScriptTest.play' = 'd3d11' }
+
 # Runs one Unity job; returns @{ Code; Minutes; Report (copied path or $null) }. $noQuit: unity_batch -NoQuit (the method
 # ends Unity itself, e.g. a play-mode test through Editor/PlayModeHarness.cs). A graphics job runs with -Gfx's API and under
 # -GpuLock; exit 126 = the lock stayed held for -LockWaitMin (the job did not start).
@@ -433,11 +626,14 @@ function Invoke-Unity([string]$id, [string]$method, [string[]]$methodArgs, [bool
     $p = @{ Method = $method; MethodArgs = $methodArgs; LogName = $logName; Tail = 15; TimeoutMin = $timeoutMin; SkipOfflineCompile = $true; StallMin = 0 }
     if (-not $graphics) { $p.NoGraphics = $true }
     if ($noQuit) { $p.NoQuit = $true }
-    if ($graphics -and $Gfx) { $p.Gfx = $Gfx }
+    if ($graphics) {
+        $api = if ($Gfx) { $Gfx } elseif ($RowGfx.ContainsKey($id)) { $RowGfx[$id] } else { $null }
+        if ($api) { $p.Gfx = $api }
+    }
     $locked = $false
     if ($graphics -and $GpuLock) {
         if (-not (Enter-GpuLock $id $timeoutMin)) {
-            "the GPU lock ($GpuLock$(if ($InputLock) { " / $InputLock" })) stayed held for $LockWaitMin min: the job did not start" | Out-File -FilePath $console -Encoding utf8
+            "$(if ($LockError) { $LockError } else { "the GPU lock ($GpuLock$(if ($InputLock) { " / $InputLock" })) stayed held for $LockWaitMin min" }): the job did not start" | Out-File -FilePath $console -Encoding utf8
             return @{ Code = 126; Minutes = ((Get-Date) - $t0).TotalMinutes; Report = $null; Console = $console }
         }
         $locked = $true
@@ -446,11 +642,11 @@ function Invoke-Unity([string]$id, [string]$method, [string[]]$methodArgs, [bool
     $stallMarker = Join-Path $OutDir ("{0}.endstall.txt" -f ($id -replace '[^A-Za-z0-9_.-]', '_'))
     Remove-Item -LiteralPath $stallMarker -Force -ErrorAction SilentlyContinue
     $watch = $null
-    if ($reportPath) {
-        $watch = Start-ThreadJob -ScriptBlock $EndStallWatch -ArgumentList $reportPath, $before, (Join-Path $UnityLogDir "$logName.log"), $stallMarker,
-            $EndStallMin, ($timeoutMin + 10)
-    }
     try {
+        if ($reportPath) {
+            $watch = Start-ThreadJob -ScriptBlock $EndStallWatch -ArgumentList $reportPath, $before, (Join-Path $UnityLogDir "$logName.log"), $stallMarker,
+                $EndStallMin, ($timeoutMin + 10)
+        }
         & $Batch @p *>&1 | Out-File -FilePath $console -Encoding utf8
         $code = $LASTEXITCODE
     } finally {
@@ -467,6 +663,7 @@ function Invoke-Unity([string]$id, [string]$method, [string[]]$methodArgs, [bool
         Write-Host ("[run_tests] {0}: end stall {1} min after the complete report: Unity stopped by PID {2}" -f $id, $stall, $f[1]) -ForegroundColor Yellow
         $code = 0
     }
+    Register-JobExit $code $id
     $min = ((Get-Date) - $t0).TotalMinutes
     if ($code -ne 0 -and (Select-String -LiteralPath $console -Pattern 'error CS\d+' -Quiet)) {
         Write-Host "[run_tests] compile errors (see $console): stopping the suite" -ForegroundColor Red
@@ -495,9 +692,78 @@ function Add-Result([string]$id, [string]$result, [double]$minutes, [string]$num
     # the end-stall guard's stops of this row's Unity processes (Invoke-Unity ids = the row id or the row id + '.<part>')
     $st = @($script:EndStalls.Keys | Where-Object { $_ -eq $id -or $_.StartsWith("$id.") } | Sort-Object | ForEach-Object { $script:EndStalls[$_] })
     foreach ($m in $st) { $numbers += "; WARN end stall $m min (stopped)" }
+    # a player row's line names the app player of the run (-AppDir, Phase 7.4)
+    if (@($Rows | Where-Object { $_.Group -eq 'player' -and ($id -eq $_.Id -or $id.StartsWith($_.Id + '.')) }).Count -gt 0) {
+        # the development player's rows (Phase 7.4a) name -AppDevDir, the others the app player of -AppDir
+        $numbers += $(if ($id -in 'PlayerBuild.appdev', 'AllocCheck.devplayer') { "; app $AppDevDir" } else { "; app $AppDir" })
+    }
     $Results.Add([pscustomobject]@{ Test = $id; Result = $result; Minutes = $minutes; Numbers = $numbers; Report = $report })
-    $color = switch ($result) { 'PASS' { 'Green' } 'WARN' { 'Yellow' } default { 'Red' } }
+    $color = switch ($result) { 'PASS' { 'Green' } 'WARN' { 'Yellow' } 'NOT RUN' { 'DarkYellow' } default { 'Red' } }
     Write-Host ("[run_tests]          {0,-26} {1} ({2:N1} min) {3}" -f $id, $result, $minutes, $numbers) -ForegroundColor $color
+}
+
+# ---- short coverage moments (Phase 7.2, the lead's rule after EV1-N1: ClothTest.render 20261110-1206 drew 30 of 62 cells of the wide mosaic pass at one
+# moment of 36). Every run of these rows prints, per walk of its report, "short coverage moments: n of m": a moment whose (b) coverage leaves part of the
+# dilated footprint uncovered (uncovered px > 0) or reads under 0.6 of the walk's median coverage (the median the middle value of the sorted coverages,
+# as R's short.py). Walks are the per-moment lines "<walk> mNN: ... coverage N px, uncovered N px" (EV1 of ClothTest.render, RV of MosaicTest.render,
+# DV of DrapeTest.render; a line with no walk name takes the last "== <group>" header). Known view moments (the lead's list: a walk's view where the
+# member is small, not a short pass) are named with their listed coverage; a short moment not on the list, or a listed one whose coverage differs, goes
+# to the lead with the run id (a note in the summary). The print changes no verdict.
+$ShortCoverageRows = @('ClothTest.render', 'MosaicTest.render', 'DrapeTest.render')
+$KnownViewMoments = @{
+    # row|walk|moment = coverage px (the lead's list, 2026-11-10: MosaicTest.render 20261110-1224, the walk's view; read by the lead 12:37)
+    'MosaicTest.render|RV3 (b) BR-Chan active|m06' = 4200
+}
+$ShortCoverage = [System.Collections.Generic.List[object]]::new()
+function Get-ShortCoverage([string]$id, [string]$file) {
+    $walks = [ordered]@{}
+    if (-not $file -or -not (Test-Path -LiteralPath $file)) { return @() }
+    $hdr = ''
+    foreach ($l in Get-Content -LiteralPath $file -Encoding UTF8) {
+        $l = $l.TrimStart([char]0xFEFF)
+        if ($l -match '^== (\S+)') { $hdr = $Matches[1]; continue }
+        if ($l -match '^\s*(?<w>EV1 \w+|RV\w*[^:]*?|DV\w*[^:]*?|)\s*m(?<i>\d\d)[: ].*?coverage (?<c>\d+) px, uncovered (?<u>\d+) px') {
+            $w = $Matches['w'].Trim(); if (-not $w) { $w = if ($hdr) { $hdr } else { '(walk)' } }
+            if (-not $walks.Contains($w)) { $walks[$w] = [System.Collections.Generic.List[object]]::new() }
+            $walks[$w].Add([pscustomobject]@{ I = [int]$Matches['i']; C = [long]$Matches['c']; U = [long]$Matches['u'] })
+        }
+    }
+    $out = @()
+    foreach ($w in $walks.Keys) {
+        $ms = $walks[$w]
+        $cs = @($ms | ForEach-Object { $_.C } | Sort-Object)
+        $med = $cs[[int][math]::Floor($cs.Count / 2)]
+        $short = @($ms | Where-Object { $_.U -gt 0 -or $_.C -lt 0.6 * $med })
+        $named = @(); $unknown = @(); $differs = @()
+        foreach ($s in $short) {
+            $key = '{0}|{1}|m{2:00}' -f $id, $w, $s.I
+            if ($KnownViewMoments.ContainsKey($key)) {
+                $named += ('m{0:00} {1}/{2} (known view moment, listed {3} px)' -f $s.I, $s.C, $s.U, $KnownViewMoments[$key])
+                if ($KnownViewMoments[$key] -ne $s.C) { $differs += ('{0} m{1:00} {2} px (listed {3})' -f $w, $s.I, $s.C, $KnownViewMoments[$key]) }
+            } else {
+                $unknown += ('m{0:00} {1}/{2}' -f $s.I, $s.C, $s.U)
+            }
+        }
+        $out += [pscustomobject]@{ Row = $id; Walk = $w; Short = $short.Count; Moments = $ms.Count; Min = $cs[0]; Max = $cs[-1]; Median = $med
+            Text = ('{0}: short coverage moments: {1} of {2} (coverage {3}..{4} px, median {5}){6}' -f $w, $short.Count, $ms.Count, $cs[0], $cs[-1], $med,
+                $(if ($short.Count) { ' ' + ((@($unknown) + @($named)) -join ', ') } else { '' }))
+            Unknown = $unknown; Differs = $differs }
+    }
+    return $out
+}
+function Add-ShortCoverage([string]$id) {
+    if ($id -notin $ShortCoverageRows) { return }
+    $r = $Results | Where-Object { $_.Test -eq $id } | Select-Object -Last 1
+    if (-not $r) { return }
+    $walks = @(Get-ShortCoverage $id $r.Report)
+    if ($walks.Count -eq 0) { $r.Numbers += '; short coverage moments: no per-moment coverage lines in the report'; return }
+    $r.Numbers += '; ' + (($walks | ForEach-Object { '{0} {1} of {2}' -f $_.Walk, $_.Short, $_.Moments }) -join ', ') + ' short coverage moments'
+    foreach ($w in $walks) {
+        $ShortCoverage.Add($w)
+        Write-Host ("[run_tests]          {0}: {1}" -f $id, $w.Text) -ForegroundColor $(if (@($w.Unknown).Count -or @($w.Differs).Count) { 'Yellow' } else { 'Gray' })
+        if (@($w.Unknown).Count) { $Notes.Add("$id, $($w.Walk): short coverage moment(s) not on the known list ($(@($w.Unknown) -join ', ')): to the lead with the run id $Stamp (EV1-N1's rule)") }
+        if (@($w.Differs).Count) { $Notes.Add("$id`: a known view moment's coverage differs from its listed value ($(@($w.Differs) -join ', ')): to the lead with the run id $Stamp") }
+    }
 }
 
 # Generic report parsing: the first summary-like line. Returns @{ Result; Line }.
@@ -511,14 +777,18 @@ function Read-Summary([string]$file) {
         if ($l -match 'RESULT \S+: (\d+) sets, (\d+) FAIL') { return @{ Result = $(if ([int]$Matches[2] -eq 0) { 'PASS' } else { 'FAIL' }); Line = $l.Trim() } }
         if ($l -match '(\d+) of (\d+) spec counts match') { return @{ Result = $(if ($Matches[1] -eq $Matches[2]) { 'PASS' } else { 'FAIL' }); Line = $l.Trim() } }
         if ($l -match '^test targets: (PASS|FAIL)') { return @{ Result = $Matches[1]; Line = $l.Trim() } }
-        if ($l -match '^cards (\d+), resolved (\d+), missing (\d+)') { return @{ Result = $(if ([int]$Matches[3] -eq 0) { 'PASS' } else { 'WARN' }); Line = $l.Trim() } }
+        # CardResolveTest: FAIL when no card was read; WARN when parts are missing or a file did not load (the folder may
+        # hold coordinates / autosaves)
+        if ($l -match '^cards (\d+), resolved (\d+), missing (\d+)(?:, load failures (\d+))?') {
+            $res = if ([int]$Matches[1] -eq 0) { 'FAIL' } elseif ([int]$Matches[3] -gt 0 -or ($Matches[4] -and [int]$Matches[4] -gt 0)) { 'WARN' } else { 'PASS' }
+            return @{ Result = $res; Line = $l.Trim() }
+        }
     }
     return @{ Result = 'FAIL'; Line = 'no summary line found' }
 }
 
 # Combines exit code and report summary.
 function Judge($run, $sum) {
-    if ($run.Code -eq 124) { return 'FAIL' }
     if ($run.Code -ne 0) { return 'FAIL' }
     return $sum.Result
 }
@@ -548,9 +818,10 @@ function Invoke-ThumbCensus {
     $mc = @(Get-ChildItem $CacheDir -Filter 'modlists-*.tsv' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
     if (-not $GameRoot -or $mc.Count -eq 0) { $script:ThumbCensus.Text = 'no hs2Root in Config\settings.local.json or no modlists-*.tsv in the cache folder (a zipmod scan writes it)'; return $script:ThumbCensus }
     Write-Host ("[run_tests] {0} {1,-26} thumb_guard_census.py --lzma-ref (the expectation of the ThumbGuardTest rows)" -f (Get-Date -Format 'HH:mm:ss'), 'ThumbCensus')
-    $c = @(& python -I (Join-Path $PSScriptRoot 'survey\thumb_guard_census.py') --hs2 $GameRoot --modcache $mc[0].FullName `
-        --out $ThumbGuardAll --lzma-ref (Join-Path $ThumbGuardAll 'lzma_ref.tsv') --workers 6 2>&1 | ForEach-Object { "$_" })
-    $code = $LASTEXITCODE
+    $t = Invoke-Tool 'ThumbCensus' 'python' @('-I', (Join-Path $PSScriptRoot 'survey\thumb_guard_census.py'), '--hs2', $GameRoot, '--modcache', $mc[0].FullName,
+        '--out', $ThumbGuardAll, '--lzma-ref', (Join-Path $ThumbGuardAll 'lzma_ref.tsv'), '--workers', '6') 10
+    $c = @($t.Lines)
+    $code = $t.Code
     $c | Out-File (Join-Path $OutDir 'ThumbCensus.console.txt') -Encoding utf8
     # the count lines ("<class>`t<first class>`t(<any class>)") of the classes that occur in this install
     $found = @($c | ForEach-Object { if ($_ -match "^(malformed bundle|mip < 1|block size|all)\t(\d+)\t") { "$($Matches[1]) $($Matches[2])" } }) -join ', '
@@ -617,15 +888,25 @@ function Invoke-HeadlessBatch([object[]]$members) {
         $lines += (@($m.Id, $method, $report, $m.TimeoutMin, $opt) + $margs) -join "`t"
     }
     [IO.File]::WriteAllLines($plan, [string[]]$lines, [Text.UTF8Encoding]::new($false))
-    $t0 = Get-Date; $procs = 0; $recycles = 0; $alone = @()
+    $t0 = Get-Date; $procs = 0; $recycles = 0; $alone = @(); $batchEnv = 0
     for ($attempt = 1; $attempt -le 12; $attempt++) {
         $procs++
         $console = Join-Path $OutDir "HeadlessBatch.$attempt.console.txt"
-        Write-Host ("[run_tests] {0} {1,-26} HeadlessBatch.Run ({2} members, process {3})" -f (Get-Date -Format 'HH:mm:ss'), 'HeadlessBatch', ($lines.Count - 1), $attempt)
-        & $Batch -Method 'HeadlessBatch.Run' -MethodArgs @('-plan', $plan, '-out', $dir, '-resume', $progress) -NoGraphics -TimeoutMin $BatchTimeoutMin `
+        # the process limit: never below the own limit of a member it still has to run (+ 10 min), so that limit stays reachable
+        # inside the batch; each member stays bounded by HeadlessBatch's own watchdog
+        $doneIds = @(Get-Content -LiteralPath $progress -Encoding UTF8 -ErrorAction SilentlyContinue | Where-Object { $_ -match "^(end|timeout)`t" } | ForEach-Object { ($_ -split "`t")[1] })
+        $left = @($members | Where-Object { -not $preFail.ContainsKey($_.Id) -and $_.Id -notin $doneIds })
+        $maxLeft = if ($left.Count) { [int](($left | Measure-Object -Property TimeoutMin -Maximum).Maximum) } else { 0 }
+        $procLimit = [Math]::Max($BatchTimeoutMin, $maxLeft + 10)
+        Write-Host ("[run_tests] {0} {1,-26} HeadlessBatch.Run ({2} members, process {3}, limit {4} min)" -f (Get-Date -Format 'HH:mm:ss'), 'HeadlessBatch', ($lines.Count - 1), $attempt, $procLimit)
+        & $Batch -Method 'HeadlessBatch.Run' -MethodArgs @('-plan', $plan, '-out', $dir, '-resume', $progress) -NoGraphics -TimeoutMin $procLimit `
             -LogName "suite_${Stamp}_HeadlessBatch_$attempt" -Tail 15 -SkipOfflineCompile -StallMin 0 *>&1 | Out-File -FilePath $console -Encoding utf8
-        if ($LASTEXITCODE -ne 0 -and (Select-String -LiteralPath $console -Pattern 'error CS\d+' -Quiet)) { $script:CompileFailed = $true; break }
+        $batchCode = $LASTEXITCODE
+        Register-JobExit $batchCode "HeadlessBatch.$attempt"
+        if ($batchCode -ne 0 -and (Select-String -LiteralPath $console -Pattern 'error CS\d+' -Quiet)) { $script:CompileFailed = $true; break }
         $pl = @(Get-Content -LiteralPath $progress -Encoding UTF8 -ErrorAction SilentlyContinue)
+        # an environment exit before any member began (the licence, a lock or free-RAM wait): no member ran; their lines say so (below)
+        if ($EnvExitClass.ContainsKey($batchCode) -and -not ($pl | Where-Object { $_ -like "begin`t*" })) { $batchEnv = $batchCode; break }
         if ($pl | Where-Object { $_ -like "done`t*" }) { break }
         $last = @($pl | Select-Object -Last 1) -join ''
         if ($last -like "recycle`t*") { $recycles++; continue }
@@ -664,6 +945,7 @@ function Invoke-HeadlessBatch([object[]]$members) {
             continue
         }
         $e = $ends[$m.Id]
+        if (-not $e -and $batchEnv) { Add-Result $m.Id 'NOT RUN' 0 "not run: environment - the batch process exited $batchEnv ($($EnvExitClass[$batchEnv])) before its first member" $null; continue }
         if (-not $e) { Add-Result $m.Id 'FAIL' 0 'not run: the batch ended before this member' $null; continue }
         $code = [int]$e[2]; $min = [double]::Parse($e[3], [Globalization.CultureInfo]::InvariantCulture) / 60
         $rep = if ($e[4] -like 'ALONE:*') { $e[4].Substring(6) } elseif ($e[4] -ne '-') { Join-Path $dir $e[4] } else { $null }
@@ -685,9 +967,15 @@ function Invoke-HeadlessBatch([object[]]$members) {
 function Invoke-LooseCensus {
     $mc = @(Get-ChildItem $CacheDir -Filter 'modlists-*.tsv' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
     if (-not $GameRoot -or $mc.Count -eq 0) { return 'no hs2Root in Config\settings.local.json or no modlists-*.tsv in the cache folder (a zipmod scan writes it)' }
-    $out = & python -I (Join-Path $PSScriptRoot 'survey\loose_png_census.py') --hs2 $GameRoot --modcache $mc[0].FullName --out (Join-Path $Project 'Cache\survey\loose_png') 2>&1
-    $code = $LASTEXITCODE
+    # --cache (Phase 7.4a): the census keeps its result in its out folder and answers from it while its key holds (the script, the census modules,
+    # the modlists file's stamp, the install's list files); a cold file cache cost 5.9 and 6.6 min of a -Quick. Its last line says cached or computed.
+    $t = Invoke-Tool 'LooseTextureTest.census' 'python' @('-I', (Join-Path $PSScriptRoot 'survey\loose_png_census.py'), '--hs2', $GameRoot, '--modcache', $mc[0].FullName,
+        '--out', (Join-Path $Project 'Cache\survey\loose_png'), '--cache') 20
+    $out = @($t.Lines)
+    $code = $t.Code
     $out | Out-File (Join-Path $OutDir 'LooseTextureTest.census.console.txt') -Encoding utf8
+    $how = @($out | Where-Object { $_ -match '^\[loose_png_census\] (cached|computed)' } | Select-Object -Last 1) -join ''
+    if ($how) { $Notes.Add('LooseTextureTest census: ' + ($how -replace '^\[loose_png_census\] ', '')) }
     if ($code -ne 0) { return "loose_png_census.py exit $code" }
     return $null
 }
@@ -800,6 +1088,9 @@ function Invoke-CardImport([string]$id, [string]$sexRel, [bool]$render, [string[
     $baseArgs += $ImportArgs
     $total = $null; $minutes = 0.0; $crashed = [System.Collections.Generic.List[string]]::new(); $lastCode = 0
     $part = 0
+    # the card in progress (CardImportTest writes it before each card); one left by an earlier run names no card of this run
+    $cur = Join-Path $SpikeOut 'chara\import_current.txt'
+    Remove-Item -LiteralPath $cur -Force -ErrorAction SilentlyContinue
     while ($true) {
         $part++
         $a = $baseArgs
@@ -808,7 +1099,6 @@ function Invoke-CardImport([string]$id, [string]$sexRel, [bool]$render, [string[
         $minutes += $r.Minutes; $lastCode = $r.Code
         $o = Read-Import $r.Report
         $total = if ($total) { Merge-Import $total $o } else { $o }
-        $cur = Join-Path $SpikeOut 'chara\import_current.txt'
         if ($r.Code -eq 0 -or -not $render -or -not (Test-Path $cur) -or $part -ge 25) { break }
         # native crash: count the card, skip it and resume with the cards after it
         $c = (Get-Content -LiteralPath $cur -Encoding UTF8 | Select-Object -First 1).Trim()
@@ -839,7 +1129,10 @@ function Invoke-CardImport([string]$id, [string]$sexRel, [bool]$render, [string[
 # (player_checks.py), 17394 (plugin_player_check.py); 17398 is the Editor play test's, 17322 the interactive default, 17321
 # HS2's bridge.
 $PlayerOut = Join-Path $SpikeOut 'player'
-$AppExe = Join-Path $Project 'Builds\App\HS2Next.exe'
+$AppDirFull = if ([IO.Path]::IsPathRooted($AppDir)) { $AppDir } else { Join-Path $Project $AppDir }
+$AppExe = Join-Path $AppDirFull 'HS2Next.exe'
+$AppDevDirFull = if ([IO.Path]::IsPathRooted($AppDevDir)) { $AppDevDir } else { Join-Path $Project $AppDevDir }
+$AppDevExe = Join-Path $AppDevDirFull 'HS2Next.exe'
 $SmokeExe = Join-Path $Project 'Builds\Smoke\HS2Next.exe'
 $PlayerCache = $CacheDir
 
@@ -858,7 +1151,7 @@ function Wait-FreeRam([double]$gb = 8, [int]$maxMin = 30) {
 }
 
 # Starts $exe with $argv (quoted where needed) and waits up to $timeoutMin; on a timeout stops that process and its children
-# by PID (taskkill /T; never by name). stdout / stderr go to <test id>.console.txt. Returns @{ Code (124 = timeout); Minutes; Console }.
+# by PID (taskkill /T; never by name). stdout / stderr go to <test id>.console.txt. Returns @{ Code (124 = timeout); Minutes; Console; Start }.
 # $gameGate (Phase 5.3, the bare-exe rows): while the process runs, a process of the game gate (Tools\session_gate.json) stops it
 # by PID (tree) and the result is Code 3 ("aborted by the game gate").
 function Invoke-Process([string]$id, [string]$exe, [string[]]$argv, [int]$timeoutMin, [bool]$lock = $true, [bool]$gameGate = $false) {
@@ -871,8 +1164,8 @@ function Invoke-Process([string]$id, [string]$exe, [string[]]$argv, [int]$timeou
     $locked = $false
     if ($lock -and $GpuLock) {
         if (-not (Enter-GpuLock $id $timeoutMin)) {
-            "the GPU lock ($GpuLock$(if ($InputLock) { " / $InputLock" })) stayed held for $LockWaitMin min: the run did not start" | Out-File -FilePath $console -Encoding utf8
-            return @{ Code = 126; Minutes = ((Get-Date) - $t0).TotalMinutes; Console = $console }
+            "$(if ($LockError) { $LockError } else { "the GPU lock ($GpuLock$(if ($InputLock) { " / $InputLock" })) stayed held for $LockWaitMin min" }): the run did not start" | Out-File -FilePath $console -Encoding utf8
+            return @{ Code = 126; Minutes = ((Get-Date) - $t0).TotalMinutes; Console = $console; Start = $t0 }
         }
         $locked = $true
     }
@@ -906,12 +1199,42 @@ function Invoke-Process([string]$id, [string]$exe, [string[]]$argv, [int]$timeou
     } finally { if ($locked) { Exit-GpuLock } }
     if ((Test-Path $errFile) -and (Get-Item $errFile).Length -gt 0) { Add-Content -LiteralPath $console -Value (Get-Content -LiteralPath $errFile) }
     Remove-Item -LiteralPath $errFile -ErrorAction SilentlyContinue
-    return @{ Code = $code; Minutes = ((Get-Date) - $t0).TotalMinutes; Console = $console }
+    return @{ Code = $code; Minutes = ((Get-Date) - $t0).TotalMinutes; Console = $console; Start = $t0 }
 }
 
-# Copies a player's report next to the summary; returns the copy or $null.
-function Copy-PlayerReport([string]$id, [string]$file) {
-    if (-not (Test-Path $file)) { return $null }
+# Bounds the runner's own short helpers (the python censuses, scans and checks): starts $exe with $argv in the project folder
+# and waits up to $timeoutMin; on a timeout stops that process and its children by PID (taskkill /T) and the code is 124.
+# No GPU lock, no game gate. Returns @{ Code; Lines (stdout then stderr, decoded as the console decodes a pipeline);
+# Out (stdout only) }; a stop adds a last line to Lines.
+function Invoke-Tool([string]$name, [string]$exe, [string[]]$argv, [int]$timeoutMin) {
+    $safe = $name -replace '[^A-Za-z0-9_.-]', '_'
+    $outFile = Join-Path $OutDir "$safe.tool.out.txt"
+    $errFile = Join-Path $OutDir "$safe.tool.err.txt"
+    # a quoted argument's trailing backslashes are doubled, so they do not escape the closing quote
+    $argLine = (@($argv | ForEach-Object { $q = Quote-Arg $_; if ($q.StartsWith('"')) { $q -replace '(\\+)"$', '$1$1"' } else { $q } })) -join ' '
+    $p = Start-Process -FilePath $exe -ArgumentList $argLine -WorkingDirectory $Project -PassThru -NoNewWindow `
+        -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+    $null = $p.Handle   # keeps the exit code readable after the exit
+    if ($p.WaitForExit([int]($timeoutMin * 60000))) { $code = $p.ExitCode }
+    else {
+        Write-Host "[run_tests] ${name}: no exit within $timeoutMin min, stopping pid $($p.Id) and its children" -ForegroundColor Red
+        & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
+        $null = $p.WaitForExit(30000)
+        $code = 124
+    }
+    $enc = [Console]::OutputEncoding
+    $out = if (Test-Path -LiteralPath $outFile) { @([IO.File]::ReadAllLines($outFile, $enc)) } else { @() }
+    $err = if (Test-Path -LiteralPath $errFile) { @([IO.File]::ReadAllLines($errFile, $enc)) } else { @() }
+    $lines = @($out) + @($err)
+    if ($code -eq 124) { $lines += "[run_tests] $name stopped after $timeoutMin min (exit 124)" }
+    Remove-Item -LiteralPath $outFile, $errFile -ErrorAction SilentlyContinue
+    return @{ Code = $code; Lines = [string[]]$lines; Out = [string[]]$out }
+}
+
+# Copies a player's report next to the summary; returns the copy, or $null when the report is absent or older than $since
+# (a report left by an earlier run).
+function Copy-PlayerReport([string]$id, [string]$file, [datetime]$since = [datetime]::MinValue) {
+    if (-not (Test-Path $file) -or ($since -gt [datetime]::MinValue -and (Get-Item -LiteralPath $file).LastWriteTime -lt $since.AddSeconds(-5))) { return $null }
     $copied = Join-Path $OutDir ("{0}__{1}" -f ($id -replace '[^A-Za-z0-9_.-]', '_'), (Split-Path -Leaf $file))
     Copy-Item -LiteralPath $file -Destination $copied -Force
     return $copied
@@ -919,15 +1242,16 @@ function Copy-PlayerReport([string]$id, [string]$file) {
 
 # A player build through unity_batch (PlayerBuild.Build / BuildApp): FAIL on a non-zero exit or a FAIL report (failed build or
 # packed-asset check); WARN when the build left tracked files of the project modified (the URP assets, the scenes, the shader set).
-# $app (the app player, Phase 5.4): also FAIL when the shader programs after URP stripping exceed $ProgramCap
+# $app (the app player, Phase 5.4): also FAIL when the shader programs after URP stripping exceed $ProgramCap (
+# the last accepted count x 1.05; 19,438 with the four emission combinations of URP/Lit in the shader set)
 # or when the full-file binary scan of the build (Tools\dist\binary_scan.py --all-files: a path, the project folder or a private
 # token in an assembly built here or in a data file, a vendor file over its baseline) does not pass.
-$ProgramCap = 18537
+$ProgramCap = 20410
 # The limit of a player build: 1-2 min with the project's shader cache, far longer in a fresh clone, whose first build compiles
 # every shader variant (Phase 5.4: the test checkout's first app build had 110 of the shaders after 17 min).
 $PlayerBuildTimeoutMin = 120
-function Invoke-PlayerBuild([string]$id, [string]$method, [string]$report, [bool]$app = $false) {
-    $r = Invoke-Unity $id $method @() $true $report $PlayerBuildTimeoutMin
+function Invoke-PlayerBuild([string]$id, [string]$method, [string]$report, [bool]$app = $false, [string[]]$margs = @()) {
+    $r = Invoke-Unity $id $method $margs $true $report $PlayerBuildTimeoutMin
     $res = 'FAIL'; $txt = "exit $($r.Code); no report"
     if ($r.Report) {
         $lines = Get-Content -LiteralPath $r.Report -Encoding UTF8
@@ -940,6 +1264,9 @@ function Invoke-PlayerBuild([string]$id, [string]$method, [string]$report, [bool
         # Phase 5.3 (DP1, DP4, the program counts per API): the build.json line, the player settings line, the programs
         $dp = @($lines | Where-Object { $_ -match '^(build file |player: |shader programs: |shader programs for compiler platform )' } | ForEach-Object { $_.Trim() })
         if ($dp.Count) { $txt += '; ' + ($dp -join '; ') }
+        # Phase 7.1 (ED1): the Burst AOT lines - the setting, a locked step folder cleared, the library and its targets (or its absence)
+        $bl = @($lines | Where-Object { $_ -match '^burst: (AOT |step folders cleared|library |no library)' } | ForEach-Object { $_.Trim() })
+        if ($bl.Count) { $txt += '; ' + ($bl -join '; ') }
         if ($app -and $res -eq 'PASS') {
             $pl = @($lines | Where-Object { $_ -match '^shader programs: .*-> (\d+) after scriptable' } | Select-Object -First 1) -join ''
             if ($pl -match '-> (\d+) after scriptable') {
@@ -950,8 +1277,9 @@ function Invoke-PlayerBuild([string]$id, [string]$method, [string]$report, [bool
     }
     if ($app -and $res -eq 'PASS') {
         $scanOut = Join-Path $OutDir 'PlayerBuild.app__binary_scan.txt'
-        $scan = @(& python -I (Join-Path $PSScriptRoot 'dist\binary_scan.py') --tree (Join-Path $Project 'Builds\App') --all-files --out $scanOut 2>&1 | ForEach-Object { "$_" })
-        $sc = $LASTEXITCODE
+        $t = Invoke-Tool 'PlayerBuild.app.binary_scan' 'python' @('-I', (Join-Path $PSScriptRoot 'dist\binary_scan.py'), '--tree', $AppDirFull, '--all-files', '--out', $scanOut) 15
+        $scan = @($t.Lines)
+        $sc = $t.Code
         $sl = @($scan | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -First 1) -join ''
         $txt += "; binary scan --all-files exit ${sc}: $(if ($sl) { $sl } else { 'no SUMMARY line' })"
         if ($sc -ne 0) { $res = 'FAIL' }
@@ -971,7 +1299,7 @@ function Invoke-PlayerBuild([string]$id, [string]$method, [string]$report, [bool
 #   Row '<id>' <headless|graphics|player|full> '<area,area>' '<Class>.Run' @(<args>) '<report under the project>' [-Graphics] [-NoQuit] [-TimeoutMin N]
 # (graphics: on for the graphics group, -Graphics elsewhere) or, for a row with its own logic, Row '<id>' <group> '<areas>' -Run { ... }.
 # -DevInputs '<path>,<path>' (Phase 5.4): what the row reads that only the developer's machine has - the test targets
-# (Tools/targets.json), recorded game measurements (Tools/compare_*.json, Cache/compare, Cache/shapemeasure), the S1 baselines
+# (Tools/targets.json), recorded game measurements (Tools/compare_*.json, Cache/compare, Cache/shapemeasure/<set>_samples.csv / _bones.csv), the S1 baselines
 # (Cache/maker/baseline) and census texts of Tools/survey. The -Quick rows' declarations were measured: a -Quick of the exported
 # tree without these files, then with only targets.json. A row that only skips a part without
 # its input (an internal WARN line: ItemTest M2 / M5, ItemMotionTest N1, RouteTest R3 / R12, BridgeCoreTest C5 / C15 / C35)
@@ -1011,6 +1339,7 @@ $AreaTags = [ordered]@{
     'ragdoll'      = 'ragdolls: the physics world, the body, its stages, ground from the map query, props, shots and effects, the tool, the panel, the commands, the character stage port (Phase 6.7)'
     'bake'         = 'Chara to Item and the Cutter: bakes, their blobs and store, generated item rows, cuts and markers, the importer of old bakes, the commands, the panels and the tool (Phase 6.8)'
     'script'       = 'scene scripts: the format, the scene member and the store, roles, compile and playback, the executor with no listener, the generic and the script commands, record, the panel (Phase 6.9)'
+    'cloth'        = 'cloth and hair: the kernel (particles and constraints, the body field, the ports), the runtime part, its stages and mesh copies, the jump rule, the cloth blocks and the garment store, the cloth and hair commands, ICloth (Phase 7.1); the drape tools: the edit solve, the brushes, the drape session, the field progress and cancel, garment operations, body masks and coverage, the re-settle, the drape commands, the Drape panel and tool (Phase 7.2)'
 }
 $Rows = [System.Collections.Generic.List[object]]::new()
 function Row {
@@ -1066,12 +1395,16 @@ function Quick-Split([string[]]$a) { if ($Quick -and $MakerQuickSplits) { return
 Row 'LeakCheck'           headless 'publication,plugins' -Run {
     $t0 = Get-Date
     $rep = Join-Path $Project 'Spike\out\leak\leak_report.txt'
-    $out = @(& python -I (Join-Path $PSScriptRoot 'leak_check.py') --out $rep 2>&1 | ForEach-Object { "$_" })
-    $code = $LASTEXITCODE
+    $t = Invoke-Tool 'LeakCheck' 'python' @('-I', (Join-Path $PSScriptRoot 'leak_check.py'), '--out', $rep) 10
+    $out = @($t.Lines)
+    $code = $t.Code
     $out | Out-File (Join-Path $OutDir 'LeakCheck.console.txt') -Encoding utf8
     $line = @($out | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -First 1) -join ''
+    # exit 2 is a setup error with no SUMMARY (Phase 7.4a: -Quick 20261117-2145 said only "exit 2; no SUMMARY line" for a manifest pattern
+    # without its reason in 'why'): the tool's own line names it
+    if (-not $line) { $line = @($out | Where-Object { $_ -like 'leak_check: *' } | Select-Object -First 1) -join '' }
     if (-not $line) { $line = 'no SUMMARY line' }
-    if ($code -ne 0) { $line = "exit $code; $line" }
+    if ($code -ne 0) { $line = "exit $code$(if ($code -eq 2) { ' (a setup error: the manifest, the allow-list, the token file or git)' }); $line" }
     $copied = $null
     if ((Test-Path -LiteralPath $rep) -and (Get-Item -LiteralPath $rep).LastWriteTime -ge $t0) {
         $copied = Join-Path $OutDir 'LeakCheck__leak_report.txt'; Copy-Item -LiteralPath $rep -Destination $copied -Force
@@ -1083,10 +1416,11 @@ Row 'LeakCheck'           headless 'publication,plugins' -Run {
 # with -doc: and fails on any missing doc comment (CS1591) or parameter comment (CS1573), listing them. PASS = exit 0 and both
 # XML lines (exit 1: a compile error or a missing comment; exit 2: no Library\Bee or no Unity install); key numbers the two XML
 # lines (size, members by kind, CS1591, CS1573). A few seconds.
-Row 'ApiDocs'             headless 'api,plugins,publication,bake' -Run {
+Row 'ApiDocs'             headless 'api,plugins,publication,bake,cloth' -Run {
     $t0 = Get-Date
-    $out = @(& python -I (Join-Path $PSScriptRoot 'offline_compile.py') --doc (Join-Path $Project 'Spike\out\api\doc') --asm-only -q 2>&1 | ForEach-Object { "$_" })
-    $code = $LASTEXITCODE
+    $t = Invoke-Tool 'ApiDocs' 'python' @('-I', (Join-Path $PSScriptRoot 'offline_compile.py'), '--doc', (Join-Path $Project 'Spike\out\api\doc'), '--asm-only', '-q') 10
+    $out = @($t.Lines)
+    $code = $t.Code
     $console = Join-Path $OutDir 'ApiDocs.console.txt'
     $out | Out-File $console -Encoding utf8
     $xml = @($out | Where-Object { $_ -match '^\[offline_compile\] HS2Next\.Api(\.Unity)?: XML ' } | ForEach-Object { $_ -replace '^\[offline_compile\] ', '' -replace ': XML \S+, ', ': XML ' })
@@ -1095,10 +1429,12 @@ Row 'ApiDocs'             headless 'api,plugins,publication,bake' -Run {
     Add-Result 'ApiDocs' $(if ($code -eq 0 -and $xml.Count -eq 2) { 'PASS' } else { 'FAIL' }) ((Get-Date) - $t0).TotalMinutes $line $console
 }
 Row 'TestTargets'         headless 'infra'                       'TestTargets.Run' @() 'Spike\out\tests\targets_report.txt' -DevInputs 'Tools/targets.json'
+# TestKitTest (Phase 7.4a package M): TK1 the -only filter TestOnly on made-up ids; TK2 the statics AppSettings.Finish and KinematicsSettings.ApplyToRuntime set start at the default settings' values (the list read against the source, a self-test). Seconds.
+Row 'TestKitTest'         headless 'infra'                       'TestKitTest.Run' @() 'Spike\out\testkit\testkit_report.txt'
 Row 'ContentIdTest'       headless 'content'                     'ContentIdTest.Run' @() 'Spike\out\content\contentid.txt'
-Row 'SaveFormatTest'      headless 'save,materials,constraints,wet,ragdoll,bake,script' 'SaveFormatTest.Run' @() 'Spike\out\save\saveformat_report.txt'
+Row 'SaveFormatTest'      headless 'save,materials,constraints,wet,ragdoll,bake,script,cloth' 'SaveFormatTest.Run' @() 'Spike\out\save\saveformat_report.txt'
 Row 'ImportTest'          headless 'import,save'                 'ImportTest.Run' @() 'Spike\out\import\import_report.txt' -DevInputs 'Tools/targets.json'
-Row 'SceneModelTest'      headless 'scene,save,materials,constraints,wet,ragdoll,bake,script' 'SceneModelTest.Run' @() 'Spike\out\scene\scene_model_report.txt'
+Row 'SceneModelTest'      headless 'scene,save,materials,constraints,wet,ragdoll,bake,script,cloth' 'SceneModelTest.Run' @() 'Spike\out\scene\scene_model_report.txt'
 Row 'PoseFileTest'        headless 'pose'                        'PoseFileTest.Run' @() 'Spike\out\pose\posefile_report.txt'
 Row 'PoseFileTest.corpus' full     'pose'                        'PoseFileTest.RunCorpus' @() 'Spike\out\pose\pose_corpus_report.txt'
 Row 'ZipmodListTest'      headless 'content'                     'ZipmodListTest.Run' @() 'Spike\out\content\zipmod_lists.txt'
@@ -1115,7 +1451,7 @@ Row 'CardImportTest'      full     'chara-build,motion,shaders,content' -Run {
 Row 'JointCorrectionTest' headless 'motion'                      'JointCorrectionTest.Run' @() 'Spike\out\motion\correct_report.txt'
 Row 'LookTest'            headless 'motion'                      'LookTest.Run' @() 'Spike\out\motion\look_report.txt'
 Row 'ExpressionTest'      headless 'motion'                      'ExpressionTest.Run' @() 'Spike\out\motion\face_report.txt'
-Row 'DynamicBoneTest'     headless 'motion'                      'DynamicBoneTest.Run' @() 'Spike\out\motion\dynbone_report.txt'
+Row 'DynamicBoneTest'     headless 'motion,cloth'                'DynamicBoneTest.Run' @() 'Spike\out\motion\dynbone_report.txt'
 Row 'AnimationTest'       headless 'motion'                      'AnimationTest.Run' @() 'Spike\out\motion\anim_report.txt'
 Row 'SceneRuntimeTest'    headless 'scene,items,chara-build,save' 'SceneRuntimeTest.Run' @() 'Spike\out\scene\scene_runtime_report.txt' -DevInputs 'Tools/targets.json'
 Row 'ItemMotionTest'      headless 'items,motion'                'HS2Next.Scenes.Runtime.Tests.ItemMotionTest.Run' @() 'Spike\out\items\item_motion_report.txt' -DevInputs 'Tools/targets.json'
@@ -1124,14 +1460,14 @@ Row 'ItemTest'            headless 'items,shaders'               'ItemTest.Run' 
 Row 'MapTest'             headless 'maps,shaders'                'MapTest.Run' @() 'Spike\out\maps\map_report.txt'
 Row 'MapTest.play'        headless 'maps,scene,bridge'           'MapTest.RunPlay' @() 'Spike\out\maps\map_play_report.txt' -NoQuit -TimeoutMin 60
 Row 'LightCameraTest'     headless 'effects,scene'               'LightCameraTest.Run' @() 'Spike\out\effects\light_camera_report.txt'
-Row 'CharaDocBuildTest'   full     'import,chara-build'          'CharaDocBuildTest.Run' @() 'Spike\out\import\docbuild_report.txt'
+Row 'CharaDocBuildTest'   full     'import,chara-build'          'CharaDocBuildTest.Run' @() 'Spike\out\import\docbuild_report.txt' -DevInputs 'Tools/targets.json'
 Row 'FkWriterTest'        headless 'pose,motion'                 'FkWriterTest.Run' @() 'Spike\out\pose\fk_report.txt' -DevInputs 'Tools/targets.json'
 Row 'IkSolverTest'        headless 'motion,pose'                 'IkSolverTest.Run' @() 'Spike\out\pose\ik_solver_report.txt' -DevInputs 'Tools/targets.json'
 # PoseImportTest: I3 (the plan of every pose file) runs in the full row PoseImportTest.corpus (Phase 5.2, LQ16)
 Row 'PoseImportTest'      headless 'pose,import,scene'           'PoseImportTest.Run' @('-skip', 'I3') 'Spike\out\pose\pose_import_report.txt' -DevInputs 'Tools/targets.json,Tools/compare_poses.json'
 Row 'PoseImportTest.corpus' full   'pose,import,scene'           'PoseImportTest.Run' @('-only', 'I3') 'Spike\out\pose\pose_import_report.txt' -TimeoutMin 30
 Row 'IkDriverTest'        headless 'motion,pose,scene'           'IkDriverTest.Run' @() 'Spike\out\pose\ik_driver_report.txt' -DevInputs 'Tools/targets.json,Tools/compare_poses.json'
-Row 'UiOpsTest'           headless 'ui,scene,bridge'             'UiOpsTest.Run' @() 'Spike\out\ui_ops\ui_ops_report.txt' -DevInputs 'Tools/targets.json'
+Row 'UiOpsTest'           headless 'ui,scene,bridge,cloth'       'UiOpsTest.Run' @() 'Spike\out\ui_ops\ui_ops_report.txt' -DevInputs 'Tools/targets.json'
 Row 'PauseTest'           headless 'routes,motion,scene,bridge'  'PauseTest.Run' @() 'Spike\out\pause\pause_report.txt' -DevInputs 'Tools/targets.json'
 # PausedEditTest (after 1.1.0, package C
 # 11.6): a character built / reshaped / posed / moved while the scene is paused settles at once (E1-E10), the placement carry
@@ -1143,6 +1479,10 @@ Row 'RouteTest'           headless 'routes,scene,bridge'         'RouteTest.Run'
 Row 'CharaStateTest'      headless 'ui,chara-build,scene'        'CharaStateTest.Run' @() 'Spike\out\chara_state\chara_state_report.txt' -DevInputs 'Tools/targets.json'
 Row 'UiCoreTest'          headless 'ui'                          'UiCoreTest.Run' @() 'Spike\out\ui\ui_core_report.txt'
 Row 'UiShellTest.play'    headless 'ui,bridge'                   'UiShellTest.Run' @() 'Spike\out\ui\ui_shell_report.txt' -NoQuit -TimeoutMin 20 -DevInputs 'Tools/targets.json'
+# UiPanelsTest.hc1 (Phase 7.4a package C, the review's hand check 1): Editor play with the UI (-nographics) in its own data root Spike\out\ui_options_copy\root
+# (the launch override's dataRoot, as SetupTest): Options > UserData «Change…» with «copy my files there», Options closed in the same frame as OK -> the result
+# toast, userData in the sandbox's settings file, the seeded files at the destination. -Full only (and -Only), about 1 min (checks 3 s).
+Row 'UiPanelsTest.hc1'    full     'ui,setup'                    'UiPanelsTest.RunOptionsCopy' @() 'Spike\out\ui\ui_options_copy_report.txt' -NoQuit -TimeoutMin 10
 # After 1.1.0 (4.30): UiListsV12Test.play (package L, headless play with the UI, port 17651, about
 # 4 min): FS the favourites store, RB delete refusals, P the pose browser, M6 / CB the Costume tab's kept view state, C the
 # character browser, L the list browsers and the view timings, K the coordinate dialog, W narrow sidebars, Z the recycle-bin
@@ -1157,9 +1497,9 @@ Row 'PoseThumbTest.all'   full     'pose,ui'                     'PoseThumbTest.
 Row 'PoseBrowserWidthTest.play' headless 'ui'                    'PoseBrowserWidthTest.Run' @() 'Spike\out\ui\pose_width_report.txt' -NoQuit -TimeoutMin 15
 Row 'CompareTest'         headless 'compare,motion,pose,chara-build' 'CompareTest.Run' @() 'Spike\out\compare\compare_report.txt' -DevInputs 'Cache/compare'
 foreach ($set in 'female_body', 'female_face', 'male_body', 'male_face') {
-    Row "ShapeMapTest.$set" headless 'chara-build,compare'       'ShapeMapTest.Run' @('-set', $set, '-label', "suite_$set") "Spike\out\shape\runs\suite_$set.txt" -DevInputs 'Cache/shapemeasure'
+    Row "ShapeMapTest.$set" headless 'chara-build,compare'       'ShapeMapTest.Run' @('-set', $set, '-label', "suite_$set") "Spike\out\shape\runs\suite_$set.txt" -DevInputs "Cache/shapemeasure/${set}_samples.csv,Cache/shapemeasure/${set}_bones.csv"
 }
-Row 'ShapeMapTest.oor'    headless 'chara-build,compare'       'ShapeMapTest.Run' @('-set', 'female_body_oor+female_face_oor+male_body_oor+male_face_oor', '-label', 'suite_oor') 'Spike\out\shape\runs\suite_oor.txt' -DevInputs 'Cache/shapemeasure'
+Row 'ShapeMapTest.oor'    headless 'chara-build,compare'       'ShapeMapTest.Run' @('-set', 'female_body_oor+female_face_oor+male_body_oor+male_face_oor', '-label', 'suite_oor') 'Spike\out\shape\runs\suite_oor.txt' -DevInputs 'Cache/shapemeasure/female_body_oor_samples.csv,Cache/shapemeasure/female_body_oor_bones.csv,Cache/shapemeasure/female_face_oor_samples.csv,Cache/shapemeasure/female_face_oor_bones.csv,Cache/shapemeasure/male_body_oor_samples.csv,Cache/shapemeasure/male_body_oor_bones.csv,Cache/shapemeasure/male_face_oor_samples.csv,Cache/shapemeasure/male_face_oor_bones.csv'
 Row 'BridgeTest'          headless 'bridge'                      'HS2Next.Bridge.Tests.BridgeTest.Run' @() 'Spike\out\bridge\bridge_report.txt'
 Row 'BridgeTest.play'     headless 'bridge'                      'HS2Next.Bridge.Tests.BridgePlayCycleTest.Run' @() 'Spike\out\bridge\bridge_play_cycle_report.txt' -NoQuit -TimeoutMin 20
 Row 'MakerCoreTest'       headless 'maker,chara-build'           'MakerCoreTest.RunS1' @() 'Spike\out\maker\maker_s1_report.txt' -DevInputs 'Tools/targets.json,Cache/maker/baseline'
@@ -1185,7 +1525,7 @@ Row 'MakerFileTest'        headless 'maker,save,scene'           'MakerFileTest.
 Row 'MakerSchemaTest'      headless 'maker,bridge,ui'            'MakerSchemaTest.Run' @() 'Spike\out\maker\maker_schema_report.txt' -TimeoutMin 20 -DevInputs 'Tools/targets.json'
 # Phase 5.M: the release policy of the official build (package P: PT1-PT5 = MX7; every
 # process this suite starts runs with HS2NEXT_PRIVATE_OFF=1), the H animation rows listed and played on the clothed SFW
-# targets (package N: HA1-HA6, numbers only) and the mosaic set, methods (a) / (b) headless (package R: MX1-MX6, MX8)
+# targets (package N: HA1-HA6, numbers only) and the mosaic set, methods (a) / (b) headless (package R: MX1-MX6, MX8-MX12)
 # PolicyTest in the full group (5.M integrator T, a decision): a -Quick took 27.5 min (target 25); LeakCheck keeps
 # the policy classes in -Quick, PT1-PT5 change only with the build hooks, the documents or the export manifest
 Row 'PolicyTest'           full     'publication,maker,chara-build,content,plugins' 'PolicyTest.Run' @() 'Spike\out\policy\policy_report.txt' -TimeoutMin 20
@@ -1210,9 +1550,9 @@ Row 'ThumbGuardTest.census' full   'maker,ui,content' -Run {
 # Phase 4.4 package M: MaterialEditor's shader names resolve through its registry (the plugin's names and the zipmods'
 # declarations), never through the shaders loaded in the process (MS1-MS3)
 Row 'MaterialEditorShaderTest' full 'chara-build,content'    'MaterialEditorShaderTest.Run' @() 'Spike\out\maker\material_editor_shader_report.txt' -TimeoutMin 20
-# MaterialEditTest.full (Phase 6.4; -Full and impact runs only, not -Quick): the same host: ML2-ML6, ML8-ML11 and MV1's
-# draft (R), MI2, MI3, MI5, MI7, MI8, MIQ, MT4's merge and MVE (I; MVE writes Spike\out\maker\material_shaders_editor.json, the Editor's side of
-# MaterialEditCheck.player), MT1-MT3, MT5-MT7 (C), MJ2, MJ4 (U); -only picks groups. About 3 min
+# MaterialEditTest.full (Phase 6.4; -Full and impact runs only, not -Quick): the same host: ML2-ML6, ML8-ML11, ML13-ML15 and MV1's
+# draft (R), MI2, MI3, MI5, MI7, MI8, MIQ, MVS, MT4's merge and MVE (I; MVE writes Spike\out\maker\material_shaders_editor.json, the Editor's side of
+# MaterialEditCheck.player), MT1-MT3, MT5-MT8 (C), MJ2, MJ4 (U); -only picks groups. About 3 min
 Row 'MaterialEditTest.full' full 'materials,chara-build,items,scene,save' 'MaterialEditTest.RunFull' @() 'Spike\out\maker\material_edit_full_report.txt' -TimeoutMin 25 -DevInputs 'Tools/targets.json'
 # LooseTextureTest (Phase 4.2 package L, GB10): the loose-PNG census (Tools/survey/loose_png_census.py, a few seconds once
 # cached) writes Cache/survey/loose_png/refs.tsv, then the catalog is checked against it (C1-C8). Phase 5.2 (LQ16): the
@@ -1238,24 +1578,25 @@ Row 'LooseTextureTest.all' full    'content,maker' -Run { Invoke-LooseRow 'Loose
 # KD8, KX4a; Editor/BridgeCoreTest_BodyParts.cs: KB1-KB6, KB8-KB11) loads the same folder with HistoryProbe, BodyProbe,
 # FormProbe and the kit's samples; -c40 KC1+KB3 picks parts.
 # Phase 6.2 (package O): group C41 (Editor/BridgeCoreTest_Overrides62.cs) loads the OverrideProbe
-# from the same folder - TX4 a plugin's runtime override slots against a playing Timeline (priorities -1 / 0 / 1), IsWinning,
+# from the same folder - TX4 a plugin's runtime override slots against the Timeline owner's slots (priorities -1 / 0 / 1), IsWinning,
 # List, ReleaseAll, the refusals, plugin.list / plugin.disable / plugin.enable; TX3 Set(x, y, z) over 10,000 calls (median,
 # no allocation); -c41 TX4 picks a part
 # Phase 6.3 (package C): group C42 (Editor/BridgeCoreTest_AdvancedPose63.cs) - AC1 every argument,
 # reply and error of the 12 pose.* commands, AC2 their registration and the promoted bones.dump and chara.bones, AC3 the Api
 # listings unchanged; -only C42 picks it
-Row 'BridgeCoreTest'      headless 'bridge,scene,items,maps,chara-build,motion,pose,effects,ui,plugins,timeline,advancedPose,materials,constraints,wet,tools,ragdoll,bake,script' 'BridgeCoreTest.Run' @('-c37Stage') 'Spike\out\bridge\bridge_core_report.txt' -DevInputs 'Tools/targets.json'
+Row 'BridgeCoreTest'      headless 'bridge,scene,items,maps,chara-build,motion,pose,effects,ui,plugins,timeline,advancedPose,materials,constraints,wet,tools,ragdoll,bake,script,cloth' 'BridgeCoreTest.Run' @('-c37Stage') 'Spike\out\bridge\bridge_core_report.txt' -DevInputs 'Tools/targets.json'
 # CommandsDoc (Phase 5.1 package C; -Full only): BridgeHelpDump.Run writes the help dump of every command
 # (Spike\out\bridge\help_dump.json, about 2 min with the Unity start), then python -I Tools\gen_commands_md.py --check compares
 # Reference/COMMANDS.md with what the dump gives (exit 1: the reference is stale - regenerate it without --check and commit it)
-Row 'CommandsDoc'         full     'bridge,ragdoll,bake,script'         -DevInputs 'Tools/targets.json' -Run {
+Row 'CommandsDoc'         full     'bridge,ragdoll,bake,script,cloth'   -DevInputs 'Tools/targets.json' -Run {
     $id = 'CommandsDoc'
     $t0 = Get-Date
     $r = Invoke-Unity $id 'BridgeHelpDump.Run' @() $false 'Spike\out\bridge\help_dump_report.txt' 20
     $first = if ($r.Report) { @(Get-Content -LiteralPath $r.Report -Encoding UTF8 | Select-Object -First 1) -join '' } else { 'no report written' }
     if ($r.Code -ne 0 -or $first -notlike 'SUMMARY: PASS*') { Add-Result $id 'FAIL' ((Get-Date) - $t0).TotalMinutes "help dump: exit $($r.Code); $first" $r.Report; return }
-    $out = @(& python -I (Join-Path $PSScriptRoot 'gen_commands_md.py') --check 2>&1 | ForEach-Object { "$_" })
-    $code = $LASTEXITCODE
+    $t = Invoke-Tool 'CommandsDoc.check' 'python' @('-I', (Join-Path $PSScriptRoot 'gen_commands_md.py'), '--check') 5
+    $out = @($t.Lines)
+    $code = $t.Code
     $out | Out-File (Join-Path $OutDir 'CommandsDoc.check.console.txt') -Encoding utf8
     $msg = @($out | Where-Object { $_.Trim() } | Select-Object -Last 1) -join ''
     $res = if ($code -eq 0) { 'PASS' } else { 'FAIL' }
@@ -1266,16 +1607,16 @@ Row 'CommandsDoc'         full     'bridge,ragdoll,bake,script'         -DevInpu
 # the plugin manifest schema measured on the parser; MAJOR / MINOR / INFO classes against the Api version (AZ1-AZ5 of the
 # freeze). Builds its command registry without an app: no game install, no catalog, no development input. About 5 s inside the
 # HeadlessBatch.
-Row 'ApiSurfaceTest'      headless 'api,bridge,plugins,tools,ragdoll,bake,script' 'ApiSurfaceTest.Run' @() 'Spike\out\api\api_surface_report.txt' -TimeoutMin 10
+Row 'ApiSurfaceTest'      headless 'api,bridge,plugins,tools,ragdoll,bake,script,cloth' 'ApiSurfaceTest.Run' @() 'Spike\out\api\api_surface_report.txt' -TimeoutMin 10
 # TimelineTest (Phase 6.2; packages O and P): headless edit mode with ManualStepping on BR-Chan,
-# HERO107, a vanilla item and a light; the parts are partial files of the class found by name (Headless_<part>): TO3-TO7 the
+# HERO107, a vanilla item and a light; the parts are partial files of the class found by name (Headless_<part>): TO3-TO8 the
 # runtime override layer's channels, release, rebuild and the save-capture exclusions (Editor/TimelineTest_Overrides.cs), TM2-TM4
 # the timeline.* commands, timed commands and the authoring suspension, TA1 the three compositions' round trip with the tick
 # measured while they play, TA6 the save during playback, TA7 the bake (Editor/TimelineTest_Playback.cs); -only TO3+TM2 picks
 # groups. A HeadlessBatch member; about 1.3 min alone
-Row 'TimelineTest'        headless 'timeline,scene,save,bridge,motion' 'TimelineTest.Run' @() 'Spike\out\timeline\timeline_report.txt' -TimeoutMin 15 -DevInputs 'Tools/targets.json'
+Row 'TimelineTest'        headless 'timeline,scene,save,bridge,motion,cloth' 'TimelineTest.Run' @() 'Spike\out\timeline\timeline_report.txt' -TimeoutMin 15 -DevInputs 'Tools/targets.json'
 # AdvancedPoseTest (Phase 6.3; packages M and J): headless edit mode on BR-Chan and HERO107; the parts
-# are partial files of the class found by name (Headless_<part>): AB1-AB15 the bone corrections, AO1 the order pinned
+# are partial files of the class found by name (Headless_<part>): AB1-AB16 the bone corrections, AO1 the order pinned
 # (Editor/AdvancedPoseTest_Bones*.cs, _Order.cs), AJ1-AJ5 the jiggle values, AL1-AL5 the blend-shape overrides (_Jiggle.cs, _Blend.cs);
 # -only AB1+AJ2 picks groups. The method Recon is by hand, no row; ReconPlay is the opt-in row AdvancedPoseTest.recon. A HeadlessBatch
 # member; about 0.4 min in the batch
@@ -1297,14 +1638,14 @@ Row 'MaterialEditTest'    headless 'materials,chara-build,items,scene,save' 'Mat
 # -only CO2+CL1 picks groups, -report <path> keeps a run apart. A HeadlessBatch member; about 0.5 min
 Row 'ConstraintTest'      headless 'constraints,motion,scene,save,bridge,ragdoll' 'ConstraintTest.Run' @() 'Spike\out\constraints\constraint_report.txt' -TimeoutMin 15 -DevInputs 'Tools/targets.json'
 # WetTest (Phase 6.6; packages S, W, M, C): headless edit mode, no device: WF9 (the PNG encoder the app uses), WG7 (the map query's mesh and collider
-# paths), WR5 (the commands with no device), WB12, WB13 (the rig's clock and its capture). Parts are partial files found by name (Editor/WetTest_*.cs, Headless_<part>); -only
+# paths), WR5 (the commands with no device), WB12, WB13, WB13a (the rig's clock and its capture). Parts are partial files found by name (Editor/WetTest_*.cs, Headless_<part>); -only
 # WF9+WG7 picks groups, -report <path> keeps a run apart. A HeadlessBatch member; about 0.5 min
 Row 'WetTest'             headless 'wet,scene,save,bridge,ragdoll' 'WetTest.Run' @() 'Spike\out\wet\wet_report.txt' -TimeoutMin 15 -DevInputs 'Tools/targets.json'
 # RagdollTest (Phase 6.7; packages P, G, F): headless edit mode, the world in a preview scene (RagdollWorld.MakeScene), BR-Chan and HERO107, frames by hand: the
 # arithmetic RM2-RM5, RM8, the physics RP1-RP14, the order RO, the clock RK2-RK8, the rebuilds RB, the file RF8, RF10, RE6, RE7, the shots RD1-RD4, RD8, RD9, RD11, RW6, ground and props RL0, RL7,
 # RP15. Parts are partial files found by name (Editor/RagdollTest_*.cs, Headless_<part>); -only RM2+RP1 picks groups, -report <path> keeps a run apart. A HeadlessBatch member; about 1.5 min (the
 # common text's budget: over it the slow groups go to a row RagdollTest.full)
-Row 'RagdollTest'         headless 'ragdoll,motion,scene,save,bridge' 'RagdollTest.Run' @() 'Spike\out\ragdoll\ragdoll_report.txt' -TimeoutMin 15 -DevInputs 'Tools/targets.json'
+Row 'RagdollTest'         headless 'ragdoll,motion,scene,save,bridge,cloth' 'RagdollTest.Run' @() 'Spike\out\ragdoll\ragdoll_report.txt' -TimeoutMin 15 -DevInputs 'Tools/targets.json'
 # BakeTest (Phase 6.8; packages P, X, A, C, I): headless edit mode (AppCore.ForTests hosts, frames by hand) on BR-Chan and HERO107: the arithmetic BM2-BM7,
 # the rebuilds BB2, BB3, BB6, the cuts BU1-BU10 and the markers XM, the generated rows BR1-BR8, BR10, BV8 (part Headless_Rows builds Tests\Plugins\RowProbe and Samples\PluginKit\Shapes with
 # Tools\plugins.ps1: pwsh and dotnet on the PATH), the commands BE1-BE4, the old bakes BH1 and BH3 (the old bakes' folder UserData\CharaToItem of the HS2 install read in place, never written; copies in the test's scratch). Parts are
@@ -1313,23 +1654,210 @@ Row 'RagdollTest'         headless 'ragdoll,motion,scene,save,bridge' 'RagdollTe
 # The spec's area 'studio' is 'content' here
 Row 'BakeTest'            headless 'bake,save,scene,items,content,plugins,bridge' 'BakeTest.Run' @() 'Spike\out\bake\bake_report.txt' -TimeoutMin 15 -DevInputs 'Tools/targets.json'
 # ScriptTest (Phase 6.9; packages P, X, G, C): headless edit mode (AppCore.ForTests hosts, frames by hand; JX1-JX3 also AppCore.ForTestsAsApp, the
-# host the app's bridge stage starts) on BR-Chan and HERO107: the compile JM4, JM5, the edits JE2, JE3, the rebuilds JB1-JB4, the playback JP1-JP8, the executor with no listener JX1-JX3, JX5
+# host the app's bridge stage starts) on BR-Chan and HERO107: the compile JM4, JM5, the edits JE2, JE3, the rebuilds JB1-JB5, the playback JP1-JP8, JP11-JP14, the executor with no listener JX1-JX3, JX5
 # (JX1's control listens on port 17903 for a moment; JX3 loads the test plugin HistoryProbe from BridgeCoreTest's C37 folder, or stages it with Tools\plugins.ps1: pwsh and dotnet on
 # the PATH), the script commands JS1-JS8, the generic commands JC1, JC5, JC7, JC8. Parts are partial files found by name (Editor/ScriptTest*.cs, Headless_<part>); -only JP1+JX2 picks
 # groups, -report <path> keeps a run apart. Not a HeadlessBatch member (see $BatchExclude: a test plugin); the common text's budget about 1 min
 Row 'ScriptTest'          headless 'script,save,scene,timeline,bridge' 'ScriptTest.Run' @() 'Spike\out\script\script_report.txt' -TimeoutMin 15 -DevInputs 'Tools/targets.json'
+# The -Quick parts of the long cloth rows (Phase 7.3 UndressTest, 7.3a TearLookTest; Phase 7.4a ChainTest, ClothTest, DrapeTest, the lead's ruling of
+# 2026-11-24 on the per-group seconds of the reports of the -Quick runs 20261114-2130 .. 20261117-2145 and the impact run 20261118-1101): with -Quick
+# (plain or with -Changed) such a row runs '-only <its list>'; -Full, -Full -Changed and -Only without -Quick run every group. Each list keeps one group or
+# more per subject, both ways of making cloth (the Undress and TearLook groups run both variants inside each group), every identity, bit-equality and
+# repeatability group and every save / load group; the moved groups are report-only or measurement groups and second groups of a subject.
+# $QuickSplitGroups (row id -> its list) feeds the check after the rows (every listed group has a "== <id>" header in the row's report, else a note:
+# a typo or a renamed group would drop out of -Quick in silence) and -List's "[-only: n groups]".
+$QuickSplitGroups = [ordered]@{}
+function Quick-Only([string]$rowId, [string]$groupList) {
+    $script:QuickSplitGroups[$rowId] = $groupList
+    if ($Quick) { return , @('-only', $groupList) } else { return , @() }
+}
+# Time budgets (Phase 7.4a): Tools\test_budgets.json (written by Tools\suite_ledger.py --write-budgets; development-only, not in the export) holds
+# per row the median minutes of its last passing results per class ('quick': runs with -Quick, whose rows may run a part of their groups; 'other').
+# A row over max(median x factor, median + minMinutes) gets a line "over budget: <row>, <seconds> s, budget <seconds> s" in summary.md; a budget
+# never changes a verdict. Without the file the summary says "no budget table" and nothing else happens. Returns @{ Head; Lines }.
+function Get-OverBudget([string]$budgetFile, [object[]]$rowResults, [bool]$quickRun) {
+    if (-not (Test-Path -LiteralPath $budgetFile)) {
+        return @{ Head = "Budgets: no budget table ($(Split-Path -Leaf $budgetFile) is absent; Tools\suite_ledger.py --write-budgets writes it)"; Lines = @() }
+    }
+    try { $b = Get-Content -Raw -LiteralPath $budgetFile -Encoding UTF8 | ConvertFrom-Json }
+    catch { return @{ Head = "Budgets: the budget table does not parse ($($_.Exception.Message)); no budget checked"; Lines = @() } }
+    $cls = if ($quickRun) { 'quick' } else { 'other' }
+    $factor = if ($b.factor) { [double]$b.factor } else { 1.5 }
+    $floor = if ($null -ne $b.minMinutes) { [double]$b.minMinutes } else { 1.0 }
+    $table = $b.$cls
+    $lines = @(); $known = 0
+    foreach ($r in $rowResults) {
+        if (-not $table -or -not $table.PSObject.Properties[$r.Test] -or $r.Minutes -le 0) { continue }
+        $known++
+        $med = [double]$table.($r.Test)
+        $limit = [Math]::Max($med * $factor, $med + $floor)
+        if ($r.Minutes -gt $limit) {
+            $lines += ('over budget: {0}, {1:F0} s, budget {2:F0} s (median {3:F1} min x {4} or + {5} min; {6})' -f $r.Test, ($r.Minutes * 60), ($limit * 60), $med, $factor, $floor, $r.Result)
+        }
+    }
+    return @{ Head = ("Budgets: {0} ({1}; class {2}, factor {3}, at least + {4} min): {5} of {6} rows with a budget over it" -f (Split-Path -Leaf $budgetFile), $(if ($b.runs) { $b.runs } else { '?' }), $cls, $factor, $floor, $lines.Count, $known)
+        Lines = $lines }
+}
+# The licence lines of a run (Phase 7.4a): Tools\unity_batch.ps1 prints "[unity_batch] licence failure: ..." (exit 198) or "[unity_batch] licence
+# warning: ..." (the job ran, the token was not refreshed) into each job's console; the summary counts them over the run's consoles, also when every
+# row passed. Returns the summary line.
+function Get-LicenceLine([string]$runDir) {
+    $jobs = 0; $fail = 0; $warn = 0; $texts = [System.Collections.Generic.List[string]]::new()
+    foreach ($f in @(Get-ChildItem -LiteralPath $runDir -Filter '*.console.txt' -File -ErrorAction SilentlyContinue)) {
+        $c = @(Select-String -LiteralPath $f.FullName -Pattern '^\[unity_batch\] (\d{2}:\d{2}:\d{2} start:|licence (failure|warning): )' -ErrorAction SilentlyContinue)
+        $jobs += @($c | Where-Object { $_.Line -match ' start:' }).Count
+        foreach ($m in @($c | Where-Object { $_.Line -match '^\[unity_batch\] licence ' })) {
+            if ($m.Line -like '*licence failure:*') { $fail++ } else { $warn++ }
+            $t = ($m.Line -replace '^\[unity_batch\] licence (failure|warning): ', '' -replace '^Unity exited \d+; ', '' -replace ' \((the job ran|start Unity Hub)[^)]*\)$', '' -replace '\. Remedy: .*$', '')
+            if (-not $texts.Contains($t)) { $texts.Add($t) }
+        }
+    }
+    if ($fail + $warn -eq 0) { return "Licence: no licence line in the $jobs Unity job(s) of this run" }
+    return ("Licence: {0} failure(s) (exit 198) and {1} warning(s) in {2} Unity job(s): {3}. Start Unity Hub once so that it refreshes the licence{4}" -f $fail, $warn, $jobs,
+        ($texts -join ' | '), $(if ($fail) { ', then run again' } else { ' before an unattended run (the jobs ran)' }))
+}
+# The counts of the result words for the summary's head (Phase 7.4a): NOT RUN apart; with a NOT RUN row the run is incomplete (exit 3).
+function Get-ResultLine([object[]]$rowResults) {
+    $n = @{}
+    foreach ($w in 'PASS', 'FAIL', 'WARN', 'NOT RUN') { $n[$w] = @($rowResults | Where-Object { $_.Result -eq $w }).Count }
+    $line = 'Result: {0} PASS, {1} FAIL, {2} WARN' -f $n['PASS'], $n['FAIL'], $n['WARN']
+    if ($n['NOT RUN']) { return "$line, $($n['NOT RUN']) NOT RUN - INCOMPLETE: rows were not run after an environment exit (the runner exits 3)" }
+    return $line
+}
+# The last backup (Phase 7.4a): the newest HS2Next_<yyyyMMdd-HHmmss>.tar.zst named in the progress log (the developer's backup script writes them; the log
+# records each with its HEAD); the note gives its age in days and the commits since (git rev-list --count <its HEAD>..HEAD, else the commits after
+# its time). Never fails a run. Returns the note.
+function Get-BackupNote([string]$progressFile, [string]$repo) {
+    if (-not (Test-Path -LiteralPath $progressFile)) { return "last backup: none found (no $(Split-Path -Leaf $progressFile))" }
+    $text = [IO.File]::ReadAllText($progressFile)
+    $ms = [regex]::Matches($text, 'HS2Next_(\d{8}-\d{6})\.tar\.zst')
+    if ($ms.Count -eq 0) { return "last backup: none found in $(Split-Path -Leaf $progressFile)" }
+    $best = $ms | Sort-Object { $_.Groups[1].Value } | Select-Object -Last 1
+    $when = [datetime]::ParseExact($best.Groups[1].Value, 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture)
+    $days = ((Get-Date) - $when).TotalDays
+    $near = $text.Substring($best.Index, [Math]::Min(400, $text.Length - $best.Index))
+    $head = if ($near -match 'HEAD ([0-9a-f]{7,40})\b') { $Matches[1] } else { $null }
+    $commits = $null; $how = ''
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        if ($head) {
+            $n = @(& git -C $repo rev-list --count "$head..HEAD" 2>$null) -join ''
+            if ($LASTEXITCODE -eq 0 -and $n -match '^\d+$') { $commits = [int]$n; $how = " (since its HEAD $head)" }
+        }
+        if ($null -eq $commits) {
+            $n = @(& git -C $repo rev-list --count HEAD "--since=$($when.ToString('yyyy-MM-dd HH:mm:ss'))" 2>$null) -join ''
+            if ($LASTEXITCODE -eq 0 -and $n -match '^\d+$') { $commits = [int]$n; $how = ' (commits after its time)' }
+        }
+    }
+    return ("last backup: {0}, {1:F1} days and {2} commits ago{3}" -f $best.Value, $days, $(if ($null -ne $commits) { $commits } else { '?' }), $how)
+}
+# The listed groups of a -Quick part against the "== <id>" headers of a report: @{ Listed = n; Absent = the listed ids without a header }.
+function Test-QuickPart([string]$groupList, [string]$reportFile) {
+    $listed = @(Split-List ($groupList -replace '\+', ','))
+    $heads = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($l in [IO.File]::ReadLines($reportFile)) { if ($l -match '^﻿?== (\S+)') { [void]$heads.Add($Matches[1]) } }
+    return @{ Listed = $listed.Count; Absent = @($listed | Where-Object { -not $heads.Contains($_) }) }
+}
+# ClothTest: EW5 and EW6 (self-collision's and the layers' share of a settle step, measured; ClothCheck.player's EW rows time them) run with -Full only
+$ClothQuickGroups = 'ER2,EU2,ER3,ER1,EJ6,EJ5,ER9,EO2,EO3,ER7,ER7p,EJ4,EO7,EG3,EC6,ER5s,EL7,EL8,EL4,EL6,EL10,ER5,EL2,EL1,EL5,EO1,EK7,EC10,EO4,EO5,EO6,EL3,EC7,EC8,EK9,EC10k'
+# DrapeTest: DJ2 (a re-settle to Chair_A, reported), DJ3 (resettleAuto), DJ4 («Let it fall» = 7.1's settle, its creep reported), DO4 (avoidOthers, DN8
+# reported), DD15 (DD3's gesture through the API) and DL2-DL6, DL8 (a held drag cancelled by six more paths; DL1 and DL7 stay) run with -Full only
+$DrapeQuickGroups = 'DI4R,DF1,DF2,DF3,DD1,DD1x,DD4,DJ1,DK1,DK3,DK5,DO1,DO2,DO5,DD6,DD8,DY1,DY2,DY3,DL1,DL7,DU2,DU3,DU5,DU6,DD2,DD14,DD3,DD7,DD9,DD10,DJ5,DO7,DF5,DF6'
+# ChainTest: IJ4 (the carry rule against a twin at three rates, 56 s), IC1 (R's read of the skinned fields), IG2 and IG6 (a draped top, a 7.3a hole as
+# surfaces) and IM2 (the census samples against the HS2 chain; ChainBench's IB1 keeps the fit in -Full) run with -Full only
+$ChainQuickGroups = 'IM6m,IE3,IM6,IO2,IO5,IO6,IJ1,IO4d,IL5,IL2,IL2c,IJ5,IO7,IU6,IC7,IW3,IW4,IW6,IR1,IR3,IG1,IG8,IG4,IG3,IM9g,IM7,IO1,IO4,IO8,IO3,IS5r,IS6r,IU2,IE8,IP2r,IP3r,IP7r,IL4r,IC4,IC6,IU4,IC5,IM5,IG7,IU8r,IJ2,IJ3,IU3,IU7,IU9'
+# ClothKernelTest (Phase 7.1; package K): headless, the kernel assembly HS2Next.Cloth on synthetic meshes and on the targets' garments (BR-Chan's
+# top, the p90 body suit Cybor#0 dressed on her, the fields of BR-Chan Idle_00 / Chair_A and HERO107 Idle_00): EM2-EM9, EG1, EG2, EG4-EG10, EC1-EC5, EK1, EK3, EK6; the header prints
+# BurstCompiler.IsEnabled and the probe job's managed flag (the kernel's jobs compile synchronously: the Editor runs Burst code). Parts are partial files found by name
+# (Editor/ClothKernelTest*.cs); -only EM2+EK1 picks groups, -report <path> keeps a run apart. A HeadlessBatch member; about 1.5 min alone (77 s in the method under load)
+Row 'ClothKernelTest'     headless 'cloth,motion' 'ClothKernelTest.Run' @() 'Spike\out\cloth\cloth_kernel_report.txt' -TimeoutMin 20 -DevInputs 'Tools/targets.json'
+# ClothTest (Phase 7.1, 16.1; package R): headless edit mode (AppCore.ForTests hosts, frames by hand) on BR-Chan and HERO107: EG3 (the three Z5 garments' settles, reported; WARN at the
+# cap), EC6 (the fitted shapes, reported), EC7 (a preview-scene ragdoll), EC8, EC10, EC10k, the jumps EJ1-EJ6, the order EO1-EO6, the ports and copies ER1-ER3, ER5, ER5s, ER7, ER7p, the lifecycle
+# EL1-EL8, EL10, EK7, EK9 (a settle runs from the inputs of the frame it is requested in), EU2. Parts are partial files found by name (Editor/ClothTest*.cs, Headless_<part>); -only ER1+EJ4 picks groups, -report <path> keeps a run apart. A HeadlessBatch member
+Row 'ClothTest'           headless 'cloth,motion,scene,save,bridge' 'ClothTest.Run' (Quick-Only 'ClothTest' $ClothQuickGroups) 'Spike\out\cloth\cloth_report.txt' -TimeoutMin 30 -DevInputs 'Tools/targets.json'
+# DrapeKernelTest (Phase 7.2; package K): headless, the draping parts of the kernel assembly HS2Next.Cloth on synthetic meshes and on BR-Chan's
+# garments: DM1-DM18 (DM1 / DK4: 7.1's EK1 settle gives its drape with every new flag off), DMX's measurements of the Editor's JIT; the header prints BurstCompiler.IsEnabled and the
+# probe job's managed flag. Parts are partial files found by name (Editor/DrapeKernelTest*.cs); -only DM1+DM5 picks groups, -report <path> keeps a run apart. A HeadlessBatch member;
+# about 20 s in the method
+Row 'DrapeKernelTest'     headless 'cloth' 'DrapeKernelTest.Run' @() 'Spike\out\drape\drape_kernel_report.txt' -TimeoutMin 20 -DevInputs 'Tools/targets.json'
+# DrapeTest (Phase 7.2, 17.1; package R): headless edit mode (AppCore.ForTests hosts, frames by hand, Burst jobs awaited by real time) on BR-Chan and HERO107: the field's progress and
+# cancel DF1-DF3, DF5, DF6, the session and its tools DD1-DD10, DD14, the garment operations DO1, DO2, DO4, DO5, DO7, the re-settle DJ1-DJ5, the coverage per vertex DY1-DY3, the
+# lifecycle DL1-DL8, DK1, DK3, DK5, DU2, DU3, DU5, DU6, and DI4R (the masks hook on characters without masks). Parts are partial files found by name (Editor/DrapeTest*.cs, Headless_<part>);
+# -only DD1+DF1 picks groups, -report <path> keeps a run apart. A HeadlessBatch member
+Row 'DrapeTest'           headless 'cloth,scene,save,bridge' 'DrapeTest.Run' (Quick-Only 'DrapeTest' $DrapeQuickGroups) 'Spike\out\drape\drape_report.txt' -TimeoutMin 40 -DevInputs 'Tools/targets.json'
+# UndressKernelTest (Phase 7.3; package K, R2's OM12 / OM13): headless, the undressing, tearing and grabbing parts of the kernel assembly
+# HS2Next.Cloth on synthetic meshes and on the targets' garments: OM1-OM4, OM7, OM9, OM11, OM12, OM13, OR5 and the OMX measurements; every run prints Burst's state and a probe
+# job's managed flag. Parts are partial files found by name (Editor/UndressKernelTest*.cs); -only OM1+OM7 picks groups, -report <path> keeps a run apart. A HeadlessBatch member
+Row 'UndressKernelTest'   headless 'cloth' 'UndressKernelTest.Run' @() 'Spike\out\undress\undress_kernel_report.txt' -TimeoutMin 20 -DevInputs 'Tools/targets.json'
+# UndressTest (Phase 7.3, 17.1; package R): headless edit mode (AppCore.ForTests hosts, frames by hand, Burst jobs awaited by real time) on BR-Chan, HERO107 and the trial outfit
+# of 17.6: openings OD1-OD9, OD11, OD13-OD15, the slide, the take-off OB0-OB4, OB8-OB12, the clothing states OC1-OC4, tears, cuts, holes, pieces and mending OM6, OM6S, OM8, OM10,
+# OT1-OT15, grabs and the follow OG1-OG14, OI8, the lifecycle OL1-OL8, edits OU1-OU3, OU5, repeatability OR1, OR3, OR4, the headless OW prints (OW2H, OW5H-OW9H) and the
+# rehearsal OD10. Every group runs in two variants (plain cloth.use at the origin; the panel's «Make cloth» with her root at (0, 10, 0)). Parts are partial files found by name
+# (Editor/UndressTest*.cs, Headless_<part>); -only OD1+OB1 picks groups, -report <path> keeps a run apart. A HeadlessBatch member.
+# Its -Quick part (Phase 7.3 integrator T, the lead's ruling 2026-11-11 14:14; MakerQuickSplits' form): the whole row is about 20 minutes in one process, so -Quick runs
+# a fixed list of groups, one or two per subject - openings OD1; the slide OD2 and the panel's 5 cm button OD6; the take-off OB0 (its transaction); the
+# stretch tear OT2; the stroke OT5; the cut line OT6; the closed cut that makes a piece OT8; the hole OT7; mending OT9; a torn save and load OT11; the grab OG1; the
+# follow OG2; the lifecycle's load OL7; the history walk OU1 (about 3.6 minutes of groups). Phase 7.4a (the lead's ruling of 2026-11-24): OD4 (the slide above the
+# head), OB1 (the headless take-off of the bottom), OB8 (a piece's take-off) and OG3 (a grab to an item) run with -Full only. -Full and -Only without -Quick run
+# every group (88 in this row's report and 23 in the render row's, run 20261116-0146)
+$UndressQuickGroups = 'OD1,OD2,OD6,OB0,OT2,OT5,OT6,OT7,OT8,OT9,OT11,OG1,OG2,OL7,OU1'
+function Undress-QuickSplit { return , (Quick-Only 'UndressTest' $UndressQuickGroups) }
+Row 'UndressTest'         headless 'cloth,scene,save,bridge' 'UndressTest.Run' (Undress-QuickSplit) 'Spike\out\undress\undress_report.txt' -TimeoutMin 60 -DevInputs 'Tools/targets.json'
+# TearLookKernelTest (Phase 7.3a; package K): headless, the kernel's tip key on synthetic sheets and OR5's pull: QE3k, QE3f (the tips' factor),
+# QI6k / QI6f (TearRuns off = 7.3's step-end report bit for bit), QR3k / QR3f (the running pull six times one digest); every run prints Burst's state. -only QE3k+QR3k picks
+# groups, -report <path> keeps a run apart. A HeadlessBatch member; 21 result lines in 7 groups (K's run of record, 56f1052f)
+Row 'TearLookKernelTest'  headless 'cloth' 'TearLookKernelTest.Run' @() 'Spike\out\tearlook\tearlook_kernel_report.txt' -TimeoutMin 20
+# TearLookTest (Phase 7.3a, 17.1; packages R, R2, R3, Re): headless edit mode (AppCore.ForTests hosts, frames by hand, Burst jobs awaited by real time) on BR-Chan, HERO107 and
+# the trial outfit of 17.8: the look stream QM1, the look copy QM7, the reach QM8, a garment without tear state QI3, the masks without a look QI8, the re-applied mark QU6 and
+# its control QU6c, the bake's look record QB1j, 73f's files QS2 (Cache\fixtures73a, written by the 73f player), the «Mend» brush QM5, the hole scale QL8s, the light path QLP1,
+# damage sets QD1, QD2, QD4-QD11, QE1, QE2, QE4 (its headless part), QE5, QR2, weak spots QD3, the running tear QE3 (report), QR3, QI6, shots without a device QG4h, and the
+# prints QW4p, QW7, QW8, QD2R, QD9, QD11. Every group runs in two variants (plain cloth.use at the origin; the panel's «Make cloth» with her root at (0, 10, 0)). The parts are
+# partial files of UndressTest found by name (Editor/TearLookTest*.cs, LookH_<part>; 7.3's harness); -only QM1+QD5 picks groups, -report <path> keeps a run apart. A
+# HeadlessBatch member.
+# Its -Quick part (Phase 7.3a integrator T; UndressQuickGroups' form): one or two short groups a subject - the stream QM1 and the identity QI3; the look copy QM7; the reach
+# QM8; 73f's files QS2; the masks QI8; the re-applied mark QU6; the bake's record QB1j; the «Mend» brush QM5; the hole scale QL8s; the light path QLP1; one click one entry QD4
+# and the seed QD5; the running tear's identity QI6 and its repeatability QR3; shots without a device QG4h. -Full and -Only without -Quick run every group
+$TearLookQuickGroups = 'QM1,QI3,QM7,QM8,QS2,QI8,QU6,QB1j,QM5,QL8s,QLP1,QD4,QD5,QI6,QR3,QG4h'
+function TearLook-QuickSplit { return , (Quick-Only 'TearLookTest' $TearLookQuickGroups) }
+Row 'TearLookTest'        headless 'cloth,scene,save,bridge' 'TearLookTest.Run' (TearLook-QuickSplit) 'Spike\out\tearlook\tearlook_report.txt' -TimeoutMin 90 -DevInputs 'Tools/targets.json'
+# ChainKernelTest (Phase 7.4; package K): headless, the chain kernel (HS2Next.Cloth: ChainSolver, SkinnedField, GarmentSurface, ClothWind,
+# BodyField's weights) on synthetic chains, fields and garments, no character: IM1, IM3 (and IM3s), IM4, IM8, IL3, IL6, IC3, IC8, IW1, IW2, IR1, IJ0 and the kernel's own
+# checks (the best fit, the garment contact, the carry rule, KG the garments' coverage, KS the exact skips); every run prints Burst's state. -only IM1+IC3 picks groups,
+# -report <path> keeps a run apart. A HeadlessBatch member (K's run of record: 29 result lines, 4 s)
+Row 'ChainKernelTest'     headless 'cloth,motion' 'ChainKernelTest.Run' @() 'Spike\out\chain\chain_kernel_report.txt' -TimeoutMin 20
+# ChainTest (Phase 7.4, 19.1; package R): headless edit mode (AppCore.ForTests hosts, frames by hand, Burst jobs and field bakes awaited by real time) on BR-Chan, HERO107 and
+# the chain-rich variant (BR-Chan with the pleated skirt illusion.hs2#4 and the back hair «Straight2»): IM2, IM5-IM7, IM9g, IL2, IL2c, IL4r, IL5, IC1 (R's read), IC4-IC7, IG1-IG8,
+# IW3, IW4, IW6, IJ1-IJ5, IO1-IO8, IP2r, IP3r, IP7r, IS5r, IS6r, IU2-IU9, IR1, IR3, IE3, IE8. The parts are partial files found by name (Editor/ChainTest*.cs, Headless_<part>);
+# -only IL2+IJ1 picks groups, -report <path> keeps a run apart. A HeadlessBatch member. -Quick runs $ChainQuickGroups (Phase 7.4a: 50 of the 55 groups, about
+# 1.0 min; IJ4, IC1, IG2, IG6 and IM2 with -Full only); -Full and -Only without -Quick run the whole row (about 2.5 min)
+Row 'ChainTest'           headless 'cloth,motion,scene,save' 'ChainTest.Run' (Quick-Only 'ChainTest' $ChainQuickGroups) 'Spike\out\chain\chain_report.txt' -TimeoutMin 40 -DevInputs 'Tools/targets.json'
+# ChainKernelTest.field (Phase 7.4, 19.1; package K): headless, the clothed targets and the chain-rich variant in plain animations: the skinned field against the posed field
+# (IC1), the per-node query against the nearest-vertex form (IC2), the weighted bake's grid (IC0), the bake time and memory (IT6, IT8), the Burst query (IT7) and the
+# garments' skinning and hash (IT5): Editor reads; the player's are ChainCheck.player's. About 1 min
+Row 'ChainKernelTest.field' full  'cloth,motion' 'ChainKernelTest.RunField' @() 'Spike\out\chain\chain_field_report.txt' -TimeoutMin 20 -DevInputs 'Tools/targets.json'
+# ChainBench (Phase 7.4, 19.1, 19.6; package K): headless, the product kernel on the 78 census sample components built from the install's bundles at run time (nothing extracted
+# is committed) and on synthetic rigs, no character: IB1-IB7, IM5v. No image (the row never passes -images; images are written only by hand under 19.6's rule and the guard
+# of the lead's ruling 5). About 0.5 min
+Row 'ChainBench'          full     'cloth'                       'ChainBench.Run' @() 'Spike\out\chain\chain_bench_report.txt' -TimeoutMin 20
+# ChainTest.census (Phase 7.4, 19.1 IL1; package R): headless, the neighbour rule over the 668 census parts built from the install's bundles: ring / bundle / none against
+# S0-1b's 170 / 305 / 193 (pairs and constraints printed); its part list Cache/chain/census_parts.txt is a development input (Tools/chain_census_parts.py writes it)
+Row 'ChainTest.census'    full     'cloth'                       'ChainTest.RunCensus' @() 'Spike\out\chain\chain_census_report.txt' -TimeoutMin 30 -DevInputs 'Cache/chain/census_parts.txt'
+# ChainTest.metric (Phase 7.4, 4.2, 19.3; package T): headless, the acceptance metric as its own code path (a posed body field baked at each moment, the garments skinned on
+# the CPU; never the solver's SkinnedField, GarmentSurface or ChainSurfaces): the HS2 chains first, then every chain part under hair physics, in one process, on BR-Chan,
+# HERO107 and the chain-rich variant over Idle_00, dance_00 and Chair_A (12 moments each after 60 frames) and the two still poses: IX1-IX7 and the line IA1 (Editor/
+# ChainTest_Metric.cs). About 5 min
+Row 'ChainTest.metric'    full     'cloth'                       'ChainTest.RunMetric' @() 'Spike\out\chain\chain_metric_report.txt' -TimeoutMin 40 -DevInputs 'Tools/targets.json'
 
 # ---- mono group (-Quick): the plain-Mono suites of Tools\mono_tests.ps1 in two background jobs beside the Unity rows
 # (Mono.scene alone, the others one after the other); Mono.scene carries the appearance fuzz at 2,000 x 200 while the
 # Unity row SceneModelTest runs it at the smoke size
-Row 'Mono.scene'          mono 'scene,save,maker,timeline,advancedPose,materials,constraints,wet,ragdoll,bake,script' -MonoSuite scene
-Row 'Mono.ui'             mono 'ui,setup,advancedPose,materials,constraints,wet,ragdoll,bake,script' -MonoSuite ui
+Row 'Mono.scene'          mono 'scene,save,maker,timeline,advancedPose,materials,constraints,wet,ragdoll,bake,script,cloth' -MonoSuite scene
+Row 'Mono.ui'             mono 'ui,setup,advancedPose,materials,constraints,wet,ragdoll,bake,script,cloth' -MonoSuite ui
 Row 'Mono.maker'          mono 'maker,content'                   -MonoSuite maker
-Row 'Mono.save'           mono 'save,timeline,advancedPose,materials,constraints,wet,ragdoll,bake,script' -MonoSuite save
+Row 'Mono.save'           mono 'save,timeline,advancedPose,materials,constraints,wet,ragdoll,bake,script,cloth' -MonoSuite save
 Row 'Mono.pose'           mono 'pose'                            -MonoSuite pose
 Row 'Mono.bridge'         mono 'bridge,setup'                    -MonoSuite bridge
 Row 'Mono.content'        mono 'content,setup'                   -MonoSuite content
-Row 'Mono.plugins'        mono 'plugins,constraints,tools,ragdoll' -MonoSuite plugins
+Row 'Mono.plugins'        mono 'plugins,constraints,tools,ragdoll,cloth' -MonoSuite plugins
 
 # ---- the all-card row of -Full (group full) runs before the graphics group (its walk also fills the texture check's verdict
 # cache; table order = run order).
@@ -1344,14 +1872,15 @@ Row 'Mono.plugins'        mono 'plugins,constraints,tools,ragdoll' -MonoSuite pl
 # (-coordsOnly -coordPart) - in one process the per-card cost grows with the Unity native state (an impact run:
 # 62.3 min in one process against about 40 in parts). An impact -Full (-Area / -Changed) wears every third coordinate
 # (-coordEvery 3, AX4), the whole suite all of them. The key numbers are summed over the parts (S1, G1, S2, import, P1,
-# coordinates, the minutes per step); the CardImport-format statistics of both card folders are merged and judged as the
+# coordinates, the minutes per step); the A1 counts and the A5 census of the import are summed and judged with
+# ImportTest.full's pins; the CardImport-format statistics of both card folders are merged and judged as the
 # CardImport rows were (a vanilla character shader without a fitted replacement FAILs, a vanilla Studio / map shader or a mip
 # assertion WARNs) and feed the summary's shader and patched-texture tables. A native crash (AX6): Spike\out\allcards\
 # allcards_current.txt names the file in progress - the part resumes at the next file and the crashed file runs alone (-only);
 # the row FAILs naming it.
 function Read-AllCardsPart([string]$rep) {
     $o = @{ Summary = $null; Pass = 0; Fail = 0; S1 = @(0, 0, 0, 0, 0, 0); G1 = @(0, 0, 0, 0); S2 = @(0, 0, 0, 0, 0); Import = @(0, 0); P1 = @(0, 0, 0, 0, 0, 0)
-        Coords = @(0, 0); Steps = [ordered]@{}; FailLines = @() }
+        Coords = @(0, 0); Steps = [ordered]@{}; FailLines = @(); Census = @(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); CensusSeen = $false }
     if (-not $rep -or -not (Test-Path -LiteralPath $rep)) { return $o }
     foreach ($l in Get-Content -LiteralPath $rep -Encoding UTF8) {
         if ($l -match '^SUMMARY: (\d+) PASS, (\d+) FAIL') { $o.Summary = $l.Trim(); $o.Pass = [int]$Matches[1]; $o.Fail = [int]$Matches[2] }
@@ -1363,6 +1892,8 @@ function Read-AllCardsPart([string]$rep) {
         if ($l -match 'import: every file .*?(\d+) passed, (\d+) failed') { $o.Import = @([int]$Matches[1], [int]$Matches[2]) }
         if ($l -match 'P1: .*?(\d+) passed, (\d+) failed; cards (\d+), compared (\d+).*?rows (\d+), rows that differ (\d+)') { $o.P1 = @(1..6 | ForEach-Object { [int]$Matches[$_] }) }
         if ($l -match 'coordinates: every coordinate .*?(\d+) passed, (\d+) failed') { $o.Coords = @([int]$Matches[1], [int]$Matches[2]) }
+        if ($l -match 'import census: character cards (\d+) female, (\d+) male; coordinates (\d+); rejected character cards (-?\d+), coordinates (-?\d+); accessory\.type120 cards (\d+), coordinates (\d+); coord\.sex (\d+) / (\d+) / (\d+); float\.negativeZero vanilla (\d+)') {
+            $o.Census = @(1..11 | ForEach-Object { [long]$Matches[$_] }); $o.CensusSeen = $true }
         if ($l -match '^minutes per step: (.*); wall') {
             foreach ($kv in $Matches[1] -split ', ') { if ($kv -match '^(.+) ([\d.]+)$') { $o.Steps[$Matches[1]] = [double]::Parse($Matches[2], [Globalization.CultureInfo]::InvariantCulture) } }
         }
@@ -1433,6 +1964,24 @@ Row 'AllCards'              full 'cards-full,maker,import,chara-build' -TimeoutM
     if ($s1[1] -gt 0 -or $s1[2] -gt 0 -or $s1[3] -gt 0 -or $s2[1] -gt 0 -or $s2[2] -gt 0 -or $ip[1] -gt 0 -or $p1[1] -gt 0 -or $co[1] -gt 0 -or $g1[0] -gt 0) { $res = 'FAIL' }
     if ($pf.Count) { $line += '; failing parts: ' + ($pf -join ' | ') }
     if ($crashes.Count) { $res = 'FAIL'; $line += '; native crashes: ' + ($crashes -join ', ') }
+    # the A1 counts and the A5 census of the import, summed over the parts
+    $cs = @(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    foreach ($q in $parts) { for ($i = 0; $i -lt 11; $i++) { $cs[$i] += $q[2].Census[$i] } }
+    $line += "; A1 / A5 census: character cards $($cs[0]) + $($cs[1]), coordinates $($cs[2]), rejected $($cs[3]) / $($cs[4]), type120 $($cs[5]) / $($cs[6]), coord.sex $($cs[7]) / $($cs[8]) / $($cs[9]), negativeZero $($cs[10])"
+    if ($crashes.Count -eq 0) {
+        # the pins of ImportTest.End (full)
+        $miss = @()
+        $unseen = @($parts | Where-Object { -not $_[2].CensusSeen } | ForEach-Object { $_[0] })
+        if ($unseen.Count) { $miss += 'no census line in ' + ($unseen -join ', ') }
+        if ($cs[0] -ne 859 -or $cs[1] -ne 98) { $miss += "character cards $($cs[0]) + $($cs[1]) (859 + 98)" }
+        if ($cs[2] -ne 1123) { $miss += "coordinates $($cs[2]) (1123)" }
+        if ($cs[3] -ne 0 -or $cs[4] -ne 0) { $miss += "rejected $($cs[3]) / $($cs[4]) (0 / 0)" }
+        if ($cs[5] -ne 3 -or $cs[6] -ne 39) { $miss += "accessory.type120 $($cs[5]) / $($cs[6]) (3 / 39)" }
+        if ($cs[7] -ne 616 -or $cs[8] -ne 397 -or $cs[9] -ne 110) { $miss += "coord.sex $($cs[7]) / $($cs[8]) / $($cs[9]) (616 / 397 / 110)" }
+        if ($cs[10] -lt 899) { $miss += "float.negativeZero $($cs[10]) (>= 899)" }
+        if ($miss.Count) { $res = 'FAIL'; $line += '; A1 / A5 census FAIL: ' + ($miss -join ', ') }
+    }
+    else { $line += '; A1 / A5 census not judged (native crash)' }
     $merged = $null
     foreach ($sx in 'female', 'male') {
         if (-not $imp[$sx]) { continue }
@@ -1458,10 +2007,25 @@ Row 'CardImport.male.doc'   full 'cards-full' -OptIn             -Run { Invoke-C
 # texguard_repair.py --cross-check is a manual extra: every object byte-equal); .load (TC3): every patch / patch-grey bundle
 # opened through the catalog and every Texture2D loaded (0 mip assertions, 0 size errors); .cards (TC5): the guard-engaged
 # cards with the repaired copies off = their S1 baselines; .cache (TC6): the verdict cache; .quarantine: the crash quarantine
-# in one process (QC1-QC3; the real crash and the start after it, -phase crash / after, are a manual pair); .mesh: the
+# in one process (QC1-QC4; the real crash and the start after it, -phase crash / after, are a manual pair); .mesh: the
 # truncated meshes completed, every prefab of the effects pack loads; .cost (TC7): the first checks, then a second session
 # from the verdict cache (>= 99 %)
-Row 'TextureCheckTest.parity' full 'content'                     'TextureCheckTest.RunParity' @() 'Spike\out\texcheck\texcheck_parity_report.txt' -TimeoutMin 30
+# Phase 7.4a: no row rebuilds the Python side's copies (Cache\texguard, about 6.9 GB; Tools\texguard_repair.py --force by hand). Without the index or
+# with indexed copies gone the row is not started: WARN "not run: Cache/texguard missing (...)" with the command, instead of a FAIL per bundle.
+function Get-TexguardGap([string]$dir) {
+    $idx = Join-Path $dir 'repaired.tsv'
+    if (-not (Test-Path -LiteralPath $idx)) { return 'no repaired.tsv' }
+    $lines = @(Get-Content -LiteralPath $idx -Encoding UTF8 | Where-Object { $_ -and -not $_.StartsWith('#') })
+    if ($lines.Count -eq 0) { return 'repaired.tsv lists no copy' }
+    $gone = @($lines | Where-Object { $f = @($_ -split "`t"); $f.Count -lt 2 -or -not $f[1] -or -not (Test-Path -LiteralPath (Join-Path $dir ($f[1] -replace '/', '\'))) })
+    if ($gone.Count) { return "$($gone.Count) of $($lines.Count) indexed copies absent" }
+    return $null
+}
+Row 'TextureCheckTest.parity' full 'content' -Run {
+    $gap = Get-TexguardGap (Join-Path $CacheDir 'texguard')
+    if ($gap) { Add-Result 'TextureCheckTest.parity' 'WARN' 0 "not run: Cache/texguard missing ($gap); run python -I Tools\texguard_repair.py --force by hand (it rebuilds the copies, about 6.9 GB)" $null; return }
+    Invoke-Simple 'TextureCheckTest.parity' 'TextureCheckTest.RunParity' @() $false 'Spike\out\texcheck\texcheck_parity_report.txt' $false 30
+}
 Row 'TextureCheckTest.load'   full 'content,items,maps'          'TextureCheckTest.RunLoad' @() 'Spike\out\texcheck\texcheck_load_report.txt' -TimeoutMin 45
 Row 'TextureCheckTest.cards'  full 'content,chara-build,maker'   'TextureCheckTest.RunCards' @() 'Spike\out\texcheck\texcheck_cards_report.txt' -TimeoutMin 30
 Row 'TextureCheckTest.cache'  full 'content'                     'TextureCheckTest.RunCache' @() 'Spike\out\texcheck\texcheck_cache_report.txt' -TimeoutMin 15
@@ -1479,7 +2043,7 @@ Row 'TextureCheckTest.cost'   full 'content' -Run {
 }
 
 # ---- bundle ownership, the LRU and the byte budget (Phase 5.2 package O; -Full): BO2-BO7,
-# BOL, BOP, BOS headless (BO6: the S1 set built twice, once with a budget of 0, an eviction and an unload between every card);
+# BOL, BOP, BOS, BOD headless (BO6: the S1 set built twice, once with a budget of 0, an eviction and an unload between every card);
 # .maps: BOM in play mode (headless, -NoQuit): a replaced map releases its owner and counts as a destroyed realization. BO1 is
 # Mono.content; BO8 / BO9 are AssetRedirectTest and ThumbGuardTest.
 Row 'BundleOwnershipTest'      full 'content,maker,chara-build,items' 'BundleOwnershipTest.Run' @() 'Spike\out\bundles\bundle_ownership_report.txt' -TimeoutMin 30
@@ -1514,12 +2078,18 @@ Row 'AnimationTest.render'     graphics 'motion,chara-render'    'AnimationTest.
 Row 'SaveFormatTest.render'    graphics 'save,chara-render'      'SaveFormatTest.RunGraphics' @('-syncShaders') 'Spike\out\save\saveformat_graphics_report.txt'
 Row 'SceneRuntimeTest.render'  graphics 'scene,chara-render'     'SceneRuntimeTest.RunRender' @('-syncShaders') 'Spike\out\scene\scene_runtime_render_report.txt'
 Row 'ItemTest.render'          graphics 'items,shaders'          'ItemTest.RunRender' @('-syncShaders') 'Spike\out\items\item_render_report.txt'
-Row 'CharaDocBuildTest.render' graphics 'import,chara-render'    'CharaDocBuildTest.RunRender' @('-syncShaders') 'Spike\out\import\docbuild_render_report.txt'
+Row 'CharaDocBuildTest.render' graphics 'import,chara-render'    'CharaDocBuildTest.RunRender' @('-syncShaders') 'Spike\out\import\docbuild_render_report.txt' -DevInputs 'Tools/targets.json'
 Row 'SceneRuntimeTest.play'    graphics 'scene,maps,chara-build' 'SceneRuntimeTest.RunPlay' @() 'Spike\out\scene\scene_runtime_play_report.txt' -NoQuit
 Row 'MapShaderTest'            graphics 'maps,shaders'           'MapShaderTest.Run' @() 'Spike\out\maps\map_shader_report.txt'
 Row 'MapShaderTest.probe'      graphics 'maps,shaders'           'MapShaderTest.RunProbe' @() 'Spike\out\maps\map_shader_probe.txt' -NoQuit -TimeoutMin 30
 Row 'ModShaderTest'            graphics 'shaders'                'ModShaderTest.Run' @() 'Spike\out\modshaders\mod_shader_report.txt' -TimeoutMin 30
 Row 'MapRenderTest'            graphics 'maps,shaders'           'MapRenderTest.Run' @('-syncShaders') 'Spike\out\maps\map_render_report.txt' -NoQuit -TimeoutMin 40
+# MapRenderTest.hand (Phase 7.4a package C, the review's hand checks 9 and 10): Editor play with the app's URP asset, maps without characters, renders read
+# back into memory only (no image file): HC9 map 29's mirror through a camera whose viewport is a sub-rectangle of its target against the full-window view
+# of the same pose (inside the mirror's footprint mean |d| <= 2 and <= 1 % of pixels over 24; a mirrors-not-rendered control must exceed that), HC10 map 0's
+# SpeedTree billboards after a second load asked for while the first one unloads (counts, live mapped materials, the billboards-only view; hiding them as
+# the control). About 1 min (checks 9 s).
+Row 'MapRenderTest.hand'       graphics 'maps,shaders'           'MapRenderHandTest.Run' @('-syncShaders') 'Spike\out\maps\map_hand_report.txt' -NoQuit -TimeoutMin 20
 Row 'EffectsTest'              graphics 'effects'                'EffectsTest.Run' @() 'Spike\out\effects\effects_report.txt'
 Row 'EffectsTest.render'       graphics 'effects,player'         'EffectsTest.RunRender' @('-syncShaders') 'Spike\out\effects\effects_render_report.txt' -NoQuit -TimeoutMin 30
 Row 'EffectsTest.play'         graphics 'effects,maps,save'      'EffectsTest.RunPlay' @() 'Spike\out\effects\effects_play_report.txt' -NoQuit -TimeoutMin 30
@@ -1629,7 +2199,7 @@ Row 'BridgeAcceptance.play.routes' graphics 'routes,bridge,capture' 'BridgeTest.
 # PluginLoaderTest.play (Phase 5.1 packages L and S): play mode with the UI, port 17398, -pluginsDir
 # Spike\out\plugins\play (the sample and the probes; -stage re-stages it from the current builds inside the Unity process):
 # T3A, PL13 UI registration, the sample's SQ5-SQ11 over HTTP, PL14 leak rows, then a second session without a domain reload (T3B)
-Row 'PluginLoaderTest.play'    graphics 'plugins,ui,bridge,tools,ragdoll' 'PluginLoaderTest.Run' @('-stage') 'Spike\out\plugins\plugin_loader_play_report.txt' -NoQuit -TimeoutMin 20
+Row 'PluginLoaderTest.play'    graphics 'plugins,ui,bridge,tools,ragdoll,cloth' 'PluginLoaderTest.Run' @('-stage') 'Spike\out\plugins\plugin_loader_play_report.txt' -NoQuit -TimeoutMin 20
 # SetupTest.play (Phase 5.3 package F): Editor play with the UI, port 17398, on a fresh data root
 # under Spike\out\setup (the launch override's dataRoot: the project's settings file is never written) - FR5 (skip: the Studio
 # without HS2 content, the banner, setup.json skipped; -setup reopens the guide), SG1 (the settings page keeps unknown members,
@@ -1642,7 +2212,7 @@ Row 'SetupTest.play'           graphics 'setup,ui,bridge'        'SetupTest.Run'
 # Editor/TimelineTest_Play.cs) and TW1-TW5 the frame recording (record.* on bones9 and camera_dof, the PNG headers read as numbers,
 # record.json's step, the capture events of kind Record, the global pause and scene.step, one Timeline pass, the recorder's late
 # point without the bridge; Editor/TimelineTest_Record.cs). The recordings go under Spike\out\timeline\play_out
-Row 'TimelineTest.play'        graphics 'timeline,ui,capture,bridge' 'TimelineTest.RunPlay' @() 'Spike\out\timeline\timeline_play_report.txt' -NoQuit -TimeoutMin 25 -DevInputs 'Tools/targets.json'
+Row 'TimelineTest.play'        graphics 'timeline,ui,capture,bridge,cloth' 'TimelineTest.RunPlay' @() 'Spike\out\timeline\timeline_play_report.txt' -NoQuit -TimeoutMin 25 -DevInputs 'Tools/targets.json'
 # AdvancedPoseTest.play (Phase 6.3, 10.3; packages M and U): Editor play with the app and the UI, port
 # 17398; the parts are partial files found by name (Play_<part>): AO2 card modifiers and corrections on unbound and bound bones,
 # hand-stepped characters, AO3 a clip-bound channel, AO4 heels, the hips offset and the neck patterns, all in real frames
@@ -1656,7 +2226,8 @@ Row 'AdvancedPoseTest.play'    graphics 'advancedPose,ui,motion,bridge' 'Advance
 Row 'UiEscTest.play'           graphics 'ui'                     'UiEscTest.Run' @() 'Spike\out\ui\ui_esc_report.txt' -NoQuit -TimeoutMin 15 -DevInputs 'Tools/targets.json'
 # MaterialEditTest.play (Phase 6.4; packages I, U and R): Editor play with the app and the UI, port 17410: maps
 # load only in play mode, so the map groups live here (MI4, MI6 with MT7's map half, MI9, MI10, MIQ, MW4 on the largest vanilla map), with the
-# Materials view (MU1-MU11, MW3, MO7, MJU), Esc during a drag on every row and target (ML7), a drag that reloads the part under the pointer (ML12) and MO3's map half. Groups join through PlayGroups;
+# Materials view (MU1-MU11, MW3, MO7, MJU), Esc during a drag on every row and target (ML7), a drag that reloads the part under the pointer (ML12), MO3's map half
+# and MT9 (a sampler variant of a decoded image equal to it pixel for pixel on every mip level, read back from the GPU). Groups join through PlayGroups;
 # -only MU7+ML7 picks them; -only MW4 -mw4 "<ref>" -mw4LoadSec 600 (and -only MU8 likewise) measures another map by hand. About 5 min
 Row 'MaterialEditTest.play'    graphics 'materials,ui,items,maps' 'MaterialEditTest.RunPlay' @() 'Spike\out\maker\material_edit_play_report.txt' -NoQuit -TimeoutMin 25 -DevInputs 'Tools/targets.json'
 # ConstraintTest.play (Phase 6.5; packages O and U): Editor play with the app and the UI, port 17829, real frames: CO0 (the pass
@@ -1664,7 +2235,7 @@ Row 'MaterialEditTest.play'    graphics 'materials,ui,items,maps' 'MaterialEditT
 # name (Play_<part>); -only CO4+CU2 picks groups, -report <path> keeps a run apart. About 9 min
 Row 'ConstraintTest.play'      graphics 'constraints,ui,motion,bridge,timeline,ragdoll' 'ConstraintTest.RunPlay' @() 'Spike\out\constraints\constraint_play_report.txt' -NoQuit -TimeoutMin 25 -DevInputs 'Tools/targets.json'
 # WetTest.render (Phase 6.6; packages R, W, C): edit mode inside the production URP asset, BR-Chan and HERO107, images in memory and judged by numbers,
-# no picture is written: the drawing WD0-WD7, WD9, the mirror WO1-WO7, WO9, WO10, the rebuilds WB1-WB9, WB11, WB14, WB15, the rig WR0, WD8, WD8a, WD10, the file WF7, WF8, WF9b,
+# no picture is written: the drawing WD0-WD7, WD9, the mirror WO1-WO7, WO9-WO11, the rebuilds WB1-WB9, WB11, WB11a, WB14, WB15, the rig WR0, WD8, WD8a, WD8b, WD10, the file WF7, WF8, WF9b,
 # the commands with a bake WR1r-WR3r, WE1r. WB5 stages the body probe under Spike\out\wet\plugins. Parts are found by name (Render_<part>); -only WD1+WB2 picks groups, -report
 # <path> keeps a run apart. WD3's spill reports by WARN (bar 0.01 % of a garment's pixels). About 1 min
 Row 'WetTest.render'      graphics 'wet,shaders,chara-render,capture,ragdoll' 'WetTest.RunRender' @('-syncShaders') 'Spike\out\wet\wet_render_report.txt' -TimeoutMin 25 -DevInputs 'Tools/targets.json'
@@ -1708,26 +2279,176 @@ Row 'BakeTest.render.import' graphics 'bake,import,shaders' -DevInputs 'Tools/ta
 Row 'BakeTest.play'       graphics 'bake,tools,ui,bridge'        'BakeTest.RunPlay' @() 'Spike\out\bake\bake_play_report.txt' -NoQuit -TimeoutMin 25 -DevInputs 'Tools/targets.json'
 # ScriptTest.play (Phase 6.9; packages P, X, G, U): Editor play, the app started by the parts that need it on port 17919 (the UI on), real frames, BR-Chan and
 # HERO107, images in memory, recorded frames counted and deleted: JP9 the failures, JC2-JC4, JC6 the generic commands, JR1, JR2 the skin in a capture, JX5r the app with bridge.enabled false,
-# JR3 a recorded play, JR6 the mosaic rule on a moving member through the capture paths, JD3 save and load (printed, not acceptance), JE2s, JP8s, JU1-JU5 the panel. Parts are found
+# JR3 a recorded play, JR7 a stop during a recorded play stops its recording, JR6 the mosaic rule on a moving member through the capture paths, JD3 save and load (printed, not acceptance), JE2s, JP8s, JU1-JU5 the panel. Parts are found
 # by name (Play_<part>, Editor/ScriptTest*.cs); -only JR1+JC2 picks groups, -report <path> keeps a run apart
-Row 'ScriptTest.play'     graphics 'script,timeline,capture,tools,ui' 'ScriptTest.RunPlay' @() 'Spike\out\script\script_play_report.txt' -NoQuit -TimeoutMin 45 -DevInputs 'Tools/targets.json'
+Row 'ScriptTest.play'     graphics 'script,timeline,capture,tools,ui,cloth' 'ScriptTest.RunPlay' @() 'Spike\out\script\script_play_report.txt' -NoQuit -TimeoutMin 45 -DevInputs 'Tools/targets.json'
+# ClothTest.render (Phase 7.1; package R): graphics edit mode, images in memory: ER4 drawn = data (a draped garment against a plain mesh holding the
+# CPU-skinned drape), ER6 the bake of a drape, ER8 the wet film on a draped garment, EV1 the mosaic rule with cloth (Editor/MosaicTest_Cloth.cs: HERO107's top as cloth, a draped and a live garment, marker and positive
+# control per moment), through CaptureService.RenderSync on the host view camera (Editor/ClothTest_Render.cs); -only ER4+EV1 picks groups
+Row 'ClothTest.render'    graphics 'cloth,capture,chara-render' 'ClothTest.RunRender' @('-syncShaders') 'Spike\out\cloth\cloth_render_report.txt' -TimeoutMin 30 -DevInputs 'Tools/targets.json'
+# ClothTest.play (Phase 7.1, 16.1; package R): Editor play with the app on port 17989, real frames: EK8 the live clock (a pause holds, scene.step equals recorded frames, a running frame
+# over maxSubsteps drops the rest), EC9 the map floor through the map query on the maps that load, EC13 the live floor following a map load and a map move, EL9 a scene with cloth saved and loaded in the app (Editor/ClothTest_Play.cs)
+Row 'ClothTest.play'      graphics 'cloth,bridge' 'ClothTest.RunPlay' @() 'Spike\out\cloth\cloth_play_report.txt' -NoQuit -TimeoutMin 40 -DevInputs 'Tools/targets.json'
+# DrapeTest.render (Phase 7.2; package R): graphics edit mode, images in memory only and judged by numbers: DO3 double-sided seen from behind, DO6
+# the bake of a drape as drawn, DY4-DY6 the coverage textures and their pixels, DV1-DV3 the mosaic rule on drapes that expose the body (Editor/MosaicTest_Drape.cs: the walk with a
+# marker and a positive control per moment; its short coverage moments per walk), DD12's captures (Editor/DrapeTest_Render.cs); -only DY4+DV1 picks groups
+Row 'DrapeTest.render'    graphics 'cloth,capture,chara-render' 'DrapeTest.RunRender' @('-syncShaders') 'Spike\out\drape\drape_render_report.txt' -TimeoutMin 30 -DevInputs 'Tools/targets.json'
+# DrapeTest.play (Phase 7.2; package U): Editor play with the app and the UI, port 17990, real frames, BR-Chan and HERO107 with the idle row standing
+# still: DF4 (with the panel's appearance and the section), DF6, DD11, DD3, DD4, DD5, DU3, DD12, DD13, DW14, DD10, DO7 through ui.input and ui.state. Parts Play_U1..U6
+# (Editor/DrapeTest_Play.cs); -only DD3+DD11 picks groups, -report <path> keeps a run apart. About 1 min. The row takes the last run's layout.json away first (as RagdollTest.play),
+# else DF4 reads the panel registered at start in the region the last run left it in
+Row 'DrapeTest.play'      graphics 'cloth,ui,bridge' -DevInputs 'Tools/targets.json' -Run {
+    Remove-Item -LiteralPath (Join-Path $Project 'Spike\out\drape\play_userdata\config\layout.json') -Force -ErrorAction SilentlyContinue
+    Invoke-Simple 'DrapeTest.play' 'DrapeTest.RunPlay' @() $true 'Spike\out\drape\drape_play_report.txt' $true 30
+}
+# UndressTest.render (Phase 7.3; package R): graphics edit mode, images in memory only and judged by numbers: OB0g the take-off's bake
+# inside one transaction, OB5 the item's mesh equals the copy at stage D, OB6 a torn garment's bake, OB8g a piece's item, OT10 coverage after a hole, the five walks OV1-OV5 of
+# 15.5 (Editor/MosaicTest_Undress.cs: a marker and a positive control per moment, moments judged as visible, covered or marker only), OV6, OV7; both variants in every group
+# (Editor/UndressTest_Render.cs, UndressTest_Piece.cs; Render_<part>); -only OV1+OV2 picks groups. About 8 min
+Row 'UndressTest.render'  graphics 'cloth,capture,chara-render' 'UndressTest.RunRender' @('-syncShaders') 'Spike\out\undress\undress_render_report.txt' -TimeoutMin 30 -DevInputs 'Tools/targets.json'
+# UndressTest.play (Phase 7.3; package U): Editor play with the app and the UI, port 17960, real frames, BR-Chan (and HERO107) added through
+# the UI path with the defaults: the section «Undress, tear, grab» and the drape tool's modes through ui.input and ui.state: OP1-OP12, OP10E, OD6 (UI), OC2 (UI), OW11 (UI)
+# (Editor/UndressTest_Play.cs); -only OP1+OP2 picks groups, -report <path> keeps a run apart. About 2 min of play. The row takes the last run's layout.json away first
+Row 'UndressTest.play'    graphics 'cloth,ui,bridge' -DevInputs 'Tools/targets.json' -Run {
+    Remove-Item -LiteralPath (Join-Path $Project 'Spike\out\undress\play_userdata\config\layout.json') -Force -ErrorAction SilentlyContinue
+    Invoke-Simple 'UndressTest.play' 'UndressTest.RunPlay' @() $true 'Spike\out\undress\undress_play_report.txt' $true 40
+}
+# TearLookTest.render.* (Phase 7.3a; packages R, R2, Re, G): graphics edit mode inside the production URP asset (-syncShaders), images in memory
+# only and judged by numbers, each part in a Unity process of its own and the walks one a process (a describe-only render keeps its targets until its process ends: ON17).
+# TearLookTest.RunRender's groups (the parts LookR_<part> of Editor/TearLookTest*.cs and Editor/MosaicTest_TearLook*.cs, partial files of UndressTest) are read from the
+# sources when the row runs and split:
+#   .look   every group outside TearLookTest_Shots.cs that is not a walk (QV<n>), a probe (QPR<n>: report only, run by name) or opt-in (QW10p): QB1, QL7L, QL7, QN14 (report),
+#           QLP2, QL8 and the render groups added after them (QB2, QB3, QL6, QL1h, QL5, QE4 drawn, ...)
+#   .shots  the groups of TearLookTest_Shots.cs' LookR_ parts but the opt-in QW10p: QG1-QG10, QG8b, QG8m, QU4, QG9, QB4, QGL, QW5 (print)
+#   .walks  every walk QV<n> (Editor/MosaicTest_TearLook.cs: a marker and a positive control a moment) in its own process, result lines TearLookTest.render.walks.QV<n>
+#   .bench  G's swatch bench TearLookSwatch.Run with its default groups (no -images; ID needs -idprobe and IDT -idtorn): QL1-QL4, QL9, QLE, QF1-QF7, QF6S, M2's line
+# A RunRender line counts the groups it named against the "== <id>" headers of its report ("groups n of n printed"); a group named and not printed is a FAIL. Every RunRender
+# process also prints the device lines of the parts LookR_A1_Bake and LookR_V1_Walks. -Only 'TearLookTest.render.*' runs them all; by hand: TearLookTest.RunRender -syncShaders
+# -only <groups> -report <path> (the helpers' parameters are not named $only: PowerShell's dynamic scope would hand them to Want, which reads the runner's -Only)
+function Get-LookRenderGroups {
+    $o = @{ Look = [System.Collections.Generic.List[string]]::new(); Shots = [System.Collections.Generic.List[string]]::new()
+        Walks = [System.Collections.Generic.List[string]]::new(); Left = [System.Collections.Generic.List[string]]::new() }
+    $ed = Join-Path $Project 'Assets\HS2Next\Editor'
+    $files = @(Get-ChildItem -LiteralPath $ed -Filter 'TearLookTest*.cs' -File) + @(Get-ChildItem -LiteralPath $ed -Filter 'MosaicTest_TearLook*.cs' -File)
+    foreach ($f in ($files | Sort-Object Name)) {
+        $part = ''
+        foreach ($l in [IO.File]::ReadAllLines($f.FullName)) {
+            if ($l -match 'static\s+void\s+(Look[HR]_\w+)\s*\(') { $part = $Matches[1]; continue }
+            if ($part -notlike 'LookR_*') { continue }
+            foreach ($m in [regex]::Matches($l, 'Group\("([A-Za-z0-9]+)"')) {
+                $g = $m.Groups[1].Value
+                if ($o.Look.Contains($g) -or $o.Shots.Contains($g) -or $o.Walks.Contains($g) -or $o.Left.Contains($g)) { continue }
+                if ($g -match '^QPR\d' -or $g -eq 'QW10p') { $o.Left.Add($g) }
+                elseif ($g -match '^QV\d+$') { $o.Walks.Add($g) }
+                elseif ($f.Name -eq 'TearLookTest_Shots.cs') { $o.Shots.Add($g) }
+                else { $o.Look.Add($g) }
+            }
+        }
+    }
+    return $o
+}
+function Invoke-LookRender([string]$id, [string[]]$groups, [string]$rel, [int]$timeoutMin) {
+    if (@($groups).Count -eq 0) { Add-Result $id 'FAIL' 0 'no render group found in Editor/TearLookTest*.cs or MosaicTest_TearLook*.cs' $null; return }
+    if (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null; return }
+    $r = Invoke-Unity $id 'TearLookTest.RunRender' @('-syncShaders', '-only', ($groups -join '+'), '-report', (Join-Path $Project $rel)) $true $rel $timeoutMin $false
+    $sum = Read-Summary $r.Report
+    $res = Judge $r $sum
+    $line = $sum.Line
+    if ($r.Code -ne 0) { $line = "exit $($r.Code); $line" }
+    $heads = @()
+    if ($r.Report -and (Test-Path -LiteralPath $r.Report)) {
+        $heads = @(Get-Content -LiteralPath $r.Report -Encoding UTF8 | ForEach-Object { $_.TrimStart([char]0xFEFF) } | Where-Object { $_ -match '^== \S' } | ForEach-Object { ($_ -split ' ', 3)[1] })
+    }
+    $missing = @($groups | Where-Object { $_ -notin $heads })
+    $line += "; groups $(@($groups).Count - $missing.Count) of $(@($groups).Count) printed ($($groups -join ','))"
+    if ($missing.Count) { $res = 'FAIL'; $line += "; NOT PRINTED: $($missing -join ',')" }
+    Add-Result $id $res $r.Minutes $line $r.Report
+}
+Row 'TearLookTest.render.look'  graphics 'cloth,capture,chara-render,shaders' -DevInputs 'Tools/targets.json' -Run {
+    $lg = Get-LookRenderGroups
+    Invoke-LookRender 'TearLookTest.render.look' $lg.Look 'Spike\out\tearlook\tearlook_render_report.txt' 45
+}
+Row 'TearLookTest.render.shots' graphics 'cloth,capture,chara-render,shaders' -DevInputs 'Tools/targets.json' -Run {
+    $lg = Get-LookRenderGroups
+    Invoke-LookRender 'TearLookTest.render.shots' $lg.Shots 'Spike\out\tearlook\tearlook_render_shots_report.txt' 45
+}
+Row 'TearLookTest.render.walks' graphics 'cloth,capture,chara-render,shaders' -ResultIds 'TearLookTest.render.walks.*' -DevInputs 'Tools/targets.json' -Run {
+    $lg = Get-LookRenderGroups
+    if ($lg.Walks.Count -eq 0) { Add-Result 'TearLookTest.render.walks' 'FAIL' 0 'no walk (QV<n>) found in Editor/MosaicTest_TearLook*.cs or TearLookTest*.cs' $null }
+    foreach ($w in $lg.Walks) { Invoke-LookRender "TearLookTest.render.walks.$w" @($w) "Spike\out\tearlook\tearlook_render_report_$w.txt" 20 }
+}
+Row 'TearLookTest.render.bench' graphics 'cloth,capture,chara-render,shaders' -Run {
+    Invoke-Simple 'TearLookTest.render.bench' 'TearLookSwatch.Run' @('-syncShaders') $true 'Spike\out\tearlook\swatch_report.txt' $false 30
+}
+# TearLookTest.swatch (Phase 7.3a, 17.7; package G; opt-in, report only): the swatch bench's images (TearLookSwatch.Run -only IMG -images <folder>): the swatch sheet alone on a
+# flat background with a synthetic weave or an outer garment's material of 17.7's list, never a character. The images go to the folder the environment variable
+# HS2N_SWATCH_IMAGES names, which must lie outside the project (17.7: not in the repository, not committed, deleted when the work ends); unset or inside the project: FAIL
+Row 'TearLookTest.swatch' graphics 'shaders' -OptIn -Run {
+    $id = 'TearLookTest.swatch'
+    $img = $env:HS2N_SWATCH_IMAGES
+    $full = if ($img) { [IO.Path]::GetFullPath($img) } else { $null }
+    if (-not $full) { Add-Result $id 'FAIL' 0 'HS2N_SWATCH_IMAGES is not set (a folder outside the project for the swatch images, spec 17.7)' $null }
+    elseif ($full.StartsWith([IO.Path]::GetFullPath($Project).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { Add-Result $id 'FAIL' 0 "HS2N_SWATCH_IMAGES lies inside the project ($full): spec 17.7 keeps the images outside it" $null }
+    else {
+        New-Item -ItemType Directory -Force -Path $full | Out-Null
+        Invoke-Simple $id 'TearLookSwatch.Run' @('-syncShaders', '-only', 'IMG', '-images', $full, '-report', (Join-Path $Project 'Spike\out\tearlook\swatch_images_report.txt')) $true 'Spike\out\tearlook\swatch_images_report.txt' $false 20
+    }
+}
+# TearLookTest.play (Phase 7.3a, 17.1; package U): Editor play with the app and the UI, port 17977, real frames, BR-Chan added through the UI path with the defaults: the
+# section «Tear look», «Damage» and «Quick tear», the tool's «Mend», «Weak spots» and small «Cut» click, the Ragdoll panel's shot holes, through ui.input and ui.state: QP1-QP10,
+# QPD, QPF, QU3 and the «Quick tear» clicks' way timed (print) (Editor/TearLookTest_Play.cs, class TearLookPlay); -only QP3+QP7 picks groups, -report <path> keeps a run apart.
+# About 2 min of play. The row takes the last run's layout.json away first
+Row 'TearLookTest.play'   graphics 'cloth,ui,bridge' -DevInputs 'Tools/targets.json' -Run {
+    Remove-Item -LiteralPath (Join-Path $Project 'Spike\out\tearlook\play_userdata\config\layout.json') -Force -ErrorAction SilentlyContinue
+    Invoke-Simple 'TearLookTest.play' 'TearLookPlay.Run' @() $true 'Spike\out\tearlook\tearlook_play_report.txt' $true 40
+}
+# ChainTest.render (Phase 7.4, 19.4; package T): graphics edit mode (-syncShaders), images in memory only: the walks IV1-IV5 (36 moments each, 7.3's OV method: at least 30
+# judged with at least 18 v, markers 0, a positive control in each line) on the chain-rich variant (inner bottom and pantyhose off by state, accessories inactive) in both
+# variants (hair.use at the origin; the State tab switch's op per part at (0, 10, 0)), and IV6 (the mosaic set's bytes with and without hair physics). Parts ChainR_ of
+# UndressTest (Editor/ChainTest_Render.cs). The mosaic code is not edited. About 15 min
+Row 'ChainTest.render'    graphics 'cloth,capture,chara-render' -DevInputs 'Tools/targets.json' -Run {
+    Invoke-Simple 'ChainTest.render' 'ChainTest.RunRender' @('-syncShaders') $true 'Spike\out\chain\chain_render_report.txt' $false 60
+}
+# ChainTest.play (Phase 7.4, 19.7, IW5; package T): Editor play with the app and the UI, port 18021, real frames, BR-Chan added through the UI path with the defaults and
+# the chain-rich items: IQ1c-IQ6c and IQ9c through the bridge's ui.input / ui.action on the heaviest chains (U74 in UiPanelsTest.play runs IQ1-IQ9 on BR-Chan's own),
+# IW5p (a timed hair.wind ramp in real frames) (Editor/ChainTest_Play.cs, class ChainPlay); -only IQ1c+IW5p picks groups. The row takes the last run's layout.json away first
+Row 'ChainTest.play'      graphics 'cloth,ui,bridge' -DevInputs 'Tools/targets.json' -Run {
+    Remove-Item -LiteralPath (Join-Path $Project 'Spike\out\chain\play_userdata\config\layout.json') -Force -ErrorAction SilentlyContinue
+    Invoke-Simple 'ChainTest.play' 'ChainTest.RunPlay' @() $true 'Spike\out\chain\chain_play_report.txt' $true 40
+}
 # UpdateCheck.play (after 1.0.0; about 3 min): python -I Tools\update_check_test.py - a local
-# release server on 127.0.0.1:17641, then BridgeServe with the UI (-ui -updateCheck -updateCheckUrl; the script starts it through
-# unity_batch, which takes the Unity lock): the dialog at start for a newer release, Skip this version, by hand the latest / HTTP
-# 403 / no server, the request headers. Never reaches GitHub; the project's UserData\config\update_check.json is put back.
+# release server on 127.0.0.1:17641, then BridgeServe with the UI on bridge port 17642, refused when busy (-ui -updateCheck
+# -updateCheckUrl; the script starts it through unity_batch, which takes the Unity lock): the dialog at start for a newer
+# release, Skip this version, by hand the latest / HTTP 403 / no server, the request headers. Never reaches GitHub; the
+# project's UserData\config\update_check.json is moved aside for the run and put back.
 # Report Spike\out\update_check\report.txt (last line "RESULT: PASS|FAIL (n failed)"); exit 0 pass, 1 fail.
 Row 'UpdateCheck.play' graphics 'setup,ui' -Run {
     $id = 'UpdateCheck.play'
     $script = Join-Path $PSScriptRoot 'update_check_test.py'
     $rep = Join-Path $Project 'Spike\out\update_check\report.txt'
     if (Test-Path -LiteralPath $rep) { Remove-Item -LiteralPath $rep -Force }
-    $p = Invoke-Process $id 'python' @('-I', $script) 25 $false
+    $p = Invoke-Process $id 'python' @('-I', $script) 25
     $last = if (Test-Path -LiteralPath $rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_ -like 'RESULT:*' } | Select-Object -Last 1) -join '' } else { '' }
     Add-Result $id $(if ($p.Code -eq 0) { 'PASS' } else { 'FAIL' }) $p.Minutes ("exit $($p.Code); " + $(if ($last) { $last } else { 'no report' })) $(if (Test-Path -LiteralPath $rep) { $rep } else { $null })
 }
 
 # ---- player group (Phase 2.5; not with -Quick)
-Row 'PlayerBuild.app' player 'player,shaders,setup' -Run { $null = Invoke-PlayerBuild 'PlayerBuild.app' 'PlayerBuild.BuildApp' 'Builds\App.build_report.txt' $true }
+# -AppDir (Phase 7.4): the app player goes to that folder (PlayerBuild -buildOut; a folder relative to the project, its report beside it as <folder>.build_report.txt)
+Row 'PlayerBuild.app' player 'player,shaders,setup' -Run {
+    if ([IO.Path]::IsPathRooted($AppDir)) { Add-Result 'PlayerBuild.app' 'FAIL' 0 "-AppDir ${AppDir}: give the folder relative to the project" $null; return }
+    $ab = if ($AppDir.TrimEnd('\') -eq 'Builds\App') { @() } else { @('-buildOut', $AppExe) }
+    $null = Invoke-PlayerBuild 'PlayerBuild.app' 'PlayerBuild.BuildApp' "$($AppDir.TrimEnd('\')).build_report.txt" $true $ab
+}
+
+# PlayerBuild.appdev (Phase 7.4a package M): the app player as a development build (PlayerBuild.BuildAppDevelopment, BuildOptions.Development; the
+# method refuses Builds\App, Builds\AppPrev and Builds\Dist) into -AppDevDir (default Builds\AppDev): a release player has no allocation counter,
+# AllocCheck.devplayer runs on this one. Its report is <folder>.build_report.txt beside it; not the release player, so no program cap or binary scan.
+# Whole -Full only (or -Only); about 2-4 min incremental.
+Row 'PlayerBuild.appdev' player 'player,setup' -WholeSuite -Run {
+    if ([IO.Path]::IsPathRooted($AppDevDir)) { Add-Result 'PlayerBuild.appdev' 'FAIL' 0 "-AppDevDir ${AppDevDir}: give the folder relative to the project" $null; return }
+    if ($AppDevDir.TrimEnd('\') -in 'Builds\App', 'Builds\AppPrev', 'Builds\Dist') { Add-Result 'PlayerBuild.appdev' 'FAIL' 0 "-AppDevDir ${AppDevDir}: a development build never goes there" $null; return }
+    $null = Invoke-PlayerBuild 'PlayerBuild.appdev' 'PlayerBuild.BuildAppDevelopment' "$($AppDevDir.TrimEnd('\')).build_report.txt" $false @('-buildOut', $AppDevExe)
+}
 
 # ---- Phase 5.3: the distribution package and the bare exe.
 # PlayerBuild.dist (package B's script): & Tools\package_dist.ps1 without -Zip assembles Builds\Dist\HS2Next from the tested
@@ -1736,16 +2457,18 @@ Row 'PlayerBuild.app' player 'player,shaders,setup' -Run { $null = Invoke-Player
 # binary scan with --all-files: a pdb / source / game / path / profile / e-mail / token hit in an assembly built here or a data
 # file fails, a vendor file passes within its baseline), DP4 (the build.json values). Exit 0 / 1; report
 # Builds\Dist\package_report.txt (first line RESULT: PASS | FAIL). The zip is the release run's (-Zip), never this row's.
-$DistDir = Join-Path $Project 'Builds\Dist\HS2Next'
+$DistRoot = if ([IO.Path]::IsPathRooted($DistOut)) { $DistOut } else { Join-Path $Project $DistOut }
+$DistDir = Join-Path $DistRoot 'HS2Next'
 Row 'PlayerBuild.dist' player 'player,setup,publication' -Run {
     $id = 'PlayerBuild.dist'
     $t0 = Get-Date
-    if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 'no app player (Builds\App\HS2Next.exe): run PlayerBuild.app' $null; return }
+    if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 "no app player ($AppDir\HS2Next.exe): run PlayerBuild.app" $null; return }
     $console = Join-Path $OutDir 'PlayerBuild.dist.console.txt'
     Write-Host ("[run_tests] {0} {1,-26} Tools\package_dist.ps1" -f (Get-Date -Format 'HH:mm:ss'), $id)
-    & (Join-Path $PSScriptRoot 'package_dist.ps1') *>&1 | ForEach-Object { "$_" } | Out-File -FilePath $console -Encoding utf8
+    # the app player of the run (-AppDir) is what gets packaged, into -DistOut (Phase 7.4a: the row packaged Builds\App whatever -AppDir said)
+    & (Join-Path $PSScriptRoot 'package_dist.ps1') -App $AppDirFull -Dist $DistRoot *>&1 | ForEach-Object { "$_" } | Out-File -FilePath $console -Encoding utf8
     $code = $LASTEXITCODE
-    $rep = Copy-PlayerReport $id (Join-Path $Project 'Builds\Dist\package_report.txt')
+    $rep = Copy-PlayerReport $id (Join-Path $DistRoot 'package_report.txt') $t0
     $lines = if ($rep -and (Get-Item -LiteralPath $rep).LastWriteTime -ge $t0.AddSeconds(-5)) { @(Get-Content -LiteralPath $rep -Encoding UTF8) } else { @() }
     $first = if ($lines.Count) { $lines[0] } else { 'no report written' }
     $res = if ($code -eq 0 -and $first -eq 'RESULT: PASS') { 'PASS' } else { 'FAIL' }
@@ -1776,8 +2499,8 @@ Row 'PluginKit.dist' player 'plugins,publication,player,ragdoll,bake' -Run {
     elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
     else {
         $out = Join-Path $PlayerOut 'pluginkit'
-        $p = Invoke-Process $id 'python' @('-I', $script, '--project', $Project, '--out', $out, '--port', '17388', '--timeout-min', '12') 15 $true $true
-        $rep = Copy-PlayerReport $id (Join-Path $out 'pluginkit_report.txt')
+        $p = Invoke-Process $id 'python' @('-I', $script, '--project', $Project, '--app', $AppDirFull, '--out', $out, '--port', '17388', '--timeout-min', '12') 15 $true $true
+        $rep = Copy-PlayerReport $id (Join-Path $out 'pluginkit_report.txt') $p.Start
         $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
         $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
         $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
@@ -1803,7 +2526,7 @@ Row 'PluginKit.dist' player 'plugins,publication,player,ragdoll,bake' -Run {
 function Invoke-BareExeRow([string]$id, [string]$scriptName, [string[]]$extra, [string]$outName, [string]$reportName, [int]$timeoutMin) {
     $t0 = Get-Date
     $script = Join-Path $PSScriptRoot $scriptName
-    if (-not (Test-Path -LiteralPath $script)) { Add-Result $id 'WARN' 0 "Tools\$scriptName not present yet (not run)" $null; return }
+    if (-not (Test-Path -LiteralPath $script)) { Add-Result $id 'FAIL' 0 "Tools\$scriptName is missing" $null; return }
     if (-not (Test-Path -LiteralPath (Join-Path $DistDir 'HS2Next.exe'))) { Add-Result $id 'FAIL' 0 'no distribution folder (Builds\Dist\HS2Next): run PlayerBuild.dist' $null; return }
     $tg = Get-Date
     while ((Get-GameRunning).Count -and ((Get-Date) - $tg).TotalMinutes -lt 30) { Write-Host "[run_tests] $id`: the game gate holds (waiting)"; Start-Sleep -Seconds 30 }
@@ -1813,12 +2536,12 @@ function Invoke-BareExeRow([string]$id, [string]$scriptName, [string[]]$extra, [
     $out = Join-Path $PlayerOut $outName
     Remove-TreeSafe $out
     New-Item -ItemType Directory -Force $out | Out-Null
-    if (-not (Enter-WindowedLocks $id $timeoutMin)) { Add-Result $id 'FAIL' ((Get-Date) - $t0).TotalMinutes "exit 126; the GPU / input locks stayed held for $LockWaitMin min" $null; return }
+    if (-not (Enter-WindowedLocks $id $timeoutMin)) { Add-Result $id 'FAIL' ((Get-Date) - $t0).TotalMinutes "exit 126; $(if ($LockError) { $LockError } else { "the GPU / input locks stayed held for $LockWaitMin min" })" $null; return }
     try {
         if (-not (Wait-PortFree 17322 0)) { Add-Result $id 'WARN' ((Get-Date) - $t0).TotalMinutes 'not run: port 17322 busy' $null; return }
         $p = Invoke-Process $id 'python' (@('-I', $script, '--dist', $DistDir, '--project', $Project, '--out', $out, '--port', '17322', '--timeout-min', "$($timeoutMin - 2)") + $extra) $timeoutMin $false $true
     } finally { Exit-WindowedLocks }
-    $rep = Copy-PlayerReport $id (Join-Path $out $reportName)
+    $rep = Copy-PlayerReport $id (Join-Path $out $reportName) $p.Start
     $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
     $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
     $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
@@ -1856,7 +2579,7 @@ Row 'PlayerSmoke' player 'player,chara-render' -DevInputs 'Tools/targets.json' -
         New-Item -ItemType Directory -Force $out | Out-Null
         $p = Invoke-Process 'PlayerSmoke' $SmokeExe @('-batchmode', '-smoke', $out, '-settings', $settingsFile, '-cacheDir', $PlayerCache,
             '-logFile', (Join-Path $out 'player.log')) 15
-        $rep = Copy-PlayerReport 'PlayerSmoke' (Join-Path $out 'smoke_report.txt')
+        $rep = Copy-PlayerReport 'PlayerSmoke' (Join-Path $out 'smoke_report.txt') $p.Start
         $sum = Read-Summary $rep
         $res = if ($p.Code -ne 0) { 'FAIL' } else { $sum.Result }
         $render = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_ -like 'render front:*' } | ForEach-Object { ($_ -split ' -> ')[1] }) -join '' } else { '' }
@@ -1880,7 +2603,7 @@ Row 'BridgeAcceptance.player' player 'player,bridge,maps,items,chara-render,effe
             '-acceptCompare', (Join-Path $SpikeOut 'bridge\out\shots'), '-settings', $settingsFile, '-cacheDir', $PlayerCache,
             '-userData', (Join-Path $out 'userdata'), '-bridgeOutputDir', (Join-Path $out 'out'), '-bridgePort', '17397',
             '-logFile', (Join-Path $out 'player.log')) 20
-        $rep = Copy-PlayerReport $id (Join-Path $out 'bridge_accept_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'bridge_accept_report.txt') $p.Start
         $sum = Read-Summary $rep
         $res = if ($p.Code -ne 0) { 'FAIL' } else { $sum.Result }
         $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed)' } 3 { ' (watchdog)' } 124 { ' (no exit: stopped)' } default { ' (crash?)' } }
@@ -1911,7 +2634,7 @@ Row 'BridgeAcceptance.player.ui' player 'player,bridge,ui,routes,capture' -DevIn
             '-acceptCompare', (Join-Path $SpikeOut 'bridge\out\shots'), '-settings', $settingsFile, '-cacheDir', $PlayerCache,
             '-userData', (Join-Path $out 'userdata'), '-bridgeOutputDir', (Join-Path $out 'out'), '-bridgePort', '17393',
             '-logFile', (Join-Path $out 'player.log')) 20
-        $rep = Copy-PlayerReport $id (Join-Path $out 'bridge_accept_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'bridge_accept_report.txt') $p.Start
         $sum = Read-Summary $rep
         $res = if ($p.Code -ne 0) { 'FAIL' } else { $sum.Result }
         $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed)' } 3 { ' (watchdog)' } 124 { ' (no exit: stopped)' } default { ' (crash?)' } }
@@ -1942,7 +2665,7 @@ Row 'ThumbScroll.player' player 'maker,ui,player' -DevInputs 'Tools/targets.json
             '-thumbDiskCache', 'off', '-settings', $settingsFile, '-cacheDir', $PlayerCache,
             '-userData', (Join-Path $out 'userdata'), '-bridgeOutputDir', (Join-Path $out 'out'), '-bridgePort', '17391',
             '-logFile', (Join-Path $out 'player.log')) 35
-        $rep = Copy-PlayerReport $id (Join-Path $out 'bridge_accept_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'bridge_accept_report.txt') $p.Start
         $sum = Read-Summary $rep
         $res = if ($p.Code -ne 0) { 'FAIL' } else { $sum.Result }
         $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed)' } 3 { ' (watchdog)' } 124 { ' (no exit: stopped)' } default { ' (crash?)' } }
@@ -1964,13 +2687,13 @@ Row 'ThumbScroll.player' player 'maker,ui,player' -DevInputs 'Tools/targets.json
 Row 'BridgeChecks.player' player 'player,bridge' -Run {
     $id = 'BridgeChecks.player'
     $script = Join-Path $PSScriptRoot 'player_checks.py'
-    if (-not (Test-Path $script)) { Add-Result $id 'WARN' 0 'Tools\player_checks.py not present yet (skipped)' $null }
+    if (-not (Test-Path $script)) { Add-Result $id 'FAIL' 0 'Tools\player_checks.py is missing' $null }
     elseif (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 'no app player (Builds\App\HS2Next.exe): run PlayerBuild.app' $null }
     elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
     else {
         $out = Join-Path $PlayerOut 'checks'
         $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17399', '--timeout-min', '20') 25
-        $rep = Copy-PlayerReport $id (Join-Path $out 'player_checks_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'player_checks_report.txt') $p.Start
         $last = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() } | Select-Object -Last 1) -join '' } else { '' }
         $res = 'FAIL'
         if ($p.Code -eq 0 -and $last -match 'SUMMARY: (\d+) PASS, (\d+) FAIL') { $res = if ([int]$Matches[2] -eq 0) { 'PASS' } else { 'FAIL' } }
@@ -1991,7 +2714,7 @@ Row 'BridgeChecks.player' player 'player,bridge' -Run {
 # against the player's own Api; PA1 lists the three loaded, PK1 / PK2 call the kit samples, KD9 disables and enables the
 # Sequencer at run time (counts back, seq.get equal); the key numbers add the PK1, PK2 and KD9 verdicts. Phase 6.8: the kit's
 # third sample Shapes loads beside them (PA1 counts it) and PK3 reads its five rows and builds its torus with its eight FK bones.
-Row 'PluginCheck.player' player 'player,plugins,tools,ragdoll,bake' -Run {
+Row 'PluginCheck.player' player 'player,plugins,tools,ragdoll,bake,cloth' -Run {
     $id = 'PluginCheck.player'
     $script = Join-Path $PSScriptRoot 'plugin_player_check.py'
     if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 'no app player (Builds\App\HS2Next.exe): run PlayerBuild.app' $null }
@@ -2000,7 +2723,7 @@ Row 'PluginCheck.player' player 'player,plugins,tools,ragdoll,bake' -Run {
         $out = Join-Path $PlayerOut 'plugins'
         $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17394', '--timeout-min', '20',
             '--api-dir', (Join-Path $Project 'Tests\Plugins\fixtures\api10')) 25
-        $rep = Copy-PlayerReport $id (Join-Path $out 'plugin_player_check_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'plugin_player_check_report.txt') $p.Start
         $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
         $last = if ($lines.Count) { $lines[-1] } else { '' }
         $res = 'FAIL'
@@ -2031,7 +2754,7 @@ Row 'TimelineCheck.player' player 'player,timeline,capture' -DevInputs 'Tools/ta
     else {
         $out = Join-Path $PlayerOut 'timeline'
         $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17387', '--timeout-min', '20') 25
-        $rep = Copy-PlayerReport $id (Join-Path $out 'timeline_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'timeline_player_report.txt') $p.Start
         $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
         $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
         $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
@@ -2066,7 +2789,7 @@ Row 'AdvancedPoseCheck.player' player 'advancedPose,player,motion' -DevInputs 'T
     else {
         $out = Join-Path $PlayerOut 'advancedpose'
         $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17389', '--timeout-min', '20') 25
-        $rep = Copy-PlayerReport $id (Join-Path $out 'advancedpose_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'advancedpose_player_report.txt') $p.Start
         $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
         $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
         $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
@@ -2103,7 +2826,7 @@ Row 'MaterialEditCheck.player' player 'materials,player,shaders' -DevInputs 'Too
     else {
         $out = Join-Path $PlayerOut 'materialedit'
         $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17403', '--timeout-min', '20') 25
-        $rep = Copy-PlayerReport $id (Join-Path $out 'material_edit_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'material_edit_player_report.txt') $p.Start
         $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
         $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
         $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
@@ -2133,7 +2856,7 @@ Row 'ConstraintCheck.player' player 'constraints,player,motion' -DevInputs 'Tool
     else {
         $out = Join-Path $PlayerOut 'constraints'
         $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17828', '--timeout-min', '20') 25
-        $rep = Copy-PlayerReport $id (Join-Path $out 'constraint_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'constraint_player_report.txt') $p.Start
         $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
         $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
         $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
@@ -2163,7 +2886,7 @@ Row 'WetCheck.player' player 'wet,player,shaders,tools' -DevInputs 'Tools/target
     else {
         $out = Join-Path $PlayerOut 'wet'
         $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17849', '--timeout-min', '30') 35
-        $rep = Copy-PlayerReport $id (Join-Path $out 'wet_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'wet_player_report.txt') $p.Start
         $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
         $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
         $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
@@ -2192,7 +2915,7 @@ Row 'RagdollCheck.player' player 'ragdoll,player' -DevInputs 'Tools/targets.json
     else {
         $out = Join-Path $PlayerOut 'ragdoll'
         $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17869', '--timeout-min', '60') 65
-        $rep = Copy-PlayerReport $id (Join-Path $out 'ragdoll_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'ragdoll_player_report.txt') $p.Start
         $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
         $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
         $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
@@ -2211,7 +2934,7 @@ Row 'RagdollCheck.player' player 'ragdoll,player' -DevInputs 'Tools/targets.json
 # -noUi, each with its own UserData and output under <out>, on port 17889, with the test plugins Tests\BakeProbe and Tests\WetProbe built against the player's own Managed folder (and the kit's sample
 # Shapes where BR9 needs it): S BA1's scene (a whole bake of each target, a part bake, two pieces) rendered and saved, BD1 at bake time, BD14 in the player, BR9 with the sample; L a fresh process with
 # S's store folder moved away: BA1's load, renders and blobs, BR9 without the sample; W the times, sizes and memory BW1-BW10 (nothing else may run; BW10 imports a copy of the old bakes' folder,
-# the originals hashed before and after) and BR9 again; O1 and O2, before and after W, the last build Builds\AppPrev610 (when it is there) for BW8's frame with no bake and bundle item build over
+# the originals hashed before and after) and BR9 again; O1 and O2, before and after W, the last build -LastBuild (Builds\AppPrev, when it holds HS2Next.exe) for BW8's frame with no bake and bundle item build over
 # HTTP; G BD12 on Step 0's item rows; V BV6
 # in a capture, a screenshot, a recorded frame, the scene thumbnail and a puddle's mirror; I0, I1 (the last build) and I (this build) the identity of Phase 6.10 (
 # one process against BakeJob.Legacy, YI1b, YI2, YI3 against the last build's fixtures); W's stages YB, YR, YU printed. BV9 searches the new files with no player. A time over its bar is WARN, not FAIL: the lead decides. Images
@@ -2225,12 +2948,12 @@ Row 'BakeCheck.player' player 'bake,player' -DevInputs 'Tools/targets.json' -Run
     elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
     else {
         $out = Join-Path $PlayerOut 'bake'
-        # BW8 and session I against the last build (6.8's ruling Q3): Builds\AppPrev610, a copy of the previous acceptance player made before this phase's first build
-        $base = Join-Path $Project 'Builds\AppPrev610\HS2Next.exe'
+        # BW8 and session I against the last build (6.8's ruling Q3): -LastBuild (Builds\AppPrev), a copy of the previous acceptance player made before this phase's first build
+        $base = $LastBuildExe
         $pa = @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17889', '--timeout-min', '100')
         if (Test-Path -LiteralPath $base) { $pa += @('--baseline-exe', $base) }
         $p = Invoke-Process $id 'python' $pa 105
-        $rep = Copy-PlayerReport $id (Join-Path $out 'bake_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'bake_player_report.txt') $p.Start
         $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
         $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
         $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
@@ -2251,7 +2974,7 @@ Row 'BakeCheck.player' player 'bake,player' -DevInputs 'Tools/targets.json' -Run
 # result file; R windowed at 1920 x 1080, port 17909: JR4 (JR1 on recorded frames and at the screen's rate), JR6 (a) walked by obj.moveTo ((b) is not judged in a player: the
 # wide pass's coverage view is Editor-only, so (b) stands on ScriptTest.play's JR6; one INFO line per path); D windowed: the sample (and the scripts given with
 # --scripts) imported, cast to BR-Chan and HERO107, recorded at 1280 x 720 and 30 fps (frames counted, hashed and deleted: JR5's count), played again without a reload (JD2) and after save
-# and load (JD1) with digests at seven times; JW1-JW9 (JW4 on, JW7 against Builds\AppPrev610 with -noBridge when that copy is there, sessions O1 and O2). A time over its bar is WARN, not FAIL:
+# and load (JD1) with digests at seven times; JW1-JW9 (JW4 on, JW7 against the last build -LastBuild with -noBridge when that copy is there, sessions O1 and O2). A time over its bar is WARN, not FAIL:
 # the lead decides. Images stay in the player's memory. The runner holds the GPU lock; the script polls the game gate itself and stops its players by PID (exit 3 = WARN). Report
 # <out>\script_player_report.txt, first and last line "SUMMARY: N PASS, M FAIL", line 2 "WARN: K (ids)"; exit 0 / 1 / 2 / 3. Further scripts with their expected failures are recorded
 # by hand with --scripts and --expect; never by this row
@@ -2263,12 +2986,12 @@ Row 'ScriptCheck.player' player 'script,player' -DevInputs 'Tools/targets.json' 
     elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
     else {
         $out = Join-Path $PlayerOut 'script'
-        # JW7 against the last build: Builds\AppPrev610, a copy of the previous acceptance player made before this phase's first build
-        $base = Join-Path $Project 'Builds\AppPrev610\HS2Next.exe'
+        # JW7 against the last build: -LastBuild (Builds\AppPrev), a copy of the previous acceptance player made before this phase's first build
+        $base = $LastBuildExe
         $pa = @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17909', '--timeout-min', '80')
         if (Test-Path -LiteralPath $base) { $pa += @('--baseline-exe', $base) }
         $p = Invoke-Process $id 'python' $pa 85
-        $rep = Copy-PlayerReport $id (Join-Path $out 'script_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'script_player_report.txt') $p.Start
         $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
         $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
         $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
@@ -2283,6 +3006,323 @@ Row 'ScriptCheck.player' player 'script,player' -DevInputs 'Tools/targets.json' 
     }
 }
 
+# ClothCheck.player (Phase 7.1, 16.3; package T): python -I Tools\cloth_player_check.py - the app player started by the script, sessions one at a
+# time, judged over HTTP on port 17979: E a headless Editor BridgeServe (Burst JIT; port 17978, through unity_batch) and K1-K3 three player processes run one settle of BR-Chan's
+# top (600 steps from her Idle_00 pose, physics and look off, no floor) and save it: the drape blob's SHA-256 - EK2 the three processes (and two settles in each), EK4 the Editor against the
+# player once bones.dump agrees on both sides; K16 / K64 the probe builds Builds\AppProbe72T16 / T64 (CpuTargetsX64 16 / 64) when they exist - EK5; B windowed 1920 x 1080, -noUi,
+# the test plugin Tests\ClothProbe (and C's Tests\Plugins\ClothProbe for EY4p: ICloth in the player), the frame cap off, illusion.hs2#10, both targets: ED4, EW1, EW3-EW13, EY4p;
+# M the same player with --burst-disable-compilation: ED4's managed side
+# and EW14; O1 / O2 the last build -LastBuild (Builds\AppPrev: a copy of the app player before this phase's first integrated build) with Tests\WetProbe's frames-only build, before and
+# after B: EW2. The free RAM and the CPU load are printed at the start of every timing session. A time over its bar is WARN, not FAIL
+Row 'ClothCheck.player' player 'cloth,player' -DevInputs 'Tools/targets.json' -Run {
+    $id = 'ClothCheck.player'
+    $script = Join-Path $PSScriptRoot 'cloth_player_check.py'
+    if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 'no app player (Builds\App\HS2Next.exe): run PlayerBuild.app' $null }
+    elseif (-not (Test-Path $script)) { Add-Result $id 'FAIL' 0 'Tools\cloth_player_check.py is missing' $null }
+    elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
+    else {
+        $out = Join-Path $PlayerOut 'cloth'
+        $pa = @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17979', '--editor-port', '17978', '--timeout-min', '110')
+        # EW2 against the last build: -LastBuild (Builds\AppPrev), a copy of the app player made before this phase's first integrated build
+        $base = $LastBuildExe
+        if (Test-Path -LiteralPath $base) { $pa += @('--baseline-exe', $base) }
+        # EK5: the probe builds with CpuTargetsX64 16 (SSE4) and 64 (AVX2), when they exist
+        foreach ($t in '16', '64') {
+            $pe = Join-Path $Project "Builds\AppProbe72T$t\HS2Next.exe"
+            if (Test-Path -LiteralPath $pe) { $pa += @("--probe-exe$t", $pe) }
+        }
+        $p = Invoke-Process $id 'python' $pa 115
+        $rep = Copy-PlayerReport $id (Join-Path $out 'cloth_player_report.txt') $p.Start
+        $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
+        $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
+        $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
+        $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
+        if ($res -eq 'PASS' -and -not ($last -match 'SUMMARY: (\d+) PASS, 0 FAIL')) { $res = 'FAIL' }
+        if ($res -eq 'PASS' -and $warnLine -notmatch '^WARN: 0\b') { $res = 'WARN' }
+        $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed)' } 2 { ' (setup error)' } 3 { ' (aborted by the game gate: repeat later)' } 124 { ' (no exit: stopped)' } default { '' } }
+        $fl = @($lines | Where-Object { $_ -match '^\S+\s+FAIL\s' } | Select-Object -First 4 | ForEach-Object { ($_ -split '\s+', 3)[0] })
+        $ew = @($lines | Where-Object { $_ -match '^(EW[0-9]+|EK[245]|ED4|EY4p)\s' } | ForEach-Object { $x = $_ -split '\s+', 3; $s = $x[0] + ' ' + $x[2]; if ($s.Length -gt 90) { $s.Substring(0, 90) } else { $s } })
+        Add-Result $id $res $p.Minutes ("exit $($p.Code)$why; " + $(if ($last) { $last } else { 'no report' }) + $(if ($warnLine -and $warnLine -notmatch '^WARN: 0\b') { "; $warnLine" } else { '' }) + $(if ($fl.Count) { '; FAIL ' + ($fl -join ', ') } else { '' }) +
+            $(if ($ew.Count) { '; ' + ($ew -join '; ') } else { '' })) $rep
+    }
+}
+
+# DrapeCheck.player (Phase 7.2, 17.3; package T): python -I Tools\drape_player_check.py - the app player started by the script, sessions one at a
+# time, judged over HTTP on port 17999: E a headless Editor BridgeServe (Burst JIT; port 17996, through unity_batch) and K1-K3 three player processes run DK1's drag of BR-Chan's top
+# (S0-2's forward pull as one cloth.drag with bone points, physics and look off, Idle_00 at time 0 and speed 0, no floor) and save it: the drape blob's SHA-256 - DK2 the three processes
+# (and two drags in each), the Editor's JIT against the player's AOT once bones.dump agrees on both sides; O1 / O2 the last build -LastBuild (Builds\AppPrev) and OF this build with
+# Tests\WetProbe's frames-only build: DW2; B windowed 1920 x 1080, -noUi, the test plugin Tests\DrapeProbe, the frame cap off, illusion.hs2#10, both targets: DW1, DW4, DW6-DW13;
+# U the same windowed with the UI and the drape tool driven through ui.input: DW3 (a drag through the tool), DW5 (push and freeze strokes, the tool's own frame function timed),
+# DW14 (the hover). The free RAM and the CPU load are printed at the start of every timing session. A time over its bar is WARN, not FAIL. Images stay in the player's memory
+Row 'DrapeCheck.player' player 'cloth,player' -DevInputs 'Tools/targets.json' -Run {
+    $id = 'DrapeCheck.player'
+    $script = Join-Path $PSScriptRoot 'drape_player_check.py'
+    if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 'no app player (Builds\App\HS2Next.exe): run PlayerBuild.app' $null }
+    elseif (-not (Test-Path $script)) { Add-Result $id 'FAIL' 0 'Tools\drape_player_check.py is missing' $null }
+    elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
+    else {
+        $out = Join-Path $PlayerOut 'drape'
+        $pa = @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17999', '--editor-port', '17996', '--timeout-min', '90')
+        # DW2 against the last build: -LastBuild (Builds\AppPrev), a copy of the app player made before this phase's first integrated build
+        if (Test-Path -LiteralPath $LastBuildExe) { $pa += @('--baseline-exe', $LastBuildExe) }
+        $p = Invoke-Process $id 'python' $pa 95
+        $rep = Copy-PlayerReport $id (Join-Path $out 'drape_player_report.txt') $p.Start
+        $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
+        $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
+        $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
+        $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
+        if ($res -eq 'PASS' -and -not ($last -match 'SUMMARY: (\d+) PASS, 0 FAIL')) { $res = 'FAIL' }
+        if ($res -eq 'PASS' -and $warnLine -notmatch '^WARN: 0\b') { $res = 'WARN' }
+        $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed)' } 2 { ' (setup error)' } 3 { ' (aborted by the game gate: repeat later)' } 124 { ' (no exit: stopped)' } default { '' } }
+        $fl = @($lines | Where-Object { $_ -match '^\S+\s+FAIL\s' } | Select-Object -First 4 | ForEach-Object { ($_ -split '\s+', 3)[0] })
+        $dw = @($lines | Where-Object { $_ -match '^(DW[0-9]+\w*|DK2\w*)\s' } | ForEach-Object { $x = $_ -split '\s+', 3; $s = $x[0] + ' ' + $x[2]; if ($s.Length -gt 90) { $s.Substring(0, 90) } else { $s } })
+        Add-Result $id $res $p.Minutes ("exit $($p.Code)$why; " + $(if ($last) { $last } else { 'no report' }) + $(if ($warnLine -and $warnLine -notmatch '^WARN: 0\b') { "; $warnLine" } else { '' }) + $(if ($fl.Count) { '; FAIL ' + ($fl -join ', ') } else { '' }) +
+            $(if ($dw.Count) { '; ' + ($dw -join '; ') } else { '' })) $rep
+    }
+}
+
+# UndressCheck.player (Phase 7.3, 17.3; package T): python -I Tools\undress_player_check.py - the app player started by the script, sessions one at
+# a time, judged over HTTP on port 17969: E a headless Editor BridgeServe (Burst JIT; port 17966, through unity_batch) and K1-K3 three player processes run OR1's slide and tear of
+# BR-Chan's garments (physics and look off, Idle_00 at time 0 and speed 0, no floor) and save them: the drape blobs' SHA-256 with the tear log - OR2; O1 / O2 the last build
+# -LastBuild (Builds\AppPrev) and OF this build with Tests\WetProbe's frames-only build: OW1; B windowed 1920 x 1080, -noUi, the test plugin Tests\UndressProbe, the frame cap
+# off, illusion.hs2#10, both targets: OW2, OW4-OW10, OB7's landing on the map, then OV1p (the five walks of 15.5 in real frames); U the same windowed with the UI and the
+# section driven through ui.input: OW3, OW11; S OS5 (a 7.3 file with a tear and a grab, opened, dragged and saved by the last build, then read by this one). The free RAM and
+# the CPU load are printed at the start of every timing session. A time over its bar is WARN, not FAIL. Images stay in the player's memory
+Row 'UndressCheck.player' player 'cloth,player' -DevInputs 'Tools/targets.json' -Run {
+    $id = 'UndressCheck.player'
+    $script = Join-Path $PSScriptRoot 'undress_player_check.py'
+    if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 'no app player (Builds\App\HS2Next.exe): run PlayerBuild.app' $null }
+    elseif (-not (Test-Path $script)) { Add-Result $id 'FAIL' 0 'Tools\undress_player_check.py is missing' $null }
+    elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
+    else {
+        $out = Join-Path $PlayerOut 'undress'
+        $pa = @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17969', '--editor-port', '17966', '--timeout-min', '110')
+        # OW1 and OS5 against the last build: -LastBuild (Builds\AppPrev), a copy of the app player made before this phase's first integrated build
+        if (Test-Path -LiteralPath $LastBuildExe) { $pa += @('--baseline-exe', $LastBuildExe) }
+        $p = Invoke-Process $id 'python' $pa 115
+        $rep = Copy-PlayerReport $id (Join-Path $out 'undress_player_report.txt') $p.Start
+        $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
+        $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
+        $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
+        $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
+        if ($res -eq 'PASS' -and -not ($last -match 'SUMMARY: (\d+) PASS, 0 FAIL')) { $res = 'FAIL' }
+        if ($res -eq 'PASS' -and $warnLine -notmatch '^WARN: 0\b') { $res = 'WARN' }
+        $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed)' } 2 { ' (setup error)' } 3 { ' (aborted by the game gate: repeat later)' } 124 { ' (no exit: stopped)' } default { '' } }
+        $fl = @($lines | Where-Object { $_ -match '^\S+\s+FAIL\s' } | Select-Object -First 4 | ForEach-Object { ($_ -split '\s+', 3)[0] })
+        $ow = @($lines | Where-Object { $_ -match '^(OW[0-9]+\w*|OR2\w*|OS5\w*|OB7\w*|OV1p\w*)\s' } | ForEach-Object { $x = $_ -split '\s+', 3; $s = $x[0] + ' ' + $x[2]; if ($s.Length -gt 90) { $s.Substring(0, 90) } else { $s } })
+        Add-Result $id $res $p.Minutes ("exit $($p.Code)$why; " + $(if ($last) { $last } else { 'no report' }) + $(if ($warnLine -and $warnLine -notmatch '^WARN: 0\b') { "; $warnLine" } else { '' }) + $(if ($fl.Count) { '; FAIL ' + ($fl -join ', ') } else { '' }) +
+            $(if ($ow.Count) { '; ' + ($ow -join '; ') } else { '' })) $rep
+    }
+}
+
+# UndressRehearsal.player (Phase 7.3, 17.6; package T): python -I Tools\undress_player_check.py --rehearsal - OP13, the owner's trial steps 1-5
+# once in the app player (windowed 1920 x 1080 with the UI, the owner's mods present) on the trial outfit of 17.6 worn by BR-Chan, through ui.input and ui.state only: each
+# step's visible change measured as 12 does (a step that changes nothing is a FAIL line and goes to the lead); port 17969. WARN "development input absent" when a mod is missing
+Row 'UndressRehearsal.player' player 'cloth,ui,player' -DevInputs 'Tools/targets.json' -Run {
+    $id = 'UndressRehearsal.player'
+    $script = Join-Path $PSScriptRoot 'undress_player_check.py'
+    if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 'no app player (Builds\App\HS2Next.exe): run PlayerBuild.app' $null }
+    elseif (-not (Test-Path $script)) { Add-Result $id 'FAIL' 0 'Tools\undress_player_check.py is missing' $null }
+    elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
+    else {
+        $out = Join-Path $PlayerOut 'undress_rehearsal'
+        $p = Invoke-Process $id 'python' @('-I', $script, '--rehearsal', '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17969', '--timeout-min', '40') 45
+        $rep = Copy-PlayerReport $id (Join-Path $out 'undress_player_report.txt') $p.Start
+        $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
+        $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
+        $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
+        $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
+        if ($res -eq 'PASS' -and -not ($last -match 'SUMMARY: (\d+) PASS, 0 FAIL')) { $res = 'FAIL' }
+        if ($res -eq 'PASS' -and $warnLine -notmatch '^WARN: 0\b') { $res = 'WARN' }
+        $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed)' } 2 { ' (setup error)' } 3 { ' (aborted by the game gate: repeat later)' } 124 { ' (no exit: stopped)' } default { '' } }
+        $fl = @($lines | Where-Object { $_ -match '^\S+\s+FAIL\s' } | Select-Object -First 4 | ForEach-Object { ($_ -split '\s+', 3)[0] })
+        $op = @($lines | Where-Object { $_ -match '^OP13\w*\s' } | ForEach-Object { $x = $_ -split '\s+', 3; $s = $x[0] + ' ' + $x[2]; if ($s.Length -gt 90) { $s.Substring(0, 90) } else { $s } })
+        Add-Result $id $res $p.Minutes ("exit $($p.Code)$why; " + $(if ($last) { $last } else { 'no report' }) + $(if ($warnLine -and $warnLine -notmatch '^WARN: 0\b') { "; $warnLine" } else { '' }) + $(if ($fl.Count) { '; FAIL ' + ($fl -join ', ') } else { '' }) +
+            $(if ($op.Count) { '; ' + ($op -join '; ') } else { '' })) $rep
+    }
+}
+
+# TearLookCheck.player (Phase 7.3a, 17.3; package T): python -I Tools\tearlook_player_check.py - the app player started by the script, sessions one
+# at a time, judged over HTTP on port 17950: K1-K3 three -batchmode players with the test plugin Tests\TearLookProbe and E a headless Editor BridgeServe (port 17959, through
+# unity_batch, the probe through -pluginsDir): QR4 (a heavy damage set's log, section 7 and holes; a tearRuns drag's drape) and QR1 (channel 6's SHA-256); O1 / O2 the last build
+# -LastBuild (Builds\AppPrev, the 73f player) and OF this build with Tests\WetProbe's frames-only build: QW9 and QW2a; B windowed 1920 x 1080, -noUi, the probe, the frame cap
+# off: QW3, QW4 (the derivation against the rebuild), QW8, QW5, QW6, QW10 with QG10 (a burst on a running ragdoll), then QV1p (the five walks of
+# 12.2 in real frames, both variants); P the same on Builds\AppProbe73aT (frame timing stats on) when it exists: QW2b / QW2c (GPU at Z6's view; QW2a is the frame
+# time at Z6's view against the last build); U the same with the UI: QW7 («Quick tear» at 85 % through the panel); S QS4 (a 7.3a file opened, dragged and saved by the last build and
+# read back; T0's nine 73f files in Cache\fixtures73a opened and saved by this one). The free RAM and the CPU load over the minute before are printed at every timing session; a
+# time over its bar is WARN, a time read while the other processes' CPU is over 15 % is a WARN "under load, not judged". Images stay in the player's memory
+Row 'TearLookCheck.player' player 'cloth,player' -DevInputs 'Tools/targets.json' -Run {
+    $id = 'TearLookCheck.player'
+    $script = Join-Path $PSScriptRoot 'tearlook_player_check.py'
+    if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 'no app player (Builds\App\HS2Next.exe): run PlayerBuild.app' $null }
+    elseif (-not (Test-Path $script)) { Add-Result $id 'FAIL' 0 'Tools\tearlook_player_check.py is missing' $null }
+    elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
+    else {
+        $out = Join-Path $PlayerOut 'tearlook'
+        $pa = @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17950', '--editor-port', '17959', '--timeout-min', '150')
+        # QW9, QW2a and QS4 against the last build: -LastBuild (Builds\AppPrev), a copy of the app player made before this phase's first integrated build
+        if (Test-Path -LiteralPath $LastBuildExe) { $pa += @('--baseline-exe', $LastBuildExe) }
+        # QW2b / QW2c: a probe player of the same tree with frame timing stats on (Builds\AppProbe73aT; the release players have the setting off)
+        $probeExe = Join-Path $Project 'Builds\AppProbe73aT\HS2Next.exe'
+        if (Test-Path -LiteralPath $probeExe) { $pa += @('--probe-exe', $probeExe) }
+        $p = Invoke-Process $id 'python' $pa 155
+        $rep = Copy-PlayerReport $id (Join-Path $out 'tearlook_player_report.txt') $p.Start
+        $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
+        $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
+        $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
+        $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
+        if ($res -eq 'PASS' -and -not ($last -match 'SUMMARY: (\d+) PASS, 0 FAIL')) { $res = 'FAIL' }
+        if ($res -eq 'PASS' -and $warnLine -notmatch '^WARN: 0\b') { $res = 'WARN' }
+        $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed)' } 2 { ' (setup error)' } 3 { ' (aborted by the game gate: repeat later)' } 124 { ' (no exit: stopped)' } default { '' } }
+        $fl = @($lines | Where-Object { $_ -match '^\S+\s+FAIL\s' } | Select-Object -First 4 | ForEach-Object { ($_ -split '\s+', 3)[0] })
+        $qw = @($lines | Where-Object { $_ -match '^(QW[0-9]+\w*|QR[14]\w*|QS4\w*|QG10\w*|QV1p\w*)\s' } | ForEach-Object { $x = $_ -split '\s+', 3; $s = $x[0] + ' ' + $x[2]; if ($s.Length -gt 90) { $s.Substring(0, 90) } else { $s } })
+        Add-Result $id $res $p.Minutes ("exit $($p.Code)$why; " + $(if ($last) { $last } else { 'no report' }) + $(if ($warnLine -and $warnLine -notmatch '^WARN: 0\b') { "; $warnLine" } else { '' }) + $(if ($fl.Count) { '; FAIL ' + ($fl -join ', ') } else { '' }) +
+            $(if ($qw.Count) { '; ' + ($qw -join '; ') } else { '' })) $rep
+    }
+}
+
+# TearLookRehearsal.player (Phase 7.3a, 17.8; package T): python -I Tools\tearlook_player_check.py --rehearsal - QP11, the owner's trial steps 1-6 of
+# 17.8 once in the app player (windowed 1920 x 1080 with the UI, the owner's mods present) on the trial outfit worn by BR-Chan, through ui.input and ui.state only, the probe for
+# reads: each press's visible change measured (a step that changes nothing is a FAIL line QP11.<n> and goes to the lead); port 17950. WARN "development input absent" when a mod
+# of the outfit is missing
+Row 'TearLookRehearsal.player' player 'cloth,ui,player' -DevInputs 'Tools/targets.json' -Run {
+    $id = 'TearLookRehearsal.player'
+    $script = Join-Path $PSScriptRoot 'tearlook_player_check.py'
+    if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 'no app player (Builds\App\HS2Next.exe): run PlayerBuild.app' $null }
+    elseif (-not (Test-Path $script)) { Add-Result $id 'FAIL' 0 'Tools\tearlook_player_check.py is missing' $null }
+    elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
+    else {
+        $out = Join-Path $PlayerOut 'tearlook_rehearsal'
+        $p = Invoke-Process $id 'python' @('-I', $script, '--rehearsal', '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17950', '--timeout-min', '45') 50
+        $rep = Copy-PlayerReport $id (Join-Path $out 'tearlook_player_report.txt') $p.Start
+        $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
+        $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
+        $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
+        $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
+        if ($res -eq 'PASS' -and -not ($last -match 'SUMMARY: (\d+) PASS, 0 FAIL')) { $res = 'FAIL' }
+        if ($res -eq 'PASS' -and $warnLine -notmatch '^WARN: 0\b') { $res = 'WARN' }
+        $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed)' } 2 { ' (setup error)' } 3 { ' (aborted by the game gate: repeat later)' } 124 { ' (no exit: stopped)' } default { '' } }
+        $fl = @($lines | Where-Object { $_ -match '^\S+\s+FAIL\s' } | Select-Object -First 4 | ForEach-Object { ($_ -split '\s+', 3)[0] })
+        $op = @($lines | Where-Object { $_ -match '^QP11\S*\s' } | ForEach-Object { $x = $_ -split '\s+', 3; $s = $x[0] + ' ' + $x[2]; if ($s.Length -gt 90) { $s.Substring(0, 90) } else { $s } })
+        Add-Result $id $res $p.Minutes ("exit $($p.Code)$why; " + $(if ($last) { $last } else { 'no report' }) + $(if ($warnLine -and $warnLine -notmatch '^WARN: 0\b') { "; $warnLine" } else { '' }) + $(if ($fl.Count) { '; FAIL ' + ($fl -join ', ') } else { '' }) +
+            $(if ($op.Count) { '; ' + ($op -join '; ') } else { '' })) $rep
+    }
+}
+
+# ChainCheck.player (Phase 7.4, 19.1, 19.5; package T): python -I Tools\chain_player_check.py with the test plugin Tests\ChainProbe - the app player started by the script,
+# sessions one at a time, judged over HTTP on port 18022: K1-K3 three -batchmode players and E a headless Editor BridgeServe (port 18005, through unity_batch): IR2 / IR4
+# (chain-rich, every chain part under hair physics, 600 scene steps: the particles' bits); O the last build -LastBuild (Builds\AppPrev) against this one, alternating: IT1b;
+# B windowed 1920 x 1080, -noUi, the probe and Tests\ClothProbe: IT1a, IT2-IT9 (stage 810 a frame by app.perf; IT2 <= 0.50 ms, IT3 <= 0.30, IT4 <= 2.3; IT9 against ZQ6's
+# share), IR5; V windowed with the UI: IV1p (the five walks in real frames, both variants, images in memory); S IS4 (both orders with the last build). The free RAM and the
+# CPU load over the minute before are printed at every timing session; a time over its bar is WARN, a time under load is a WARN "under load, not judged"
+Row 'ChainCheck.player'   player 'cloth,player' -DevInputs 'Tools/targets.json' -Run {
+    $id = 'ChainCheck.player'
+    $script = Join-Path $PSScriptRoot 'chain_player_check.py'
+    if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 "no app player ($AppExe): run PlayerBuild.app" $null }
+    elseif (-not (Test-Path $script)) { Add-Result $id 'FAIL' 0 'Tools\chain_player_check.py is missing' $null }
+    elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
+    else {
+        $out = Join-Path $PlayerOut 'chain'
+        $pa = @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '18022', '--editor-port', '18005', '--timeout-min', '180')
+        if (Test-Path -LiteralPath $LastBuildExe) { $pa += @('--baseline-exe', $LastBuildExe) }
+        $p = Invoke-Process $id 'python' $pa 185
+        $rep = Copy-PlayerReport $id (Join-Path $out 'chain_player_report.txt') $p.Start
+        $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
+        $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
+        $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
+        $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
+        if ($res -eq 'PASS' -and -not ($last -match 'SUMMARY: (\d+) PASS, 0 FAIL')) { $res = 'FAIL' }
+        if ($res -eq 'PASS' -and $warnLine -notmatch '^WARN: 0\b') { $res = 'WARN' }
+        $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed)' } 2 { ' (setup error)' } 3 { ' (aborted by the game gate: repeat later)' } 124 { ' (no exit: stopped)' } default { '' } }
+        $fl = @($lines | Where-Object { $_ -match '^\S+\s+FAIL\s' } | Select-Object -First 4 | ForEach-Object { ($_ -split '\s+', 3)[0] })
+        $it = @($lines | Where-Object { $_ -match '^(IT[0-9]\w*|IR[245]\w*|IS4\w*|IV1p\w*)\s' } | ForEach-Object { $x = $_ -split '\s+', 3; $s = $x[0] + ' ' + $x[2]; if ($s.Length -gt 90) { $s.Substring(0, 90) } else { $s } })
+        Add-Result $id $res $p.Minutes ("exit $($p.Code)$why; " + $(if ($last) { $last } else { 'no report' }) + $(if ($warnLine -and $warnLine -notmatch '^WARN: 0\b') { "; $warnLine" } else { '' }) + $(if ($fl.Count) { '; FAIL ' + ($fl -join ', ') } else { '' }) +
+            $(if ($it.Count) { '; ' + ($it -join '; ') } else { '' })) $rep
+    }
+}
+# ChainRehearsal.player (Phase 7.4, 19.9; package T): python -I Tools\chain_player_check.py --rehearsal - the owner's trial steps 1-8 of 19.9 once in the app player
+# (windowed 1920 x 1080 with the UI) on BR-Chan with «Straight2» and the pleated skirt, through ui.input and ui.state only (the probe for reads): each press's visible change
+# within about 1 s (a step whose effect does not show is a FAIL line CR<step><x> and goes to the lead); port 18023
+Row 'ChainRehearsal.player' player 'cloth,ui,player' -DevInputs 'Tools/targets.json' -Run {
+    $id = 'ChainRehearsal.player'
+    $script = Join-Path $PSScriptRoot 'chain_player_check.py'
+    if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 "no app player ($AppExe): run PlayerBuild.app" $null }
+    elseif (-not (Test-Path $script)) { Add-Result $id 'FAIL' 0 'Tools\chain_player_check.py is missing' $null }
+    elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
+    else {
+        $out = Join-Path $PlayerOut 'chain_rehearsal'
+        $p = Invoke-Process $id 'python' @('-I', $script, '--rehearsal', '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '18023', '--timeout-min', '60') 65
+        $rep = Copy-PlayerReport $id (Join-Path $out 'chain_player_report.txt') $p.Start
+        $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
+        $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
+        $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
+        $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
+        if ($res -eq 'PASS' -and -not ($last -match 'SUMMARY: (\d+) PASS, 0 FAIL')) { $res = 'FAIL' }
+        if ($res -eq 'PASS' -and $warnLine -notmatch '^WARN: 0\b') { $res = 'WARN' }
+        $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed)' } 2 { ' (setup error)' } 3 { ' (aborted by the game gate: repeat later)' } 124 { ' (no exit: stopped)' } default { '' } }
+        $fl = @($lines | Where-Object { $_ -match '^\S+\s+FAIL\s' } | Select-Object -First 4 | ForEach-Object { ($_ -split '\s+', 3)[0] })
+        $cr = @($lines | Where-Object { $_ -match '^CR\S*\s' } | ForEach-Object { $x = $_ -split '\s+', 3; $s = $x[0] + ' ' + $x[2]; if ($s.Length -gt 90) { $s.Substring(0, 90) } else { $s } })
+        Add-Result $id $res $p.Minutes ("exit $($p.Code)$why; " + $(if ($last) { $last } else { 'no report' }) + $(if ($warnLine -and $warnLine -notmatch '^WARN: 0\b') { "; $warnLine" } else { '' }) + $(if ($fl.Count) { '; FAIL ' + ($fl -join ', ') } else { '' }) +
+            $(if ($cr.Count) { '; ' + ($cr -join '; ') } else { '' })) $rep
+    }
+}
+
+# ChainCheck.timing (Phase 7.4, 19.5; package T; opt-in, the lead's ruling of 2026-11-17 19:2x): the time rows of ChainCheck.player alone for a quiet machine (step 7 of the
+# integration): python -I Tools\chain_player_check.py --only O,B --rounds 7 --pairs 7 - IT1b alternating seven pairs with the last build -LastBuild, IT2-IT9 as medians of
+# seven rounds, the load over the minute before printed at each; port 18022
+Row 'ChainCheck.timing'   player 'cloth,player' -OptIn -DevInputs 'Tools/targets.json' -Run {
+    $id = 'ChainCheck.timing'
+    $script = Join-Path $PSScriptRoot 'chain_player_check.py'
+    if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 "no app player ($AppExe): run PlayerBuild.app" $null }
+    elseif (-not (Test-Path $script)) { Add-Result $id 'FAIL' 0 'Tools\chain_player_check.py is missing' $null }
+    elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
+    else {
+        $out = Join-Path $PlayerOut 'chain_timing'
+        $pa = @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '18022', '--editor-port', '18005', '--timeout-min', '240', '--only', 'O,B', '--rounds', '7', '--pairs', '7')
+        if (Test-Path -LiteralPath $LastBuildExe) { $pa += @('--baseline-exe', $LastBuildExe) }
+        $p = Invoke-Process $id 'python' $pa 245
+        $rep = Copy-PlayerReport $id (Join-Path $out 'chain_player_report.txt') $p.Start
+        $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
+        $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
+        $warnLine = @($lines | Where-Object { $_ -like 'WARN: *' } | Select-Object -First 1) -join ''
+        $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
+        if ($res -eq 'PASS' -and -not ($last -match 'SUMMARY: (\d+) PASS, 0 FAIL')) { $res = 'FAIL' }
+        if ($res -eq 'PASS' -and $warnLine -notmatch '^WARN: 0\b') { $res = 'WARN' }
+        $it = @($lines | Where-Object { $_ -match '^(IT[0-9]\w*|LOAD\w*)\s' } | ForEach-Object { $x = $_ -split '\s+', 3; $s = $x[0] + ' ' + $x[2]; if ($s.Length -gt 90) { $s.Substring(0, 90) } else { $s } })
+        Add-Result $id $res $p.Minutes ("exit $($p.Code); " + $(if ($last) { $last } else { 'no report' }) + $(if ($warnLine -and $warnLine -notmatch '^WARN: 0\b') { "; $warnLine" } else { '' }) +
+            $(if ($it.Count) { '; ' + ($it -join '; ') } else { '' })) $rep
+    }
+}
+
+# AllocCheck.devplayer (Phase 7.4a package M; the lead's ruling): python -I Tools\alloc_player_check.py --exe <-AppDevDir>\HS2Next.exe runs the counted
+# allocation checks in the development player: RW7c (Tools\ragdoll_player_check.py --only RW7c: a live control of Tests\ProbeKit's counter,
+# RagdollPart.Tick 0 allocations over 1,000 frames, real frames with a body at most the median without one, the +10 control seen in both) and IT1c
+# (Tools\chain_player_check.py --only IT1c: ClothPart.Apply + LateApply 0 allocations over 100,000 calls with a live control), each in a windowed
+# session (1920 x 1080, -noUi) on ports 18031 / 18032. RagdollCheck.player's RW7 and ChainCheck.player's IT1a heap form are INFO lines since 7.4a.
+# Report Spike\out\player\alloc\alloc_player_report.txt (first and last line "SUMMARY: N PASS, M FAIL"). Whole -Full only (or -Only); about 2 min.
+Row 'AllocCheck.devplayer' player 'ragdoll,cloth,player' -WholeSuite -DevInputs 'Tools/targets.json' -Run {
+    $id = 'AllocCheck.devplayer'
+    $t0 = Get-Date
+    $script = Join-Path $PSScriptRoot 'alloc_player_check.py'
+    if (-not (Test-Path $AppDevExe)) { Add-Result $id 'FAIL' 0 "no development player ($AppDevDir\HS2Next.exe): run PlayerBuild.appdev" $null }
+    elseif (-not (Test-Path $script)) { Add-Result $id 'FAIL' 0 'Tools\alloc_player_check.py is missing' $null }
+    elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
+    elseif (-not (Enter-WindowedLocks $id 20)) { Add-Result $id 'FAIL' ((Get-Date) - $t0).TotalMinutes "exit 126; $(if ($LockError) { $LockError } else { "the GPU / input locks stayed held for $LockWaitMin min" })" $null }
+    else {
+        $out = Join-Path $PlayerOut 'alloc'
+        try { $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppDevExe, '--project', $Project, '--out', $out, '--timeout-min', '15') 35 $false }
+        finally { Exit-WindowedLocks }
+        $rep = Copy-PlayerReport $id (Join-Path $out 'alloc_player_report.txt') $p.Start
+        $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
+        $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
+        $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
+        if ($res -eq 'PASS' -and -not ($last -match 'SUMMARY: (\d+) PASS, 0 FAIL')) { $res = 'FAIL' }
+        $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed)' } 2 { ' (setup error)' } 3 { ' (aborted by the game gate: repeat later)' } 124 { ' (no exit: stopped)' } default { '' } }
+        $cl = @($lines | Where-Object { $_ -match '^(RW7c|IT1c|SETUP)\s' } | ForEach-Object { $x = $_ -split '\s+', 3; $s = $x[0] + ' ' + $x[1] + ' ' + $x[2]; if ($s.Length -gt 110) { $s.Substring(0, 110) } else { $s } })
+        Add-Result $id $res $p.Minutes ("exit $($p.Code)$why; " + $(if ($last) { $last } else { 'no report' }) + $(if ($cl.Count) { '; ' + ($cl -join '; ') } else { '' })) $rep
+    }
+}
+
 # MapPlayerCheck.player: the map shader targets in the app player (Tools/map_player_check.py, Phase 3.2 package B): SpeedTree7,
 # the HS2Next map shaders, Terrain Lit and the skyboxes resolve (every maps-block slot on its target), captures for viewing.
 Row 'MapPlayerCheck.player' player 'player,maps,shaders' -Run {
@@ -2293,7 +3333,7 @@ Row 'MapPlayerCheck.player' player 'player,maps,shaders' -Run {
         $out = Join-Path $PlayerOut 'maps'
         Remove-TreeSafe $out
         $p = Invoke-Process $id 'python' @('-I', (Join-Path $PSScriptRoot 'map_player_check.py'), '--exe', $AppExe, '--out', $out, '--port', '17398') 25
-        $rep = Copy-PlayerReport $id (Join-Path $out 'map_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'map_player_report.txt') $p.Start
         $sum = Read-Summary $rep
         $res = if ($p.Code -ne 0) { 'FAIL' } else { $sum.Result }
         Add-Result $id $res $p.Minutes ("exit $($p.Code); $($sum.Line)") $rep
@@ -2315,7 +3355,7 @@ Row 'EffectsPlayerCheck.player' player 'player,effects' -Run {
         $epcRef = Join-Path $SpikeOut 'effects\editor_ref\effects_stats.json'
         if (Test-Path $epcRef) { $epcArgs += @('--ref', $epcRef) }
         $p = Invoke-Process $id 'python' $epcArgs 20
-        $rep = Copy-PlayerReport $id (Join-Path $out 'effects_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'effects_player_report.txt') $p.Start
         $sum = Read-Summary $rep
         $res = if ($p.Code -ne 0) { 'FAIL' } else { $sum.Result }
         Add-Result $id $res $p.Minutes ("exit $($p.Code); $($sum.Line)") $rep
@@ -2332,7 +3372,7 @@ Row 'CapturePlayerCheck.player' player 'player,capture' -Run {
         $out = Join-Path $PlayerOut 'capture'
         Remove-TreeSafe $out
         $p = Invoke-Process $id 'python' @('-I', (Join-Path $PSScriptRoot 'capture_player_check.py'), '--exe', $AppExe, '--out', $out, '--port', '17398') 30
-        $rep = Copy-PlayerReport $id (Join-Path $out 'capture_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'capture_player_report.txt') $p.Start
         $sum = Read-Summary $rep
         $res = if ($p.Code -ne 0) { 'FAIL' } else { $sum.Result }
         Add-Result $id $res $p.Minutes ("exit $($p.Code); $($sum.Line)") $rep
@@ -2359,7 +3399,7 @@ Row 'MakerSession.player' player 'player,maker,ui,content' -OptIn -Run {
     else {
         $out = Join-Path $SpikeOut ('session\' + (Get-Date -Format 'yyyyMMdd-HHmm'))
         $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17396', '--minutes', '60', '--wall-min', '75') 80 $false
-        $rep = Copy-PlayerReport $id (Join-Path $out 'summary.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'summary.txt') $p.Start
         $first = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Select-Object -First 1) -join '' } else { '' }
         $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
         $why = switch ($p.Code) { 0 { '' } 1 { ' (a KS check failed or the run stopped)' } 2 { ' (setup error / refused)' } 3 { ' (aborted by the game gate: repeat later)' } 124 { ' (no exit: stopped)' } default { '' } }
@@ -2381,7 +3421,7 @@ Row 'PerfCheck.player' player 'player,maker,content' -OptIn -Run {
     else {
         $out = Join-Path $PlayerOut 'perf'
         $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17396', '--only', 'PF1,PF2,PF4,PF5,PF6,PF8,PF9,UUA', '--timeout-min', '25') 30 $false
-        $rep = Copy-PlayerReport $id (Join-Path $out 'perf_player_check_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'perf_player_check_report.txt') $p.Start
         $last = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() } | Select-Object -Last 1) -join '' } else { '' }
         $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
         Add-Result $id $res $p.Minutes ("exit $($p.Code); " + $(if ($last) { $last } else { 'no report' })) $rep
@@ -2399,15 +3439,15 @@ Row 'Startup.player' player 'player,setup' -OptIn -Run {
     $id = 'Startup.player'
     $t0 = Get-Date
     $script = Join-Path $PSScriptRoot 'startup_check.py'
-    if (-not (Test-Path -LiteralPath $script)) { Add-Result $id 'WARN' 0 'Tools\startup_check.py not present yet (not run)' $null }
+    if (-not (Test-Path -LiteralPath $script)) { Add-Result $id 'FAIL' 0 'Tools\startup_check.py is missing' $null }
     elseif (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 'no app player (Builds\App\HS2Next.exe): run PlayerBuild.app' $null }
     elseif (-not (Wait-FreeRam)) { Add-Result $id 'FAIL' 30 'less than 8 GB of free RAM for 30 min' $null }
-    elseif (-not (Enter-WindowedLocks $id 20)) { Add-Result $id 'FAIL' ((Get-Date) - $t0).TotalMinutes "exit 126; the GPU / input locks stayed held for $LockWaitMin min" $null }
+    elseif (-not (Enter-WindowedLocks $id 20)) { Add-Result $id 'FAIL' ((Get-Date) - $t0).TotalMinutes "exit 126; $(if ($LockError) { $LockError } else { "the GPU / input locks stayed held for $LockWaitMin min" })" $null }
     else {
         $out = Join-Path $PlayerOut 'startup'
         try { $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17611') 20 $false }
         finally { Exit-WindowedLocks }
-        $rep = Copy-PlayerReport $id (Join-Path $out 'startup_check_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'startup_check_report.txt') $(if ($p) { $p.Start } else { $t0 })
         $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
         $last = @($lines | Where-Object { $_ -like 'SUMMARY: *' } | Select-Object -Last 1) -join ''
         $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
@@ -2422,8 +3462,8 @@ Row 'Startup.player' player 'player,setup' -OptIn -Run {
 # load-count crashes; the item corpus's crash list is empty since the 5.2 fixes) added one by one in a fresh app player with item.add, deleted, app.quit (python -I
 # Tools\mod_sweep_player.py; the game gate, the GPU / input locks, the System log's nvlddmkm events per row). Report
 # Spike\out\modsweep\player\mod_sweep_player_report.txt ("RESULT rows=N added=N refused=N died=N hung=N ..." and the last
-# line "SUMMARY: N PASS, M FAIL"); exit 0 no row ended a player, 1 some row did, 2 setup error (WARN when the row list is
-# absent: nothing to add).
+# line "SUMMARY: N PASS, M FAIL"); exit 0 no row ended a player, 1 some row did, 2 setup error, 3 aborted by the game gate
+# (WARN: repeat later) (WARN when the row list is absent: nothing to add).
 Row 'ModSweep.player' player 'player,items,content' -WholeSuite -Run {
     $id = 'ModSweep.player'
     $rows = Join-Path $PSScriptRoot 'mod_sweep_player_rows.txt'
@@ -2433,13 +3473,14 @@ Row 'ModSweep.player' player 'player,items,content' -WholeSuite -Run {
     else {
         $out = Join-Path $SpikeOut 'modsweep\player'
         $p = Invoke-Process $id 'python' @('-I', (Join-Path $PSScriptRoot 'mod_sweep_player.py'), '--rows', $rows, '--exe', $AppExe, '--out', $out, '--port', '17392') 40 $false
-        $rep = Copy-PlayerReport $id (Join-Path $out 'mod_sweep_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'mod_sweep_player_report.txt') $p.Start
         $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
         $result = @($lines | Where-Object { $_ -like 'RESULT *' } | Select-Object -Last 1) -join ''
         $last = if ($lines.Count) { $lines[-1] } else { '' }
         $res = 'FAIL'
         if ($p.Code -eq 0 -and $last -match 'SUMMARY: (\d+) PASS, (\d+) FAIL') { $res = if ([int]$Matches[2] -eq 0) { 'PASS' } else { 'FAIL' } }
-        $why = switch ($p.Code) { 0 { '' } 1 { ' (a row ended a player)' } 2 { ' (setup error / refused)' } 124 { ' (no exit: stopped)' } default { '' } }
+        elseif ($p.Code -eq 3) { $res = 'WARN' }
+        $why = switch ($p.Code) { 0 { '' } 1 { ' (a row ended a player)' } 2 { ' (setup error / refused)' } 3 { ' (aborted by the game gate: repeat later)' } 124 { ' (no exit: stopped)' } default { '' } }
         Add-Result $id $res $p.Minutes ("exit $($p.Code)$why; " + $(if ($result) { "$result; " } else { '' }) + $(if ($last) { $last } else { 'no report' })) $rep
     }
 }
@@ -2451,7 +3492,7 @@ Row 'ModSweep.player' player 'player,items,content' -WholeSuite -Run {
 # walk resumes at the next file in a new player, at most 5 restarts), device loss, the slots drawn with the URP/Lit fallback
 # (unfitted shaders), the textures the texture check patched / refused, and the build times. No image; card files by count /
 # walk index only. Takes the GPU and input locks itself and applies the game gate. Report <out>\allcards_player_report.txt,
-# first and last line "SUMMARY: N PASS, M FAIL" (AP1-AP4 checks, AP5-AP7 info); exit 0 pass, 1 a check failed or the run
+# first and last line "SUMMARY: N PASS, M FAIL" (AP1-AP4 checks, AP5-AP7 info), or "SUMMARY: refused: ..." when refused; exit 0 pass, 1 a check failed or the run
 # stopped, 2 setup error / refused, 3 aborted by the game gate (WARN).
 Row 'AllCards.player' player 'player,cards-full,chara-render,content' -WholeSuite -Run {
     $id = 'AllCards.player'
@@ -2461,7 +3502,7 @@ Row 'AllCards.player' player 'player,cards-full,chara-render,content' -WholeSuit
     else {
         $out = Join-Path $PlayerOut 'allcards'
         $p = Invoke-Process $id 'python' @('-I', $script, '--exe', $AppExe, '--project', $Project, '--out', $out, '--port', '17396', '--timeout-min', '45') 55 $false
-        $rep = Copy-PlayerReport $id (Join-Path $out 'allcards_player_report.txt')
+        $rep = Copy-PlayerReport $id (Join-Path $out 'allcards_player_report.txt') $p.Start
         $last = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() } | Select-Object -Last 1) -join '' } else { '' }
         $res = switch ($p.Code) { 0 { 'PASS' } 3 { 'WARN' } default { 'FAIL' } }
         $why = switch ($p.Code) { 0 { '' } 1 { ' (a check failed or the run stopped)' } 2 { ' (setup error / refused)' } 3 { ' (aborted by the game gate: repeat later)' } 124 { ' (no exit: stopped)' } default { '' } }
@@ -2476,8 +3517,8 @@ Row 'AllCards.player' player 'player,cards-full,chara-render,content' -WholeSuit
 # --one-player: a fresh player after a death, one new UserData per pass, so the crash quarantine refuses a bundle after its first
 # death; the script takes the GPU / input locks and the game gate itself). Report Spike\out\modsweep\player_header\
 # mod_sweep_player_report.txt ("RESULT rows=N added=N refused=N died=N ... firstDeaths=N repeatDeaths=N quitDeaths=N players=N");
-# PASS no death, WARN only first-use deaths that the quarantine then refused (the known one is an open item), FAIL otherwise
-# (a death after the first use, a device loss, a setup error, no exit).
+# PASS no death, WARN only first-use deaths that the quarantine then refused (the known one is an open item), WARN when
+# aborted by the game gate (exit 3: repeat later), FAIL otherwise (a death after the first use, a device loss, a setup error, no exit).
 Row 'ModSweep.playerHeader' player 'player,items,content' -WholeSuite -Run {
     $id = 'ModSweep.playerHeader'
     if (-not (Test-Path $AppExe)) { Add-Result $id 'FAIL' 0 'no app player (Builds\App\HS2Next.exe): run PlayerBuild.app' $null }
@@ -2490,14 +3531,15 @@ Row 'ModSweep.playerHeader' player 'player,items,content' -WholeSuite -Run {
         if ($h.Code -ne 0 -or -not (Test-Path -LiteralPath $rowsFile)) { Add-Result $id 'FAIL' $h.Minutes "header-rows exit $($h.Code)" $null }
         else {
             $p = Invoke-Process $id 'python' @('-I', (Join-Path $PSScriptRoot 'mod_sweep_player.py'), '--one-player', '--rows', $rowsFile, '--exe', $AppExe, '--out', $out, '--port', '17392') 30 $false
-            $rep = Copy-PlayerReport $id (Join-Path $out 'mod_sweep_player_report.txt')
+            $rep = Copy-PlayerReport $id (Join-Path $out 'mod_sweep_player_report.txt') $p.Start
             $lines = if ($rep) { @(Get-Content -LiteralPath $rep -Encoding UTF8 | Where-Object { $_.Trim() }) } else { @() }
             $result = @($lines | Where-Object { $_ -like 'RESULT *' } | Select-Object -Last 1) -join ''
             $kv = @{}; foreach ($m in [regex]::Matches($result, '(\w+)=(\d+)')) { $kv[$m.Groups[1].Value] = [int]$m.Groups[2].Value }
             $res = if ($p.Code -eq 0) { 'PASS' }
+                   elseif ($p.Code -eq 3) { 'WARN' }
                    elseif ($p.Code -eq 1 -and $kv['firstDeaths'] -gt 0 -and $kv['repeatDeaths'] -eq 0 -and $kv['quitDeaths'] -eq 0 -and $kv['deviceLoss'] -eq 0) { 'WARN' }
                    else { 'FAIL' }
-            $why = if ($res -eq 'WARN') { ' (first-use deaths, quarantined afterwards)' } else { '' }
+            $why = if ($p.Code -eq 3) { ' (aborted by the game gate: repeat later)' } elseif ($res -eq 'WARN') { ' (first-use deaths, quarantined afterwards)' } else { '' }
             Add-Result $id $res ($h.Minutes + $p.Minutes) ("exit $($p.Code)$why; " + $(if ($result) { $result } else { 'no report' })) $rep
         }
     }
@@ -2509,7 +3551,7 @@ Row 'ModSweep.playerHeader' player 'player,items,content' -WholeSuite -Run {
 # replaced stay as opt-in rows for targeted runs (ImportTest.full, CharaDocBuildTest.all, MakerCoreTest.all, MakerEditTest.all,
 # CoordApply.all, LooseTextureTest.cards; CardImport.* above); MakerEditTest.fuzzfull runs in the whole suite only (AX3)
 Row 'ImportTest.full'       full 'cards-full'             'ImportTest.RunFull' @() 'Spike\out\import\import_report_full.txt' -OptIn
-Row 'CharaDocBuildTest.all' full 'cards-full'                    'CharaDocBuildTest.Run' @('-all') 'Spike\out\import\docbuild_report.txt' -OptIn -TimeoutMin 60
+Row 'CharaDocBuildTest.all' full 'cards-full'                    'CharaDocBuildTest.Run' @('-all') 'Spike\out\import\docbuild_report.txt' -OptIn -TimeoutMin 60 -DevInputs 'Tools/targets.json'
 # Phase 4.0: the S1 baselines of every card (missing ones written, existing ones kept; re-take with
 # -overwrite by hand after a deliberate delta) and S1 on every card
 Row 'MakerCoreTest.baseline' full 'maker'                        'MakerCoreTest.RunBaseline' @('-all') 'Spike\out\maker\maker_baseline_report.txt' -TimeoutMin 150
@@ -2579,43 +3621,117 @@ Row 'MaterialEditTest.values' full 'materials,cards-full'      'MaterialEditTest
 # cache reads every zipmod manifest: about 5 min of the row); headless only (a graphics device once lost itself on a bad-mip
 # mod texture in the sweep); in -Full instead of -Quick (a decision)
 Row 'AssetRedirectTest.sweep' full 'content,chara-build'         'AssetRedirectTest.Run' @('-only', 'AR11+AR12+RU3') 'Spike\out\maker\asset_redirect_report.txt' -TimeoutMin 60
+# Why a corpus chunk must not be retried ('' = retry or done): compile errors, exit 126 (the GPU lock stayed held: the
+# job did not start), or a Unity lock or free-RAM wait timeout (exit 125 with unity_batch's mutex, lock-file or free-RAM
+# wait line: no Unity started). A 125 stall stop is retried: the map or bundle in flight is recorded and skipped on the
+# rerun.
+function Get-CorpusHalt($r) {
+    if ($script:CompileFailed) { return 'compile errors' }
+    if ($r.Code -eq 126) { return 'exit 126' }
+    if ($r.Code -eq 125 -and $r.Console -and (Test-Path -LiteralPath $r.Console) -and
+        (Select-String -LiteralPath $r.Console -Pattern '\[unity_batch\] (runner mutex|lock|free RAM) wait timeout' -Quiet)) {
+        return 'the Unity lock or free-RAM wait timed out'
+    }
+    return ''
+}
+# The rows after a corpus chunk's range: the N of its report's "rows after this chunk: N" line (0 without a report or
+# without the line).
+function Get-CorpusRest($r) {
+    if (-not $r.Report -or -not (Test-Path -LiteralPath $r.Report)) { return 0 }
+    $m = @(Select-String -LiteralPath $r.Report -Pattern 'rows after this chunk: (\d+)' -Encoding UTF8 | Select-Object -Last 1)
+    if ($m.Count -eq 0) { return 0 }
+    return [int]$m[0].Matches[0].Groups[1].Value
+}
 # MapTest.corpus: every map row (684) loaded and unloaded in play mode, in chunks of 100 maps
-# per Editor process (-nographics); a map whose bundle crashes Unity is recorded by the test and skipped on the rerun
+# per Editor process (-nographics); a map whose bundle crashes or stalls Unity is recorded by the test and skipped on the
+# rerun; a Unity lock or free-RAM wait timeout or compile errors stop the row (the remaining chunks FAIL "not run").
+# Each chunk's report prints the rows after its range; the last chunk (.6) is WARN "N rows after the last chunk not
+# tested" when rows remain after it (a FAIL stays FAIL).
 Row 'MapTest.corpus'        full 'maps' -ResultIds 'MapTest.corpus.*' -Run {
+    $halt = ''
     for ($chunk = 0; $chunk -lt 7; $chunk++) {
         $id = "MapTest.corpus.$chunk"
+        if ($halt) { Add-Result $id 'FAIL' 0 "not run: $halt" $null; continue }
         $rep = "Spike\out\maps\map_corpus_report_$chunk.txt"
         $a = @('-from', "$($chunk * 100)", '-limit', '100', '-tag', "$chunk")
         $min = 0.0
         for ($try = 1; $try -le 4; $try++) {
             $r = Invoke-Unity $id 'MapTest.RunCorpus' $a $false $rep 180 $true
             $min += $r.Minutes
-            if ($r.Code -eq 0 -or $r.Code -eq 1 -or $r.Code -eq 124) { break }
-            Write-Host "[run_tests] $id crashed (exit $($r.Code)); rerun $($try + 1) skips the recorded map"
+            $halt = Get-CorpusHalt $r
+            if ($halt -or $r.Code -eq 0 -or $r.Code -eq 1 -or $r.Code -eq 124) { break }
+            $kind = if ($r.Code -eq 125) { 'stalled' } else { 'crashed' }
+            Write-Host "[run_tests] $id $kind (exit $($r.Code)); rerun $($try + 1) skips the recorded map"
         }
         $sum = Read-Summary $r.Report
         $line = $sum.Line; if ($r.Code -ne 0) { $line = "exit $($r.Code); $line" }
-        Add-Result $id (Judge $r $sum) $min $line $r.Report
+        if ($halt) { $line = "$halt; $line" }
+        $res = Judge $r $sum
+        if ($chunk -eq 6) {
+            $rest = Get-CorpusRest $r
+            if ($rest -gt 0) { $line += "; WARN $rest rows after the last chunk not tested"; if ($res -eq 'PASS') { $res = 'WARN' } }
+        }
+        Add-Result $id $res $min $line $r.Report
     }
 }
 Row 'ItemTest.corpus'       full 'items' -ResultIds 'ItemTest.corpus.*' -Run {
     # M9 in chunks of 5,000 rows (the Editor's asset-path table crashes natively after some 10,000 bundle loads in one
-    # process); a row whose bundle crashes Unity is recorded by the test and skipped on the rerun
+    # process); a row whose bundle crashes or stalls Unity is recorded by the test and skipped on the rerun; a Unity lock
+    # or free-RAM wait timeout or compile errors stop the row (the remaining chunks FAIL "not run"). Each chunk's report
+    # prints the rows after its range; the last chunk (.5) is WARN "N rows after the last chunk not tested" when rows
+    # remain after it (a FAIL stays FAIL).
+    # ItemTest.corpus.total sums the chunks' "corpus totals:" lines: the fallback rows of all chunks against the known
+    # missing prefabs of the whole list. PASS equal; WARN when the shortfall is no more than the crash-skipped known rows,
+    # or when the list is longer than the six chunks (30,000 rows); FAIL otherwise or when a chunk has no such line. The
+    # text names the known missing prefabs that load (a stale expectation file; each chunk FAILs its own check for them).
+    $totList = 0; $totKnown = 0; $totOk = 0; $totCrashKnown = 0; $totLoaded = 0; $noTotals = @(); $noExpect = @()
+    $totRe = 'corpus totals: list (\d+), known missing in list (\d+), from \d+, rows \d+, fallback ok (\d+), crash-skipped \d+, crash-skipped known (\d+)(?:, known loaded (\d+))?'
+    $halt = ''
     for ($chunk = 0; $chunk -lt 6; $chunk++) {
         $id = "ItemTest.corpus.$chunk"
+        if ($halt) { Add-Result $id 'FAIL' 0 "not run: $halt" $null; $noTotals += $chunk; continue }
         $rep = "Spike\out\items\item_corpus_report_$chunk.txt"
         $a = @('-from', "$($chunk * 5000)", '-limit', '5000', '-tag', "$chunk")
         $min = 0.0
         for ($try = 1; $try -le 4; $try++) {
             $r = Invoke-Unity $id 'ItemTest.RunCorpus' $a $false $rep 60
             $min += $r.Minutes
-            if ($r.Code -eq 0 -or $r.Code -eq 1 -or $r.Code -eq 124) { break }
-            Write-Host "[run_tests] $id crashed (exit $($r.Code)); rerun $($try + 1) skips the recorded bundle"
+            $halt = Get-CorpusHalt $r
+            if ($halt -or $r.Code -eq 0 -or $r.Code -eq 1 -or $r.Code -eq 124) { break }
+            $kind = if ($r.Code -eq 125) { 'stalled' } else { 'crashed' }
+            Write-Host "[run_tests] $id $kind (exit $($r.Code)); rerun $($try + 1) skips the recorded bundle"
         }
         $sum = Read-Summary $r.Report
         $line = $sum.Line; if ($r.Code -ne 0) { $line = "exit $($r.Code); $line" }
-        Add-Result $id (Judge $r $sum) $min $line $r.Report
+        if ($halt) { $line = "$halt; $line" }
+        $cres = Judge $r $sum
+        if ($chunk -eq 5) {
+            $rest = Get-CorpusRest $r
+            if ($rest -gt 0) { $line += "; WARN $rest rows after the last chunk not tested"; if ($cres -eq 'PASS') { $cres = 'WARN' } }
+        }
+        Add-Result $id $cres $min $line $r.Report
+        $repLines = if ($r.Report -and (Test-Path -LiteralPath $r.Report)) { @(Get-Content -LiteralPath $r.Report -Encoding UTF8) } else { @() }
+        $tl = @($repLines | Where-Object { $_ -match $totRe } | Select-Object -Last 1)
+        if ($tl.Count -and $tl[0] -match $totRe) {
+            $totList = [int]$Matches[1]; $totKnown = [int]$Matches[2]; $totOk += [int]$Matches[3]; $totCrashKnown += [int]$Matches[4]
+            if ($Matches[5]) { $totLoaded += [int]$Matches[5] }
+        }
+        elseif (@($repLines | Where-Object { $_ -match 'expectation file absent' }).Count) { $noExpect += $chunk }
+        else { $noTotals += $chunk }
     }
+    if ($noTotals.Count) { $res = 'FAIL'; $text = "no 'corpus totals' line in chunk(s) $($noTotals -join ', ')" }
+    elseif ($noExpect.Count) { $res = 'WARN'; $text = "expectation file absent in chunk(s) $($noExpect -join ', '): M9 skipped" }
+    else {
+        $deficit = $totKnown - $totOk
+        $res = if ($deficit -eq 0) { 'PASS' } elseif ($deficit -gt 0 -and $deficit -le $totCrashKnown) { 'WARN' } else { 'FAIL' }
+        $text = "fallback ok $totOk of $totKnown known missing prefabs in the list (crash-skipped known $totCrashKnown); list $totList rows"
+        if ($totLoaded -gt 0) { $text += "; $totLoaded known missing prefabs load (the expectation file is stale)" }
+        if ($totList -gt 30000) {
+            if ($res -eq 'PASS') { $res = 'WARN' }
+            $text += '; the six chunks cover 30,000 rows: the rest of the list was not run'
+        }
+    }
+    Add-Result 'ItemTest.corpus.total' $res 0 $text $null
 }
 # ModSweepTest (Phase 5.2 package W; opt-in, a night run of hours): the mod-wide sweep.
 # Tools\mod_sweep_report.py worklist writes the work list of every list row of the zipmod set into Spike\out\modsweep\<stamp>
@@ -2631,8 +3747,9 @@ Row 'ModSweepTest'          full 'content,maker,items,maps' -OptIn -Run {
     $t0 = Get-Date
     $tool = Join-Path $PSScriptRoot 'mod_sweep_report.py'
     $dir = Join-Path $SpikeOut "modsweep\$Stamp"
-    $wl = @(& python -I $tool worklist --dir $dir 2>&1 | ForEach-Object { "$_" })
-    $code = $LASTEXITCODE
+    $t = Invoke-Tool 'ModSweepTest.worklist' 'python' @('-I', $tool, 'worklist', '--dir', $dir) 30
+    $wl = @($t.Lines)
+    $code = $t.Code
     $wl | Out-File (Join-Path $OutDir 'ModSweepTest.worklist.console.txt') -Encoding utf8
     $sw1 = @($wl | Where-Object { $_ -match 'SW1' } | Select-Object -Last 1) -join ''
     if ($code -ne 0) { Add-Result $id 'FAIL' ((Get-Date) - $t0).TotalMinutes "worklist exit $code; $sw1" $null; return }
@@ -2640,7 +3757,9 @@ Row 'ModSweepTest'          full 'content,maker,items,maps' -OptIn -Run {
     while ($true) {
         if (((Get-Date) - $t0).TotalMinutes -gt 600) { $stop = 'the wall bound (600 min)'; break }
         if ($procs -ge 60) { $stop = '60 processes'; break }
-        $st = (& python -I $tool status --dir $dir) -join ' '
+        $t = Invoke-Tool 'ModSweepTest.status' 'python' @('-I', $tool, 'status', '--dir', $dir) 5
+        if ($t.Code -eq 124) { $stop = 'mod_sweep_report status timed out'; break }
+        $st = @($t.Out) -join ' '
         if ($st -like 'done*') { break }
         if ($st -eq $lastSt) { $same++ } else { $same = 0 }
         if ($same -ge 3) { $stop = "no progress in three processes ($st)"; break }
@@ -2654,9 +3773,9 @@ Row 'ModSweepTest'          full 'content,maker,items,maps' -OptIn -Run {
         $procs++
         if ($script:CompileFailed) { $stop = 'compile errors'; break }
         if ($r.Code -eq 2) { $stop = 'a setup error (exit 2)'; break }
-        if ($r.Code -eq 125) { $stop = 'the Unity lock wait timed out'; break }
+        if ($r.Code -eq 125) { $stop = 'the Unity lock or free-RAM wait timed out'; break }
     }
-    $rp = @(& python -I $tool report --dir $dir 2>&1 | ForEach-Object { "$_" })
+    $rp = @((Invoke-Tool 'ModSweepTest.report' 'python' @('-I', $tool, 'report', '--dir', $dir) 30).Lines)
     $rp | Out-File (Join-Path $OutDir 'ModSweepTest.report.console.txt') -Encoding utf8
     $sumF = Join-Path $dir 'summary.txt'
     $copied = $null
@@ -2675,6 +3794,141 @@ Row 'ModSweepTest'          full 'content,maker,items,maps' -OptIn -Run {
 Row 'AllCards.render'       full 'cards-full' -Graphics -ResultIds 'AllCards.render.*' -Run {
     Invoke-CardImport 'AllCards.render.female' $Targets.cards.female $true
     Invoke-CardImport 'AllCards.render.male' $Targets.cards.male $true
+}
+
+# ------------------------------------------------------------------ self-test (Phase 7.4a: no Unity, no row; writes only a temp folder it removes)
+if ($SelfTest) {
+    $st = @{ Pass = 0; Fail = 0 }
+    function Say-SelfTest([bool]$ok, [string]$what) {
+        if ($ok) { $st.Pass++ } else { $st.Fail++ }
+        Write-Host ("{0} {1}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $what)
+    }
+    $stDir = Join-Path ([IO.Path]::GetTempPath()) ('hs2n_runner_selftest_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force $stDir | Out-Null
+    try {
+        # time budgets: the exported tree has no Tools\test_budgets.json (development-only); then the summary says so and nothing else happens
+        $res = @([pscustomobject]@{ Test = 'A'; Result = 'PASS'; Minutes = 3.2 }, [pscustomobject]@{ Test = 'B'; Result = 'FAIL'; Minutes = 1.1 },
+                 [pscustomobject]@{ Test = 'C'; Result = 'PASS'; Minutes = 9.0 }, [pscustomobject]@{ Test = 'D'; Result = 'WARN'; Minutes = 0 })
+        $ob = Get-OverBudget (Join-Path $stDir 'test_budgets.json') $res $true
+        Say-SelfTest ($ob.Head -like 'Budgets: no budget table*' -and @($ob.Lines).Count -eq 0) "budgets: no table -> '$($ob.Head)' and no line"
+        $bf = Join-Path $stDir 'budgets.json'
+        [IO.File]::WriteAllText($bf, '{"runs": "x .. y", "factor": 1.5, "minMinutes": 1.0, "quick": {"A": 2.0, "B": 0.2, "D": 0.1}, "other": {"A": 10.0}}')
+        $ob = Get-OverBudget $bf $res $true
+        Say-SelfTest (@($ob.Lines).Count -eq 1 -and $ob.Lines[0] -like 'over budget: A, 192 s, budget 180 s*' -and $ob.Head -like '*1 of 2 rows with a budget*') "budgets: A 3.2 min over 2.0 x 1.5, B 1.1 min within 0.2 + 1.0, C without a budget, D not started -> $(@($ob.Lines) -join ' / ')"
+        $ob = Get-OverBudget $bf $res $false
+        Say-SelfTest (@($ob.Lines).Count -eq 0 -and $ob.Head -like '*class other*') "budgets: a run without -Quick reads the class 'other' (A 3.2 within 10 x 1.5)"
+        [IO.File]::WriteAllText($bf, '{"quick": ')
+        $ob = Get-OverBudget $bf $res $true
+        Say-SelfTest ($ob.Head -like '*does not parse*' -and @($ob.Lines).Count -eq 0) "budgets: a broken table is named and checks nothing"
+        # the -Quick part check: a listed group without a '== <id>' header is named (the first line with a BOM, as some reports start)
+        $rf = Join-Path $stDir 'report.txt'
+        [IO.File]::WriteAllText($rf, "== OD1 the first group`n   (1.0 s)`n== OD2 the second`n== OD2 its other variant`n", [Text.UTF8Encoding]::new($true))
+        $qc = Test-QuickPart 'OD1,OD2+OX9' $rf
+        Say-SelfTest ($qc.Listed -eq 3 -and @($qc.Absent).Count -eq 1 -and $qc.Absent[0] -eq 'OX9') "quick part: 'OD1,OD2+OX9' against the headers OD1, OD2 -> listed $($qc.Listed), absent $(@($qc.Absent) -join ',')"
+        $keep = $Quick
+        $script:Quick = [switch]$true
+        $qa = Quick-Only 'SelfTestRow' 'G1,G2'    # (one array, as a Row argument receives it)
+        $script:Quick = [switch]$false
+        $qb = @(Quick-Only 'SelfTestRow' 'G1,G2' | ForEach-Object { $_ })
+        $script:Quick = $keep
+        $QuickSplitGroups.Remove('SelfTestRow')
+        Say-SelfTest ($qa.Count -eq 2 -and $qa[0] -eq '-only' -and $qa[1] -eq 'G1,G2' -and $qb.Count -eq 0) "quick part: -only <list> with -Quick, nothing without it"
+        $split = @($QuickSplitGroups.Keys | Sort-Object)
+        Say-SelfTest (($split -join ',') -eq 'ChainTest,ClothTest,DrapeTest,TearLookTest,UndressTest') "quick part: the split rows are $($split -join ', ')"
+        # the environment stop: three Unity jobs in a row with the same environment exit stop the suite; another code in between resets the count
+        $seqs = @(
+            @{ Codes = @(198, 198, 198); Stop = 3; What = '198 198 198' },
+            @{ Codes = @(198, 125, 198, 198); Stop = 0; What = '198 125 198 198' },
+            @{ Codes = @(198, 198, 0, 198, 198); Stop = 0; What = '198 198 0 198 198' },
+            @{ Codes = @(1, 125, 125, 125, 1); Stop = 4; What = '1 125 125 125 1' },
+            @{ Codes = @(1, 1, 1, 124, 124, 124); Stop = 0; What = 'test exits 1 and timeouts 124 never stop' })
+        foreach ($q in $seqs) {
+            $script:EnvStop = $null; $EnvRun.Code = 0; $EnvRun.InRow = 0; $EnvRun.Ids.Clear()
+            $at = 0
+            for ($k = 0; $k -lt $q.Codes.Count; $k++) { Register-JobExit $q.Codes[$k] "job$($k + 1)" *> $null; if ($script:EnvStop -and -not $at) { $at = $k + 1 } }
+            Say-SelfTest ($at -eq $q.Stop) "environment stop: $($q.What) -> $(if ($at) { "stop at job $at" } else { 'no stop' })"
+        }
+        $keepAfter = $EnvStopAfter; $script:EnvStopAfter = 0
+        $script:EnvStop = $null; $EnvRun.Code = 0; $EnvRun.InRow = 0; $EnvRun.Ids.Clear()
+        1..5 | ForEach-Object { Register-JobExit 198 "job$_" *> $null }
+        Say-SelfTest (-not $script:EnvStop) "environment stop: -EnvStopAfter 0 never stops (five 198 in a row)"
+        $script:EnvStopAfter = $keepAfter; $script:EnvStop = $null; $EnvRun.Code = 0; $EnvRun.InRow = 0; $EnvRun.Ids.Clear()
+        $script:EnvStop = 'x'; $w1 = Want 'AnyRow'; $script:EnvStop = $null; $w2 = Want 'AnyRow'
+        Say-SelfTest (-not $w1 -and $w2) "environment stop: no row is wanted after the stop (Want $w1), again once it is cleared (Want $w2)"
+        # the result line: NOT RUN counted apart, and a run with one is incomplete
+        $rl = Get-ResultLine @([pscustomobject]@{ Result = 'PASS' }, [pscustomobject]@{ Result = 'NOT RUN' }, [pscustomobject]@{ Result = 'NOT RUN' }, [pscustomobject]@{ Result = 'WARN' })
+        $rl2 = Get-ResultLine @([pscustomobject]@{ Result = 'PASS' }, [pscustomobject]@{ Result = 'FAIL' })
+        Say-SelfTest ($rl -like 'Result: 1 PASS, 0 FAIL, 1 WARN, 2 NOT RUN - INCOMPLETE:*' -and $rl2 -eq 'Result: 1 PASS, 1 FAIL, 0 WARN') "result line: '$rl' / '$rl2'"
+        # the licence line of a run's consoles: failures, warnings and the job count
+        $cd = Join-Path $stDir 'consoles'; New-Item -ItemType Directory -Force $cd | Out-Null
+        [IO.File]::WriteAllLines((Join-Path $cd 'A.console.txt'), [string[]]@('[unity_batch] 01:02:03 start: -batchmode', "[unity_batch] licence failure: Unity exited 198; [Licensing::Module] Error: 'com.unity.editor.headless' was not found. Remedy: start Unity Hub once so that it refreshes the licence, then run again"))
+        [IO.File]::WriteAllLines((Join-Path $cd 'B.console.txt'), [string[]]@('[unity_batch] 01:02:09 start: -batchmode', '[unity_batch] licence warning: [Licensing::Module] Error: Access token is unavailable; failed to update (the job ran; start Unity Hub once before an unattended run so that it refreshes the licence)'))
+        [IO.File]::WriteAllLines((Join-Path $cd 'C.console.txt'), [string[]]@('[unity_batch] 01:03:00 start: -batchmode', '[unity_batch] 01:04:00 exit 0 (1.0 min)'))
+        $ll = Get-LicenceLine $cd
+        Say-SelfTest ($ll -like 'Licence: 1 failure(s) (exit 198) and 1 warning(s) in 3 Unity job(s):*was not found*Access token is unavailable; failed to update*then run again') "licence line: $ll"
+        Get-ChildItem -LiteralPath $cd -File | Remove-Item -Force
+        [IO.File]::WriteAllLines((Join-Path $cd 'C.console.txt'), [string[]]@('[unity_batch] 01:03:00 start: -batchmode'))
+        $ll = Get-LicenceLine $cd
+        Say-SelfTest ($ll -eq 'Licence: no licence line in the 1 Unity job(s) of this run') "licence line without licence lines: $ll"
+        Get-ChildItem -LiteralPath $cd -File | Remove-Item -Force; [IO.Directory]::Delete($cd)
+        # the last backup's note: the newest archive named in the progress file, its age and the commits since its HEAD
+        $pf = Join-Path $stDir 'progress_log.md'
+        $headNow = if (Get-Command git -ErrorAction SilentlyContinue) { @(& git -C $Project rev-parse --short=8 HEAD 2>$null) -join '' } else { '' }
+        $old = (Get-Date).AddDays(-2).ToString('yyyyMMdd-HHmmss'); $older = (Get-Date).AddDays(-9).ToString('yyyyMMdd-HHmmss')
+        [IO.File]::WriteAllText($pf, "a backup `HS2Next_$older.tar.zst` (HEAD 0000000), then `HS2Next_$old.tar.zst` (712 MB, HEAD $headNow) and text")
+        $bn = Get-BackupNote $pf $Project
+        Say-SelfTest ($bn -like "last backup: HS2Next_$old.tar.zst, 2.0 days and * commits ago*" -and ($headNow -eq '' -or $bn -like "*0 commits ago (since its HEAD $headNow)")) "backup note: $bn"
+        [IO.File]::WriteAllText($pf, 'no archive named here')
+        $bn = Get-BackupNote $pf $Project
+        Say-SelfTest ($bn -eq 'last backup: none found in progress_log.md') "backup note without an archive: $bn"
+        $bn = Get-BackupNote (Join-Path $stDir 'absent.md') $Project
+        Say-SelfTest ($bn -eq 'last backup: none found (no absent.md)') "backup note without the file: $bn"
+        # the run id: the minute form while that minute is free, then the second form; an earlier run's folder is never taken; -List takes none
+        $td = Join-Path $stDir 'tests'; New-Item -ItemType Directory -Force $td | Out-Null
+        $now = [datetime]::new(2026, 1, 2, 3, 4, 5)
+        $r1 = New-RunStamp $td $true $now; $r2 = New-RunStamp $td $true $now; $r3 = New-RunStamp $td $true $now
+        Say-SelfTest ($r1 -eq '20260102-0304' -and $r2 -eq '20260102-030405' -and $r3 -eq '20260102-030406' -and (Test-Path (Join-Path $td "$r2\runner.txt"))) "run id: three runs in one second -> $r1, $r2, $r3 (each with its runner.txt)"
+        New-Item -ItemType Directory -Force (Join-Path $td '20260102-0305') | Out-Null; [IO.File]::WriteAllText((Join-Path $td '20260102-0305\summary.md'), 'an earlier run')
+        $r4 = New-RunStamp $td $true $now.AddMinutes(1)
+        Say-SelfTest ($r4 -eq '20260102-030505') "run id: an earlier run's folder of that minute (no runner.txt) is kept -> $r4"
+        $r5 = New-RunStamp $td $false $now.AddMinutes(2)
+        Say-SelfTest ($r5 -eq '20260102-0306' -and -not (Test-Path (Join-Path $td $r5))) "run id: -List and -SelfTest take no folder -> $r5"
+        Say-SelfTest ((@($r1, $r2, $r4) | Where-Object { $_ -match '^\d{8}-\d{4}(\d{2})?$' }).Count -eq 3) "run id: both forms match the readers' pattern ^\d{8}-\d{4}(\d{2})?$"
+        Get-ChildItem -LiteralPath $td -Recurse -File -Force | Remove-Item -Force
+        Get-ChildItem -LiteralPath $td -Directory -Force | ForEach-Object { [IO.Directory]::Delete($_.FullName) }
+        [IO.Directory]::Delete($td)
+        # the texture check's copies (TextureCheckTest.parity is not started without them)
+        $tg = Join-Path $stDir 'texguard'; New-Item -ItemType Directory -Force (Join-Path $tg 'bundles') | Out-Null
+        $g1 = Get-TexguardGap $tg
+        [IO.File]::WriteAllLines((Join-Path $tg 'repaired.tsv'), [string[]]@("# cache key`trepaired file", "a!x.unity3d`tbundles/a_2.unity3d`tL`tt=1`t1:2", "b!y.unity3d`tbundles/b_2.unity3d`tL`tt=1`t1:2"))
+        [IO.File]::WriteAllText((Join-Path $tg 'bundles\a_2.unity3d'), 'x')
+        $g2 = Get-TexguardGap $tg
+        [IO.File]::WriteAllText((Join-Path $tg 'bundles\b_2.unity3d'), 'x')
+        $g3 = Get-TexguardGap $tg
+        Say-SelfTest ($g1 -eq 'no repaired.tsv' -and $g2 -eq '1 of 2 indexed copies absent' -and $null -eq $g3) "texguard: '$g1' / '$g2' / complete -> $(if ($null -eq $g3) { 'started' } else { $g3 })"
+        Get-ChildItem -LiteralPath $tg -Recurse -File | Remove-Item -Force; [IO.Directory]::Delete((Join-Path $tg 'bundles')); [IO.Directory]::Delete($tg)
+        # the port reader: a listener of this process is read; after it closes, the connection it served (TIME_WAIT on that port) is not a listener
+        $port = 18101   # package Q's port of Phase 7.4a; a free one when it is taken
+        if (@(Get-TcpListenerPids $port).Count) { $port = 18191 }
+        $srv = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $port)
+        $srv.Start()
+        try {
+            $seen = @(Get-TcpListenerPids $port)
+            $cli = [Net.Sockets.TcpClient]::new(); $cli.Connect([Net.IPAddress]::Loopback, $port)
+            $acc = $srv.AcceptTcpClient(); $acc.Close()   # the server side closes first: its end of the connection stays in TIME_WAIT
+            Start-Sleep -Milliseconds 200; $cli.Close()
+        } finally { $srv.Stop() }
+        Start-Sleep -Milliseconds 300
+        $tw = @(Get-NetTCPConnection -LocalPort $port -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Listen' })
+        $after = @(Get-TcpListenerPids $port)
+        Say-SelfTest ($seen -contains $PID) "port reader: the listener on $port is read with this process's pid ($($seen -join ', '))"
+        Say-SelfTest ($after.Count -eq 0 -and (Wait-PortFree $port 0)) "port reader: after the listener stopped, nothing listens on $port and Wait-PortFree says free (connections left on the port: $($tw.Count), states $(@($tw | ForEach-Object { $_.State } | Sort-Object -Unique) -join ', '))"
+    } finally {
+        Get-ChildItem -LiteralPath $stDir -File -Force -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
+        try { [IO.Directory]::Delete($stDir) } catch { Write-Host "[run_tests] could not remove $stDir" }
+    }
+    Write-Host ("SUMMARY: {0} PASS, {1} FAIL" -f $st.Pass, $st.Fail)
+    exit $(if ($st.Fail -gt 0) { 1 } else { 0 })
 }
 
 # ------------------------------------------------------------------ selection
@@ -2735,7 +3989,7 @@ function Resolve-Changed([string[]]$paths) {
     foreach ($e in $cfg.paths) {
         foreach ($a in @($e.areas)) { if ($a -and -not $AreaTags.Contains($a)) { throw "test_areas.json: unknown area '$a' in '$($e.glob)'" } }
         $entries += [pscustomobject]@{ Glob = $e.glob; Re = (Convert-Glob $e.glob); Areas = @($e.areas | Where-Object { $_ }); Rows = @($e.rows | Where-Object { $_ })
-            Shared = [bool]$e.shared; All = [bool]$e.all; Ignore = [bool]$e.ignore }
+            Shared = [bool]$e.shared; All = [bool]$e.all; Ignore = [bool]$e.ignore; Unignore = [bool]$e.unignore }
     }
     $sharedAdds = @($cfg.sharedAdds)
     foreach ($a in $sharedAdds) { if (-not $AreaTags.Contains($a)) { throw "test_areas.json: unknown sharedAdds area '$a'" } }
@@ -2752,7 +4006,10 @@ function Resolve-Changed([string[]]$paths) {
         }
         $hits = @($entries | Where-Object { $_.Re.IsMatch($p) })
         if ($hits.Count -eq 0) { $o.Unmapped.Add($p0); $o.Files.Add([pscustomobject]@{ Path = $p0; Areas = @(); Rows = @(); Shared = $false; All = $false; Unmapped = $true }); continue }
-        if ($hits | Where-Object { $_.Ignore }) { $o.Ignored++; continue }
+        # an entry with "unignore" wins over the ignore rules (Phase 7.4a: Reference/COMMANDS.md and Reference/PLUGINS*.md are read by rows, but
+        # '**/*.md' made every change of them select nothing); the ignore entries then add nothing
+        if (($hits | Where-Object { $_.Ignore }) -and -not ($hits | Where-Object { $_.Unignore })) { $o.Ignored++; continue }
+        $hits = @($hits | Where-Object { -not $_.Ignore })
         $fa = [System.Collections.Generic.SortedSet[string]]::new(); $fr = @(); $sh = $false; $all = $false
         foreach ($h in $hits) {
             foreach ($a in $h.Areas) { [void]$fa.Add($a) }
@@ -2816,25 +4073,36 @@ if ($Changed) {
         $(if ($ChangedInfo.Unmapped.Count) { ", $($ChangedInfo.Unmapped.Count) unmapped" } else { '' }) + ')'
 }
 
-# Last known minutes per row from the newest summaries that list it (rows with several results: their sum).
+# Last known minutes per row from the newest summaries that list it (rows with several results: their sum). Run ids are yyyyMMdd-HHmm, or
+# yyyyMMdd-HHmmss when a run of that minute exists (Phase 7.4a). Phase 7.4a: the runs of this run's class answer first (-Quick runs for a -Quick:
+# its rows may run a part of their groups; the other runs otherwise), then the others.
 function Get-LastDurations {
     $d = @{}
     if (-not (Test-Path $TestsOut)) { return $d }
-    $sums = @(Get-ChildItem -LiteralPath $TestsOut -Directory | Where-Object { $_.Name -match '^\d{8}-\d{4}$' } | Sort-Object Name -Descending)
+    $sums = @(Get-ChildItem -LiteralPath $TestsOut -Directory | Where-Object { $_.Name -match '^\d{8}-\d{4}(\d{2})?$' } | Sort-Object Name -Descending)
+    $parsed = @()
     foreach ($s in $sums) {
         $f = Join-Path $s.FullName 'summary.md'
         if (-not (Test-Path $f)) { continue }
-        $tab = @{}
+        $tab = @{}; $isQuick = $false
         foreach ($l in Get-Content -LiteralPath $f -Encoding UTF8) {
-            if ($l -match '^\| (.+?) \| (PASS|FAIL|WARN) \| ([\d.]+) \|') { $tab[$Matches[1]] = @([double]$Matches[3], $Matches[2]) }
+            if ($l -match '^Mode: (.*)$') { $isQuick = $Matches[1] -match '(^|\s)-Quick(\s|;|$)' }
+            elseif ($l -match '^\| (.+?) \| (PASS|FAIL|WARN) \| ([\d.]+) \|') { $tab[$Matches[1]] = @([double]$Matches[3], $Matches[2]) }
         }
-        foreach ($row in $Rows) {
-            if ($d.ContainsKey($row.Id)) { continue }
-            $m = @($tab.Keys | Where-Object { $_ -like $row.ResultIds })
-            if ($m.Count -eq 0) { continue }
-            $min = ($m | ForEach-Object { $tab[$_][0] } | Measure-Object -Sum).Sum
-            $res = if ($m | Where-Object { $tab[$_][1] -eq 'FAIL' }) { 'FAIL' } elseif ($m | Where-Object { $tab[$_][1] -eq 'WARN' }) { 'WARN' } else { 'PASS' }
-            $d[$row.Id] = [pscustomobject]@{ Minutes = $min; Stamp = $s.Name; Result = $res }
+        $parsed += [pscustomobject]@{ Name = $s.Name; Quick = $isQuick; Tab = $tab }
+    }
+    foreach ($sameClass in @($true, $false)) {
+        foreach ($s in $parsed) {
+            if (($s.Quick -eq [bool]$Quick) -ne $sameClass) { continue }
+            $tab = $s.Tab
+            foreach ($row in $Rows) {
+                if ($d.ContainsKey($row.Id)) { continue }
+                $m = @($tab.Keys | Where-Object { $_ -like $row.ResultIds })
+                if ($m.Count -eq 0) { continue }
+                $min = ($m | ForEach-Object { $tab[$_][0] } | Measure-Object -Sum).Sum
+                $res = if ($m | Where-Object { $tab[$_][1] -eq 'FAIL' }) { 'FAIL' } elseif ($m | Where-Object { $tab[$_][1] -eq 'WARN' }) { 'WARN' } else { 'PASS' }
+                $d[$row.Id] = [pscustomobject]@{ Minutes = $min; Stamp = $s.Name; Result = $res }
+            }
         }
     }
     return $d
@@ -2874,6 +4142,10 @@ if ($List) {
         else { $unknown += $row.Id }
         $why = Selection-Reason $row
         $tags = ($row.Tags -join ',') + $(if ($why -like 'row *') { " ($why)" } else { '' })
+        # a row whose arguments pick groups (a -Quick part, or a fixed '-only' of the row): how many
+        $ma = @($row.MethodArgs)
+        $oi = [array]::IndexOf([string[]]$ma, '-only')
+        if ($oi -ge 0 -and $oi + 1 -lt $ma.Count) { $tags += " [-only: $(@(Split-List ($ma[$oi + 1] -replace '\+', ',')).Count) groups]" }
         Write-Host ("{0,-26} {1,-9} {2,-50} {3,7}  {4}" -f $row.Id, $row.Group, $tags, $(if ($d) { '{0:N1}' -f $d.Minutes } else { '-' }),
             $(if ($d) { "$($d.Stamp) $($d.Result)" } else { '' }))
         if ($DevAbsent.Contains($row.Id)) { Write-Host ("{0,-26} WARN, not started here: development input absent: {1}" -f '', ($DevAbsent[$row.Id] -join ', ')) -ForegroundColor Yellow }
@@ -2896,6 +4168,9 @@ if ($List) {
 if ($SelActive) { Write-Selection }
 if ($Selected.Count -eq 0) {
     Write-Host '[run_tests] no row selected; nothing to run' -ForegroundColor Yellow
+    # the run's folder holds only its runner.txt: give the id back
+    Remove-Item -LiteralPath (Join-Path $OutDir 'runner.txt') -Force -ErrorAction SilentlyContinue
+    try { [IO.Directory]::Delete($OutDir) } catch { }
     exit 0
 }
 if ($OutsideMode.Count) { Write-Host ("[run_tests] selected by area but outside this mode (not run): {0}" -f (($OutsideMode | ForEach-Object { $_.Id }) -join ', ')) -ForegroundColor Yellow }
@@ -2904,6 +4179,13 @@ if ($OutsideMode.Count) { Write-Host ("[run_tests] selected by area but outside 
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 if (-not $Quick) { New-Item -ItemType Directory -Force $PlayerOut | Out-Null }
 $suiteStart = Get-Date
+# the tree of the run (Phase 7.4a): HEAD and the number of changed paths at the start, the summary's "Git:" line (Tools\suite_ledger.py
+# reads it to tell a re-run on the same tree from one after a fix)
+$GitLine = $null
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    $gh = @(& git -C $Project rev-parse --short=8 HEAD 2>$null) -join ''
+    if ($LASTEXITCODE -eq 0 -and $gh) { $GitLine = "HEAD $gh, $(@(& git -C $Project status --porcelain 2>$null).Count) changed paths at the start" }
+}
 # the display driver's resets so far (System log, nvlddmkm event 153): the summary's graphics line counts the new ones
 $DriverResetsBefore = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'nvlddmkm'; Id = 153 } -ErrorAction SilentlyContinue).Count
 
@@ -2913,8 +4195,9 @@ if (-not $NoOfflineCompile -and @($Selected | Where-Object { $_.Group -ne 'mono'
     $oc = Join-Path $PSScriptRoot 'offline_compile.py'
     if ((Test-Path $oc) -and (Get-Command python -ErrorAction SilentlyContinue)) {
         Write-Host ("[run_tests] {0} offline compile check (Tools\offline_compile.py)" -f (Get-Date -Format 'HH:mm:ss'))
-        $ocOut = @(& python -I $oc -q 2>&1 | ForEach-Object { "$_" })
-        $ocCode = $LASTEXITCODE
+        $ocT = Invoke-Tool 'offline_compile' 'python' @('-I', $oc, '-q') 15
+        $ocOut = @($ocT.Lines)
+        $ocCode = $ocT.Code
         $ocOut | Out-File (Join-Path $OutDir 'offline_compile.console.txt') -Encoding utf8
         $ocLast = @($ocOut | Select-Object -Last 1) -join ''
         if ($ocCode -eq 0) { Write-Host "[run_tests]          $ocLast" }
@@ -2974,22 +4257,47 @@ if ($BatchMembers.Count -lt 2) { $BatchMembers = @() }
 $BatchIds = @($BatchMembers | ForEach-Object { $_.Id })
 # Every row started here must leave a result line (Phase 6.8, the impact run 20261108-0829: ten -Run rows returned with none,
 # silently): a started row with no result of its id, of its id's parts (<id>.*) or of its -ResultIds is a FAIL "no result".
+# A part counts only when no other row owns it: not another row's id, not a part of a longer row id (AllCards.render.female
+# belongs to AllCards.render, not AllCards), not a match of another row's -ResultIds.
 $Started = [System.Collections.Generic.List[object]]::new()
-function Test-RowHasResult($row) {
-    $pats = @(Split-List $row.ResultIds)
-    foreach ($r in $Results) {
-        if ($r.Test -eq $row.Id -or $r.Test -like "$($row.Id).*") { return $true }
-        foreach ($p in $pats) { if ($r.Test -like $p) { return $true } }
+function Test-ResultOwnedElsewhere($row, [string]$test) {
+    foreach ($o in $Rows) {
+        if ($o.Id -eq $row.Id) { continue }
+        if ($test -eq $o.Id) { return $true }
+        if ($o.Id.Length -gt $row.Id.Length -and $test -like "$($o.Id).*") { return $true }
+        foreach ($p in @(Split-List $o.ResultIds)) { if ($test -like $p) { return $true } }
     }
     return $false
 }
+function Test-RowHasResult($row) {
+    $pats = @(Split-List $row.ResultIds)
+    foreach ($r in $Results) {
+        if ($r.Test -eq $row.Id) { return $true }
+        foreach ($p in $pats) { if ($r.Test -like $p) { return $true } }
+        if ($r.Test -like "$($row.Id).*" -and -not (Test-ResultOwnedElsewhere $row $r.Test)) { return $true }
+    }
+    return $false
+}
+$NotRunCompile = [System.Collections.Generic.List[string]]::new()
+$EnvStopAt = -1   # the index in $Started of the row during which the environment stop came
 foreach ($row in $Selected) {
     if ($row.Group -eq 'mono') { continue }   # (the background jobs)
     if ($DevAbsent.Contains($row.Id)) { Add-DevAbsent $row; continue }   # (not started: a development input is absent)
-    if (-not (Want $row.Id)) { continue }   # (after a compile failure)
+    if ($EnvStop) { Add-Result $row.Id 'NOT RUN' 0 "not run: environment - $EnvStop" $null; continue }   # (after the environment stop)
+    if (-not (Want $row.Id)) { $NotRunCompile.Add($row.Id); continue }   # (after a compile failure)
     $Started.Add($row)
     if ($BatchIds.Count -and $row.Id -in $BatchIds) {
-        if (-not $BatchDone) { Invoke-HeadlessBatch $BatchMembers }
+        if (-not $BatchDone) {
+            # a runner fault inside the batch becomes a FAIL line; its members without a result get the 'no result' line below
+            try { Invoke-HeadlessBatch $BatchMembers }
+            catch {
+                $msg = "runner error: " + $_.Exception.Message + " (at line " + $_.InvocationInfo.ScriptLineNumber + ")"
+                Write-Host "[run_tests] HeadlessBatch: $msg" -ForegroundColor Red
+                $Notes.Add("HeadlessBatch: $msg")
+                Add-Result 'HeadlessBatch' 'FAIL' 0 $msg $null
+            }
+        }
+        if ($EnvStop -and $EnvStopAt -lt 0) { $EnvStopAt = $Started.Count - 1 }
         continue
     }
     # SceneModelTest leaves the appearance fuzz out while Mono.scene runs the default size beside it (Phase 5.2, LQ16)
@@ -2999,6 +4307,14 @@ foreach ($row in $Selected) {
     try {
         if ($row.Run) { & $row.Run }
         else { Invoke-Simple $row.Id $row.Method $row.MethodArgs $row.Graphics $row.Report $row.NoQuit $row.TimeoutMin }
+        Add-ShortCoverage $row.Id
+    }
+    catch {
+        # a runner fault in one row becomes its FAIL line; the suite goes on to the next row and the summary
+        $msg = "runner error: " + $_.Exception.Message + " (at line " + $_.InvocationInfo.ScriptLineNumber + ")"
+        Write-Host "[run_tests] $($row.Id): $msg" -ForegroundColor Red
+        $Notes.Add("$($row.Id): $msg")
+        Add-Result $row.Id 'FAIL' 0 $msg $null
     }
     finally {
         if ($fuzzOff) {
@@ -3007,9 +4323,16 @@ foreach ($row in $Selected) {
             if ($last) { $last.Numbers += '; appearance fuzz off (Mono.scene runs it at 2,000 x 200)' }
         }
     }
+    if ($EnvStop -and $EnvStopAt -lt 0) { $EnvStopAt = $Started.Count - 1 }
 }
-foreach ($row in $Started) {
-    if (-not (Test-RowHasResult $row)) {
+if ($NotRunCompile.Count) { $Notes.Add("compile errors: the suite stopped; not run: $($NotRunCompile -join ', ')") }
+for ($si = 0; $si -lt $Started.Count; $si++) {
+    $row = $Started[$si]
+    if (-not (Test-RowHasResult $row) -and $EnvStopAt -ge 0 -and $si -ge $EnvStopAt) {
+        # a row whose own Unity jobs stopped at the environment stop (its later parts were not started)
+        Add-Result $row.Id 'NOT RUN' 0 "not run: environment - $EnvStop" $null
+    }
+    elseif (-not (Test-RowHasResult $row)) {
         Add-Result $row.Id 'FAIL' 0 'no result: the row was selected and started but returned without a result line (a runner fault; see its console)' $null
     }
 }
@@ -3051,12 +4374,28 @@ if ($MonoJobs.Count) {
 }
 foreach ($row in @($Selected | Where-Object { $_.Group -eq 'mono' -and $DevAbsent.Contains($_.Id) })) { Add-DevAbsent $row }
 
+# The -Quick parts (Phase 7.4a): every group a split row's list names has a "== <id>" header in that row's report; the count goes on the row's
+# line and a missing one into the notes (a typo, a renamed group or a run that ended early). It changes no verdict.
+if ($Quick) {
+    foreach ($qid in @($QuickSplitGroups.Keys)) {
+        $qr = $Results | Where-Object { $_.Test -eq $qid } | Select-Object -Last 1
+        if (-not $qr -or -not $qr.Report -or -not (Test-Path -LiteralPath $qr.Report)) { continue }
+        $qc = Test-QuickPart $QuickSplitGroups[$qid] $qr.Report
+        $qr.Numbers += "; -Quick part: $($qc.Listed - $qc.Absent.Count) of $($qc.Listed) listed groups in the report"
+        if ($qc.Absent.Count) { $Notes.Add("${qid}: its -Quick list names group(s) with no '== <id>' header in the report: $($qc.Absent -join ', ') (a typo, a renamed group or a run that ended early; the lists are in Tools\run_tests.ps1)") }
+    }
+}
+
 # ------------------------------------------------------------------ summary
 $sb = [System.Text.StringBuilder]::new()
 [void]$sb.AppendLine("# HS2Next test suite $Stamp")
 [void]$sb.AppendLine()
 $mode = @(); if ($Quick) { $mode += '-Quick' }; if ($Full) { $mode += '-Full' }; $mode += $selText; if ($Only) { $mode += "-Only $($Only -join ',')" }
 [void]$sb.AppendLine("Mode: $(if ($mode) { $mode -join ' ' } else { 'default (headless + graphics + player)' }); wall time $([math]::Round(((Get-Date) - $suiteStart).TotalMinutes, 1)) min; reports copied next to this file.")
+if ($GitLine) { [void]$sb.AppendLine(); [void]$sb.AppendLine("Git: $GitLine") }
+# the counts of the result words (Phase 7.4a): NOT RUN apart; a run with a NOT RUN row is incomplete (exit 3), never green
+[void]$sb.AppendLine()
+[void]$sb.AppendLine((Get-ResultLine @($Results)))
 # the graphics API, the device losses of this suite's Unity logs (887a0005 / 887a0006 / device removed) and the driver resets
 # (Phase 5.2). A row that lost the device: re-run it with -Only (the same API, then -Gfx d3d11),
 # both bounded, under the input lock; two losses of one row in one week -> its Row line gets the API.
@@ -3066,7 +4405,14 @@ $lost = @(Get-ChildItem -LiteralPath $logDir -Filter "suite_${Stamp}_*.log" -Err
     ForEach-Object { $_.BaseName.Substring("suite_${Stamp}_".Length) })
 $resets = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'nvlddmkm'; Id = 153 } -ErrorAction SilentlyContinue).Count - $DriverResetsBefore
 [void]$sb.AppendLine()
-[void]$sb.AppendLine("Graphics: $(if ($Gfx) { $Gfx.ToUpper() + ' (-Gfx)' } else { 'D3D12 (Unity default)' }), device losses $($lost.Count)$(if ($lost.Count) { ' (rows ' + ($lost -join ', ') + ')' }), driver resets $resets")
+[void]$sb.AppendLine("Graphics: $(if ($Gfx) { $Gfx.ToUpper() + ' (-Gfx)' } else { 'D3D12 (Unity default)' + $(if ($RowGfx.Count) { '; by their rows: ' + (($RowGfx.Keys | Sort-Object | ForEach-Object { "$_ $($RowGfx[$_].ToUpper())" }) -join ', ') } else { '' }) }), device losses $($lost.Count)$(if ($lost.Count) { ' (rows ' + ($lost -join ', ') + ')' }), driver resets $resets")
+# Phase 7.4a: the licence lines of the run's Unity jobs (also when every row passed) and the environment stop
+[void]$sb.AppendLine()
+[void]$sb.AppendLine((Get-LicenceLine $OutDir))
+if ($EnvStop) {
+    [void]$sb.AppendLine()
+    [void]$sb.AppendLine("Environment stop: $EnvStop; the rows after it were not run (NOT RUN: $(@($Results | Where-Object { $_.Result -eq 'NOT RUN' }).Count)); the runner exits 3")
+}
 # the inputs of a public checkout (Phase 5.4): which targets file, the rows not started for an absent development input
 [void]$sb.AppendLine()
 [void]$sb.AppendLine("Test targets: $(if (-not $TargetsFile) { 'none (no Tools\targets.json, no Tools\targets.example.json)' } elseif ((Split-Path -Leaf $TargetsFile) -eq 'targets.json') { 'Tools\targets.json' } else { 'Tools\targets.example.json (no Tools\targets.json)' }); development inputs absent: $($DevAbsent.Count) row(s) WARN, not started$(if ($DevAbsent.Count) { ' - ' + (($DevAbsent.Keys | ForEach-Object { "$_ ($($DevAbsent[$_] -join ', '))" }) -join '; ') })")
@@ -3079,6 +4425,12 @@ if ($OutsideMode.Count) { [void]$sb.AppendLine(); [void]$sb.AppendLine("Selected
 [void]$sb.AppendLine('| Test | Result | Minutes | Key numbers |')
 [void]$sb.AppendLine('|---|---|---:|---|')
 foreach ($r in $Results) { [void]$sb.AppendLine("| $($r.Test) | $($r.Result) | $([math]::Round($r.Minutes, 1)) | $($r.Numbers -replace '\|', '/') |") }
+# the time budgets (Phase 7.4a; no verdict)
+$ob = Get-OverBudget (Join-Path $PSScriptRoot 'test_budgets.json') @($Results) ([bool]$Quick)
+[void]$sb.AppendLine()
+[void]$sb.AppendLine($ob.Head)
+foreach ($l in $ob.Lines) { [void]$sb.AppendLine("- $l") }
+foreach ($l in $ob.Lines) { Write-Host "[run_tests] $l" -ForegroundColor Yellow }
 $imports = @($Results | Where-Object { $_.PSObject.Properties['Import'] -and $_.Import })
 if ($imports.Count -gt 0) {
     $shaders = @{}; $guardCards = [System.Collections.Generic.List[string]]::new()
@@ -3118,6 +4470,12 @@ if ($imports.Count -gt 0) {
 if ($VanillaShaders.Count -eq 0 -and @($Results | Where-Object { $_.Test -like 'CardImport*' -or $_.Test -like 'AllCards*' -or $_.Test -eq 'CharaRenderTest' }).Count) {
     $Notes.Add('no Tools\survey\shader_census.tsv (a development input): unfitted shaders were not split into vanilla and mod shaders, so a vanilla character shader without a fitted replacement did not FAIL a row')
 }
+if ($ShortCoverage.Count -gt 0) {
+    [void]$sb.AppendLine()
+    [void]$sb.AppendLine('## Short coverage moments (EV1-N1; uncovered > 0 or coverage < 0.6 x the walk''s median; no verdict)')
+    [void]$sb.AppendLine()
+    foreach ($w in $ShortCoverage) { [void]$sb.AppendLine("- $($w.Row) $($w.Text)") }
+}
 if ($Notes.Count -gt 0) {
     [void]$sb.AppendLine()
     [void]$sb.AppendLine('## Notes')
@@ -3136,5 +4494,8 @@ $failCount = @($Results | Where-Object { $_.Result -eq 'FAIL' }).Count
 Write-Host ("[run_tests] graphics: {0}, device losses {1}{2}, driver resets {3}" -f $(if ($Gfx) { $Gfx.ToUpper() } else { 'D3D12' }), $lost.Count,
     $(if ($lost.Count) { ' (' + ($lost -join ', ') + ')' } else { '' }), $resets)
 if ($DevAbsent.Count) { Write-Host ("[run_tests] development inputs absent: {0} row(s) WARN, not started ({1})" -f $DevAbsent.Count, ($DevAbsent.Keys -join ', ')) -ForegroundColor Yellow }
-Write-Host ("[run_tests] {0} tests, {1} FAIL; summary: {2}" -f $Results.Count, $failCount, (Rel (Join-Path $OutDir 'summary.md')))
+$notRunCount = @($Results | Where-Object { $_.Result -eq 'NOT RUN' }).Count
+Write-Host ("[run_tests] {0} tests, {1} FAIL{2}; summary: {3}" -f $Results.Count, $failCount, $(if ($notRunCount) { ", $notRunCount NOT RUN (the run is incomplete)" } else { '' }), (Rel (Join-Path $OutDir 'summary.md')))
+# exit 3: an incomplete run (Phase 7.4a): an environment stop, or rows NOT RUN for an environment exit; never green, whatever else passed
+if ($EnvStop -or $notRunCount) { Write-Host "[run_tests] incomplete: $(if ($EnvStop) { "environment stop: $EnvStop" } else { "$notRunCount row(s) NOT RUN" }) (exit 3)" -ForegroundColor Red; exit 3 }
 exit $(if ($failCount -gt 0) { 1 } else { 0 })

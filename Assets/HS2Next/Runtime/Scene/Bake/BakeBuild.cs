@@ -63,11 +63,27 @@ namespace HS2Next.Scenes.Bake
 
         /// <summary>
         /// Builds a prototype under <paramref name="container"/>: meshes by index from <paramref name="meshOf"/> (data), textures by index from
-        /// <paramref name="texOf"/> (built textures, owned by the caller unless <paramref name="ownTextures"/>).
+        /// <paramref name="texOf"/> (built textures, owned by the caller unless <paramref name="ownTextures"/>). When a step after the node tree
+        /// throws (a texture, material, mesh, renderer or inside copy), what the build made (the node tree, materials, meshes) is destroyed and
+        /// the exception passes on; the textures from <paramref name="texOf"/> stay the caller's.
         /// </summary>
         public static BakePrototype Prototype(BakeData b, Func<int, MeshData> meshOf, Func<int, Texture> texOf, Transform container, bool ownTextures)
         {
             var p = new BakePrototype { Bake = b };
+            var taken = new List<Texture>();
+            try { return Fill(p, b, meshOf, texOf, container, ownTextures, taken); }
+            catch
+            {
+                foreach (var t in taken) p.Owned.Remove(t);
+                p.Destroy();
+                throw;
+            }
+        }
+
+        /// <summary>The body of <see cref="Prototype"/>; the textures it adds to <c>p.Owned</c> are also listed in <paramref name="taken"/>.</summary>
+        static BakePrototype Fill(BakePrototype p, BakeData b, Func<int, MeshData> meshOf, Func<int, Texture> texOf, Transform container, bool ownTextures,
+            List<Texture> taken)
+        {
             var total = Stopwatch.StartNew();
             var sw = Stopwatch.StartNew();
             var tr = new Transform[b.Nodes.Count];
@@ -95,7 +111,7 @@ namespace HS2Next.Scenes.Bake
                 b.Textures[i].Built = texs[i];
                 if (!texs[i] || !distinct.Add(texs[i])) continue;
                 p.VideoBytes += BakeTextures.VideoBytes(texs[i]);
-                if (ownTextures) p.Owned.Add(texs[i]);
+                if (ownTextures) { p.Owned.Add(texs[i]); taken.Add(texs[i]); }
             }
             p.Ms["textures"] = sw.Elapsed.TotalMilliseconds; sw.Restart();
 
@@ -113,7 +129,7 @@ namespace HS2Next.Scenes.Bake
             for (int i = 0; i < meshes.Length; i++)
             {
                 meshData[i] = meshOf(i);
-                if (meshData[i] == null) { p.Findings.Warning("bake.dataMissing", b.Meshes[i].Name, "the mesh is missing: its renderer is not built"); continue; }
+                if (meshData[i] == null) { p.Findings.Warning(BakeFindings.DataMissing, b.Meshes[i].Name, "the mesh is missing: its renderer is not built"); continue; }
                 meshes[i] = BakeMeshes.Build(meshData[i]);
                 p.Owned.Add(meshes[i]);
                 p.MeshBytes += (long)meshData[i].V.Length * 48;
@@ -148,6 +164,8 @@ namespace HS2Next.Scenes.Bake
                 var sm = new Material[r.Materials.Length];
                 for (int k = 0; k < sm.Length; k++) sm[k] = r.Materials[k] >= 0 && r.Materials[k] < mats.Length ? mats[r.Materials[k]] : null;
                 rend.sharedMaterials = sm;
+                // 7.3a: the tear look's mark and values from the renderer's record
+                if (r.Look != null) HS2Next.Scenes.Runtime.ClothLook.ApplyRecord(sm, r.Look.Values, r.Look.Holes, p.Owned);
                 rend.shadowCastingMode = (ShadowCastingMode)r.Shadow;
                 rend.receiveShadows = r.Receive;
                 rend.lightProbeUsage = (LightProbeUsage)r.LightProbe;

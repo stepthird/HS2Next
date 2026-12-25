@@ -7,12 +7,15 @@
 //   A3 raw plugin copies byte-identical to RawPluginData(id), index fields;
 //   A5 report census (`accessory.type120`, `coord.sex`, `hair.bundlesDropped`, `float.negativeZero`);
 //   A6 re-import with a fixed clock gives identical bytes;
+//   K1 a corpus card / coordinate with its version 3 KKEx bytes corrupted or its trailer cut: error kkex.noRawBytes, the
+//      container produced, the corrupted bytes kept whole as block.KKEx.bin;
 //   timing: import ms per file (mean, p95, max), save and load ms.
-// A4 (visual parity from saved files) belongs to the document-based character build (wave 2).
+// A4 (visual parity from saved files) is not checked here: the document-based character build rows (CharaDocBuildTest) cover it.
 // Files: the card folders of Tools/targets.json (`cards`) and UserData/coordinate; a file is imported by its marker, so
 // coordinate cards in the card folders and character cards in the coordinate folder are imported by the other importer
 // and counted apart (the census numbers are over the 957 character cards of the card folders and the 1,123 coordinates
-// of the coordinate folder). Census numbers apply to the full run only.
+// of the coordinate folder). Census numbers apply to the full run only (and to the sums of AllCards' parts, judged by
+// Tools/run_tests.ps1).
 // Run: -executeMethod ImportTest.Run     headless sample (-limit N files per folder, default 25)
 //      -executeMethod ImportTest.RunFull every file (needs -nographics; about 5 min)
 //      options: -expectRejectedChara N (default 0), -expectRejectedCoord N (default 0)
@@ -120,6 +123,10 @@ public static class ImportTest
     {
         sb = new StringBuilder();
         pass = fail = 0;
+        Mismatches.Clear(); mismatchCount = 0;
+        ImportMs.Clear(); SaveMs.Clear(); LoadMs.Clear();
+        FindingCodes.Clear(); RejectCodes.Clear(); Examples.Clear();
+        a1Fail = a3Fail = a6Fail = roundTripFail = migrationCases = 0;
         var p = new Pass { Full = full, Total = Stopwatch.StartNew() };
         var gd = p.Gd = catalog(sb);
         var importer = p.Importer = new Hs2Importer(gd, new ImportOptions { Clock = () => Fixed });
@@ -165,6 +172,28 @@ public static class ImportTest
     /// <summary>The pass's (passed, failed) checks after <see cref="End"/>.</summary>
     internal static (int passed, int failed) Counts => (pass, fail);
 
+    /// <summary>The rejected character cards and coordinates of a pass (files that are not cards left out).</summary>
+    static (int chara, int coord) Rejected(Pass p)
+    {
+        var g = p.Groups;
+        int chara = g[0].g.Rejected + g[1].g.Rejected + p.CharaInCoordFolder.Rejected - g[0].g.NotCards - g[1].g.NotCards;
+        int coord = g[2].g.Rejected - g[2].g.NotCards + p.CoordInCharaFolders.Rejected;
+        return (chara, coord);
+    }
+
+    /// <summary>The A1 counts and the A5 census of a pass in one line (every number adds up over the parts of a walk; AllCards
+    /// prints it per part and Tools/run_tests.ps1 judges the sums with the pins of the full pass).</summary>
+    internal static string CensusLine(Pass p)
+    {
+        var f = p.Groups[0].g; var m = p.Groups[1].g; var c = p.Groups[2].g;
+        var (rc, ro) = Rejected(p);
+        long t120Cards = f.C("accessory.type120") + m.C("accessory.type120"), t120Coord = c.C("accessory.type120");
+        long nz = f.C("float.negativeZero.vanilla") + m.C("float.negativeZero.vanilla") + c.C("float.negativeZero.vanilla");
+        return $"character cards {f.Chara} female, {m.Chara} male; coordinates {c.Coord}; rejected character cards {rc}, coordinates {ro}; " +
+               $"accessory.type120 cards {t120Cards}, coordinates {t120Coord}; coord.sex {c.C("coord.sex.coordinateSex")} / {c.C("coord.sex.resolveInfo")} / {c.C("coord.sex.default")}; " +
+               $"float.negativeZero vanilla {nz}";
+    }
+
     /// <summary>The verdicts, the census and the report (import_report_full.txt / import_report.txt, or <paramref name="reportFile"/>);
     /// <paramref name="exit"/>: end a batch-mode process with the verdict (Run / RunFull).</summary>
     internal static void End(Pass p, bool exit, string reportFile = null)
@@ -182,8 +211,7 @@ public static class ImportTest
             head.AppendLine($"{g.Name}: files {g.Files}, character cards {g.Chara}, coordinates {g.Coord}, rejected {g.Rejected} (not a card {g.NotCards})");
         if (charaInCoordFolder.Files > 0) head.AppendLine("character cards in the coordinate folder: " + string.Join(", ", misplaced.Where(x => x.StartsWith("coordinate/", StringComparison.Ordinal))));
         sb.Insert(0, head.ToString());
-        int rejectedChara = groups[0].g.Rejected + groups[1].g.Rejected + charaInCoordFolder.Rejected - groups[0].g.NotCards - groups[1].g.NotCards - groups[2].g.NotCards;
-        int rejectedCoord = groups[2].g.Rejected + coordInCharaFolders.Rejected;
+        var (rejectedChara, rejectedCoord) = Rejected(p);
         Check("A1 no exception, every accepted file saved and reloaded", a1Fail == 0, a1Fail + " failures");
         Check("A1 rejections only with card.* codes", RejectCodes.Keys.All(k => k.StartsWith("card.", StringComparison.Ordinal)), string.Join(", ", RejectCodes.Select(kv => kv.Key + " " + kv.Value)));
         if (full)
@@ -194,7 +222,8 @@ public static class ImportTest
             Check("A1 coordinates 1,123 imported", groups[2].g.Coord == 1123, groups[2].g.Coord.ToString());
         }
         Check("A1 save → load → save byte-identical", roundTripFail == 0, roundTripFail + " differ");
-        Check("A2 field-by-field equality", mismatchCount - a1Fail == 0, (mismatchCount - a1Fail) + " mismatches");
+        int a2 = mismatchCount - a1Fail - roundTripFail - a6Fail - a3Fail;
+        Check("A2 field-by-field equality", a2 == 0, a2 + " mismatches");
         Check("A3 raw copies and index", a3Fail == 0, a3Fail + " mismatches");
         Check("A6 re-import gives identical bytes", a6Fail == 0, a6Fail + " differ");
 
@@ -247,6 +276,7 @@ public static class ImportTest
 
     static void Units(Hs2Importer importer, ContentCatalog gd, TestTargets targets)
     {
+        var hook0 = HS2Next.Scenes.CharaImport.Importer;
         var none = new List<Card.ResolveInfo>();
         string R(int v, string p, int c, List<Card.ResolveInfo> e, ImportReport rep = null) => importer.ResolveRef(v, p, c, e, rep);
         // and 2
@@ -267,12 +297,16 @@ public static class ImportTest
         // step 1
         var rm = new ImportReport();
         Check("R: entry of a GUID not installed -> kept, resolve.missingMod", R(7, "P", 210, new List<Card.ResolveInfo> { Entry(" hs2next.test.missing ", "P", 7, 210) }, rm) == "hs2next.test.missing#7" && rm.Findings.Has("resolve.missingMod"));
-        var some = gd.ZipmodsByGuid.Values.Where(z => z.Entries.Count > 0).OrderBy(z => z.Guid, StringComparer.Ordinal).First();
-        var row = some.Entries[0];
-        var rc = new ImportReport();
-        Check("R: entry of an installed row; category mismatch reported, entry used; card value ≠ slot reported",
-            R(123, "P", row.Category, new List<Card.ResolveInfo> { Entry(some.Guid, "P", row.Key.Id, row.Category + 1) }, rc) == some.Guid + "#" + row.Key.Id
-            && rc.Findings.Has("resolve.categoryMismatch") && rc.Findings.Has("resolve.slotMismatch") && !rc.Findings.Has("resolve.missingMod"));
+        var some = gd.ZipmodsByGuid.Values.Where(z => z.Entries.Count > 0).OrderBy(z => z.Guid, StringComparer.Ordinal).FirstOrDefault();
+        if (some != null)
+        {
+            var row = some.Entries[0];
+            var rc = new ImportReport();
+            Check("R: entry of an installed row; category mismatch reported, entry used; card value ≠ slot reported",
+                R(123, "P", row.Category, new List<Card.ResolveInfo> { Entry(some.Guid, "P", row.Key.Id, row.Category + 1) }, rc) == some.Guid + "#" + row.Key.Id
+                && rc.Findings.Has("resolve.categoryMismatch") && rc.Findings.Has("resolve.slotMismatch") && !rc.Findings.Has("resolve.missingMod"));
+        }
+        else sb.AppendLine("skip R: entry of an installed row (no installed zipmod has list entries)");
         Check("R: first entry with exactly the property (no category or prefix shortcut)",
             R(0, "outfit.ChaFileClothes.ClothesTop", 240, new List<Card.ResolveInfo> { Entry("a.first", "ChaFileClothes.ClothesTop", 1, 240), Entry("b.second", "outfit.ChaFileClothes.ClothesTop", 2, 240), Entry("c.third", "outfit.ChaFileClothes.ClothesTop", 3, 240) }) == "b.second#2");
         Check("R: blank ModID -> compatibility path", R(0, "P", 210, new List<Card.ResolveInfo> { Entry("  ", "P", 9, 210) }) == "illusion.hs2#0");
@@ -284,8 +318,9 @@ public static class ImportTest
                 Check($"R: id migration {m}", R(m.IdOld, "ChaFileBody.skinId", m.Category, new List<Card.ResolveInfo> { Entry(m.GuidOld, "ChaFileBody.skinId", m.IdOld, m.Category) }, rr) == m.GuidNew + "#" + m.IdNew && rr.Findings.Has("resolve.migrated"));
             if (m.Kind == MigrationKind.MigrateAll)
             {
-                var first = gd.Migrations.First(x => x.Kind == MigrationKind.MigrateAll && x.GuidOld == m.GuidOld && gd.ZipmodsByGuid.ContainsKey(x.GuidNew));
-                Check($"R: GUID migration {m.GuidOld} -> the first installed target ({first.GuidNew})", R(4, "P", 210, new List<Card.ResolveInfo> { Entry(m.GuidOld, "P", 4, 210) }, rr) == first.GuidNew + "#4" && rr.Findings.Has("resolve.migrated"));
+                var first = gd.Migrations.FirstOrDefault(x => x.Kind == MigrationKind.MigrateAll && x.GuidOld == m.GuidOld && gd.ZipmodsByGuid.ContainsKey(x.GuidNew));
+                if (first == null) sb.AppendLine($"skip R: GUID migration {m.GuidOld}: no target of it is installed");
+                else Check($"R: GUID migration {m.GuidOld} -> the first installed target ({first.GuidNew})", R(4, "P", 210, new List<Card.ResolveInfo> { Entry(m.GuidOld, "P", 4, 210) }, rr) == first.GuidNew + "#4" && rr.Findings.Has("resolve.migrated"));
             }
         }
 
@@ -305,7 +340,7 @@ public static class ImportTest
         var f2 = new FindingList();
         hook.Import(src2, f2);
         Check("hook: other bytes than the recorded SHA-256 -> import.sourceChanged", f2.Has("import.sourceChanged"));
-        Check("hook: the 2.2 hook stays unassigned (wave 2 wires it)", HS2Next.Scenes.CharaImport.Importer == null);
+        Check("hook: this pass leaves CharaImport.Importer unchanged", ReferenceEquals(HS2Next.Scenes.CharaImport.Importer, hook0));
         var card = Card.Load(bytes, path);
         var state = new CharaNodeState();
         Check("card state fills the scene state", cc != null && CardStateImport.Apply(card, cc.Coord, state)
@@ -330,6 +365,84 @@ public static class ImportTest
         Check("rejection: not a card -> card.notACard, no container", notCard.Container == null && notCard.Report.Findings.Has("card.notACard") && notCard.Report.Status == ImportStatus.Failed);
         var cut = importer.ImportChara(bytes.Take(Card.PngEnd(bytes) + 300).ToArray(), "cut.png");
         Check("rejection: a card cut in half -> card.truncated", cut.Container == null && cut.Report.Findings.Has("card.truncated"), string.Join(",", cut.Report.Findings.Select(x => x.Code)));
+        K1(importer, targets);
+    }
+
+    // K1: version 3 KKEx data that is not readable: error kkex.noRawBytes, the container produced, the bytes kept whole
+    // as block.KKEx.bin (reason malformed); a cut coordinate trailer gives the error without a file.
+    static void K1(Hs2Importer importer, TestTargets targets)
+    {
+        byte[] chara = null, charaRaw = null;
+        foreach (var f in FilesOf(TestTargets.Abs(targets.cards.female), 50).Concat(FilesOf(TestTargets.Abs(targets.cards.male), 50)))
+        {
+            var d = File.ReadAllBytes(f);
+            Card c;
+            try { c = Card.Load(d, f); } catch (Exception) { continue; }
+            if (c.KKExVersion == "3" && c.KKExRaw != null && c.KKExRaw.Length > 0 && c.KKEx is Dictionary<object, object>) { chara = d; charaRaw = c.KKExRaw; break; }
+        }
+        if (chara == null) sb.AppendLine("WARN skip K1: no character card with a version 3 KKEx block in the first files of the card folders");
+        else
+        {
+            int at = IndexOf(chara, charaRaw);
+            if (at < 0) Check("K1: the character card's KKEx block is found in its file", false);
+            else
+            {
+                var bad = (byte[])chara.Clone();
+                bad[at] = 0xc1;                                    // never used by MessagePack
+                var block = new byte[charaRaw.Length];
+                Buffer.BlockCopy(bad, at, block, 0, block.Length);
+                var r = importer.ImportChara(bad, "kkex_corrupt.png");
+                var kk = r.Container?.Subtree.CharaExt.Kkex;
+                var blocks = kk == null ? new List<KkexEntry>() : kk.Entries.Where(e => e.Origin == "block").ToList();
+                Check("K1: character card with an unreadable KKEx block -> error kkex.noRawBytes, container produced",
+                    r.Container != null && r.Report.Findings.Has("kkex.noRawBytes") && r.Report.Status == ImportStatus.Failed, string.Join(",", r.Report.Findings.Select(x => x.Code).Distinct()));
+                Check("K1: the character card's block kept whole (origin block, reason malformed)",
+                    blocks.Count == 1 && blocks[0].Reason == "malformed" && kk.Files.TryGetValue(blocks[0].File, out var kept) && kept.SequenceEqual(block), blocks.Count + " block entries");
+            }
+        }
+
+        byte[] coord = null, coordRaw = null;
+        foreach (var f in FilesOf(Path.Combine(TestTargets.UserData, "coordinate"), 50))
+        {
+            var d = File.ReadAllBytes(f);
+            CoordCard c;
+            try { c = CoordCard.Load(d, f); } catch (Exception) { continue; }
+            if (c.KKExVersion == 3 && c.KKExRaw != null && c.KKEx is Dictionary<object, object>) { coord = d; coordRaw = c.KKExRaw; break; }
+        }
+        if (coord == null) { sb.AppendLine("WARN skip K1: no coordinate with a version 3 KKEx trailer in the first files of the coordinate folder"); return; }
+        int ct = IndexOf(coord, coordRaw);
+        if (ct < 4) { Check("K1: the coordinate's KKEx trailer is found in its file", false); return; }
+        var badCoord = (byte[])coord.Clone();
+        badCoord[ct] = 0xc1;
+        var trailer = new byte[coordRaw.Length];
+        Buffer.BlockCopy(badCoord, ct, trailer, 0, trailer.Length);
+        var rc = importer.ImportCoord(badCoord, "kkex_corrupt_coord.png");
+        var ck = rc.Container?.CoordExt.Kkex;
+        var cblocks = ck == null ? new List<KkexEntry>() : ck.Entries.Where(e => e.Origin == "block").ToList();
+        Check("K1: coordinate with an unreadable KKEx trailer -> error kkex.noRawBytes, container produced",
+            rc.Container != null && rc.Report.Findings.Has("kkex.noRawBytes") && rc.Report.Status == ImportStatus.Failed, string.Join(",", rc.Report.Findings.Select(x => x.Code).Distinct()));
+        Check("K1: the coordinate's trailer kept whole (origin block, reason malformed)",
+            cblocks.Count == 1 && cblocks[0].Reason == "malformed" && ck.Files.TryGetValue(cblocks[0].File, out var keptCoord) && keptCoord.SequenceEqual(trailer), cblocks.Count + " block entries");
+        var cutCoord = (byte[])coord.Clone();
+        var len = BitConverter.GetBytes(coordRaw.Length + 1000);
+        Buffer.BlockCopy(len, 0, cutCoord, ct - 4, 4);
+        var rcut = importer.ImportCoord(cutCoord, "kkex_cut_coord.png");
+        var cutKk = rcut.Container?.CoordExt.Kkex;
+        Check("K1: coordinate whose KKEx trailer runs past the end -> error kkex.noRawBytes, container produced, no block kept",
+            rcut.Container != null && rcut.Report.Findings.Has("kkex.noRawBytes") && (cutKk == null || !cutKk.Entries.Any(e => e.Origin == "block")),
+            string.Join(",", rcut.Report.Findings.Select(x => x.Code).Distinct()));
+    }
+
+    static int IndexOf(byte[] hay, byte[] needle)
+    {
+        for (int i = 0; i + needle.Length <= hay.Length; i++)
+        {
+            if (hay[i] != needle[0]) continue;
+            int k = 1;
+            while (k < needle.Length && hay[i + k] == needle[k]) k++;
+            if (k == needle.Length) return i;
+        }
+        return -1;
     }
 
     sealed class FixedThumbnail : IImportThumbnailRenderer
@@ -473,7 +586,6 @@ public static class ImportTest
 
         // ---------- R(v, P, c), from the catalog
         List<Card.ResolveInfo> resolve;
-        HashSet<int> usedEntries;
 
         string Ref(int v, string prop, int c)
         {
@@ -481,7 +593,6 @@ public static class ImportTest
             int ei = prop == null ? -1 : resolve.FindIndex(e => e.Property == prop);
             if (ei >= 0)
             {
-                usedEntries.Add(ei);
                 var e = resolve[ei];
                 string guid = e.GUID?.Trim();
                 int slot = e.Slot;
@@ -504,7 +615,7 @@ public static class ImportTest
             }
             if (gd.TryGetEntry(c, ContentId.Vanilla(v), out _)) return "illusion.hs2#" + v.ToString(CultureInfo.InvariantCulture);
             var cand = gd.EntriesOf(c).Where(x => !x.IsVanilla && x.Key.Id == v).Select(x => x.Key.SourceGuid).ToList();
-            if (cand.Count > 0) return cand.OrderBy(x => x, StudioCsv.LoadOrder).First() + "#" + v.ToString(CultureInfo.InvariantCulture);
+            if (cand.Count > 0) return cand.OrderBy(x => x, StudioCsv.GuidOrder).First() + "#" + v.ToString(CultureInfo.InvariantCulture);
             var byId = gd.Migrations.FirstOrDefault(x => x.IdOld == v && x.Category == c);
             if (byId != null && gd.TryGetEntry(c, new ContentId(byId.GuidNew, byId.IdNew), out _)) return byId.GuidNew + "#" + byId.IdNew.ToString(CultureInfo.InvariantCulture);
             if (v == 99999999 || v >= 100000000 || v < 0) return "hs2.unresolved#" + v.ToString(CultureInfo.InvariantCulture);
@@ -520,7 +631,6 @@ public static class ImportTest
             file = rel;
             res = c.Res;
             resolve = card.KKEx == null || card.KKExVersion == "3" ? card.Resolve : new List<Card.ResolveInfo>();
-            usedEntries = new HashSet<int>();
             if (OldVersion(card.Face, "0.0.2") || OldVersion(card.Body, "0.0.1") || OldVersion(card.Hair, "0.0.3") || OldVersion(card.Parameter, "0.0.1")) { migrations++; return; }
             var d = c.Chara;
             var par = card.Parameter;
@@ -1026,7 +1136,6 @@ public static class ImportTest
             file = rel;
             res = c.Res;
             resolve = card.Resolve;
-            usedEntries = new HashSet<int>();
             // written out from the census rules
             int sex = 1;
             string how = "default";

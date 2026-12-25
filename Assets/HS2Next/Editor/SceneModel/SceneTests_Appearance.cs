@@ -309,6 +309,15 @@ namespace HS2Next.Scenes.Tests
             Kit.Fails(t, s.Set(id, "appearance.coord.sex", 0), CommandCodes.Unsupported, "coord sex");
             Kit.Fails(t, s.Set(id, "appearance.chara.profile.hs2.personality", 2), CommandCodes.Unsupported, "profile.hs2.* (Q26)");
             Kit.Fails(t, s.Set(id, "appearance.chara.profile.hs2", null), CommandCodes.Unsupported, "profile.hs2 (Q26)");
+            var pr = DocClone.Clone(st.Chara.Profile);
+            pr.Sex = 1 - pr.Sex;
+            Kit.Fails(t, s.Set(id, "appearance.chara.profile", pr), CommandCodes.Unsupported, "a whole profile with another sex");
+            var ph = DocClone.Clone(st.Chara.Profile);
+            ph.Hs2 = ph.Hs2 == null ? new Hs2Profile() : null;
+            Kit.Fails(t, s.Set(id, "appearance.chara.profile", ph), CommandCodes.Unsupported, "a whole profile with other hs2 (Q26)");
+            var pn = DocClone.Clone(st.Chara.Profile);
+            pn.Name = pn.Name + "x";
+            Kit.Ok(t, s.Set(id, "appearance.chara.profile", pn), "a whole profile with the same sex and hs2");
             Kit.Fails(t, s.Commands.Execute(new ListInsertCommand(id, "appearance.chara.profile.hs2.wishes", 0, 4)), CommandCodes.Unsupported, "a list insert under profile.hs2");
             t.Check(FieldAccessor.TryGet(m, id, "appearance.chara.profile.hs2.personality", out var pers, out _) && pers is int, "profile.hs2 stays readable");
             string acc = st.Coord.Accessories[0].Id;
@@ -472,6 +481,18 @@ namespace HS2Next.Scenes.Tests
             t.Check(st.Chara.Face.Eyebrow.Tilt == 0.25f, "the JSON tilt is read");
             Kit.Ok(t, s.SetJson(id, "appearance.coord.clothes.bottom", FieldJson.ToText(st.Coord.Clothes.Parts[0])), "a clothes part from JSON");
             t.Check(st.Coord.Clothes.Parts[1].Kind == ClothesKind.Bottom, "the JSON part takes the kind of its place");
+            // partial pushUp objects from JSON: absent members take the set of the destination's kind, as a coord.json load
+            Kit.Ok(t, s.SetJson(id, "appearance.coord.clothes.innerTop.pushUp", "{\"enabled\":false}"), "a partial pushUp of the inner top from JSON");
+            var pu = st.Coord.Clothes.Parts[(int)ClothesKind.InnerTop].PushUp;
+            t.Check(pu != null && !pu.Enabled && pu.Firmness == 0.9f && pu.Lift == 0.6f && pu.FlattenNipples, "absent pushUp members of the inner top take the Bra set");
+            Kit.Ok(t, s.SetJson(id, "appearance.coord.clothes.top.pushUp", "{\"enabled\":true}"), "a partial pushUp of the top from JSON");
+            pu = st.Coord.Clothes.Parts[(int)ClothesKind.Top].PushUp;
+            t.Check(pu != null && pu.Enabled && pu.Firmness == 0f && !pu.FlattenNipples, "absent pushUp members of the top take the Top set");
+            var innerTop = (JObject)FieldJson.ToJson(st.Coord.Clothes.Parts[(int)ClothesKind.InnerTop]);
+            innerTop["pushUp"] = new JObject { ["lift"] = 0.25 };
+            Kit.Ok(t, s.SetJson(id, "appearance.coord.clothes.innerTop", CanonicalJsonWriter.ToText(innerTop)), "an inner top with a partial pushUp from JSON");
+            pu = st.Coord.Clothes.Parts[(int)ClothesKind.InnerTop].PushUp;
+            t.Check(pu != null && pu.Enabled && pu.Firmness == 0.9f && pu.Lift == 0.25f, "absent pushUp members of a whole inner top take the Bra set");
             Kit.Ok(t, s.SetJson(id, "appearance.chara.materialOverrides", "[{\"type\":\"keyword\",\"material\":\"m\",\"property\":\"_X\",\"value\":true,\"original\":false}]"), "a MaterialEditor list from JSON");
             t.Check(st.Chara.MaterialOverrides.Count == 1 && st.Chara.MaterialOverrides[0] is MeKeyword, "the JSON item type is dispatched");
             Kit.Ok(t, s.SetJson(id, "appearance.coord.clothes.top.overlays.textureSize", "512"), "a nullable int from JSON");
@@ -489,6 +510,9 @@ namespace HS2Next.Scenes.Tests
         {
             var s = GoldenChara(t, out string id);
             var rec = new EventRecorder(s);
+            var face0 = s.Model.Find(id).Appearance.Stored.Chara.Face;
+            float b12 = face0.Shape[12], b13 = face0.Shape[13];
+            var beforeDrag = Both(s, id);
             var tx = s.Commands.BeginOrJoin("Edit face");
             for (int i = 0; i < 10; i++) tx.Set(id, "appearance.chara.face.shape[12]", 0.1f * i);
             tx.Set(id, "appearance.chara.face.shape[13]", 1.5f);
@@ -503,7 +527,8 @@ namespace HS2Next.Scenes.Tests
             s.Commands.Undo();
             t.Check(rec.Batches.Count == 1 && rec.Batches[0].Origin == ChangeOrigin.Undo && rec.Batches[0].Changes.Count == 2, "undo reports the same paths");
             var stored = s.Model.Find(id).Appearance.Stored;
-            t.Check(stored.Chara.Face.Shape[12] == 0.5f || true, "values after undo");
+            t.Check(stored.Chara.Face.Shape[12] == b12 && stored.Chara.Face.Shape[13] == b13 && Both(s, id) == beforeDrag,
+                "values after undo: shape[12] " + stored.Chara.Face.Shape[12] + " (was " + b12 + "), shape[13] " + stored.Chara.Face.Shape[13] + " (was " + b13 + "), both documents restored");
             // a cancelled transaction reverts and reports Cancel
             rec.Clear();
             var before = Both(s, id);

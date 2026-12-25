@@ -313,24 +313,5 @@ namespace HS2Next.Scenes.Runtime
             if (r == null || r.State != RealizationState.Built || r.InGraveyard) return null;
             return FkDriver.Of(r)?.Table?.Find(bone);
         }
-
-        /// <summary>
-        /// A bone track's marks: <paramref name="missing"/> when the built character has no FK bone of that name; <paramref name="fkOff"/>
-        /// when the FK pose does not write it now (FK off, or the bone's group off). Both false for a character that is not built.
-        /// </summary>
-        public void BoneMarks(string nodeId, string bone, out bool missing, out bool fkOff)
-        {
-            missing = fkOff = false;
-            var r = rt?.FindChara(nodeId);
-            if (r == null || r.State != RealizationState.Built || r.InGraveyard) return;
-            var fk = FkDriver.Of(r);
-            var b = fk?.Table?.Find(bone);
-            if (b == null)
-            {
-                missing = true;
-                return;
-            }
-            fkOff = !fk.Enabled || !fk.Applied(b.Group);
-        }
     }
 }

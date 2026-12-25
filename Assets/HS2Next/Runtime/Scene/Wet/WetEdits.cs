@@ -58,6 +58,12 @@ namespace HS2Next.Scenes.Wet
 
         static readonly string[] noMembers = { "id", "kept", "t", "running", "maps", "current", "stains", "puddles" };
 
+        /// <summary>What a preset writes (<see cref="WetPreset.ApplyTo"/>): its name and its values.</summary>
+        static readonly string[] presetPaths =
+        {
+            "preset", "look.saturate", "look.tint", "look.stain", "look.amount", "look.skin", "drips.color", "drips.shine", "puddle.color", "puddle.shine",
+        };
+
         static void Stain(string path, WetValueKind kind, Func<WetStain, object> get, Action<WetStain, object> set)
         {
             members[path] = new Member { Path = path, Kind = kind, OnStain = true, Get = (b, s) => get(s), Set = (b, s, v) => set(s, v) };
@@ -165,7 +171,8 @@ namespace HS2Next.Scenes.Wet
         /// <summary>
         /// Writes <paramref name="value"/> at <paramref name="path"/> of <paramref name="block"/> or of <paramref name="stain"/>. Numbers come as any number type, a vector and a
         /// colour as a Vec3, a Color4 or an array of numbers. Null when it is written, or stood there already (<paramref name="changed"/> false); else what is wrong, and nothing
-        /// changes. A range is no reason: a value outside it is kept and clamped when applied.
+        /// changes. A range is no reason: a value outside it is kept and clamped when applied. A preset is a change when its name or any value it writes differs, so the
+        /// preset a stain already names writes its values again.
         /// </summary>
         public static string Set(CharaWet block, WetStain stain, string path, object value, out bool changed)
         {
@@ -176,6 +183,15 @@ namespace HS2Next.Scenes.Wet
             wrong = Check(block, stain, path, v);
             if (wrong != null) return wrong;
             if (path == "origin.bone" && ((string)v).Length > 0) v = PoseAddress.Canonical(PoseAddressForm.Bone, (string)v);
+            if (path == "preset")
+            {
+                // The name stays when a value is edited, so the values decide; writing equal values again leaves the stain as it was.
+                var before = new object[presetPaths.Length];
+                for (int i = 0; i < presetPaths.Length; i++) before[i] = members[presetPaths[i]].Get(block, stain);
+                m.Set(block, stain, v);
+                for (int i = 0; i < presetPaths.Length && !changed; i++) changed = !Equals(before[i], members[presetPaths[i]].Get(block, stain));
+                return null;
+            }
             if (Equals(m.Get(block, stain), v)) return null;
             m.Set(block, stain, v);
             changed = true;
@@ -321,10 +337,11 @@ namespace HS2Next.Scenes.Wet
             if (loop != null) s.Loop = loop.Value;
         }
 
-        /// <summary>The stain stands at the end of its spread, not running.</summary>
+        /// <summary>The stain stands at the end of its spread, not running (spread 0: one drip step, 1/60 s, so the whole stain shows; t 0 stays dry).</summary>
         public static void Full(WetStain s)
         {
-            s.T = s.Shape.Applied().Spread;
+            float spread = s.Shape.Applied().Spread;
+            s.T = spread > 0f ? spread : (float)WetMath.DropStep;
             s.Running = false;
         }
 

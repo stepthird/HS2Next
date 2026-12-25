@@ -69,7 +69,16 @@ namespace HS2Next.UI.Widgets
                 Slider.RegisterCallback<PointerCaptureEvent>(_ => Begin(), TrickleDown.TrickleDown);
                 Slider.RegisterCallback<PointerCaptureOutEvent>(_ => End(), TrickleDown.TrickleDown);
                 Slider.RegisterCallback<PointerUpEvent>(_ => End());   // a press without a capture still ends its transaction
-                Slider.RegisterCallback<PointerDownEvent>(e => { if (e.clickCount == 2) ResetToDefault(); }, TrickleDown.TrickleDown);
+                // the second press of a double click resets and goes no further: the slider would move the value to the
+                // pointer on the press (UI4) and write it over the default
+                Slider.RegisterCallback<PointerDownEvent>(e =>
+                {
+                    if (e.button != 0 || e.clickCount != 2) return;
+                    End();
+                    ResetToDefault();
+                    e.StopImmediatePropagation();
+                    focusController?.IgnoreEvent(e);
+                }, TrickleDown.TrickleDown);
                 Add(Slider);
             }
             Field = new FloatField { name = "field", isDelayed = true, formatString = Format };
@@ -308,11 +317,6 @@ namespace HS2Next.UI.Widgets
         }
 
         public IReadOnlyList<Button> Buttons => buttons;
-
-        public void SetLabels(IReadOnlyList<string> labels)
-        {
-            for (int i = 0; i < buttons.Count && i < labels.Count; i++) buttons[i].text = buttons[i].tooltip = labels[i];
-        }
 
         /// <summary>Highlights a button (-1 = none, e.g. mixed); enabled[i] false disables a choice (unsupported state).</summary>
         public void SetDisplay(int index, bool mixed, bool[] enabled = null)

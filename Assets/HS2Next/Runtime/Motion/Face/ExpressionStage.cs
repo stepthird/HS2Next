@@ -51,7 +51,6 @@ namespace HS2Next.Motion.Face
         public float Clock { get; private set; }
         /// <summary>`blinkRate` of the last computation (−1 = blinking fixed).</summary>
         public float LastBlinkRate { get; private set; } = -1f;
-        public int Computations { get; private set; }
 
         float lastWidth = float.NaN;
 
@@ -127,7 +126,6 @@ namespace HS2Next.Motion.Face
                     lastWidth = s;
                 }
             }
-            Computations++;
         }
 
         /// <summary>corrected eyes maximum from the left eye's horizontal rate H and the vertical rate V (V &gt; 0 = up).</summary>

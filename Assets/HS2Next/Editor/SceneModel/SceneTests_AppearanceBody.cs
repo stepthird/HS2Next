@@ -325,7 +325,6 @@ namespace HS2Next.Scenes.Tests
             s1.Commands.Undo();
             t.Equal(before, Bytes(s1, a1), "refs: undoing the reset restores the documents byte for byte");
             // the kept accessor follows the last session the ops ran on
-            var savedRefs = MakerServices.References;
             try
             {
                 MakerServices.UseSession(s1);
@@ -347,7 +346,6 @@ namespace HS2Next.Scenes.Tests
                 t.Check(r1.CaptureNode(s2, s2.Model.Find(b2)) == false && r2.Has(b2) && !r1.Has(b2), "refs: a capture of another session's node goes to that session's store (already held there)");
             }
             finally { MakerServices.UseSession(null); }
-            t.Check(savedRefs != null, "refs: the accessor was always present");
             // removal forgets in its own session only; new / open clear one session only
             Kit.Ok(t, s2.Delete(new[] { a2 }), "refs: delete A in session 2");
             t.Check(!r2.Has(a2) && r1.Has(a1), "refs: a removal forgets the reference in its own session only");

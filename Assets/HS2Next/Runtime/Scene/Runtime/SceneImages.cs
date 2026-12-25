@@ -2,10 +2,11 @@
 // State: `scene.background`, `scene.frame` (`file` refs or null); the part never writes the model.
 //   load      res refs: the bytes of the scene's res store, decoded with LoadImage (main thread); hs2 / user refs: the file
 //             under the HS2 root / HS2Next's UserData, decoded off the main thread by UnityWebRequestTexture in play mode
-//             and the player (synchronously with LoadImage in edit mode or with SyncLoads); no mips, sRGB, not readable;
+//             and the player (synchronously with LoadImage in edit mode); no mips, sRGB, not readable;
 //             the image appears when it is loaded (Pending is true meanwhile)
 //   missing   the reference is kept (R19), nothing is drawn, `scene.backgroundMissing` / `scene.frameMissing` (warning,
-//             once per value until the realization is cleared); a decode failure: `scene.imageDecodeFailed` (warning)
+//             once per value until the realization is cleared); a decode failure: `scene.imageDecodeFailed` (warning,
+//             once per field and value)
 //   drawing   LateApply hands the textures to HS2BackgroundFeature / HS2FrameFeature (static inputs, so the runtime that
 //             applied last owns them); Clear and Dispose take them back
 //   thumbnails the runtime's scene thumbnail renderer (SceneOps.ThumbnailRenderer, the view camera's CaptureScene) is
@@ -44,15 +45,11 @@ namespace HS2Next.Scenes.Runtime
             public double LoadMs { get; internal set; }
 
             internal string Key;
-            internal int Generation;
             internal UnityWebRequest Request;
             internal float RequestedAt;
 
             internal Slot(string field) { Field = field; }
         }
-
-        /// <summary>Force synchronous loads (default: synchronous outside play mode).</summary>
-        public static bool SyncLoads;
 
         static readonly List<WeakReference<SceneImages>> instances = new List<WeakReference<SceneImages>>();
 
@@ -164,8 +161,6 @@ namespace HS2Next.Scenes.Runtime
 
         void TakeBack()
         {
-            if (HS2BackgroundFeature.Texture != null && HS2BackgroundFeature.Texture == Background.Texture) HS2BackgroundFeature.Texture = null;
-            if (HS2FrameFeature.Texture != null && HS2FrameFeature.Texture == Frame.Texture) HS2FrameFeature.Texture = null;
             // a released texture is destroyed: the features must not keep it
             if (!HS2BackgroundFeature.Texture) HS2BackgroundFeature.Texture = null;
             if (!HS2FrameFeature.Texture) HS2FrameFeature.Texture = null;
@@ -196,7 +191,6 @@ namespace HS2Next.Scenes.Runtime
             if (key == s.Key && (s.State == StateLoaded || s.State == StateLoading)) return;
             Release(s);
             s.Key = key;
-            s.Generation++;
             s.Ref = f == null ? null : new FileRef { Kind = f.Kind, Value = f.Value };
             s.Source = FileRefs.Describe(f);
             if (f == null) { s.State = StateNone; return; }
@@ -217,7 +211,7 @@ namespace HS2Next.Scenes.Runtime
                     string path = FileRefs.PathOf(f, runtime.Services?.Hs2Root, runtime.Services?.UserData);
                     if (path == null) { Missing(s, (f.Kind == FileRef.Kinds.Hs2 ? "no HS2 install or a bad path for " : "no UserData or a bad path for ") + f.Value); return; }
                     if (!File.Exists(path)) { Missing(s, "file not found: " + f.Value); return; }
-                    if (SyncLoads || !Application.isPlaying)
+                    if (!Application.isPlaying)
                     {
                         byte[] bytes;
                         try { bytes = File.ReadAllBytes(path); }
@@ -282,11 +276,14 @@ namespace HS2Next.Scenes.Runtime
             s.Error = null;
         }
 
+        // The de-duplication key of a finding: the field and the reference, so each value (and background and frame apart) reports once.
+        static string ValueKey(Slot s) => s.Field + "|" + (s.Ref == null ? "" : s.Ref.Kind + ":" + s.Ref.Value);
+
         void Missing(Slot s, string why)
         {
             s.State = StateMissing;
             s.Error = why;
-            runtime.ReportOnce(FindingSeverity.Warning, s.Field == "frame" ? "scene.frameMissing" : "scene.backgroundMissing", null,
+            runtime.ReportOnce(FindingSeverity.Warning, s.Field == "frame" ? "scene.frameMissing" : "scene.backgroundMissing", null, ValueKey(s),
                 "the " + s.Field + " image is missing (" + why + "): the reference is kept, nothing is drawn");
         }
 
@@ -294,7 +291,7 @@ namespace HS2Next.Scenes.Runtime
         {
             s.State = StateFailed;
             s.Error = why;
-            runtime.ReportOnce(FindingSeverity.Warning, "scene.imageDecodeFailed", null, "the " + s.Field + " image does not decode (" + why + ")");
+            runtime.ReportOnce(FindingSeverity.Warning, "scene.imageDecodeFailed", null, ValueKey(s), "the " + s.Field + " image does not decode (" + why + ")");
         }
 
         void Release(Slot s)

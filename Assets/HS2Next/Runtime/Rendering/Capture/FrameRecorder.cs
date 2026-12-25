@@ -151,14 +151,11 @@ namespace HS2Next.Screenshots
         /// <summary>The recorder's frames inside CaptureService.RenderAsync (counted in CaptureService.InFlight).</summary>
         public static int CapturesInFlight => Current?.asyncOutstanding ?? 0;
 
-        /// <summary>Raised on the main thread when a recording started.</summary>
-        public static event Action<FrameRecorder> Started;
-
         /// <summary>Raised on the main thread when a recording finished (record.json written).</summary>
         public static event Action<FrameRecorder> Finished;
 
-        /// <summary>The read-backs of the asynchronous renders do not complete while a frame is held (measured once per process).</summary>
-        static bool holdUnsupported;
+        /// <summary>The read-backs of the asynchronous renders did not complete while a frame of this recording was held (decided per recording).</summary>
+        bool holdUnsupported;
 
         readonly AppCore app;
         readonly SceneRuntime rt;
@@ -197,7 +194,6 @@ namespace HS2Next.Screenshots
             Dt = 1f / o.Fps;
             DrawsFrame = o.Frame;
             Origin = o.Origin;
-            RecordsTimeline = o.Timeline;
         }
 
         // ------------------------------------------------------------ what the commands and the UI read
@@ -218,8 +214,6 @@ namespace HS2Next.Screenshots
         public float Dt { get; }
         public bool DrawsFrame { get; }
         public CaptureOrigin Origin { get; }
-        /// <summary>The recording plays the Timeline from 0 and stops after one pass.</summary>
-        public bool RecordsTimeline { get; }
         /// <summary>The frames of one Timeline pass (0 until armed, and for a Timeline that does not loop).</summary>
         public int PassFrames { get; private set; }
         /// <summary>Frames captured (rendered).</summary>
@@ -258,9 +252,6 @@ namespace HS2Next.Screenshots
         public bool OwnLatePoint => clock == null;
         /// <summary>record.json's absolute path.</summary>
         public string RecordJsonPath => Path.Combine(Folder, RecordFile);
-
-        /// <summary>The scene times of the captured frames.</summary>
-        public IReadOnlyList<double> SceneTimes => sceneTimes;
 
         /// <summary>The absolute path of frame <paramref name="number"/> (from 1).</summary>
         public string FileOf(int number) => Path.Combine(Folder, Name + number.ToString("D6", CultureInfo.InvariantCulture) + ".png");
@@ -420,8 +411,9 @@ namespace HS2Next.Screenshots
             return full.Length <= r.Length ? "" : full.Substring(r.Length).TrimStart('\\', '/');
         }
 
-        /// <summary>A recording whose app or scene runtime ended without a stop (a test host disposed) is finished now.</summary>
-        static void ReleaseStale()
+        /// <summary>A recording whose app or scene runtime ended without a stop (a test host disposed) is finished now. Called by Start and by
+        /// every caller's busy pre-check before it reads IsBusy (IsBusy stays free of side effects: the UI polls it).</summary>
+        internal static void ReleaseStale()
         {
             var c = Current;
             if (c == null || c.phase == Phase.Done) return;
@@ -442,7 +434,6 @@ namespace HS2Next.Screenshots
             else FrameRecorderDriver.Late += OnLate;
             if (session != null) session.Events.Cleared += OnCleared;
             Application.quitting += OnQuitting;
-            Raise(Started, "Started");
         }
 
         // ------------------------------------------------------------ frames
@@ -491,7 +482,12 @@ namespace HS2Next.Screenshots
 
         void Capture(int frame)
         {
-            if (InFlight() >= MaxInFlight) Hold();
+            if (InFlight() >= MaxInFlight)
+            {
+                Hold();
+                // the hold may have run a failed write or a stop: a stopped recording captures no further frame
+                if (phase != Phase.Recording) return;
+            }
             int number = count + 1;
             var req = Request();
             var p = new PendingFrame { Number = number, File = FileOf(number) };
@@ -628,8 +624,9 @@ namespace HS2Next.Screenshots
 
         /// <summary>
         /// 4 frames are pending: the main thread waits for them - every GPU read-back completed, then the encodes and writes the
-        /// workers post - until fewer than 4 are pending or the budget is spent. When no read-back completed in a held frame,
-        /// later holds are skipped (the frame is then done synchronously).
+        /// workers post - until fewer than 4 are pending or the budget is spent. When no read-back completed in a held frame
+        /// while every pending frame was still inside its asynchronous render, later holds of this recording are skipped (the
+        /// frame is then done synchronously).
         /// </summary>
         void Hold()
         {
@@ -638,6 +635,8 @@ namespace HS2Next.Screenshots
             if (Application.isPlaying && !holdUnsupported)
             {
                 int before = completions;
+                // every undone frame is still inside CaptureService.RenderAsync (none only waits for its file write)
+                bool allAwaiting = asyncOutstanding == InFlight();
                 try { AsyncGPUReadback.WaitAllRequests(); }
                 catch (Exception e) { Debug.LogWarning("[record] waiting for the read-backs: " + e.Message); }
                 while (InFlight() >= MaxInFlight && sw.Elapsed.TotalMilliseconds < HoldBudgetMs)
@@ -646,7 +645,7 @@ namespace HS2Next.Screenshots
                     if (InFlight() < MaxInFlight) break;
                     Thread.Sleep(1);
                 }
-                if (InFlight() >= MaxInFlight && completions == before)
+                if (allAwaiting && InFlight() >= MaxInFlight && completions == before)
                 {
                     holdUnsupported = true;
                     Debug.Log("[record] the read-backs do not complete while a frame is held: frames over the in-flight bound are rendered synchronously");

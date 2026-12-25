@@ -1,4 +1,4 @@
-// MaterialEditTest.full, the character groups (package R): ML2-ML6, ML8-ML10 and the draft of MV1. See MaterialEditTest.cs.
+// MaterialEditTest.full, the character groups (package R): ML2-ML6, ML8-ML11, ML13-ML15 and the draft of MV1. See MaterialEditTest.cs.
 // RunValues (opt-in, about 3.5 min, -hash a+b, -limit N, -from N): every installed character card with items: its value items leave through the value pass and come back, and
 // after each step the node equals a fresh build of the same documents. Report material_edit_values_report.txt, cards by hash.
 using System;
@@ -32,6 +32,9 @@ public static partial class MaterialEditTest
         if (Want("ML9")) Guard("ML9 a colour item on a vector property", () => Ml9(h));
         if (Want("ML10")) Guard("ML10 the last item", () => Ml10(h));
         if (Want("ML11")) Guard("ML11 the queue and the shadow switch", () => Ml11(h));
+        if (Want("ML13")) Guard("ML13 RecalculateNormals mesh copies are owned", () => Ml13(h));
+        if (Want("ML14")) Guard("ML14 one image in place on a material of other sampler settings", () => Ml14(h));
+        if (Want("ML15")) Guard("ML15 an item's image replaced in place keeps the replaced texture's sampler settings", () => Ml15(h));
         if (Want("MV1")) Guard("MV1 the candidate list (draft)", Mv1);
     }
 
@@ -51,12 +54,6 @@ public static partial class MaterialEditTest
         Check(name + ": scene.load", load.Value<bool?>("ok") == true, Short(load.ToString()));
         h.Rt.ApplyNow();
         return Snap(h, key);
-    }
-
-    static MeKey KeyOf(Target t, Case c, string key, McHost h)
-    {
-        var e = c.Make(h, key);
-        return e.Key;
     }
 
     static void Ml2(McHost h)
@@ -450,6 +447,297 @@ public static partial class MaterialEditTest
         Check($"ML11 {what}: a {route}", got == route, got);
         var live = Snap(h, key);
         Same(Fresh(h, key, "ml11"), live, $"ML11 {what} = a fresh build");
+    }
+
+    static Mesh MeshDrawn(Renderer r)
+    {
+        if (!r) return null;
+        if (r is SkinnedMeshRenderer smr) return smr.sharedMesh;
+        var mf = r.GetComponent<MeshFilter>();
+        return mf ? mf.sharedMesh : null;
+    }
+
+    // A RecalculateNormals renderer item through two structural passes of its object: each pass gives the renderer a new copy of
+    // the mesh; the second destroys the copy the first made, the content's release destroys the last.
+    static void Ml13(McHost h)
+    {
+        string key = NewScene(h);
+        var ctx = Ctx(h, key);
+        Renderer target = null;
+        int kind = -1;
+        for (int k = 0; k < 8 && !target; k++)
+        {
+            if (!ctx.Clothes[k]) continue;
+            foreach (var r in MaterialEditorApplier.ObjectRenderers(ctx, (OT.Clothing, k)) ?? new List<Renderer>())
+                if (r && !MosaicSet.IsMember(r) && !ctx.DrawsBodyMaterials(r) && !ctx.DrawsBodySkin(r) && MeshDrawn(r)) { target = r; kind = k; break; }
+        }
+        if (!Check("ML13 a clothes renderer with a mesh", target, "")) return;
+        var obj = (OT.Clothing, kind);
+        var me = new HS2Next.Data.Ext.MaterialEditorData();
+        me.RendererProperties.Add(new HS2Next.Data.Ext.MaterialEditorData.RendererProperty
+        {
+            ObjectType = OT.Clothing, Slot = kind, RendererName = MaterialEditorApplier.Fmt(target.name),
+            Property = HS2Next.Data.Ext.MaterialEditorData.RendererPropertyType.RecalculateNormals, Value = "1",
+        });
+        var original = MeshDrawn(target);
+        MaterialEditorApplier.ApplyObjects(ctx, me, ctx.Options, new[] { obj }, structural: true, values: false, log: false);
+        var copy1 = MeshDrawn(target);
+        Check("ML13 the drawn mesh is a copy", copy1 && copy1 != original, $"{target.name}: {(original ? original.name : "none")} -> {(copy1 ? copy1.name : "none")}");
+        MaterialEditorApplier.ApplyObjects(ctx, me, ctx.Options, new[] { obj }, structural: true, values: false, log: false);
+        var copy2 = MeshDrawn(target);
+        Check("ML13 a second structural pass destroys the previous copy", !copy1 && copy2 && copy2 != original,
+              $"first copy {(copy1 ? "alive" : "destroyed")}, drawn {(copy2 ? copy2.name : "none")}");
+        ctx.ReleaseOwnedMeshes();
+        Check("ML13 the copy goes with the content", !copy2, copy2 ? "alive" : "destroyed");
+        h.Ok(new { cmd = "scene.new" }, "ML13 scene.new");
+    }
+
+    /// <summary>A texture property of a material of the target that draws a content texture (a Texture2D that is not a decoded image of
+    /// an item, other than <paramref name="not"/>), not a normal map, on the only material of its name: its formatted material name, the
+    /// property and the texture; default when none.</summary>
+    static (string mat, string prop, Texture2D tex) Ml14Site(McHost h, string key, Target t, Texture2D not)
+    {
+        var ctx = Ctx(h, key);
+        var rends = MaterialEditorApplier.ObjectRenderers(ctx, t.Object);
+        if (rends == null) return default;
+        foreach (var r in rends)
+        {
+            if (MosaicSet.IsMember(r) || ctx.DrawsBodyMaterials(r) || ctx.DrawsBodySkin(r)) continue;
+            foreach (var m in r.sharedMaterials)
+            {
+                if (!m || !m.shader || MosaicSet.IsMosaicMaterial(m) || ShaderMap.IsFallback(m)) continue;
+                string mat = MaterialEditorApplier.Fmt(m.name);
+                if (Named(h, key, t, mat).Count != 1) continue;
+                var sh = m.shader;
+                for (int i = 0; i < sh.GetPropertyCount(); i++)
+                {
+                    if (sh.GetPropertyType(i) != UnityEngine.Rendering.ShaderPropertyType.Texture || sh.GetPropertyTextureDimension(i) != UnityEngine.Rendering.TextureDimension.Tex2D) continue;
+                    if ((sh.GetPropertyFlags(i) & UnityEngine.Rendering.ShaderPropertyFlags.HideInInspector) != 0) continue;
+                    string p = sh.GetPropertyName(i);
+                    if (!p.StartsWith("_", StringComparison.Ordinal) || p.Contains("Bump") || p.Contains("Normal") || TearLookNames.IsProperty(p)) continue;
+                    if (m.GetTexture(p) is Texture2D tex && tex && tex != not && !tex.name.StartsWith("me tex", StringComparison.Ordinal)) return (mat, p, tex);
+                }
+            }
+        }
+        return default;
+    }
+
+    static string Ml14Sampler(Texture t) => t ? $"{t.wrapModeU},{t.wrapModeV},{t.wrapModeW}/{t.filterMode}/{t.anisoLevel}" : "none";
+    static string Ml14Tex(Texture t) => t ? t.name + " " + t.width + "x" + t.height + " " + Ml14Sampler(t) : "none";
+    // the settings a write takes from the texture it replaces (MaterialWrites.SetTexture: its wrapMode on every axis, filter, aniso)
+    static string Ml14Taken(Texture t) => t ? $"{t.wrapMode},{t.wrapMode},{t.wrapMode}/{t.filterMode}/{t.anisoLevel}" : "none";
+
+    // One image drawn on a clothes material, then the same image put on a hair material in place (an edit, no rebuild), whose replaced
+    // texture is given other wrap, filter and aniso settings for the time of the group (the texture is shared content: a fresh build
+    // replaces the same object). A fresh build of the same documents is loaded while the character is alive, so both share the one
+    // cache entry of the image; the fresh build applies the hair items before the clothes items. Each material draws the settings of
+    // the texture it replaced, live and fresh alike, and the digest's material text is the same on both.
+    static void Ml14(McHost h)
+    {
+        string key = NewScene(h);
+        var ctx = Ctx(h, key);
+        Target ta = null, tb = null;
+        (string mat, string prop, Texture2D tex) a = default, b = default;
+        for (int k = 0; k < 8 && ta == null; k++)
+        {
+            if (!ctx.Clothes[k]) continue;
+            var s = Ml14Site(h, key, ClothesTarget(k), null);
+            if (s.tex) { ta = ClothesTarget(k); a = s; }
+        }
+        if (!Check("ML14 a clothes material drawing a content texture", ta != null, "")) return;
+        for (int k = 0; k < 4 && tb == null; k++)
+        {
+            if (!ctx.Hair[k]) continue;
+            var s = Ml14Site(h, key, HairTarget(k), a.tex);
+            if (s.tex) { tb = HairTarget(k); b = s; }
+        }
+        if (!Check("ML14 a hair material drawing another content texture", tb != null, "")) return;
+        // the hair texture's settings differ from the clothes texture's in wrap, filter and aniso
+        var hairTex = b.tex;
+        var keep = (u: hairTex.wrapModeU, v: hairTex.wrapModeV, w: hairTex.wrapModeW, filter: hairTex.filterMode, aniso: hairTex.anisoLevel);
+        hairTex.wrapMode = a.tex.wrapMode == TextureWrapMode.Clamp ? TextureWrapMode.Repeat : TextureWrapMode.Clamp;
+        hairTex.filterMode = a.tex.filterMode == FilterMode.Point ? FilterMode.Bilinear : FilterMode.Point;
+        hairTex.anisoLevel = a.tex.anisoLevel == 4 ? 2 : 4;
+        try
+        {
+            string want1 = Ml14Taken(a.tex), want2 = Ml14Taken(hairTex);
+            Info($"ML14 {ta.Name} {a.mat} {a.prop} replaces {a.tex.name} ({want1}); {tb.Name} {b.mat} {b.prop} replaces {hairTex.name} ({want2})");
+            string image = TestImage(h, new Color(0.62f, 0.27f, 0.81f, 1f));
+            Check("ML14 the image on the clothes material", Edit(h, key, ta, MaterialEdit.Texture(a.mat, a.prop.Substring(1)).WithImage(image)), "");
+            var real = Real(h, key);
+            int r0 = real.EditRebuilds;
+            Check("ML14 the same image on the hair material", Edit(h, key, tb, MaterialEdit.Texture(b.mat, b.prop.Substring(1)).WithImage(image)), "");
+            Check("ML14 the hair item went in place (the same realization, no rebuild)", Real(h, key) == real && real.EditRebuilds == r0, (Real(h, key) == real ? "" : "another realization, ") + (real.EditRebuilds - r0) + " rebuilds");
+
+            Texture Drawn(string k, Target t, (string mat, string prop, Texture2D tex) s)
+            {
+                var l = Named(h, k, t, s.mat);
+                return l.Count > 0 ? l[0].GetTexture(s.prop) : null;
+            }
+            Material Mat(string k, Target t, string mat)
+            {
+                var l = Named(h, k, t, mat);
+                return l.Count > 0 ? l[0] : null;
+            }
+            string Replaced(string k, Target t, (string mat, string prop, Texture2D tex) s) =>
+                MaterialEditorApplier.TryBaseline(Ctx(h, k), t.Object, s.mat, MaterialMember.Texture, s.prop, out var v) ? Ml14Taken(v.Texture) : "no baseline";
+            string MatText(Material m)
+            {
+                var sb = new System.Text.StringBuilder();
+                HS2Next.Chara.Edit.FaceDigest.MaterialText(sb, m);
+                return sb.ToString();
+            }
+
+            var la = Drawn(key, ta, a);
+            var lb = Drawn(key, tb, b);
+            Check("ML14 live: the clothes material draws the image with the settings of the texture it replaced", la && la.width == 8 && Ml14Sampler(la) == want1, Ml14Tex(la) + ", want " + want1);
+            Check("ML14 live: the hair material draws the image with the settings of the texture it replaced", lb && lb.width == 8 && Ml14Sampler(lb) == want2, Ml14Tex(lb) + ", want " + want2);
+            Check("ML14 live: two textures of the one image under one name, and the digest's texture text tells them apart",
+                  la && lb && !ReferenceEquals(la, lb) && la.name == lb.name && HS2Next.Chara.Edit.FaceDigest.TexText(la) != HS2Next.Chara.Edit.FaceDigest.TexText(lb),
+                  HS2Next.Chara.Edit.FaceDigest.TexText(la) + " / " + HS2Next.Chara.Edit.FaceDigest.TexText(lb) + (ReferenceEquals(la, lb) ? " (one texture)" : ""));
+
+            // the fresh build beside the live character: it shares the cached image
+            var save = h.Ok(new { cmd = "chara.save", key, name = "ml14", overwrite = true, thumb = "placeholder", clock = "2026-11-05T00:00:00Z" }, "ML14 chara.save");
+            var load = h.Ok(new { cmd = "chara.load", path = (string)save["path"] }, "ML14 chara.load: a fresh build beside the live character");
+            string fkey = (string)load["key"] ?? (string)load["added"]?[0]?["key"];
+            h.Rt.ApplyNow();
+            if (!Check("ML14 the fresh build and the live character both stand", fkey != null && Real(h, fkey) != null && Real(h, key) == real, Short(load.ToString()))) return;
+            Check("ML14 the replaced textures carry the same settings in both", Replaced(key, ta, a) == want1 && Replaced(key, tb, b) == want2 && Replaced(fkey, ta, a) == want1 && Replaced(fkey, tb, b) == want2,
+                  $"live {Replaced(key, ta, a)} / {Replaced(key, tb, b)}, fresh {Replaced(fkey, ta, a)} / {Replaced(fkey, tb, b)}, want {want1} / {want2}");
+            var fa = Drawn(fkey, ta, a);
+            var fb = Drawn(fkey, tb, b);
+            Check("ML14 the clothes material: live = fresh (name, size, wrap, filter, aniso)", Ml14Tex(la) == Ml14Tex(fa), Ml14Tex(la) + " <> " + Ml14Tex(fa));
+            Check("ML14 the hair material: live = fresh (name, size, wrap, filter, aniso)", Ml14Tex(lb) == Ml14Tex(fb), Ml14Tex(lb) + " <> " + Ml14Tex(fb));
+            string da = MatText(Mat(key, ta, a.mat)), dfa = MatText(Mat(fkey, ta, a.mat)), db = MatText(Mat(key, tb, b.mat)), dfb = MatText(Mat(fkey, tb, b.mat));
+            Check("ML14 the digest's material text: live = fresh on both materials", da == dfa && db == dfb,
+                  (da != dfa ? "clothes " + Ml14FirstDiff(da, dfa) : "") + (db != dfb ? " hair " + Ml14FirstDiff(db, dfb) : ""));
+        }
+        finally
+        {
+            if (hairTex)
+            {
+                hairTex.wrapModeU = keep.u; hairTex.wrapModeV = keep.v; hairTex.wrapModeW = keep.w;
+                hairTex.filterMode = keep.filter; hairTex.anisoLevel = keep.aniso;
+            }
+            h.Ok(new { cmd = "scene.new" }, "ML14 scene.new");
+        }
+    }
+
+    static string Ml14FirstDiff(string x, string y)
+    {
+        var lx = x.Split('\n'); var ly = y.Split('\n');
+        for (int i = 0; i < Math.Max(lx.Length, ly.Length); i++)
+        {
+            string p = i < lx.Length ? lx[i] : "<end>", q = i < ly.Length ? ly[i] : "<end>";
+            if (p != q) return $"line {i}: {Short(p, 200)} <> {Short(q, 200)}";
+        }
+        return "same";
+    }
+
+    // A texture item on a clothes material whose replaced texture is given wrap, filter and aniso other than the defaults
+    // (Clamp / Point / 4 for the time of the group; the texture is shared content, so a fresh build replaces the same object). The
+    // item's image is then replaced in place by another image: new plugin data while the part stays, the shape of a coordinate
+    // worn over one with the same part, which releases the first image before the value pass. The replaced texture is then given
+    // Mirror / Trilinear / 2 and the value pass is run once more (the item written twice in a row: the settings come from the
+    // replaced texture, not from the image the last write left there, which still carries Clamp / Point / 4), a fresh build of the
+    // documents is made while the character is alive, and the item is removed and put back. After each step the material draws the image with the replaced texture's settings, and the fresh
+    // build draws the same texture (name, size, settings) and gives the same digest text.
+    static void Ml15(McHost h)
+    {
+        string key = NewScene(h);
+        var ctx = Ctx(h, key);
+        Target t = null;
+        (string mat, string prop, Texture2D tex) a = default;
+        for (int k = 0; k < 8 && t == null; k++)
+        {
+            if (!ctx.Clothes[k]) continue;
+            var s = Ml14Site(h, key, ClothesTarget(k), null);
+            if (s.tex) { t = ClothesTarget(k); a = s; }
+        }
+        if (!Check("ML15 a clothes material drawing a content texture", t != null, "")) return;
+        var orig = a.tex;
+        var keep = (u: orig.wrapModeU, v: orig.wrapModeV, w: orig.wrapModeW, filter: orig.filterMode, aniso: orig.anisoLevel);
+        orig.wrapMode = TextureWrapMode.Clamp;
+        orig.filterMode = FilterMode.Point;
+        orig.anisoLevel = 4;
+        try
+        {
+            string want = Ml14Taken(orig), prop = a.prop.Substring(1);
+            Info($"ML15 {t.Name} {a.mat} {a.prop} replaces {orig.name} ({want})");
+            string image1 = TestImage(h, new Color(0.13f, 0.71f, 0.42f, 1f)), image2 = TestImage(h, new Color(0.83f, 0.36f, 0.09f, 1f));
+            Texture Drawn(string k)
+            {
+                var l = Named(h, k, t, a.mat);
+                return l.Count > 0 ? l[0].GetTexture(a.prop) : null;
+            }
+            void Holds(string when)
+            {
+                var d = Drawn(key);
+                Check($"ML15 {when}: the material draws the image with the settings of the texture it replaced",
+                      d && d != orig && d.width == 8 && Ml14Sampler(d) == want, Ml14Tex(d) + ", want " + want);
+            }
+
+            Check("ML15 the first image on the clothes material", Edit(h, key, t, MaterialEdit.Texture(a.mat, prop).WithImage(image1)), "");
+            Holds("the first image");
+            var first = Drawn(key);
+
+            var real = Real(h, key);
+            int r0 = real.EditRebuilds;
+            Check("ML15 another image on the same item", Edit(h, key, t, MaterialEdit.Texture(a.mat, prop).WithImage(image2)), "");
+            var now = Real(h, key);
+            Check("ML15 the second image went by the value pass (the same realization, no rebuild, no part swap)",
+                  now == real && now.EditRebuilds == r0 && (now.LastEditFlush == null || !now.LastEditFlush.AnySwap),
+                  (now == real ? "" : "another realization, ") + (now.EditRebuilds - r0) + " rebuilds, " + (now.LastEditFlush?.ToString() ?? "no flush"));
+            Info($"ML15 the first image after the replacement: {(first ? "alive" : "released")}");
+            Holds("the second image in place");
+
+            // the same item written again by a value pass of the object, after the replaced texture took other settings: a write
+            // that took the settings of the image the last write left there would keep Clamp / Point / 4
+            orig.wrapMode = TextureWrapMode.Mirror;
+            orig.filterMode = FilterMode.Trilinear;
+            orig.anisoLevel = 2;
+            want = Ml14Taken(orig);
+            var c = Ctx(h, key);
+            MaterialEditorApplier.ApplyObjects(c, c.Ext.MaterialEditor, c.Options, new[] { t.Object }, structural: false, values: true, log: false);
+            Holds("the item written twice in a row, the replaced texture's settings changed between");
+            var live = Drawn(key);
+
+            // the fresh build beside the live character: it shares the cached image
+            var save = h.Ok(new { cmd = "chara.save", key, name = "ml15", overwrite = true, thumb = "placeholder", clock = "2026-11-05T00:00:00Z" }, "ML15 chara.save");
+            var load = h.Ok(new { cmd = "chara.load", path = (string)save["path"] }, "ML15 chara.load: a fresh build beside the live character");
+            string fkey = (string)load["key"] ?? (string)load["added"]?[0]?["key"];
+            h.Rt.ApplyNow();
+            if (!Check("ML15 the fresh build and the live character both stand", fkey != null && Real(h, fkey) != null && Real(h, key) == real, Short(load.ToString()))) return;
+            var fresh = Drawn(fkey);
+            Check("ML15 the clothes material: live = fresh (name, size, wrap, filter, aniso)", live && fresh && Ml14Tex(live) == Ml14Tex(fresh), Ml14Tex(live) + " <> " + Ml14Tex(fresh));
+            Check("ML15 the fresh build draws the replaced texture's settings", fresh && Ml14Sampler(fresh) == want, Ml14Tex(fresh) + ", want " + want);
+            string MatText(string k)
+            {
+                var l = Named(h, k, t, a.mat);
+                if (l.Count == 0) return "none";
+                var sb = new System.Text.StringBuilder();
+                HS2Next.Chara.Edit.FaceDigest.MaterialText(sb, l[0]);
+                return sb.ToString();
+            }
+            string dl = MatText(key), df = MatText(fkey);
+            Check("ML15 the digest's material text: live = fresh", dl == df, dl == df ? "" : Ml14FirstDiff(dl, df));
+
+            // removed: the material draws its own texture again; put back: the image with that texture's settings
+            SetArray(h, key, t, MaterialEdits.Remove(t.List(Stored(h, key)), MeKey.Property("texture", a.mat, prop)));
+            var back = Drawn(key);
+            Check("ML15 the item removed: the material draws the texture it replaced", back == orig, Ml14Tex(back) + ", want " + Ml14Tex(orig));
+            Check("ML15 the image put back", Edit(h, key, t, MaterialEdit.Texture(a.mat, prop).WithImage(image2)), "");
+            Holds("the image put back after the removal");
+        }
+        finally
+        {
+            if (orig)
+            {
+                orig.wrapModeU = keep.u; orig.wrapModeV = keep.v; orig.wrapModeW = keep.w;
+                orig.filterMode = keep.filter; orig.anisoLevel = keep.aniso;
+            }
+            h.Ok(new { cmd = "scene.new" }, "ML15 scene.new");
+        }
     }
 
     static void Ml8(McHost h)

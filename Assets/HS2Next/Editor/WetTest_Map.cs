@@ -448,8 +448,11 @@ public static partial class WetTest
         }
         finally
         {
+            // the batch's combined mesh, which the batching put on the renderers in place of the two made here
+            var combined = root != null ? root.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh).Where(x => x != null && !meshes.Contains(x)).Distinct().ToList() : new List<Mesh>();
             Object.DestroyImmediate(root);
             foreach (var m in meshes) Object.DestroyImmediate(m);
+            foreach (var c in combined) Object.DestroyImmediate(c);
             Object.DestroyImmediate(material);
         }
     }
@@ -614,7 +617,7 @@ public static partial class WetTest
         yield return MqLoad(app, MqNoMeshMap);
         var s = MqStructure(app);
         var census = new MqCensus();
-        var parts = MqParts(s, census);
+        MqParts(s, census);
         Info(MqNoMeshMap + ": " + census);
         Check("the map has no readable mesh", census.Readable == 0, census.ToString());
         var q = MapSurface.Of(app.Runtime);
@@ -648,7 +651,7 @@ public static partial class WetTest
         yield return MqLoad(app, MqColliderMap);
         s = MqStructure(app);
         census = new MqCensus();
-        parts = MqParts(s, census);
+        MqParts(s, census);
         Info(MqColliderMap + ": " + census);
         q = MapSurface.Of(app.Runtime);
         MqLaterRoot(s, q);

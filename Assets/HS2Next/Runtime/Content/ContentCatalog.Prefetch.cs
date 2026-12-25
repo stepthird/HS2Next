@@ -160,8 +160,9 @@ namespace HS2Next.Content
             finally { asyncOwner = prev; }
         }
 
-        /// <summary>Completes the prefetches' asset requests still in flight now (blocking; main thread): before a shutdown, and
-        /// in edit-mode tests where no frame advances them. Returns the number completed.</summary>
+        /// <summary>Completes the prefetches' asset requests still in flight now (blocking; main thread): by UnloadAll (the
+        /// quit, the tests' release between cases) and in edit-mode tests where no frame advances them. Returns the number
+        /// completed.</summary>
         public int CompletePrefetchRequests()
         {
             int n = 0;

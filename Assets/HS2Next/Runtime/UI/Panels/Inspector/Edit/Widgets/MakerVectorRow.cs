@@ -39,6 +39,8 @@ namespace HS2Next.UI.Panels
         readonly TextField[] fields = new TextField[3];
         readonly VisualElement[] axes = new VisualElement[3];
         readonly double[] shown = new double[3];
+        // an axis whose typed text was just committed: the next show writes the stored value even while the field has the focus
+        readonly bool[] retext = new bool[3];
         bool mixed;
         UiEdit edit;
         // the open press-and-hold or drag: axis, sign (steps), start value, start x, steps applied
@@ -137,7 +139,10 @@ namespace HS2Next.UI.Panels
             {
                 var c = FieldValues.Component(v.Value, i);
                 shown[i] = c != null ? FieldValues.ToDouble(c) : 0;
-                if (fields[i].focusController?.focusedElement == fields[i]) continue;   // keep a value being typed
+                bool typedNow = retext[i];
+                retext[i] = false;
+                // keep a value being typed; a value just committed shows as stored (rounded, clamped, wrapped)
+                if (!typedNow && fields[i].focusController?.focusedElement == fields[i]) continue;
                 fields[i].SetValueWithoutNotify(mixed ? "—" : c == null ? "" : Text(shown[i]));
             }
         }
@@ -166,11 +171,13 @@ namespace HS2Next.UI.Panels
         {
             if (!double.TryParse((text ?? "").Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double d))
             {
+                retext[i] = true;
                 Binding.MarkDirty();
                 return;
             }
             var targets = Targets;
             if (targets.Count == 0) return;
+            retext[i] = true;
             Write(targets, i, TypedValue(Spec, d), MergeKey(targets, i));
         }
 

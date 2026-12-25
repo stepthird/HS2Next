@@ -79,12 +79,13 @@ public static class DynamicBoneTest
             PartChecks(gd);
             Section("2 reference single-step implementation");
             ReferenceCheck();
+            NotRollBroadPhaseCheck();
             Section("3 TimeScale (fixed rate)");
             TimeScaleCheck();
             Section("3 card dynamics: " + Path.GetFileName(card));
             bool mainMale = CardDynamics(gd, card, frames);
             Section("3 local write-back vs world write-back (same card, same input)");
-            FastPathCheck(gd, card);
+            if (File.Exists(card)) FastPathCheck(gd, card); else Info("card not found: fast-path check skipped");
             int sweep = int.Parse(Arg("-sweep", "0"));
             if (sweep > 0) { Section($"5 sweep: first {sweep} cards of the female folder"); Sweep(gd, sweep); }
             if (!mainMale && !TestArgs.Get().Contains("-nomale"))
@@ -281,6 +282,15 @@ public static class DynamicBoneTest
         }
         stage.Chains[0]?.InitTransforms();
         Check("Ver02 steps per frame", stepsOk, sbs + "('20 fps -> 3' holds in exact arithmetic; 0.05 - 2/60 in float is just below 1/60)");
+        if (mL)
+        {
+            // 1.5 frames leave half a step in the accumulator; after Build / ResetAll 0.6 frames must give no step, as on a fresh chain.
+            var mb = new BustChain(mL, null); mb.Accumulate(1.5f / 60); mb.Build(); int afterBuild = mb.Accumulate(0.6f / 60);
+            var mr = new BustChain(mL, null); mr.Accumulate(1.5f / 60); mr.ResetAll(); int afterReset = mr.Accumulate(0.6f / 60);
+            stage.Chains[0]?.InitTransforms();
+            Check("Ver02 Build / ResetAll clear the 60 Hz accumulator (a reset chain steps as a fresh one)", afterBuild == 0 && afterReset == 0,
+                $"steps for 0.6 frame after Build {afterBuild}, after ResetAll {afterReset} (a fresh chain: 0; a kept half step gives 1)");
+        }
 
         // Derived bust parameters.
         var rows = new[] { (0.5f, 0.5f, 0.5f, 0.532f, 0.174f, 0.148f, -0.003125f), (1f, 1f, 1f, 0.01f, 0.05f, 0.1f, -0.025f), (0f, 0.7f, 0.3f, 0.982f, 0.199f, 0.198f, 0f), (1f, 0.5f, 0f, 0.0982f, 0.148f, 0.1f, 0f) };
@@ -487,7 +497,7 @@ public static class DynamicBoneTest
             if (f == 1 || f == 2 || f == 10) { sb.Append($"step {f}: {e:E2} (tip {F(X[2])}); "); worst = Math.Max(worst, e); }
         }
         float pen = DynamicBoneColliders.Penetration(stage.Colliders[chain.ColliderIndex(0)], chain.Position(1), main.db.m_Radius);
-        Check("3-particle chain vs reference", worst < 1e-5f, $"max |dx| / bone angle (rad) {worst:E2}; {sb}collider touched: {pen < 1e-4f}");
+        Check("3-particle chain vs reference", worst < 1e-5f, $"max |dx| / bone angle (rad) {worst:E2}; {sb}penetration at the end {pen:E2}");
 
         // gravity cancellation. Root at rest -> no gravity displacement; root rotated 90° about X -> full gravity.
         var g = Rig("dbt_rig_g");
@@ -508,10 +518,68 @@ public static class DynamicBoneTest
         Check("gravity rest cancellation", rest < 1e-6f && drop > 0.0005f, $"unrotated displacement {rest:E2}; rotated 90° X: mid particle drop {F(drop)} (gravity per step 0.05 before the length constraint)");
     }
 
+    // Rig with a skipped notRoll bone: owner -> b0 (m_Root) -> nr (notRoll, 0.05 up) -> b1 (1.2 down from nr), no tip.
+    // b1's rest length is 1.15, but its rest target lies 1.2 below b0 (b0's matrix times b1's local position). The sphere
+    // collider touches a particle at the rest target, while its reach misses the ball of the 1.15 path length.
+    static (DynamicBone db, Transform b1) NotRollRig(string name, bool collider)
+    {
+        var owner = Keep(new GameObject(name));
+        owner.transform.position = new Vector3(0, 10, 0);
+        var b0 = new GameObject("b0").transform; b0.SetParent(owner.transform, false);
+        var nr = new GameObject("nr").transform; nr.SetParent(b0, false); nr.localPosition = new Vector3(0, 0.05f, 0);
+        var b1 = new GameObject("b1").transform; b1.SetParent(nr, false); b1.localPosition = new Vector3(0, -1.2f, 0);
+        var db = owner.AddComponent<DynamicBone>();
+        db.m_Root = b0; db.m_UpdateRate = 60; db.m_UpdateMode = 0;
+        db.m_Damping = 0f; db.m_Elasticity = 1f; db.m_Stiffness = 0f; db.m_Inert = 0f; db.m_Radius = 0.05f;
+        db.m_EndLength = 0; db.m_EndOffset = Vector3.zero;
+        db.m_Gravity = Vector3.zero; db.m_Force = Vector3.zero;
+        db.m_Colliders = new List<MonoBehaviour>();
+        if (collider)
+        {
+            // at the origin with the centre in m_Center, so that the legacy sphere record (translation dropped) is the same
+            var colGo = Keep(new GameObject(name + "_col"));
+            var col = colGo.AddComponent<DynamicBoneCollider>();
+            col.m_Direction = 1; col.m_Center = new Vector3(0.05f, 8.69f, 0f); col.m_Radius = 0.1f; col.m_Height = 0f; col.m_Bound = 0;
+            db.m_Colliders.Add(col);
+        }
+        db.m_Exclusions = new List<Transform>(); db.m_notRolls = new List<Transform> { nr };
+        db.m_DistanceToObject = 20;
+        return (db, b1);
+    }
+
+    // The collider broad phase must give the same floats as the full collider list on a chain that is not all direct
+    // children: centre distance 1.311 from the root particle, reach 1.15 + 0.1 + 0.05 = 1.30 with the rest lengths only.
+    static void NotRollBroadPhaseCheck()
+    {
+        var ra = NotRollRig("dbt_nr_broad", true);
+        var rb = NotRollRig("dbt_nr_full", true);
+        var rc = NotRollRig("dbt_nr_free", false);
+        var sa = new DynamicBoneStage(new DynamicBoneOptions { FrameLocked = true, ColliderBroadPhase = true, DistantDisable = false });
+        var sb = new DynamicBoneStage(new DynamicBoneOptions { FrameLocked = true, ColliderBroadPhase = false, DistantDisable = false });
+        var sc = new DynamicBoneStage(new DynamicBoneOptions { FrameLocked = true, ColliderBroadPhase = false, DistantDisable = false });
+        var ca = sa.Add(ra.db, DynamicBoneCategory.Other);
+        var cb = sb.Add(rb.db, DynamicBoneCategory.Other);
+        var cc = sc.Add(rc.db, DynamicBoneCategory.Other);
+        sa.ApplySwitches(); sb.ApplySwitches(); sc.ApplySwitches();
+        var frame = new MotionFrame(1f / 60, 1f / 60, 0, 0);
+        float maxDiff = 0f;
+        bool shape = ca.ParticleCount == 2 && cb.ParticleCount == 2 && cc.ParticleCount == 2;
+        for (int f = 0; f < 60 && shape; f++)
+        {
+            sa.Step(frame); sb.Step(frame); sc.Step(frame);
+            for (int i = 0; i < ca.ParticleCount; i++) maxDiff = Mathf.Max(maxDiff, (ca.Position(i) - cb.Position(i)).magnitude);
+        }
+        float acts = shape ? (cb.Position(1) - cc.Position(1)).magnitude : 0f;
+        Check("notRoll rig: the collider pushes the particle at its rest target (full collider list)", shape && acts > 1e-3f,
+            $"particles {ca.ParticleCount}, b1 with / without the collider differ by {acts:E2}");
+        Check("collider broad phase exact on a notRoll chain", shape && maxDiff == 0f,
+            $"max particle difference broad phase vs full list over 60 steps {maxDiff:E2}");
+    }
+
     // ------------------------------------------------------------------ 3 TimeScale
     static void TimeScaleCheck()
     {
-        float Run(float timeScale, int frames, out int steps, out Vector3 tip)
+        void Run(float timeScale, int frames, out int steps, out Vector3 tip)
         {
             var rig = Rig("dbt_rig_ts" + timeScale);
             rig.db.m_Colliders.Clear();
@@ -525,7 +593,6 @@ public static class DynamicBoneTest
             steps = 0;
             for (int f = 0; f < frames; f++) { m.Step(1f / 60); steps += c.StepsLastFrame; }
             tip = c.Position(2);
-            return 0f;
         }
         Run(1f, 20, out int s1, out var tip1);
         Run(0.5f, 40, out int s2, out var tip2);
@@ -534,8 +601,6 @@ public static class DynamicBoneTest
     }
 
     // ------------------------------------------------------------------ 3 / 4 card
-    struct Snap { public Vector3[] X; }
-
     static IEnumerable<(DynamicBoneChain c, int i)> Particles(DynamicBoneStage s)
     {
         foreach (var c in s.Chains) if (c.Active) for (int i = 1; i < c.ParticleCount; i++) yield return (c, i);
@@ -644,7 +709,7 @@ public static class DynamicBoneTest
             }
             motion.Step(1f / 60);
             bool on = bust.All.All(c => c.Active);
-            Check("male: bust chains on, bust colliders off", on && off == 4 && bust.All.All(c => c.Source.enabled), $"Ver02 active {bust.All.Count(c => c.Active)}/4, dbcBust disabled {off}/4, zero records in the collider table {zeroRec}; size {F(bust.BustSize)} softness {F(bust.BustSoftness)} weight {F(bust.BustWeight)}");
+            Check("male: bust chains on, bust colliders off and zero records in the collider table", on && off == 4 && zeroRec == off && bust.All.All(c => c.Source.enabled), $"Ver02 active {bust.All.Count(c => c.Active)}/4, dbcBust disabled {off}/4, zero records in the collider table {zeroRec}; size {F(bust.BustSize)} softness {F(bust.BustSoftness)} weight {F(bust.BustWeight)}");
         }
 
         // ---- run N frames
@@ -721,16 +786,12 @@ public static class DynamicBoneTest
 
         // ---- 1 m teleport of the root (inert), then ResetAll
         var rt = ctx.Root.transform;
-        float maxV = 0, maxLen = 0;
         rt.position += new Vector3(10f, 0, 0);
         bool fin2 = true;
-        for (int f = 0; f < 180; f++)
+        for (int f = 0; f < 3; f++)
         {
             motion.Step(1f / 60);
             if (!Finite(dyn, bust)) { fin2 = false; break; }
-            maxV = Mathf.Max(maxV, MaxSpeed(dyn, bust, out _));
-            maxLen = Mathf.Max(maxLen, LengthError(dyn, rest, out _));
-            if (f == 2) break;
         }
         float vAfter = MaxSpeed(dyn, bust, out string vw);
         motion.ResetAll();
@@ -742,7 +803,7 @@ public static class DynamicBoneTest
         motion.ResetAll();
         for (int f = 0; f < 120; f++) motion.Step(1f / 60);
         rt.position += new Vector3(10f, 0, 0);
-        maxV = 0; maxLen = 0;
+        float maxV = 0, maxLen = 0;
         for (int f = 0; f < 240; f++)
         {
             motion.Step(1f / 60);
@@ -862,10 +923,10 @@ public static class DynamicBoneTest
             for (int f = 0; f < 30; f++) bare.Step(fr);
             stress += $" (without colliders {Best(bare):0.000} ms)";
         }
-        long a0b = GC.GetAllocatedBytesForCurrentThread();
-        for (int f = 0; f < 100; f++) { bust.Step(fr); dyn.Step(fr); }
-        long alloc = GC.GetAllocatedBytesForCurrentThread() - a0b;
-        Check("no per-step allocations", alloc == 0, $"{alloc} bytes allocated over 100 bust + dynbone steps");
+        Action<int> step = f => { bust.Step(fr); dyn.Step(fr); };
+        var alloc = AllocMeter.Measure(300, step);
+        if (alloc.Live) Check("no per-step allocations", alloc.Clean, alloc.Detail + " (bust + dynbone)");
+        else Info("no per-step allocations: not measured, the meter did not count the control: " + alloc.Detail);
         // Target: ~300 particles well under 0.3 ms per step. The stress set is measured in the editor (Mono JIT, shared machine):
         // reported against the target, checked against 0.4 ms so that machine load does not flip the result.
         var opt = UnityEditor.Compilation.CompilationPipeline.codeOptimization;
@@ -878,15 +939,21 @@ public static class DynamicBoneTest
     {
         var builds = new List<(CharaContext ctx, DynamicBoneStage dyn)>();
         bool savedL = DynamicBoneSetup.Options.LocalWriteBack, savedB = DynamicBoneSetup.Options.ColliderBroadPhase;
-        foreach (var (local, broad) in new[] { (true, true), (true, false), (false, false) })
+        try
         {
-            DynamicBoneSetup.Options.LocalWriteBack = local;
-            DynamicBoneSetup.Options.ColliderBroadPhase = broad;
-            var asm = new CharaAssembler(gd);
-            trash.Add(asm.BuildFromDocuments(cardPath));
-            builds.Add((asm.Context, asm.Context.Motion.Get<DynamicBoneStage>()));
+            foreach (var (local, broad) in new[] { (true, true), (true, false), (false, false) })
+            {
+                DynamicBoneSetup.Options.LocalWriteBack = local;
+                DynamicBoneSetup.Options.ColliderBroadPhase = broad;
+                var asm = new CharaAssembler(gd);
+                trash.Add(asm.BuildFromDocuments(cardPath));
+                builds.Add((asm.Context, asm.Context.Motion.Get<DynamicBoneStage>()));
+            }
         }
-        DynamicBoneSetup.Options.LocalWriteBack = savedL; DynamicBoneSetup.Options.ColliderBroadPhase = savedB;
+        finally
+        {
+            DynamicBoneSetup.Options.LocalWriteBack = savedL; DynamicBoneSetup.Options.ColliderBroadPhase = savedB;
+        }
         float broadDiff = 0, localDiff = 0;
         for (int f = 0; f < 240; f++)
         {

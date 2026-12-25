@@ -1,11 +1,15 @@
 // URP replacement for a mod shader of the hooh "RMA" family (Studio items and mod clothes / accessories; Phase 3.7 package
 // F2). Same property names, types and defaults as the original (an Amplify surface shader): packed gloss / metal / AO map,
-// two detail normal maps with a mask, culling from [_CullMode]. Formulas in HS2NextHoohRma.hlsl. Inferred by black-box
-// probing only (Tests/FitCases/hooh_rma_*.txt).
+// two detail normal maps with a mask; declares _CullMode but culls Back (measured, as the original). Formulas in
+// HS2NextHoohRma.hlsl. Inferred by black-box probing only (Tests/FitCases/hooh_rma_*.txt).
 Shader "HS2Next/Compatible/hooh/Clothing/RMA/Opqaue"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         _BaseColor ("BaseColor (Not Adjustable in Game)", Color) = (0.7075,0.7075,0.7075,1)
         _MainTex ("MainTex", 2D) = "white" {}
         _ExGloss ("ExGloss - Controlled By Game", Range(0, 1)) = 0
@@ -47,6 +51,8 @@ Shader "HS2Next/Compatible/hooh/Clothing/RMA/Opqaue"
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
             #define HS2_RMA_CLOTHING
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHoohRma.hlsl"
             ENDHLSL
         }
@@ -61,6 +67,8 @@ Shader "HS2Next/Compatible/hooh/Clothing/RMA/Opqaue"
             #pragma fragment HS2RmaDepthFrag
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #define HS2_RMA_CLOTHING
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHoohRma.hlsl"
             ENDHLSL
         }
@@ -74,6 +82,8 @@ Shader "HS2Next/Compatible/hooh/Clothing/RMA/Opqaue"
             #pragma vertex HS2RmaVert
             #pragma fragment HS2RmaDepthFrag
             #define HS2_RMA_CLOTHING
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHoohRma.hlsl"
             ENDHLSL
         }
@@ -87,6 +97,8 @@ Shader "HS2Next/Compatible/hooh/Clothing/RMA/Opqaue"
             #pragma vertex HS2MotionVert
             #pragma fragment HS2MotionFrag
             #define HS2_RMA_CLOTHING
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHoohRma.hlsl"
             #define HS2_PASS_A HS2RmaAttributes
             #define HS2_PASS_V HS2RmaVaryings
@@ -107,6 +119,8 @@ Shader "HS2Next/Compatible/hooh/Clothing/RMA/Opqaue"
             #pragma vertex HS2DepthNormalsVert
             #pragma fragment HS2DepthNormalsFrag
             #define HS2_RMA_CLOTHING
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHoohRma.hlsl"
             #define HS2_PASS_A HS2RmaAttributes
             #define HS2_PASS_V HS2RmaVaryings

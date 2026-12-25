@@ -8,9 +8,10 @@
 //   AddItem            row → prefab → ItemDefaults.FromPrefab (the full initial state) → session.AddItem → ApplyNow
 //   AddLight           session.AddLight(ref) → ApplyNow
 //   MoveKeepWorld      ApplyNow, the destination transform that keeps the world pose, session.Move
-//   Delete, Duplicate  ApplyNow, capture of the affected subtrees, the session operation, ApplyNow
-//   Save, ToBytes      ApplyNow, capture, the scene thumbnail renderer when a graphics device exists, the app's
-//                      save options (AppSaveOptions: app.version, named requires), session
+//   Delete, Duplicate  ApplyNow, capture of the affected subtrees when the session's first checks pass (a refused
+//                      op leaves the scene unchanged), the session operation, ApplyNow
+//   Save, ToBytes      ApplyNow, the scene thumbnail renderer when a graphics device exists, the app's save options
+//                      (AppSaveOptions: app.version, named requires), session (its Saving event captures, once)
 //   Load               session.Load (→ Loaded → RealizeAll), ApplyNow
 using System;
 using System.Collections.Generic;
@@ -178,7 +179,7 @@ namespace HS2Next.Scenes.Runtime
         {
             var list = new List<string>(ids ?? Array.Empty<string>());
             runtime.ApplyNow();
-            runtime.Capture.CaptureSubtrees(list);
+            if (PassesFirstChecks(list, false)) runtime.Capture.CaptureSubtrees(list);
             var r = Session.Delete(list, o);
             runtime.ApplyNow();
             return r;
@@ -188,10 +189,29 @@ namespace HS2Next.Scenes.Runtime
         {
             var list = new List<string>(ids ?? Array.Empty<string>());
             runtime.ApplyNow();
-            runtime.Capture.CaptureSubtrees(list);
+            if (PassesFirstChecks(list, true)) runtime.Capture.CaptureSubtrees(list);
             var r = Session.Duplicate(list, o);
             runtime.ApplyNow();
             return r;
+        }
+
+        /// <summary>
+        /// The checks the session makes before a delete or a duplicate changes anything: the bus is free, there is an id, every
+        /// id is in the scene and, for a duplicate, no subtree holds a node of an unknown kind. The capture (a silent write that
+        /// marks the scene changed) runs only when they pass, so a refused delete or duplicate leaves the scene as it was.
+        /// </summary>
+        bool PassesFirstChecks(List<string> ids, bool duplicate)
+        {
+            if (ids.Count == 0 || Session.Commands.Busy) return false;
+            foreach (var id in ids)
+            {
+                var n = Session.Model.Find(id);
+                if (n == null) return false;
+                if (duplicate)
+                    foreach (var x in Session.Model.Subtree(n))
+                        if (x.Kind == NodeKind.Opaque) return false;
+            }
+            return true;
         }
 
         public SaveResult Save(string path, SaveOptions options = null)
@@ -206,11 +226,12 @@ namespace HS2Next.Scenes.Runtime
             return Session.ToBytes(options);
         }
 
+        /// <summary>The app's save options and pending work applied; the capture is the session's Saving event's (SceneRuntime
+        /// captures every node there, once per save).</summary>
         SaveOptions Prepare(SaveOptions options)
         {
             options = AppSaveOptions.Complete(options, runtime.Services);
             runtime.ApplyNow();
-            runtime.Capture.CaptureAll();
             if (options.Renderer == null && options.Thumbnail == ThumbnailMode.Render && ThumbnailRenderer != null && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
                 options.Renderer = ThumbnailRenderer;
             return options;

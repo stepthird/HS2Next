@@ -207,8 +207,8 @@ namespace HS2Next.Scenes
             if (ps.O.Rows != null) item = ps.O.Rows.FirstRow(category, ps.Sex);
             if (item != null) ps.Add(pre + ".item", item, true);
             else if (!ps.Suppressed(pre + ".item")) ps.Report.Warn("edit.listsUnavailable: " + pre + ".item kept (no first row of category " + category + ")");
-            var effectiveItem = ps.Current(pre + ".item") as string;
-            AccessoryKindColours(ps, pre, oldCategory, oldItem, category, effectiveItem);
+            if (ps.BothKindPaths(id)) ps.DeferKindColours(id);
+            else AccessoryKindColours(ps, pre, oldCategory, oldItem, category, ps.Current(pre + ".item") as string);
             ps.Add(pre + ".noShake", false, true);
             ps.Add(pre + ".materialOverrides", new List<MaterialOverride>(), true);
             ps.Add(pre + ".boneMods", new List<AccessoryBoneMod>(), true);
@@ -231,6 +231,16 @@ namespace HS2Next.Scenes
             if (to && !from) { BackHairColours(ps, pre); return; }
             if (to) return;
             if (!ps.O.KeepColours) AccessoryColours(ps, pre, category, item);
+        }
+
+        // The colour rule of an accessory whose category and item are both set by one call (Plan, after the later of the two
+        // caller sets): once, from the stored row to the final pair, also when the item set kept the stored item or was skipped.
+        static void AccessoryKindColoursOfCall(PlanState ps, string id)
+        {
+            string pre = AppearancePaths.Accessory(id);
+            var entry = ps.Stored.Coord.FindAccessory(id);
+            int category = ps.Current(pre + ".category") is int c ? c : entry?.Category ?? 0;
+            AccessoryKindColours(ps, pre, entry?.Category ?? category, entry?.Item, category, ps.Current(pre + ".item") as string);
         }
 
         /// <summary>The members «髪の毛の色を取得» writes from hair part <paramref name="part"/>: colours 1–4 ← its base, top, under
@@ -258,13 +268,13 @@ namespace HS2Next.Scenes
             foreach (var (m, v) in AccessoryHairColourSets(back)) ps.Add(pre + "." + m, v, true);
         }
 
-        static void AccessoryItem(PlanState ps, string id, string item, string oldItemOverride)
+        static void AccessoryItem(PlanState ps, string id, string item)
         {
             string pre = AppearancePaths.Accessory(id);
             var entry = ps.Stored.Coord.FindAccessory(id);
             int category = ps.Current(pre + ".category") is int c ? c : entry?.Category ?? 0;
             int oldCategory = entry?.Category ?? category;
-            string oldItem = oldItemOverride ?? entry?.Item;
+            string oldItem = entry?.Item;
             string parent = ps.Current(pre + ".parent") as string ?? "";
             if (ps.O.Rows != null)
             {
@@ -276,7 +286,8 @@ namespace HS2Next.Scenes
                     ps.Add(pre + ".parent", AccessoryParentAllowed(newDefault) ? newDefault : "", true);
             }
             else ps.Report.Warn("edit.listsUnavailable: " + pre + ".parent kept (no list row for " + item + ")");
-            AccessoryKindColours(ps, pre, oldCategory, oldItem, category, item);
+            if (ps.BothKindPaths(id)) ps.DeferKindColours(id);
+            else AccessoryKindColours(ps, pre, oldCategory, oldItem, category, item);
             ps.Add(pre + ".noShake", false, true);
             ps.Add(pre + ".materialOverrides", new List<MaterialOverride>(), true);
             ps.Add(pre + ".dynamicBones", new List<DynamicBoneOverride>(), true);
@@ -483,6 +494,7 @@ namespace HS2Next.Scenes
         {
             float r = deg % 360f;
             if (r < 0f) r += 360f;
+            if (r >= 360f) r -= 360f;   // a tiny negative remainder rounds to 360 in float
             return r == 0f ? 0f : r;
         }
 

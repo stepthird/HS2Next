@@ -145,12 +145,13 @@ internal sealed class WetMirrorRig : IDisposable
         return px;
     }
 
-    /// <summary>The last mirror image as stored.</summary>
+    /// <summary>The last mirror image as stored; a failed GPU read-back throws (the group reports the exception instead of judging a blank image).</summary>
     public Color32[] Bytes()
     {
         var req = AsyncGPUReadback.Request(keep, 0, TextureFormat.RGBA32);
         req.WaitForCompletion();
-        return req.hasError ? new Color32[W * H] : req.GetData<Color32>().ToArray();
+        if (req.hasError) throw new InvalidOperationException("WetMirrorRig: the GPU read-back of the mirror image failed");
+        return req.GetData<Color32>().ToArray();
     }
 
     public void Dispose()
@@ -208,7 +209,12 @@ public static partial class MosaicTest
     static Func<int, int, Color32> Cells(int shift) => (x, y) => ((x >> shift) & 1) == 0 && ((y >> shift) & 1) == 0 ? new Color32(0, 255, 0, 255) : Skin;
 
     /// <summary>The wide pass in the mirror: coverage against the dilated footprint, the changed pixels by blocks of the group's grid.</summary>
-    static void WideInMirror(string label, WetMirrorRig rig, Camera cam, int W, int H, bool[] fp, ref int views, ref int miss, ref int blocks, ref int mixed, ref float minB, List<string> lines)
+    static void WideInMirror(string label, WetMirrorRig rig, Camera cam, int W, int H, bool[] fp, ref int views, ref int miss, ref int blocks, ref int mixed, ref float minB, List<string> lines) =>
+        WideInMirror(label, rig, cam, W, H, fp, null, null, null, ref views, ref miss, ref blocks, ref mixed, ref minB, lines);
+
+    /// <summary>73f: with <paramref name="members"/> the coverage is asked of the seeded member pixels by the judge's own count on the mirror's
+    /// image (blocks below SeedK need none) instead of the whole footprint; <paramref name="surface"/> the judge's classification (SurfaceBySpec).</summary>
+    static void WideInMirror(string label, WetMirrorRig rig, Camera cam, int W, int H, bool[] fp, IList<MosaicMember> members, List<Renderer> layers, System.Func<MosaicMember, bool> surface, ref int views, ref int miss, ref int blocks, ref int mixed, ref float minB, List<string> lines)
     {
         MosaicWide.Enabled = true;
         MosaicWide.DebugView = true;
@@ -219,6 +225,15 @@ public static partial class MosaicTest
         var g = rig.Groups[0];
         float B = g.Block;
         int w = rig.W, h = rig.H, ir = Mathf.CeilToInt(1.5f * B), m = 0, fpn = 0;
+        string seedText = "";
+        if (members != null)
+        {
+            var sc = new SeedCount { Ran = true, Block = B };
+            var anchor = g.Anchor;
+            MosaicWide.Enabled = false;
+            fp = SeededPixels(cam, () => { Render(cam, W, H); return rig.Image(); }, w, h, members, layers, B, anchor, sc, new[] { rig.Puddle }, surface);
+            seedText = "; " + sc;
+        }
         float r2 = 1.5f * B * 1.5f * B;
         var seen = (bool[])cov.Clone();
         for (int y = 0; y < h; y++)
@@ -256,7 +271,7 @@ public static partial class MosaicTest
             }
         int mx = sets.Values.Count(s => s.Count > 1);
         views++; miss += m; blocks += sets.Count; mixed += mx; minB = Mathf.Min(minB, B);
-        lines.Add($"{label}: block {B:F1} px (frame floor {rig.FramePx:F1}), footprint {fpn} px, uncovered {m} px, changed {changed} px, {sets.Count} blocks, {mx} mixed");
+        lines.Add($"{label}: block {B:F1} px (frame floor {rig.FramePx:F1}), footprint {fpn} px, uncovered {m} px, changed {changed} px, {sets.Count} blocks, {mx} mixed{seedText}");
     }
 
     static void WetGroups(MakerCoreTest.Harness h)
@@ -326,7 +341,7 @@ public static partial class MosaicTest
                     int fpn = fm.Count(x => x);
                     fpSum += fpn;
                     if (fpn == 0) { wl.Add($"{name}: no footprint"); continue; }
-                    WideInMirror(name, rig, camB, W, H, fm, ref vw, ref miss, ref blocks, ref mixed, ref minB, wl);
+                    WideInMirror(name, rig, camB, W, H, fm, MosaicSet.StateOf(ctx).Members, BlendedOf(ctx), m => SurfaceBySpec(m, ctx), ref vw, ref miss, ref blocks, ref mixed, ref minB, wl);
                 }
                 Check($"WV3 (b): the coverage holds the footprint dilated by 1.5 blocks, the changed pixels form flat blocks ({vw} views)", vw > 0 && miss == 0 && blocks > 0 && mixed == 0, $"uncovered {miss} px, {blocks} blocks, {mixed} mixed, least block {minB:F1} px, footprint total {fpSum} px");
                 foreach (var l in wl) Info("WV3 (b) " + l);
@@ -476,7 +491,7 @@ public static partial class MosaicTest
                 var cam = NewCam(true, AntialiasingMode.None);
                 using (var rig = new WetMirrorRig(ctx.Root.transform.position.y - 0.1f, 0.5f))
                 {
-                    int hidden = 0, bad = 0, views = 0;
+                    int hidden = 0, bad = 0, views = 0, seeded = 0;
                     foreach (var (name, below, dist) in WvViews(c, ctx.Root.transform.forward, rig.Plane, new[] { 16f, 30f }))
                     {
                         rig.Place(cam, c, below);
@@ -488,6 +503,7 @@ public static partial class MosaicTest
                         Render(cam, W, H);
                         var on = rig.Image();
                         bool ran = rig.Groups.Count > 0;
+                        var g0 = ran ? rig.Groups[0] : default;
                         MosaicWide.DebugView = true;
                         Render(cam, W, H);
                         int cov = rig.Image().Count(x => x.r > 0.5f);
@@ -509,10 +525,19 @@ public static partial class MosaicTest
                             rig.Puddle.enabled = true;
                             Info($"WV3 {label} clothed {name}: a plain camera at the reflected pose: (a) {pa} px, coverage {pc} px");
                         }
-                        if (a == 0) { hidden++; if (cov > 0 || changed > 0) bad++; }
-                        else if (cov == 0) bad++;
+                        // 73f: the seeds by the judge's own count on the mirror's image; a view with no seeded block must end with (b) = 0
+                        var sc = new SeedCount { Ran = ran, Block = ran ? g0.Block : 0f };
+                        if (ran && a > 0) SeededPixels(cam, () => { Render(cam, W, H); return rig.Image(); }, rig.W, rig.H, MosaicSet.StateOf(ctx).Members, BlendedOf(ctx), g0.Block, g0.Anchor, sc, new[] { rig.Puddle }, m => SurfaceBySpec(m, ctx));
+                        string old = a == 0 ? (cov > 0 || changed > 0 ? "old: wrong (covered where nothing should be)" : "old: right")
+                                            : (cov == 0 ? "old: wrong (not covered where the old reading wanted cover)" : "old: right");
+                        bool wrong = a == 0 ? (cov > 0 || changed > 0) : (sc.Seeds > 0 ? cov == 0 : cov > 0);
+                        Info($"WV3 {label} clothed {name}: member px drawn by (a) {a}, {sc}, px covered by (b) {cov}, changed {changed}; {old}; now {(wrong ? "wrong" : "right")}");
+                        if (a == 0) hidden++;
+                        if (a > 0 && sc.Seeds > 0) seeded++;
+                        if (wrong) bad++;
                     }
-                    Check($"WV3 {label} clothed: a member hidden by clothes gives no (a) pixel and no (b) coverage in the mirror, a visible one is covered", bad == 0 && views > 0, $"{hidden} of {views} views with the members hidden, {bad} views wrong");
+                    Check($"WV3 {label} clothed: every view right in the mirror - a member hidden by clothes gives no (a) pixel and no (b) coverage; a visible one, in the views that show it, is covered where it seeds a block (73f; none where none seeds)", bad == 0 && views > 0, $"{hidden} of {views} views with the members hidden, {bad} views wrong, {views - hidden} with the member visible, {seeded} of them with a seeded block");
+                    if (views > 0 && hidden == views) Info($"WV3 {label} clothed: no view shows the member, the visible case judged nothing here (information, not a pass)");
                 }
             }
     }
@@ -713,7 +738,7 @@ public static partial class MosaicTest
                             var fm = MirrorFootprint(rig, camB, W, H, ctx);
                             string name = $"r {o.r:0.0} phase {o.phase:0.0} m{i:00}";
                             if (!fm.Any(x => x)) { emptyB++; wl.Add($"{name}: no footprint"); return; }
-                            WideInMirror(name, rig, camB, W, H, fm, ref vw, ref miss, ref blocks, ref mixed, ref minB, wl);
+                            WideInMirror(name, rig, camB, W, H, fm, MosaicSet.StateOf(ctx).Members, BlendedOf(ctx), m => SurfaceBySpec(m, ctx), ref vw, ref miss, ref blocks, ref mixed, ref minB, wl);
                             groupsMax = Math.Max(groupsMax, rig.Groups.Count);
                             if (rig.Groups.Count == 0 || rig.Groups[0].Block < rig.FramePx) underB++;
                         });
@@ -947,7 +972,6 @@ public static partial class MosaicTest
                         }
                         Check($"WV5 scale {scale} k {k}: real members, the block in output pixels >= F ({views} views, F {floor})", views > 0 && least >= floor, $"least {least:F1} output px");
                     }
-            foreach (var p in Patches) Find(ctx, p).enabled = false;
         }
         var grad = Gradient(1024);
         var qtex = Keep(new Texture2D(1024, 1024, TextureFormat.RGBA32, true, false) { name = "wv_quad", wrapMode = TextureWrapMode.Clamp });

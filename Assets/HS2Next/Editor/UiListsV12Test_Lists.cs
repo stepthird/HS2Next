@@ -6,7 +6,10 @@
 //   L  the item, animation, map and light browsers on the install's catalog (read only): the views at the top of the group
 //      facets (a small views list for maps and lights), a row's right click and menu (no delete), the favourite and the ★ view,
 //      details and the copy / Explorer items, «最近追加» = zipmod rows only, newest zipmod first with ties in list order (also on
-//      synthetic dates), the timings of building the views over the ~25k item rows
+//      synthetic dates), the timings of building the views over the ~25k item rows; the search inside the ★ view keeps only the
+//      favourite the query names
+//   W  narrow sidebars in ja and en: the column titles and the status lines fit, and the column titles are those of the language
+//      shown
 //   K  the coordinate browser in the coordinate dialog on sandbox folders: the menu above the dialog, the favourite and the «★»
 //      filter, details and the delete confirmation as sheets above the dialog (Esc closes only the sheet), the delete
 using System;
@@ -226,10 +229,30 @@ public static partial class UiListsV12Test
         for (int i = 0; i < 6; i++) { searchMs.Add(ib.Search(i % 2 == 0 ? "ハート" : "椅子")); yield return null; }
         ib.Search("");
         c.Info($"the item search (filter + refresh) over {ib.Index.Rows.Count} rows, no view: median {Median(searchMs):0.00} ms, max {searchMs.Max():0.00} ms");
+        // a query that matches row9 and not row1 by the browser's own rule (its search text and its content ref): the name, else
+        // the content id
+        var itemSpec = ListBrowsers.Items(ui);
+        bool Hits(StudioItem r, string q)
+        {
+            SearchQuery.SplitRef(itemSpec.ContentRef(r), out var g, out var rid);
+            return SearchQuery.Parse(q).Matches(HS2Next.UI.Core.SearchText.Normalize(itemSpec.SearchText(r)), g, rid);
+        }
+        string favQuery = new[] { row9.Name, row9.Key.ToString() }.FirstOrDefault(x => !string.IsNullOrEmpty(x) && Hits(row9, x) && !Hits(row1, x));
         ib.ShowView(BrowserViews.Favorites);
-        ib.Search(row9.Name);
-        yield return Frames(2);
-        c.Check(ib.Index.Indices.Count >= 1 && ib.Index.Indices.All(i => store.IsRow(FavoriteStore.Items, ib.Index.Rows[i].Key.ToString())), "the search applies inside the ★ view");
+        if (favQuery != null)
+        {
+            ib.Search(favQuery);
+            yield return Frames(2);
+            var favFound = ib.Index.Indices.Select(i => ib.Index.Rows[i]).ToList();
+            c.Check(favFound.Count == 1 && favFound[0] == row9, "the search applies inside the ★ view ('" + favQuery + "': " + favFound.Count + " row(s))");
+        }
+        else
+        {
+            ib.Search(row9.Name);
+            yield return Frames(2);
+            c.Check(ib.Index.Indices.Count >= 1 && ib.Index.Indices.All(i => store.IsRow(FavoriteStore.Items, ib.Index.Rows[i].Key.ToString())), "the search applies inside the ★ view");
+            c.Info("no query separates row9 from row1; the ★-view search check only tests that non-favourites stay out");
+        }
         ib.Search("");
         // details, copy id, Explorer
         ListMenus.ShowRow(ui, ib.RowInfo(row9), Vector2.one * 100, "items-context");
@@ -347,6 +370,14 @@ public static partial class UiListsV12Test
                 var r = rid != null && ui.Shell.Regions.TryGetValue(rid, out var rr) ? rr : null;
                 float rs0 = r?.Pane.worldBound.width ?? 0;
                 if (pid == CharaBrowser.PanelId) CharaBrowser.Current?.UseListMode(true);
+                // the column titles follow the language switched above (each browser was built in the language of its first show)
+                var colTitles = pid == CharaBrowser.PanelId ? CharaBrowser.Current?.ColumnTitles
+                    : pid == "add.item" ? AddModule.ItemBrowser?.ColumnTitles
+                    : pid == "add.anime" ? AddModule.AnimeBrowser?.ColumnTitles
+                    : AddModule.LightBrowser?.ColumnTitles;
+                var otherLang = colTitles?.Where(t => t.column.title != L10n.Get(t.key)).Select(t => t.key + " «" + t.column.title + "»").ToList();
+                c.Check(colTitles != null && colTitles.Count > 0 && otherLang.Count == 0,
+                    $"{lang} {pid}: the column titles are in the language shown ({otherLang?.Count ?? -1} differ" + (otherLang != null && otherLang.Count > 0 ? ": " + string.Join(", ", otherLang.Take(4)) : "") + ")");
                 foreach (float w in new[] { 372f, 300f, 247f })
                 {
                     if (w == 247f) root.style.width = 247; else if (r != null) ui.Shell.SetSize(r, w);
@@ -404,6 +435,7 @@ public static partial class UiListsV12Test
         int slot = CoordinateBrowser.SlotFor(FileBrowserKind.Coordinate, 1);
         var saved = CoordinateBrowser.StateOf(FileBrowserKind.Coordinate, 1);
         string sort0 = saved.Sort, q0 = saved.Query; bool d0 = saved.Descending, f0 = saved.FavoritesOnly;
+        float y0 = saved.ScrollY; int fp0 = saved.FirstPos, col0 = saved.Columns;
         CoordinateBrowser.TestFolders[slot] = (hs2, own);
         CoordinateBrowser.Invalidate(ui, FileBrowserKind.Coordinate, 1);
         saved.Sort = "name"; saved.Descending = false; saved.Query = ""; saved.FavoritesOnly = false; saved.ScrollY = 0;
@@ -461,6 +493,7 @@ public static partial class UiListsV12Test
             CoordinateBrowser.TestFolders.Remove(slot);
             CoordinateBrowser.Invalidate(ui, FileBrowserKind.Coordinate, 1);
             saved.Sort = sort0; saved.Descending = d0; saved.Query = q0; saved.FavoritesOnly = f0;
+            saved.ScrollY = y0; saved.FirstPos = fp0; saved.Columns = col0;
         }
         yield return Frames(2);
     }

@@ -18,8 +18,16 @@
 //     ML10 the last item of the character removed: the baseline written, no plugin data left, statistics as a fresh build's.
 //     ML11 what the URP mapping reads: a queue's band, an image on _BumpMap, an emission colour from black: a reload or, on the Character object, a
 //          rebuild; a move that keeps it a pass; each step equal to a fresh build; a keyword item on the shadow switch decides it.
+//     ML13 a RecalculateNormals item applied twice: the first copy destroyed, the last destroyed with the content.
+//     ML14 one image drawn on a clothes material, then put in place on a hair material whose replaced texture has other wrap,
+//          filter and aniso settings: each material draws the settings of the texture it replaced, and a fresh build made while
+//          the character is alive draws the same textures (name, size, settings) and gives the same digest text.
+//     ML15 an image on a clothes material whose replaced texture has wrap, filter and aniso other than the defaults, replaced in
+//          place by another image (the first one released), written again after the replaced texture took other settings, removed
+//          and put back: each time the material draws the replaced texture's settings, and a fresh build made while the character
+//          is alive draws the same texture and digest text.
 //     MV1  draft: the candidate list, printed with what it left out.
-//     (package I: MI2, MI3, MI5, MI7, MI8 in FullItems; package C: MT1-MT7 in FullTextures; package U: MJ2, MJ4 in FullHair)
+//     (package I: MI2, MI3, MI5, MI7, MI8, MIL, MIQ, MVE, MVS in FullItems; package C: MT1-MT3, MT5-MT8 in FullTextures, MT4 in FullItems; package U: MJ2, MJ4 in FullHair)
 // -only ML1,ML6 picks groups. Reports Spike/out/maker/material_edit_report.txt, material_edit_full_report.txt.
 using System;
 using System.Collections.Generic;
@@ -65,7 +73,7 @@ public static partial class MaterialEditTest
             Check(what, r.Value<bool?>("ok") == true, r.Value<bool?>("ok") == true ? "" : Short(r.ToString()));
             return r;
         }
-        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Info("host dispose threw: " + e.Message); } }
+        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Warn("host dispose threw", e.ToString()); } }
     }
 
     static RuntimeServices services;
@@ -308,7 +316,7 @@ public static partial class MaterialEditTest
         return l;
     }
 
-    // a colour written reads back within ulps of what was written: compared at seven decimals
+    // a colour written reads back within ulps of what was written: compared at four decimals
     static Color Near(Color c) => new Color(Round(c.r), Round(c.g), Round(c.b), Round(c.a));
     static float Round(float f) => (float)Math.Round(f, 4);
 
@@ -387,7 +395,7 @@ public static partial class MaterialEditTest
             FullHair(h);
         }
         finally { h.Dispose(); HS2Next.Motion.Face.FaceSetup.Seed = seed; }
-        Finish("material_edit_full_report.txt", "MaterialEditTest.full: ML2-ML6, ML8-ML10, MV1 and the groups of the other packages", sw, "MATERIAL EDIT TEST");
+        Finish("material_edit_full_report.txt", "MaterialEditTest.full: ML2-ML6, ML8-ML11, ML13-ML15, MV1 and the groups of the other packages", sw, "MATERIAL EDIT TEST");
     }
 
     static void Ml1(McHost h)
@@ -397,7 +405,9 @@ public static partial class MaterialEditTest
         string image = null;
         var all = new List<(Target t, Case c)>();
         var shaders = new List<(Target t, Case c)>();
-        foreach (var t in Targets(h, key))
+        var targets = Targets(h, key);
+        Check("ML1 the card has the four kinds of target (character, hair, clothes, accessory)", targets.Count == 4, string.Join(", ", targets.Select(x => x.Name)));
+        foreach (var t in targets)
         {
             image = image ?? TestImage(h, new Color(0.1f, 0.9f, 0.2f, 1f));
             var cases = Cases(h, key, t, image);
@@ -410,7 +420,7 @@ public static partial class MaterialEditTest
             }
         }
         var types = all.Concat(shaders).Select(x => x.c.Type).Distinct().ToList();
-        Check("ML1 every kind of target has its cases", all.Select(x => x.t.Name).Distinct().Count() >= 3, string.Join(", ", all.Select(x => x.t.Name).Distinct()));
+        Check("ML1 every kind of target has its cases", all.Select(x => x.t.Name).Distinct().Count() == targets.Count, string.Join(", ", all.Select(x => x.t.Name).Distinct()));
         Check("ML1 the six types ran", types.Count == 6, string.Join(", ", types));
         SaveLoadHolds(h, key, all, "ml1");
         var done = new List<(Target t, Case c)>();

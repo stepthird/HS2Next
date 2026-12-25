@@ -2,15 +2,15 @@
 // shown, time 0), playing (the time advances by the scene clock's frame time; the values are set every tick), paused (the
 // values of the paused time held) and ended (not looping: the values at the duration held).
 //   play {from?}: from stopped or ended at 0, from paused at the paused time, or at `from` (also while playing: a restart);
-//     while playing without `from` nothing changes. The first advance after a start at s runs the events with s ≤ t; a
-//     resume runs (t, n] only.
+//     while playing without `from` nothing changes. The first advance after a start at s runs the events with s ≤ t (also
+//     when a pause came before that advance); a resume after an advance runs (t, n] only; a seek ends the start.
 //   pause: playing → paused. stop: any state → stopped at 0, every Timeline value released.
 //   seek {t}: t clamped to [0, duration]; playing stays playing, stopped and ended become paused; evaluated at once; no
 //     event runs.
 //   A document change keeps the state, clamps the time, releases the channels no track drives any more and evaluates
 //     again at the next tick.
-// Timed commands run only on the crossings of the advancing play head (never on seek, pause, stop, a resume's start, a
-// load, an edit or an undo); they are handed to the sink after the frame's values are set, in crossing order.
+// Timed commands run only on the crossings of the advancing play head (never on seek, pause, stop, a resume's start (after
+// an advance), a load, an edit or an undo); they are handed to the sink after the frame's values are set, in crossing order.
 // Authoring: while paused or ended, a model edit of a channel a track drives suspends that channel (its value is cleared
 // so the edit shows) until the play head moves (play, seek, stop) or that track's keys change. While playing nothing is
 // suspended.
@@ -84,9 +84,6 @@ namespace HS2Next.Scenes.Timeline
             foreach (var t in tl.Tracks) if (t.Active && t.Channel != null && TargetExists(t)) n++;
             return n;
         }
-
-        /// <summary>The channel of an active track of the current timeline (null otherwise).</summary>
-        public TimelineChannel ChannelOf(CompiledTrack track) => track?.Channel;
 
         /// <summary>The active track that drives a channel, or null.</summary>
         public CompiledTrack TrackOf(string nodeId, string channelPath)
@@ -201,8 +198,8 @@ namespace HS2Next.Scenes.Timeline
                 time = 0;
                 inclusiveStart = true;
             }
-            else if (state == TimelinePlayState.Paused) inclusiveStart = false;
-            else return true;
+            // A resume from paused keeps inclusiveStart: it is true only when no advance ran since the start.
+            else if (state != TimelinePlayState.Paused) return true;
             if (state != TimelinePlayState.Playing) SkippedPasses = 0;
             state = TimelinePlayState.Playing;
             UnsuspendAll();
@@ -238,8 +235,8 @@ namespace HS2Next.Scenes.Timeline
         {
             if (tl == null) return false;
             time = Clamp(t);
-            if (state == TimelinePlayState.Playing) inclusiveStart = false;
-            else state = TimelinePlayState.Paused;
+            inclusiveStart = false;   // a seek in any state ends the start
+            if (state != TimelinePlayState.Playing) state = TimelinePlayState.Paused;
             UnsuspendAll();
             EvaluateAll();
             dirty = false;
@@ -342,14 +339,6 @@ namespace HS2Next.Scenes.Timeline
         }
 
         // ---------- evaluation ----------
-
-        /// <summary>Sets every active track's value at the current time (paused, ended or playing; nothing when stopped).</summary>
-        public void EvaluateNow()
-        {
-            if (tl == null || state == TimelinePlayState.Stopped || state == TimelinePlayState.None) return;
-            EvaluateAll();
-            dirty = false;
-        }
 
         void EvaluateAll()
         {

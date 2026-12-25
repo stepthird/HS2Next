@@ -20,9 +20,18 @@ namespace HS2Next.Scenes.Timeline
             var events = new List<TimelineEventInput>(doc.Events?.Count ?? 0);
             if (doc.Events != null)
                 foreach (var e in doc.Events)
-                    events.Add(e == null ? null : new TimelineEventInput { Id = e.Id, T = e.T, Enabled = e.Enabled && e.Problem() == null, Do = e.Do });
+                    events.Add(e == null ? null : EventInput(e));
             double duration = doc.Duration > 0 && !float.IsInfinity(doc.Duration) ? doc.Duration : TimelineLimits.RepairDuration;
             return new CompiledTimeline(duration, doc.Loop, doc.Autoplay, tracks, events);
+        }
+
+        /// <summary>A stored event as the compile's input: enabled when it is and breaks no rule of stored data; the request's size
+        /// that rule measured goes with it, so the compile does not measure it again.</summary>
+        static TimelineEventInput EventInput(TimelineEvent e)
+        {
+            if (!e.Enabled) return new TimelineEventInput { Id = e.Id, T = e.T, Enabled = false, Do = e.Do };
+            bool ok = e.Problem(out int size) == null;
+            return new TimelineEventInput { Id = e.Id, T = e.T, Enabled = ok, Do = e.Do, CanonicalBytes = size >= 0 ? size : (int?)null };
         }
 
         /// <summary>The playable form of one stored track.</summary>

@@ -7,6 +7,10 @@ Shader "HS2Next/AIT Clothes Alpha True BackCull"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         _UVScalePattern ("UV Scale Pattern", Vector) = (1.000,1.000,0.000,0.000)
         _BitangentRim ("Bitangent Rim", Range(0, 1)) = 0
         _FresnelSetting ("Fresnel Setting", Vector) = (0.000,1.000,3.000,0.000)
@@ -99,6 +103,8 @@ Shader "HS2Next/AIT Clothes Alpha True BackCull"
             #define HS2_CLOTHES_TRUE
             #define HS2_CLOTHES_BLEND
             #define HS2_CLOTHES_FRESNEL_MULT
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             ENDHLSL
         }
@@ -117,6 +123,8 @@ Shader "HS2Next/AIT Clothes Alpha True BackCull"
             #define HS2_CLOTHES_TRUE
             #define HS2_CLOTHES_BLEND
             #define HS2_CLOTHES_FRESNEL_MULT
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             ENDHLSL
         }
@@ -134,6 +142,8 @@ Shader "HS2Next/AIT Clothes Alpha True BackCull"
             #define HS2_CLOTHES_TRUE
             #define HS2_CLOTHES_BLEND
             #define HS2_CLOTHES_FRESNEL_MULT
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             ENDHLSL
         }

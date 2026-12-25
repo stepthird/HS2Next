@@ -11,10 +11,12 @@
 //   physics     DynamicBone and bust stages disabled
 //   settle      CharaMotion reset (every stage's history dropped), then stepped SettleSteps times with dt 1/30
 //               (unpaused, time scale 1) so look and expression settle
-// Dispose: stages re-enabled, pose drivers resumed, hands, look, face restored, the animation restored with
+// Dispose: stages re-enabled, pose drivers resumed, hands, face restored, the animation restored with
 // CharaAnimation.Restore (re-creates option items through the option-items-loaded hook, so the scene layer maps
-// them to URP again), motion switches restored, CharaMotion.ResetAll(). A character that had no motion before keeps
-// none (Restore would fall back to the 0/0/0 row). Main thread only; the caller renders between Enter and Dispose.
+// them to URP again), motion switches restored, CharaMotion.ResetAll(), then the look (patterns, eye rotations, neck
+// fix angles) restored after the reset, so the reset does not wipe a held neck FIX or eye NO_LOOK. A character that
+// had no motion before keeps none (Restore would fall back to the 0/0/0 row). Main thread only; the caller renders
+// between Enter and Dispose.
 // After 1.1.0: in a paused scene Dispose asks the motion for a settle (the physics come to rest on the restored pose).
 using System;
 using System.Collections.Generic;
@@ -182,14 +184,6 @@ namespace HS2Next.Scenes.Runtime
                 hands.SetPattern(1, handsSaved[1]);
             }
 
-            if (look != null)
-            {
-                look.SetEyePattern(eyePtnSaved, force: true);
-                look.LoadEyes(eyeRotSaved);
-                if (neckFixSaved.Length > 0) look.LoadNeck(neckPtnSaved, neckFixSaved);
-                look.SetNeckPattern(neckPtnSaved);
-            }
-
             if (face != null && faceSaved != null) ApplyFace(faceSaved, mouthOpenSaved, lipSyncSaved);
 
             if (anim != null && animSaved != null)
@@ -209,11 +203,21 @@ namespace HS2Next.Scenes.Runtime
                 motion.Paused = pausedSaved;
                 motion.TimeScale = timeScaleSaved;
                 motion.ResetAll();
+                if (look != null) RestoreLook();   // after the reset, which would drop the neck fix angles and eye rotations
                 // the scene is paused (its clock gives no time): the chains dropped their history above, so they settle on the
                 // restored pose at the next step instead of standing at their rest pose until the scene runs (after 1.1.0)
                 bool still = (motion.DeltaSource != null && motion.DeltaSource() == 0f) || motion.Paused || motion.TimeScale <= 0f;
                 if (still && CharaRealization.SettleWhilePaused) motion.RequestSettle();
             }
+            if (motion == null && look != null) RestoreLook();
+        }
+
+        void RestoreLook()
+        {
+            look.SetEyePattern(eyePtnSaved, force: true);
+            look.LoadEyes(eyeRotSaved);
+            if (neckFixSaved.Length > 0) look.LoadNeck(neckPtnSaved, neckFixSaved);
+            look.SetNeckPattern(neckPtnSaved);
         }
     }
 }

@@ -9,23 +9,24 @@ corrections).
 | File | Content |
 | --- | --- |
 | `LookSetup.cs` | Finds the data holders (`NeckLookControllerVer2` / `NeckLookCalcVer2` under `p_cf_anim`, `EyeLookController` / `EyeLookCalc` on `p_cf_head_bone`), reads their fields by reflection (works for the IL and the Assembly-CSharp receiving stubs), creates the stages, the target objects and the `CharaLook` facade, applies the Studio defaults, registers the stages, logs one `look:` line. |
-| `NeckLookStage.cs` | Controller + calculation: type change and TARGET restore, the 1 s type blend with its curve, ANIMATION / FORWARD / FIX / CONTROL, TARGET / AWAY (limit-break hysteresis, aim fixed-point iteration, behind-below guard, AWAY side switching), head-first distribution, per-bone rotation from the reference objects, controller `rate` (X / Y only), `skipCalc` (`ForceStep`), scene save and load of the fixed rotations. |
+| `NeckLookStage.cs` | Controller + calculation: type change and TARGET restore, the 1 s type blend with its curve, ANIMATION / FORWARD / FIX / CONTROL, TARGET / AWAY (limit-break hysteresis, aim fixed-point iteration, behind-below guard, AWAY side switching), head-first distribution, per-bone rotation from the reference objects, controller `rate` (X / Y only), `skipCalc`, scene save and load of the fixed rotations. |
 | `EyeLookStage.cs` | Initialisation from the prefab rest pose, early exits, near clamp, field test (forced FORWARD), FORWARD / CONTROL targets, per-eye raw angles, threshold and bending (0.4 × / raw − 10), per-eye clamps, AWAY, smoothing, up-vector smoothing, write-back; `IEyeLookOutputs` (angles and rates for the face); save / load / set of the angles. |
 | `LookTargets.cs` | `N_NeckLookTargetP` / `N_NeckLookTarget` (under `cf_J_Spine03`), `N_EyesLookTargetP` / `N_EyesLookTarget` (under `cf_J_Head_s`), `ChangeLookEyesTarget` / `ChangeLookNeckTarget` (types 0..9 with their parameters), the status look fields (`LookStatus`), the camera target, the Studio's movable "Look At Target". |
-| `CharaLook.cs` | Facade component on the character root (`CharaLook.Of(root)`): raw patterns and Studio button mappings, eye pattern 4 semantics, targets, rate, switches, read-out, FK neck-group hook, scene persistence, `ForceUpdate`. |
+| `CharaLook.cs` | Facade component on the character root (`CharaLook.Of(root)`): raw patterns, eye pattern 4 semantics, targets, rate, the per-character eye switch, read-out, scene persistence; the Studio button mapping and the FK neck-group hook are kept for the checks of LookTest. |
 | `LookMath.cs` | `angle`, `project`, `signedAround`, `sgn`. |
 
-## Usage (Studio and UI layer)
+## Usage (scene layer)
 
-```csharp
-var look = CharaLook.Of(charaRoot);
-look.SetNeckButton(1);            // neck panel: buttons {0,1,2,3} -> patterns {0,1,3,4}
-look.SetEyeButton(4);             // eye panel: button = pattern; 4 = look at "Look At Target" (guide shown)
-look.Targets.LookAtGuideChanged += visible => guide.SetActive(visible);
-look.Targets.MoveLookAtTarget(worldPos);
-look.SetFkNeckGroupActive(true);  // FK layer: neck -> FIX (4) and back
-LookTargets.DefaultCamera = studioCamera.transform;   // target type 0 (else Camera.main)
-```
+The scene layer drives the look: `CharaRealization.ApplyLook` (the scene's `look` state)
+calls `SetEyePattern(eyes, force: true)`, `LoadEyes`, `LoadNeck`, `SetNeckPattern(neck)` and writes the look target's
+`localPosition` (`Targets.LookAtTarget`); partial edits of `chara.look.eyes` / `chara.look.neck` / `chara.look.target`
+call `SetEyePattern` / `SetNeckPattern` / the same `localPosition` write. The inspector's neck choices are
+`InspectorSchemas.Chara.NeckLookValues` {0, 1, 3, 4} (pattern 2, AWAY, has no button). FK: `FkNeckGate` (`Runtime/Motion/Fk/FkStage.cs`)
+sets neck pattern `CharaLook.FkNeckPattern` (4) every step while the FK neck group drives the neck, and `FkCharacter` sets
+the scene's neck pattern back. `SceneViewCamera` sets `LookTargets.DefaultCamera` (target type 0; else `Camera.main`); the
+`look.target` bridge reply reads `Targets.LookAtGuideVisible` (its `active` member). `SetNeckButton`,
+`NeckButtonsInteractable`, `SetFkNeckGroupActive`, `SetEyeTarget` / `SetNeckTarget`, `Targets.LookAtGuideChanged`,
+`MoveLookAtTarget` / `ResetLookAtTarget` are used only by `Editor/LookTest.cs` and `Editor/CompareTest.cs`.
 
 Raw patterns: `SetNeckPattern(ptn, rate)`, `SetEyePatternRaw(ptn)` (the character's own eye pattern), `SetEyePattern(ptn,
 force)` (the Studio's eye pattern, with pattern 4's guide), `Targets.ChangeLookEyesTarget(type, trf, rate, rotDeg, range,
@@ -38,9 +39,9 @@ dis)`, `Targets.ChangeLookNeckTarget(...)`. Scene state: `SaveNeck` / `LoadNeck`
 | --- | --- | --- |
 | `LookSetup.Enabled` | true | Attach nothing when false. |
 | `LookSetup.StudioDefaults` | true | The Studio's "add from card": neck pattern 3 (ANIMATION), eye pattern 0 (FORWARD). false: the game's load defaults (neck 0, eye 0). |
-| `EyeLookStage.GlobalEnabled` / `CharaLook.EyeLookGlobalEnabled` | true | The game's global eye switch (all characters). |
+| `EyeLookStage.GlobalEnabled` | true | The game's global eye switch (all characters). **Not wired:** no UI or bridge command sets it (only LookTest); kept for Studio parity. |
 | `EyeLookStage.DefaultEnabled` | true | Initial per-character `LookEnabled` (`CharaLook.EyeLookEnabled`). |
-| `CharaLook.NeckLookEnabled` | true (data) | The neck calculation's enable flag. |
+| `NeckLookStage.CalcEnabled` | true (data) | The neck calculation's enable flag, read from the data. **Not wired:** no UI or bridge command sets it. |
 | `NeckLookStage.LatchInputPose` | true | Input-pose latch (below). |
 | `LookTargets.DefaultCamera` | null | Camera of target type 0; null = `Camera.main`. |
 

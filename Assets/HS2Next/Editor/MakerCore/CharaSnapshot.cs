@@ -308,7 +308,7 @@ namespace HS2Next.Tests.MakerCore
                 foreach (var r in renderers)
                     foreach (var m in r.sharedMaterials)
                         if (m && !keywords.ContainsKey(m))
-                            keywords[m] = string.Join(",", m.shaderKeywords.OrderBy(k => k, StringComparer.Ordinal));
+                            keywords[m] = string.Join(",", m.shaderKeywords.Where(k => !HS2Next.TearLookNames.IsKeyword(k)).OrderBy(k => k, StringComparer.Ordinal));
                 if (ctx != null)
                     foreach (var c in CreatorsOf(ctx))
                         if (c.creator?.Mat && !keywords.ContainsKey(c.creator.Mat))
@@ -379,6 +379,8 @@ namespace HS2Next.Tests.MakerCore
                     string name = sh.GetPropertyName(p);
                     // a per-material fog-mode stamp that does not draw while the scene's fog is off: left out of the dump
                     if (name == FogModesProperty) continue;
+                    // the tear look's hidden properties (Phase 7.3a): the cloth block's state, not the material's
+                    if (HS2Next.TearLookNames.IsProperty(name)) continue;
                     sb.Append(' ').Append(name).Append('=');
                     switch (sh.GetPropertyType(p))
                     {
@@ -453,7 +455,7 @@ namespace HS2Next.Tests.MakerCore
                     if (c == null) { Add("creator", name, "null"); continue; }
                     var m = c.Mat;
                     string mat = !m ? "mat=null" : MaterialCopies.IsRecorded(m) ? "mat=bundle:" + N(m.name)
-                        : MaterialText(m, creatorKeywords != null && creatorKeywords.TryGetValue(m, out var kw) ? kw : string.Join(",", m.shaderKeywords.OrderBy(k => k, StringComparer.Ordinal)));
+                        : MaterialText(m, creatorKeywords != null && creatorKeywords.TryGetValue(m, out var kw) ? kw : string.Join(",", m.shaderKeywords.Where(k => !HS2Next.TearLookNames.IsKeyword(k)).OrderBy(k => k, StringComparer.Ordinal)));
                     Add("creator", name, "main=" + Tex(c.Main) + " target=" + Tex(c.Target) + " " + mat);
                     for (int i = 0; i < c.Under.Count; i++) Add("creator", name + ".under[" + I(i) + "]", Layer(c.Under[i]));
                     for (int i = 0; i < c.Over.Count; i++) Add("creator", name + ".over[" + I(i) + "]", Layer(c.Over[i]));
@@ -551,8 +553,9 @@ namespace HS2Next.Tests.MakerCore
                 {
                     if (a == null) continue;
                     var sb = new StringBuilder();
+                    // show=1: the slot show flag was removed; always 1, kept so the stored snapshots stay valid
                     sb.Append("type=").Append(I(a.Type)).Append(" id=").Append(I(a.Id)).Append(" parent=").Append(N(a.ParentKey)).Append(" row=").Append(Row(a.Entry))
-                      .Append(" obj=").Append(N(P(a.Object))).Append(" show=").Append(B(a.Show)).Append(" extra=").Append(B(a.Extra)).Append(" noShake=").Append(B(a.NoShake))
+                      .Append(" obj=").Append(N(P(a.Object))).Append(" show=1").Append(" extra=").Append(B(a.Extra)).Append(" noShake=").Append(B(a.NoShake))
                       .Append(" hide=").Append(I(a.HideCategory)).Append(",").Append(I(a.HideTiming)).Append(" prop=").Append(N(a.Property));
                     sb.Append(" moves=");
                     for (int i = 0; i < 2; i++) for (int j = 0; j < 3; j++) sb.Append(i + j == 0 ? "" : ";").Append(F(a.AddMove[i, j]));

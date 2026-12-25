@@ -1,7 +1,7 @@
 // The moves of obj.moveTo: a scene part that holds one slot `transform.pos` per moving node (owner "move", priority 1: above the Timeline, below the
 // constraints) and sets it every tick to lerp(from, end, min(1, elapsed / max(0.05, time))), elapsed advancing by the scene clock's delta (the pause holds
 // a move, a step steps it, a recording at a fixed step steps it exactly). At its end a move writes the end into the model (transform.pos, no history) and
-// releases its slot. A new move of the same node replaces the running one. A move released early (ReleaseAll, Release) writes the position it shows into
+// releases its slot. A new move of the same node replaces the running one. A move released early (ReleaseAll) writes the position it shows into
 // the model when the node is in the scene; a slot the layer released (the scene cleared, the node forgotten) ends its move with no write, and a move whose
 // node left the scene (deleted) releases its slot with no write.
 // The arithmetic (Plan, StanceSpeed) is the automation vocabulary's: d = target - from with d.y = 0; the end is from + d^ (|d| - stop) when |d| > stop,
@@ -71,8 +71,6 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>Moves running now.</summary>
         public int Count => moves.Count;
-        /// <summary>The nodes that move now (no order).</summary>
-        public IEnumerable<string> Nodes => moves.Keys;
 
         // ------------------------------------------------------------ the arithmetic
 
@@ -134,15 +132,6 @@ namespace HS2Next.Scenes.Runtime
             m.Time = Math.Max(MinTime, time);
             m.Elapsed = 0f;
             m.Slot.SetVector(from.x, from.y, from.z);
-            return true;
-        }
-
-        /// <summary>Ends the move of a node early: its shown position goes into the model, its slot is released. False when it has none.</summary>
-        public bool Release(string nodeId)
-        {
-            if (nodeId == null || !moves.TryGetValue(nodeId, out var m)) return false;
-            EndEarly(m);
-            moves.Remove(nodeId);
             return true;
         }
 

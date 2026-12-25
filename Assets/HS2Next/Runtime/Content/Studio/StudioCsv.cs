@@ -56,10 +56,11 @@ namespace HS2Next.Content.Studio
             && entryName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
-        /// Order of Studio bundle paths and of zipmod GUIDs: ordinal
+        /// Order of Studio bundle paths: ordinal
         /// on the lower-cased strings. Reproduces the vanilla order and, unlike .NET OrdinalIgnoreCase
         /// (which upper-cases, putting '[' and '_' after letters), keeps the culture order's
         /// "punctuation before letters" for folder names such as "[author]…" or "_maps…".
+        /// Zipmod GUIDs use <see cref="GuidOrder"/>.
         /// </summary>
         public static readonly StringComparer LoadOrder = new LowerOrdinalComparer();
 
@@ -69,6 +70,21 @@ namespace HS2Next.Content.Studio
                 string.CompareOrdinal(x?.ToLowerInvariant(), y?.ToLowerInvariant());
             public override bool Equals(string x, string y) => Compare(x, y) == 0;
             public override int GetHashCode(string s) => s == null ? 0 : s.ToLowerInvariant().GetHashCode();
+        }
+
+        /// <summary>
+        /// Sideloader's zipmod load order: GUIDs in the invariant culture's string order (CompareOptions.None), the order
+        /// verified against all 61 Maker lists HS2 shows. Equal to
+        /// <c>MakerLists.CompareGuids</c>; thread-safe (no cache). Null compares as "".
+        /// </summary>
+        public static readonly StringComparer GuidOrder = new CultureGuidComparer();
+
+        sealed class CultureGuidComparer : StringComparer
+        {
+            static readonly CompareInfo Inv = CultureInfo.InvariantCulture.CompareInfo;
+            public override int Compare(string x, string y) => Inv.Compare(x ?? "", y ?? "", CompareOptions.None);
+            public override bool Equals(string x, string y) => Compare(x, y) == 0;
+            public override int GetHashCode(string s) => Inv.GetHashCode(s ?? "", CompareOptions.None);
         }
 
         /// <summary>.NET int.TryParse semantics used throughout the list reader (white space and a sign allowed).</summary>

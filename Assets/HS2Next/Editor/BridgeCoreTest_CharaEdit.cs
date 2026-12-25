@@ -168,6 +168,7 @@ public static partial class BridgeCoreTest
         c.Fails(new { cmd = "shape.set", key = f, faceIndex = -1 }, "bad_args", "faceIndex −1 → bad_args");
         c.Fails(new { cmd = "shape.set", key = f, face = Enumerable.Repeat(0.5, 60).ToArray() }, "bad_args", "60 face values → bad_args");
         c.Fails(new { cmd = "shape.set", key = f, faceIndex = 3, faceValue = "x" }, "bad_args", "a text value → bad_args");
+        c.Fails(new { cmd = "shape.set", key = f, faceIndex = 3, faceValue = (object)null }, "bad_args", "faceValue null → bad_args (a null never becomes 0.5)");
         c.Fails(new { cmd = "shape.set", key = f, face = new object[] { 0.5, "x" } }, "bad_args", "a text array element → bad_args");
         int nm = W1UndoCount(c);
         var none = c.Ok(new { cmd = "shape.set", key = f }, "shape.set without values");

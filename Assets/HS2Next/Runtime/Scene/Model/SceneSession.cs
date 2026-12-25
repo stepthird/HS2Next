@@ -70,11 +70,12 @@ namespace HS2Next.Scenes
     {
         readonly SceneSession session;
         internal readonly ChangeSink Sink = new ChangeSink();
+        internal readonly List<ISceneCommand> Steps = new List<ISceneCommand>();
 
         internal SilentWriter(SceneSession session) { this.session = session; }
 
         /// <summary>Writes one field with the value rules of a property set but without history; NoOp when equal.</summary>
-        public CommandResult Set(string nodeId, string path, object value) => session.Commands.SilentSet(Sink, nodeId, path, value);
+        public CommandResult Set(string nodeId, string path, object value) => session.Commands.SilentSet(this, nodeId, path, value);
     }
 
     public sealed class SceneSession
@@ -206,7 +207,7 @@ namespace HS2Next.Scenes
             CheckIdle("Bind");
             SceneDocumentConverter.CheckTree(c);
             var bf = new FindingList();
-            Replace(() => SceneDocumentConverter.Bind(c, Model, bf), c);
+            Replace(() => SceneDocumentConverter.Bind(c, Model), c);
             NormalizeAfterBind(bf);
             if (loadFindings != null) Findings.AddRange(loadFindings);
             CopyFindings(bf);
@@ -291,8 +292,15 @@ namespace HS2Next.Scenes
         {
             CheckThread();
             var o = options ?? new SaveOptions();
-            if (Commands.Applying || Events.IsDeliveringChanged)
-                return new SaveResult { Error = new SaveFormatException(SaveErrorCode.BadDocument, "the scene is busy (save called from a running command or a Changed handler)") };
+            if (Commands.ActiveTransaction != null || Commands.Applying || Events.IsDeliveringChanged)
+                return new SaveResult { Error = new SaveFormatException(SaveErrorCode.BadDocument, "the scene is busy (an edit, command or Changed handler is active)") };
+            try
+            {
+                int extra = SceneContainer.SavePathExcess(System.IO.Path.GetFullPath(path));
+                if (extra > 0) return new SaveResult { Error = new SaveFormatException(SaveErrorCode.IoFailure,
+                    "shorten the scene path by at least " + extra + " UTF-16 units") };
+            }
+            catch (Exception e) { return new SaveResult { Error = new SaveFormatException(SaveErrorCode.IoFailure, e.Message, inner: e) }; }
             Events.RaiseSaving();
             var mf = new FindingList();
             SaveResult r;
@@ -554,6 +562,14 @@ namespace HS2Next.Scenes
             return Commands.Execute(new AddNodesCommand(specs, "Add"), o);
         }
 
+        /// <summary><see cref="AddNodes"/> for nodes imported from a file: they keep a stored non-unit scale of a kind without a scale channel.</summary>
+        internal CommandResult ImportNodes(IReadOnlyList<NodeSpec> specs, ExecuteOptions o = default)
+        {
+            CheckThread();
+            if (specs != null) foreach (var s in specs) PrepareSpec(s);
+            return Commands.Execute(new AddNodesCommand(specs, "Add", false, true), o);
+        }
+
         /// <summary>Deletes nodes with their subtrees; references to them are cleared in the same command.</summary>
         public CommandResult Delete(IEnumerable<string> ids, ExecuteOptions o = default)
         {
@@ -590,7 +606,7 @@ namespace HS2Next.Scenes
             // the k copies placed before it.
             var placed = new Dictionary<string, int>(StringComparer.Ordinal);
             var specs = new List<NodeSpec>();
-            var copied = Model.Constraints != null ? new Dictionary<string, string>(StringComparer.Ordinal) : null;
+            var copied = new Dictionary<string, string>(StringComparer.Ordinal);
             try
             {
                 foreach (var t in tops)
@@ -606,6 +622,7 @@ namespace HS2Next.Scenes
                 }
             }
             catch (Exception e) { return CommandResult.Error(CommandCodes.BadArgs, "cannot copy: " + e.Message); }
+            foreach (var spec in specs) RemapClothGrabs(spec, copied);
             var add = new AddNodesCommand(specs, "Duplicate", true);
             var after = CarryConstraints(Model.Constraints, copied, out _, out int refused);
             ConstraintsLeftOut = refused;
@@ -614,6 +631,13 @@ namespace HS2Next.Scenes
 
         /// <summary>The constraints the last <see cref="Duplicate"/> could not carry though both their ends were copied.</summary>
         public int ConstraintsLeftOut { get; private set; }
+
+        // The cloth grabs of a copied character whose target was copied too (the character itself included) follow the copy; other targets stay, they are nodes of this scene.
+        static void RemapClothGrabs(NodeSpec spec, IReadOnlyDictionary<string, string> copied)
+        {
+            if (spec.Doc?.State is CharaNodeState c) HS2Next.Scenes.Cloth.ClothEdits.RemapGrabs(c.Cloth, copied);
+            if (spec.Children != null) foreach (var k in spec.Children) RemapClothGrabs(k, copied);
+        }
 
         /// <summary>
         /// The list the scene holds once the entries of <paramref name="from"/> whose two ends are keys of <paramref name="map"/> (old node id to
@@ -656,7 +680,7 @@ namespace HS2Next.Scenes
         // A deep copy of a subtree with new ids (nodes and route points); a copied camera is inactive. `copied`, when given, collects old id to new.
         NodeSpec CopySpec(TreeNode n, Dictionary<string, string> copied)
         {
-            var doc = (SceneNode)DocClone.Clone(n.Doc, out _, null);
+            var doc = (SceneNode)DocClone.Clone(n.Doc, null);
             doc.Id = NewId();
             if (copied != null) copied[n.Id] = doc.Id;
             if (doc.State is RouteNodeState r) foreach (var p in r.Points) p.Id = NewId();
@@ -701,7 +725,7 @@ namespace HS2Next.Scenes
         {
             CheckThread();
             object v;
-            try { v = FieldJson.FromText(json, FieldAccessor.LeafType(Model, id, path)); }
+            try { v = FieldAccessor.FromJsonText(Model, id, path, json); }
             catch (CommandException e) { return CommandResult.Error(e.Code, e.Message); }
             return Commands.Set(id, path, v, o);
         }

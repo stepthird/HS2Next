@@ -374,7 +374,7 @@ public static partial class AdvancedPoseTest
         AuInspector.Refresh(true);
         yield return AuFrames(3);
         var ch = AuInspector.Chara;
-        Check("the tab's button stands after Correction", AuQ("tab-" + AdvancedPoseTab.TabId) != null && AuQ("tab-correction")?.parent?.IndexOf(AuQ("tab-" + AdvancedPoseTab.TabId)) == AuQ("tab-correction")?.parent?.IndexOf(AuQ("tab-correction")) + 1);
+        Check("the tab's button stands after Correction", AuQ("tab-" + AdvancedPoseTab.TabId) != null && AuQ("tab-correction") != null && AuQ("tab-correction")?.parent?.IndexOf(AuQ("tab-" + AdvancedPoseTab.TabId)) == AuQ("tab-correction")?.parent?.IndexOf(AuQ("tab-correction")) + 1);
         Check("before it is first shown nothing of it stands: no tree, no state", AuQ("adv-tree") == null && AuTab == null);
         yield return AuClick("tab-" + AdvancedPoseTab.TabId);
         Check("a click shows the tab", ch.CurrentTab == AdvancedPoseTab.TabId && AuTab != null && AuTab.Primary == auA, ch.CurrentTab);
@@ -883,7 +883,12 @@ public static partial class AdvancedPoseTest
         Check("typing a position: stored, the other channels identity", v != null && AuSame(v.Pos, new Vec3(0.01f, 0, 0), 1e-6f) && v.IsRotIdentity && v.IsScaleIdentity, v != null ? AuV(v.Pos) : "none");
         Check("typing a position: one entry «Bone correction»", AuUndo == u + 1 && AuTop == OpLabels.BoneCorrection, (AuUndo - u) + " / " + AuTop);
         Check("typing a position: shown at once", Dist(bone.localPosition, p0 + new Vector3(0.01f, 0, 0)) <= 1e-5, Dist(bone.localPosition, p0 + new Vector3(0.01f, 0, 0)).ToString("G3"));
-        Check("the mark and Reset follow", (AuQ("adv-bone-reset") as Button)?.enabledSelf == true && AuVisible(AuQ("adv-row-" + AuFinger)?.Q("adv-row-corrected")) == AuVisible(AuQ("adv-row-" + AuFinger)));
+        // the finger's row stands far down the whole tree: the search brings it into view before its mark is read
+        yield return AuFindRow(AuFinger);
+        var row = AuQ("adv-row-" + AuFinger);
+        Check("the mark and Reset follow", (AuQ("adv-bone-reset") as Button)?.enabledSelf == true && row != null && AuVisible(row) && AuVisible(row.Q("adv-row-corrected")));
+        tab.SetQuery("");
+        yield return AuFrames(2);
         tab.PosRow.Field.Fields[1].value = 0.02f;
         yield return AuFrames(2);
         Check("typing another component of the channel chains: still one entry", AuUndo == u + 1, (AuUndo - u).ToString());

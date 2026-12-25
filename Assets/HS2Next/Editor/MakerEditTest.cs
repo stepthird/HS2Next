@@ -22,11 +22,12 @@
 //          pass ± 0 (no UnloadUnusedAssets in between; the values after it are reported).
 //   T      (RunTiming; graphics, warm, median of -reps 20): U5 part swaps per kind (cold = the first load of a row, warm,
 //          undo of a swap) as op time (ChangeItem incl. the flush) and flush time; U6 the face preset push (≈ 40 units)
-//          and a morph to the other target of the sex (all units). Reported against the targets (WARN, not FAIL).
+//          and a morph to the other target of the sex (all units). Reported against the targets (a miss is a counted
+//          WARN line, not a FAIL); a failed timed swap / preset push or no kind timed is a FAIL.
 // Run: -executeMethod MakerEditTest.RunS2 [-all|-targets|-list <file of card paths>] [-limit N]; MakerEditTest.RunFuzz [-seeds N] [-ops N] [-full];
 //      MakerEditTest.RunLeak [-swaps N]; MakerEditTest.RunTiming [-reps N].
 // Reports: Spike/out/maker/maker_s2_report.txt, maker_fuzz_report.txt, maker_leak_report.txt, maker_timing_report.txt;
-// first line "SUMMARY: N PASS, M FAIL"; EditorApplication.Exit(1) on any FAIL. Numbers only (nothing is rendered).
+// first line "SUMMARY: N PASS, M FAIL[, K WARN]"; EditorApplication.Exit(1) on any FAIL. Numbers only (nothing is rendered).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -338,6 +339,8 @@ public static class MakerEditTest
         st.Done++;
         if (st.Done % 25 == 0) Debug.Log($"MakerEditTest S2: {st.Done} pairs, {st.Watch.Elapsed.TotalSeconds:F0} s");
         Node fresh = null;
+        // a pair whose op was refused counts as failed only; the rest of it runs as a diagnostic (Info lines)
+        bool refused = false;
         void Body()
         {
             if (!cur.Ok) { st.Failed++; Check(pair + ": A built", false, cur.Error); return; }
@@ -350,7 +353,7 @@ public static class MakerEditTest
             if (ns.Count > 0) { st.NotSettable++; Info(pair + ": not settable, differs: " + string.Join(", ", ns)); }
             var opw = Stopwatch.StartNew();
             var op = sets.Count > 0 ? cur.Ops.EditAppearance(new[] { cur.Id }, sets, new ExecuteOptions { Source = CommandSource.User, Label = "Morph" }, allowRebuild: true) : OpResult.NothingToDo();
-            if (!op.Ok) { st.Failed++; Check(pair + ": EditAppearance", false, op.Code + ": " + op.Message); }
+            if (!op.Ok) { refused = true; st.Failed++; Check(pair + ": EditAppearance", false, op.Code + ": " + op.Message); }
             cur.Apply();
             var diff = DocDiff(cur.Stored, b.Subtree);
             if (diff.Count > 0)
@@ -366,7 +369,11 @@ public static class MakerEditTest
                 cur.Apply();
                 var d2 = DocDiff(cur.Stored, b.Subtree);
                 Info(pair + ": the op's consequences changed " + string.Join(", ", diff) + (d2.Count > 0 ? "; still differ: " + string.Join(", ", d2) : "; set again"));
-                if (d2.Count > 0) { st.DocDiffer++; Check(pair + ": documents = B's", false, string.Join(", ", d2)); }
+                if (d2.Count > 0)
+                {
+                    if (refused) Info(pair + ": (refused op) documents differ from B's: " + string.Join(", ", d2));
+                    else { st.DocDiffer++; Check(pair + ": documents = B's", false, string.Join(", ", d2)); }
+                }
             }
             opw.Stop();
             real = cur.Real;
@@ -376,14 +383,15 @@ public static class MakerEditTest
             st.OpMs.Add(opw.Elapsed.TotalMilliseconds);
             var sm = cur.Snapshot();
             fresh = NewNode(h, b, relB);
-            if (!fresh.Ok) { st.Failed++; Check(relB + ": fresh node built", false, fresh.Error); return; }
+            if (!fresh.Ok) { if (!refused) st.Failed++; Check(relB + ": fresh node built", false, fresh.Error); return; }
             var sb = fresh.Snapshot();
             var d = CharaSnapshot.Compare(sb, sm, 20);
             bool rule = rebuild.Count > 0;
             if (rule) { st.ByRule++; if (d.Equal) st.ByRuleEqual++; }
             else if (rebuilt) st.RebuiltOther++;
             string note = (rule ? "rebuild by rule (" + string.Join(", ", rebuild) + "), " : "") + (real != null ? FlushNote(real, f0, r0) : "");
-            if (d.Equal) { st.Equal++; Info($"{pair}: equal ({sm.Sha256.Substring(0, 16)}), {sets.Count} sets, op {opw.Elapsed.TotalMilliseconds:F0} ms; {note}"); }
+            if (refused) Info($"{pair}: (refused op, not counted) morph vs fresh build of B: " + (d.Equal ? "equal" : note + "; fresh vs morph: " + d));
+            else if (d.Equal) { st.Equal++; Info($"{pair}: equal ({sm.Sha256.Substring(0, 16)}), {sets.Count} sets, op {opw.Elapsed.TotalMilliseconds:F0} ms; {note}"); }
             else
             {
                 st.Differ++;
@@ -392,7 +400,7 @@ public static class MakerEditTest
             }
         }
         try { Body(); }
-        catch (Exception e) { st.Failed++; Check(pair + ": no exception", false, e.GetType().Name + ": " + e.Message + " " + Short(e.StackTrace)); }
+        catch (Exception e) { if (!refused) st.Failed++; Check(pair + ": no exception", false, e.GetType().Name + ": " + e.Message + " " + Short(e.StackTrace)); }
         finally
         {
             cur.Dispose();
@@ -441,12 +449,6 @@ public static class MakerEditTest
             l = rows.Where(preferred.Contains).Concat(rows.Where(r => !preferred.Contains(r))).Take(40).ToList();
             pools[(category, sex)] = l;
             return l;
-        }
-
-        public List<string> Skins(int sex, string head)
-        {
-            if (!ContentId.TryParse(head, out var h)) return new List<string>();
-            return lists.Rows(sex == 0 ? 111 : 211, sex, ListContext.ForHead(h)).Select(r => r.Key.ToString()).Take(40).ToList();
         }
     }
 
@@ -1042,7 +1044,10 @@ public static class MakerEditTest
 
     // ================================================================ F (realization)
 
-    public static void RunFuzz()
+    public static void RunFuzz() => RunFuzzTo("maker_fuzz_report.txt");
+
+    /// <summary>The F fuzz with its report written to <paramref name="reportFile"/> in the maker output folder.</summary>
+    internal static void RunFuzzTo(string reportFile)
     {
         Reset();
         var sw = Stopwatch.StartNew();
@@ -1163,7 +1168,7 @@ public static class MakerEditTest
         Info($"Phase 4.3: {hairDrags} hair drags (colour, bundle rates, mesh layout), {hairOps} hair operations (305 presets, skin matches, item swaps, noShake, bundle resets, draw type, mesh patterns, the edit-together switch); the hair digest (materials, bones, chains) compared at every check");
         Info($"Phase 4.4: {clothesDrags} clothes drags (main colour, gloss, pattern layout), {clothesOps} clothes operations (item swaps, pattern picks, option toggles, break rates, metallic + rotation, pattern colours, «初期カラー», prefab-default resets, coordinate applies in the three modes); the clothes digest (materials, creators, objects, clothes chains) compared at every check");
         Info($"Phase 4.5: {accDrags} accessory drags (colour, gloss, a transform component), {accOps} accessory operations (adds to a chosen slot, hair-type items, parents of the 54 and «初期親», copies with mirrors, «髪の毛の色を取得», «初期カラー», draw types, moves to a slot); the accessory digest (materials, objects, accessory chains) compared at every check");
-        Finish("maker_fuzz_report.txt", "F realization fuzz", sw);
+        Finish(reportFile, "F realization fuzz", sw);
     }
 
     // ================================================================ L (leak)
@@ -1208,9 +1213,9 @@ public static class MakerEditTest
             if (c == null) { Check("BR-Chan imported", false, err); Finish("maker_leak_report.txt", "L swap leak", sw); return; }
             var pools = new Pools(h.Catalog, new[] { c.Subtree });
             var n = NewNode(h, c, RelOf(file));
+            if (!n.Ok) { Check("BR-Chan built", false, n.Error); n.Dispose(); Finish("maker_leak_report.txt", "L swap leak", sw); return; }
             try
             {
-                if (!n.Ok) { Check("BR-Chan built", false, n.Error); return; }
                 // 200 swaps + the add entry exceed the default 200-entry history: room for all of them
                 n.Session.Commands.Limits = new HistoryLimits { MaxEntries = swapsN + 50 };
                 var init = DocBytes(n.Stored);
@@ -1497,80 +1502,104 @@ public static class MakerEditTest
                 var visual = TestTargets.Load().VisualCards.Where(File.Exists).ToList();
                 var conts = new List<CharaContainer>();
                 foreach (var f in visual) { var ct = Import(h, f, out _); if (ct != null) conts.Add(ct); }
-                if (conts.Count == 0) { Check("targets imported", false); return; }
-                var c = conts[0];
-                var pools = new Pools(h.Catalog, new[] { c.Subtree });
-                var n = NewNode(h, c, RelOf(visual[0]));
-                try
+                if (conts.Count == 0) Check("targets imported", false);
+                else
                 {
-                    if (!n.Ok) { Check("BR-Chan built", false, n.Error); return; }
-                    int sex = n.Stored.Chara.Profile.Sex;
-                    string top = ClothesSet.Names[0];
-                    var kinds = new List<(string name, string path, List<string> pool, double target)>
+                    var c = conts[0];
+                    var pools = new Pools(h.Catalog, new[] { c.Subtree });
+                    var n = NewNode(h, c, RelOf(visual[0]));
+                    try
                     {
-                        ("accessory", null, null, 30),
-                        ("hair part (front)", "appearance.chara.hair.front.item", pools.Of(301, sex), 60),
-                        ("clothes kind (top)", "appearance.coord.clothes." + top + ".item", pools.Of((sex == 0 ? ClothesSet.MaleCategories : ClothesSet.FemaleCategories)[0], sex), 100),
-                        ("head", "appearance.chara.face.head", pools.Of(sex == 0 ? 110 : 210, sex), 200),
-                    };
-                    var acc = n.Stored.Coord.Accessories.FirstOrDefault();
-                    foreach (var (name, path0, pool0, target) in kinds)
-                    {
-                        string path = path0;
-                        var pool = pool0;
-                        if (path == null)
+                        if (!n.Ok) Check("BR-Chan built", false, n.Error);
+                        else
                         {
-                            if (acc == null) { Info(name + ": no accessory on the target"); continue; }
-                            path = AppearancePaths.Accessory(acc.Id, "item");
-                            pool = pools.Of(acc.Category, sex);
+                            int sex = n.Stored.Chara.Profile.Sex;
+                            string top = ClothesSet.Names[0];
+                            var kinds = new List<(string name, string path, List<string> pool, double target)>
+                            {
+                                ("accessory", null, null, 30),
+                                ("hair part (front)", "appearance.chara.hair.front.item", pools.Of(301, sex), 60),
+                                ("clothes kind (top)", "appearance.coord.clothes." + top + ".item", pools.Of((sex == 0 ? ClothesSet.MaleCategories : ClothesSet.FemaleCategories)[0], sex), 100),
+                                ("head", "appearance.chara.face.head", pools.Of(sex == 0 ? 110 : 210, sex), 200),
+                            };
+                            var acc = n.Stored.Coord.Accessories.FirstOrDefault();
+                            int timedKinds = 0;
+                            foreach (var (name, path0, pool0, target) in kinds)
+                            {
+                                string path = path0;
+                                var pool = pool0;
+                                if (path == null)
+                                {
+                                    if (acc == null) { Info(name + ": no accessory on the target"); continue; }
+                                    path = AppearancePaths.Accessory(acc.Id, "item");
+                                    pool = pools.Of(acc.Category, sex);
+                                }
+                                FieldAccessor.TryGet(n.Session.Model, n.Id, path, out var curObj, out _);
+                                string cur = curObj as string;
+                                var others = pool.Where(r => r != cur).ToList();
+                                if (cur == null || others.Count < 2) { Info(name + ": not enough rows"); continue; }
+                                var opCold = new List<double>(); var opWarm = new List<double>(); var flushWarm = new List<double>(); var undo = new List<double>();
+                                var real = n.Real;
+                                int coldBad = 0; string coldDetail = "";
+                                // cold: the first load of rows not used yet (bundles possibly shared with earlier rows)
+                                foreach (var r in others.Skip(1).Take(3))
+                                {
+                                    OpResult cr = null;
+                                opCold.Add(TimeOp(n, () => cr = n.Ops.ChangeItem(new[] { n.Id }, path, r)));
+                                if (cr == null || !cr.Ok || cr.Changed.Count == 0)
+                                {
+                                    Info($"U5 {name}: {r}: {cr?.Code} {cr?.Message} ({cr?.Changed.Count} changed)");
+                                    coldBad++; coldDetail = $"{r}: {cr?.Code} {cr?.Message}";
+                                }
+                                    TimeOp(n, () => n.Ops.ChangeItem(new[] { n.Id }, path, cur));
+                                }
+                                string alt = others[0];
+                                TimeOp(n, () => n.Ops.ChangeItem(new[] { n.Id }, path, alt));
+                                TimeOp(n, () => n.Ops.ChangeItem(new[] { n.Id }, path, cur));
+                                OpResult w0 = null;
+                                for (int i = 0; i < reps; i++)
+                                {
+                                    opWarm.Add(TimeOp(n, () => { var x = n.Ops.ChangeItem(new[] { n.Id }, path, i % 2 == 0 ? alt : cur); if (i == 0) w0 = x; return x; }));
+                                    real = n.Real;
+                                    if (real?.LastEditFlush != null) flushWarm.Add(real.LastEditFlush.Milliseconds);
+                                }
+                                for (int i = 0; i < Math.Min(reps, 10); i++)
+                                {
+                                    TimeOp(n, () => n.Ops.ChangeItem(new[] { n.Id }, path, alt));
+                                    undo.Add(TimeOp(n, () => { n.Session.Commands.Undo(); return OpResult.Success(); }));
+                                }
+                                double med = Median(opWarm);
+                                string verdict = med <= target ? "met" : med <= 2 * target ? "WARN" : "above 2x";
+                                Info($"U5 {name}: warm op median {med:F1} ms (target ≤ {target} ms: {verdict}), flush median {Median(flushWarm):F1} ms; cold op median {Median(opCold):F1} ms (max {(opCold.Count > 0 ? opCold.Max() : 0):F1}); undo of a swap median {Median(undo):F1} ms; rebuilds so far {n.Real?.EditRebuilds}; last flush: {n.Real?.LastEditFlush}");
+                                if (med > target) Warn($"U5 {name}: warm op median above the target", $"{med:F1} ms > {target} ms" + (med > 2 * target ? " (above 2x)" : ""));
+                                Check($"U5 {name}: the timed swaps succeeded (cold and the first warm swap Ok with changes)",
+                                      coldBad == 0 && opCold.Count > 0 && w0 != null && w0.Ok && w0.Changed.Count > 0,
+                                      $"{coldBad} of {opCold.Count} cold swaps failed {coldDetail}; first warm: {w0?.Code} {w0?.Message} ({w0?.Changed.Count} changed)");
+                                timedKinds++;
+                            }
+                            // U6: the face preset (≈ 40 units of one composite) and a morph to the other target of the sex
+                            var presetMs = new List<double>(); var presetFlush = new List<double>();
+                            string headNow = n.Stored.Chara.Face.Head;
+                            bool presetOk = true; string presetDetail = "";
+                            for (int i = 0; i < Math.Min(reps, 10); i++)
+                            {
+                                OpResult r = null;
+                                presetMs.Add(TimeOp(n, () => r = n.Ops.ApplyFacePreset(new[] { n.Id }, headNow)));
+                                if (i == 0 && (r == null || !r.Ok || r.Changed.Count == 0))
+                                {
+                                    presetOk = false; presetDetail = r?.Code + " " + r?.Message + " (" + r?.Changed.Count + " changed)";
+                                    Info("U6 face preset: " + presetDetail); break;
+                                }
+                                if (n.Real?.LastEditFlush != null) presetFlush.Add(n.Real.LastEditFlush.Milliseconds);
+                                n.Session.Commands.Undo(); n.Apply();
+                            }
+                            Info($"U6 face preset push: op median {Median(presetMs):F1} ms, flush median {Median(presetFlush):F1} ms (units {n.Real?.LastEditFlush?.Units.Count})");
+                            Check("U6 face preset: the timed push succeeded (Ok with changes)", presetOk, presetDetail);
+                            Check("U5: at least one swap kind timed", timedKinds > 0, $"{timedKinds} of {kinds.Count} kinds timed");
                         }
-                        FieldAccessor.TryGet(n.Session.Model, n.Id, path, out var curObj, out _);
-                        string cur = curObj as string;
-                        var others = pool.Where(r => r != cur).ToList();
-                        if (cur == null || others.Count < 2) { Info(name + ": not enough rows"); continue; }
-                        var opCold = new List<double>(); var opWarm = new List<double>(); var flushWarm = new List<double>(); var undo = new List<double>();
-                        var real = n.Real;
-                        // cold: the first load of rows not used yet (bundles possibly shared with earlier rows)
-                        foreach (var r in others.Skip(1).Take(3))
-                        {
-                            OpResult cr = null;
-                        opCold.Add(TimeOp(n, () => cr = n.Ops.ChangeItem(new[] { n.Id }, path, r)));
-                        if (cr == null || !cr.Ok || cr.Changed.Count == 0) Info($"U5 {name}: {r}: {cr?.Code} {cr?.Message} ({cr?.Changed.Count} changed)");
-                            TimeOp(n, () => n.Ops.ChangeItem(new[] { n.Id }, path, cur));
-                        }
-                        string alt = others[0];
-                        TimeOp(n, () => n.Ops.ChangeItem(new[] { n.Id }, path, alt));
-                        TimeOp(n, () => n.Ops.ChangeItem(new[] { n.Id }, path, cur));
-                        for (int i = 0; i < reps; i++)
-                        {
-                            opWarm.Add(TimeOp(n, () => n.Ops.ChangeItem(new[] { n.Id }, path, i % 2 == 0 ? alt : cur)));
-                            real = n.Real;
-                            if (real?.LastEditFlush != null) flushWarm.Add(real.LastEditFlush.Milliseconds);
-                        }
-                        for (int i = 0; i < Math.Min(reps, 10); i++)
-                        {
-                            TimeOp(n, () => n.Ops.ChangeItem(new[] { n.Id }, path, alt));
-                            undo.Add(TimeOp(n, () => { n.Session.Commands.Undo(); return OpResult.Success(); }));
-                        }
-                        double med = Median(opWarm);
-                        string verdict = med <= target ? "met" : med <= 2 * target ? "WARN" : "above 2x";
-                        Info($"U5 {name}: warm op median {med:F1} ms (target ≤ {target} ms: {verdict}), flush median {Median(flushWarm):F1} ms; cold op median {Median(opCold):F1} ms (max {(opCold.Count > 0 ? opCold.Max() : 0):F1}); undo of a swap median {Median(undo):F1} ms; rebuilds so far {n.Real?.EditRebuilds}; last flush: {n.Real?.LastEditFlush}");
                     }
-                    // U6: the face preset (≈ 40 units of one composite) and a morph to the other target of the sex
-                    var presetMs = new List<double>(); var presetFlush = new List<double>();
-                    string headNow = n.Stored.Chara.Face.Head;
-                    for (int i = 0; i < Math.Min(reps, 10); i++)
-                    {
-                        OpResult r = null;
-                        presetMs.Add(TimeOp(n, () => r = n.Ops.ApplyFacePreset(new[] { n.Id }, headNow)));
-                        if (i == 0 && (r == null || !r.Ok || r.Changed.Count == 0)) { Info("U6 face preset: " + r?.Code + " " + r?.Message + " (" + r?.Changed.Count + " changed)"); break; }
-                        if (n.Real?.LastEditFlush != null) presetFlush.Add(n.Real.LastEditFlush.Milliseconds);
-                        n.Session.Commands.Undo(); n.Apply();
-                    }
-                    Info($"U6 face preset push: op median {Median(presetMs):F1} ms, flush median {Median(presetFlush):F1} ms (units {n.Real?.LastEditFlush?.Units.Count})");
-                    Check("timing rows ran", true);
+                    finally { n.Dispose(); }
                 }
-                finally { n.Dispose(); }
             }
         }
         catch (Exception e) { Check("no exception", false, e.GetType().Name + ": " + e.Message + " " + Short(e.StackTrace)); }
@@ -1589,7 +1618,7 @@ public static class MakerEditTest
     // ================================================================ report helpers
 
     static StringBuilder rep;
-    static int passes, fails;
+    static int passes, fails, warns;
 
     static void Check(string name, bool ok, string detail = "")
     {
@@ -1597,15 +1626,18 @@ public static class MakerEditTest
         if (ok) passes++; else fails++;
     }
 
+    /// <summary>A counted WARN line (the format of MakerTestKit.Warn); it never changes the exit code.</summary>
+    static void Warn(string name, string detail) { rep.AppendLine($"WARN  {name}  {detail}"); warns++; }
+
     static void Info(string s) => rep.AppendLine("   " + s);
-    static void Reset() { rep = new StringBuilder(); passes = fails = 0; }
+    static void Reset() { rep = new StringBuilder(); passes = fails = warns = 0; }
 
     static void Finish(string file, string title, Stopwatch sw)
     {
-        rep.Insert(0, $"SUMMARY: {passes} PASS, {fails} FAIL ({sw.Elapsed.TotalSeconds:F0} s)\n{title}\n");
+        rep.Insert(0, $"SUMMARY: {passes} PASS, {fails} FAIL{(warns > 0 ? ", " + warns + " WARN" : "")} ({sw.Elapsed.TotalSeconds:F0} s)\n{title}\n");
         Directory.CreateDirectory(OutDir);
         File.WriteAllText(Path.Combine(OutDir, file), rep.ToString());
-        Debug.Log($"MAKER EDIT TEST DONE ({file}): {passes} PASS, {fails} FAIL");
+        Debug.Log($"MAKER EDIT TEST DONE ({file}): {passes} PASS, {fails} FAIL, {warns} WARN");
         if (fails > 0) TestExit.Exit(1);
     }
 

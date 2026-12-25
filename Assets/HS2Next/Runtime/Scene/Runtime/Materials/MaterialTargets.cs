@@ -43,6 +43,7 @@ namespace HS2Next.Scenes.Runtime
             public Texture2D Texture;
             public string Key;
             public int Pass;
+            public bool TooLarge;
         }
 
         readonly List<MaterialEntry> materials = new List<MaterialEntry>();
@@ -193,12 +194,12 @@ namespace HS2Next.Scenes.Runtime
         public override Texture2D Image(string res, bool linear)
         {
             var key = (res, linear);
-            if (images.TryGetValue(key, out var h)) { h.Pass = pass; return h.Texture; }
+            if (images.TryGetValue(key, out var h)) { h.Pass = pass; if (h.TooLarge) ImageTooLarge = true; return h.Texture; }
             h = new Held { Pass = pass };
             var bytes = Store?.Get(res);
             if (bytes != null)
             {
-                if (ExtTextures.TooLarge(bytes)) ImageTooLarge = true;
+                if (ExtTextures.TooLarge(bytes)) { h.TooLarge = true; ImageTooLarge = true; }
                 h.Texture = ExtTextures.Acquire(bytes, linear, true, res, out h.Key);
             }
             images[key] = h;
@@ -211,11 +212,7 @@ namespace HS2Next.Scenes.Runtime
             return bytes != null && !ExtTextures.TooLarge(bytes) && ExtTextures.TrySize(bytes, out _, out _);
         }
 
-        void Drop(Held h)
-        {
-            if (h.Texture) TextureSettingsDone.Remove(h.Texture);
-            ExtTextures.Release(h.Key);
-        }
+        void Drop(Held h) => ExtTextures.Release(h.Key);
 
         // ---------------------------------------------------------------- pass
 
@@ -265,7 +262,6 @@ namespace HS2Next.Scenes.Runtime
             Baseline.Clear();
             foreach (var h in images.Values) Drop(h);
             images.Clear();
-            TextureSettingsDone.Clear();
             orderedFrom = null;
             ordered = null;
         }

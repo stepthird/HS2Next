@@ -729,7 +729,7 @@ namespace HS2Next.Save.Tests
             t.Equal(5, RevisionW(b => { var u = SceneRagdollWorld.Parse("{\"future\": 1}"); b.Unknown = u.Unknown; }), "RF4: an unknown member alone: 5");
             t.Equal(1, RevisionW(b => { }), "RF4: an empty world block: 1");
             t.Equal(5, SaveFormats.RagdollVersion, "RF4: the revision of both blocks");
-            t.Check(SaveFormats.SupportedVersion == 5 && CoreMigrationRegistry.Default.Supported == 5, "RF4: revision 5 stays the reader's own: no revision 6");
+            t.Check(SaveFormats.SupportedVersion == 6 && CoreMigrationRegistry.Default.Supported == 6, "RF4: the reader's own revision is 6 (7.1 added revision 6); the ragdoll blocks stay revision 5");
 
             c0.Ragdoll = Block();
             s.Scene.Ragdoll = World();

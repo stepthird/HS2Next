@@ -1,11 +1,12 @@
 // The scene browser's files: every *.hs2nscene under <UserData>/scene recursively with its
-// manifest (title, created / modified time, the characters it holds) read without the documents (ContainerReader inflates
+// manifest (title, modified time, the characters it holds) read without the documents (ContainerReader inflates
 // only manifest.json); the thumbnail is the PNG prefix of the file (5:7), decoded by the ThumbnailLoader.
 // Runs off the main thread. Unity-free.
 using System;
 using System.Collections.Generic;
 using System.IO;
 using HS2Next.Save;
+using HS2Next.UI.Core;
 
 namespace HS2Next.UI.Panels
 {
@@ -19,9 +20,8 @@ namespace HS2Next.UI.Panels
         public DateTime FileModifiedUtc;
         /// <summary>Manifest values (null / default when the manifest is unreadable).</summary>
         public string Title;
-        public DateTime CreatedUtc, ModifiedUtc;
+        public DateTime ModifiedUtc;
         public int Characters;
-        public int? ThumbWidth, ThumbHeight;
         /// <summary>Why the manifest could not be read, or null.</summary>
         public string Problem;
 
@@ -35,15 +35,16 @@ namespace HS2Next.UI.Panels
     public static class SceneLibrary
     {
         /// <summary>Lists the scene files under <paramref name="sceneDir"/> (missing folder = empty list).</summary>
-        public static List<SceneFileEntry> Scan(string sceneDir, List<string> problems = null)
+        public static List<SceneFileEntry> Scan(string sceneDir) => Scan(sceneDir, new List<string>());
+
+        public static List<SceneFileEntry> Scan(string sceneDir, List<string> problems)
         {
             var l = new List<SceneFileEntry>();
-            if (string.IsNullOrEmpty(sceneDir) || !Directory.Exists(sceneDir)) return l;
+            var files = new List<string>();
+            FolderWalk.Collect(sceneDir, "*" + SaveFormats.SceneExtension, files, problems);
+            if (files.Count == 0) return l;
             string root = Path.GetFullPath(sceneDir).TrimEnd('\\', '/');
-            string[] files;
-            try { files = Directory.GetFiles(root, "*" + SaveFormats.SceneExtension, SearchOption.AllDirectories); }
-            catch (Exception e) { problems?.Add(e.Message); return l; }
-            Array.Sort(files, StringComparer.Ordinal);
+            files.Sort(StringComparer.Ordinal);
             foreach (var f in files)
             {
                 if (!f.EndsWith(SaveFormats.SceneExtension, StringComparison.OrdinalIgnoreCase)) continue;
@@ -70,11 +71,8 @@ namespace HS2Next.UI.Panels
                 var r = ContainerReader.Read(fullPath, null, n => n == EntryNames.Manifest);
                 var m = r.ReadManifest();
                 e.Title = m.Title;
-                e.CreatedUtc = m.CreatedUtc;
                 e.ModifiedUtc = m.ModifiedUtc;
                 e.Characters = m.Charas?.Count ?? 0;
-                e.ThumbWidth = r.ThumbnailHeader?.Width;
-                e.ThumbHeight = r.ThumbnailHeader?.Height;
             }
             catch (Exception ex) { e.Problem = ex.GetType().Name + ": " + ex.Message; }
             return e;
@@ -88,7 +86,11 @@ namespace HS2Next.UI.Panels
         /// <paramref name="sceneDir"/> ('/' or '\' make subfolders; "..", rooted names and invalid characters are refused → null).
         /// </summary>
         public static string ResolveSaveName(string sceneDir, string name, out string problem)
+            => ResolveSaveName(sceneDir, name, out problem, out _);
+
+        public static string ResolveSaveName(string sceneDir, string name, out string problem, out int excess)
         {
+            excess = 0;
             problem = null;
             name = (name ?? "").Trim();
             if (name.Length == 0) { problem = "empty"; return null; }
@@ -97,10 +99,17 @@ namespace HS2Next.UI.Panels
             foreach (var part in name.Split('/', '\\'))
             {
                 if (part.Length == 0 || part == "." || part == "..") { problem = "segment"; return null; }
+                if (FileNames.IsDeviceName(part)) { problem = "device"; return null; }
+                if (part.Length > 255) { problem = "length"; return null; }
                 if (part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) { problem = "chars"; return null; }
             }
+            // ContainerWriter appends ".tmp" while writing the scene in the same folder.
+            if (Path.GetFileName(name).Length + ".tmp".Length > 255) { problem = "length"; return null; }
             string root = Path.GetFullPath(sceneDir);
-            string full = Path.GetFullPath(Path.Combine(root, name));
+            string full = Path.Combine(root, name);
+            excess = SceneContainer.SavePathExcess(full);
+            if (excess > 0) { problem = "pathLength"; return null; }
+            full = Path.GetFullPath(full);
             if (!full.StartsWith(root.TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) { problem = "outside"; return null; }
             return full;
         }

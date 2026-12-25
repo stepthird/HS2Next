@@ -161,7 +161,7 @@ namespace HS2Next.App.Commands
         internal static JToken Raw(CoreContext c, string arg)
         {
             if (CommandKit.Absent(c, arg)) return null;
-            try { return JToken.Parse(c.Args.RawJson(arg)); }
+            try { return CommandKit.ParseRaw(c.Args.RawJson(arg)); }
             catch (Exception e) { throw CommandKit.BadArgs(arg, ArgTypes.Any, e.Message); }
         }
 
@@ -176,8 +176,12 @@ namespace HS2Next.App.Commands
 
         // [x, y, z] or {key, bone, offset}: a world point. A bone's offset is in the bone's space, a node's in the node's. A character named with no bone takes defaultBone when one is given.
         // A `from` may also be {key, accessory}: the muzzle of that accessory slot of the character (chara.accessoryAxis).
-        internal static Vector3 PointOf(CoreContext c, string arg, JToken t, bool from, string defaultBone = null)
+        internal static Vector3 PointOf(CoreContext c, string arg, JToken t, bool from, string defaultBone = null) => PointOf(c, arg, t, from, out _, defaultBone);
+
+        // As above; node: the node a {key, bone, offset} names (null for [x, y, z] and {key, accessory}).
+        internal static Vector3 PointOf(CoreContext c, string arg, JToken t, bool from, out TreeNode node, string defaultBone = null)
         {
+            node = null;
             if (t is JArray) return V(AdvancedPoseCommands.JsonVec3(t, arg).Value);
             if (!(t is JObject o)) throw CommandKit.BadArgs(arg, "[x, y, z] or {key, bone, offset}");
             if (from && o.Property("accessory") != null) return AccessoryPoint(c, arg, o);
@@ -185,6 +189,7 @@ namespace HS2Next.App.Commands
                 if (m.Name != "key" && m.Name != "bone" && m.Name != "offset") UnknownMember(c, arg, m.Name, "key, bone or offset");
             if (o["key"]?.Type != JTokenType.String) throw new BridgeException(BridgeError.Missing(arg + ".key", ArgTypes.Node));
             var n = CommandKit.NodeOf(c, arg + ".key", (string)o["key"]);
+            node = n;
             string bone = null;
             if (o["bone"] != null && o["bone"].Type != JTokenType.Null)
             {

@@ -247,7 +247,7 @@ namespace HS2Next.UI.Core
                 double cx = (pr.MinX + pr.MaxX) * 0.5;
                 img.Capsule(cx - half, gy, cx + half, gy, Math.Max(0.6, h * 0.004), style.Ground);
             }
-            // the chains and the head, far to near (a chain's depth: its limb segments; the spine: all of it); ties keep the
+            // the chains and the head, far to near (a chain's depth: its segments other than the girdle; the spine: all of it); ties keep the
             // chain order
             var items = new List<Item>(StickSegments.ChainCount + 1);
             var sum = new double[StickSegments.ChainCount];
@@ -255,7 +255,7 @@ namespace HS2Next.UI.Core
             foreach (var sg in StickSegments.All)
             {
                 if (!pr.Has[sg.A] || !pr.Has[sg.B]) continue;
-                if (sg.Part == StickPart.Girdle && sg.Chain != StickSegments.Spine) continue;
+                if (sg.Part == StickPart.Girdle) continue;
                 sum[sg.Chain] += (pr.D[sg.A] + pr.D[sg.B]) * 0.5;
                 cnt[sg.Chain]++;
             }

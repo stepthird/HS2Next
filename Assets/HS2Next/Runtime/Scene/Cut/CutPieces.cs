@@ -164,11 +164,14 @@ namespace HS2Next.Scenes.Cut
             return true;
         }
 
-        /// <summary>The local matrix of the source's root under a piece's root (identity unless the piece was re-rooted): the
-        /// source's root space of a piece item is its node's world × this.</summary>
-        public static CutXf SourceRootLocal(BakeMain piece)
+        /// <summary>The local matrix of the source's root under a piece's root (identity unless the piece was re-rooted, i.e. unless its
+        /// own procedure <paramref name="cut"/> applies a plane or box step): the source's root space of a piece item is its node's world × this.</summary>
+        public static CutXf SourceRootLocal(BakeMain piece, ItemCut cut)
         {
-            if (piece == null || piece.Origin != BakeKinds.OriginCut || piece.Nodes.Count < 2) return CutXf.Identity;
+            if (piece == null || cut == null || piece.Origin != BakeKinds.OriginCut || piece.Nodes.Count < 2) return CutXf.Identity;
+            bool reRooted = false;
+            foreach (var s in cut.AppliedSteps) if (s != null && CutShapeInfo.ReRoots(CutShapeInfo.KindOf(s.Shape))) { reRooted = true; break; }
+            if (!reRooted) return CutXf.Identity;
             var n = piece.Nodes[1];
             return CutXf.TRS(new CutVec(n.P.X, n.P.Y, n.P.Z), new CutQuat(n.R.X, n.R.Y, n.R.Z, n.R.W).Normalized, new CutVec(n.S.X, n.S.Y, n.S.Z));
         }
@@ -301,7 +304,13 @@ namespace HS2Next.Scenes.Cut
         public static CutOutcome Run(ItemCut cut, BakeMain source, Func<string, byte[]> blobOf, string[] lastKeeps, IReadOnlyList<string> ids)
         {
             var e = Steps(cut, source, blobOf, lastKeeps, ids, out var outcome);
-            while (e.MoveNext()) outcome.Pending?.Wait();
+            while (e.MoveNext())
+            {
+                var pending = outcome.Pending;
+                if (pending == null) continue;
+                // a failure of the work is thrown by the next step as its own exception
+                try { pending.Wait(); } catch (AggregateException) { }
+            }
             return outcome;
         }
 
@@ -356,7 +365,7 @@ namespace HS2Next.Scenes.Cut
                     RootOffset = piece.RootOffset, ReRooted = piece.ReRooted,
                 };
                 r.Cut = cut.Clone();
-                r.Cut.Steps[r.Cut.Steps.Count - 1].Keep = piece.Keep;
+                r.Cut.Steps[steps.Count - 1].Keep = piece.Keep;
                 results[p] = r;
                 pieceIds[p] = ids[p];
             }
@@ -412,7 +421,7 @@ namespace HS2Next.Scenes.Cut
                 Node = x.Node, Skinned = x.Skinned, Mesh = x.Mesh, Materials = x.Materials == null ? null : (int[])x.Materials.Clone(),
                 Bones = x.Bones == null ? null : (int[])x.Bones.Clone(), Root = x.Root, Bounds = x.Bounds == null ? null : (float[])x.Bounds.Clone(),
                 Shadow = x.Shadow, Receive = x.Receive, LightProbe = x.LightProbe, ReflProbe = x.ReflProbe, Anchor = x.Anchor, UpdateOffscreen = x.UpdateOffscreen,
-                Quality = x.Quality, Part = x.Part, Member = x.Member, Inside = x.Inside, Unknown = x.Unknown?.Clone(),
+                Quality = x.Quality, Part = x.Part, Member = x.Member, Inside = x.Inside, Look = x.Look?.Clone(), Unknown = x.Unknown?.Clone(),
             });
             return m;
         }
@@ -550,7 +559,7 @@ namespace HS2Next.Scenes.Cut
             var matMap = new Dictionary<int, int>();
             var usedMats = new SortedSet<int>();
             foreach (var pr in piece.Renderers)
-                foreach (int mi in source.Renderers[pr.SourceIndex].Materials ?? Array.Empty<int>()) usedMats.Add(mi);
+                foreach (int mi in source.Renderers[pr.SourceIndex].Materials ?? Array.Empty<int>()) if (mi >= 0) usedMats.Add(mi);
             var materials = new List<BakeMainMaterial>();
             foreach (int mi in usedMats) { matMap[mi] = materials.Count; materials.Add(m.Materials[mi]); }
             var usedTex = new SortedSet<int>();
@@ -579,7 +588,7 @@ namespace HS2Next.Scenes.Cut
                 r.Inside = pr.Renderer.Inside;
                 var mats = src.Materials ?? Array.Empty<int>();
                 r.Materials = new int[mats.Length];
-                for (int j = 0; j < mats.Length; j++) r.Materials[j] = matMap[mats[j]];
+                for (int j = 0; j < mats.Length; j++) r.Materials[j] = mats[j] < 0 ? -1 : matMap[mats[j]];
                 if (pr.NewMesh != null)
                 {
                     var blob = encoded[k];
@@ -645,9 +654,6 @@ namespace HS2Next.Scenes.Cut
         }
 
         // ------------------------------------------------------------------ names and sections
-
-        /// <summary>A section draws the renderer's own material (garments and hair, own fabric inside on), else the colour.</summary>
-        public static bool SectionOwnMaterial(string part, bool ownInside) => CutRules.SectionOwnMaterial(part, ownInside);
 
         /// <summary>A piece's node name: the given name (with the side when the cut makes two pieces), else
         /// "&lt;target&gt; &lt;side&gt; &lt;MM-dd HH:mm&gt;".</summary>

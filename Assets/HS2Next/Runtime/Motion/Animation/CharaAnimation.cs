@@ -17,11 +17,12 @@
 // writes that side's bust bones, puts the bone modifiers on top again and the shape-bone guard keeps the new values; all
 // masks of a side open again = the bones' values of the build come back exactly).
 //
-// Deliberate deviations, each behind an AnimationOptions flag (true = HS2Next default):
+// Deliberate deviations, each behind an AnimationOptions flag but (c) (true = HS2Next default):
 //   (a) RestoreShapeBones: every shape-engine target bone is re-written to its post-build value right after sampling
 //       (f_studio_34 emotion clips bind *_s bones);
 //   (b) ResampleOnSetTime: setting the time / loading / restarting re-samples at once, also at speed 0;
-//   (c) ReapplyHeightOnCardChange: OnCardChanged() re-applies `height`;
+//   (c) `height` after a card change: a card change rebuilds the character, so the new body height is
+//       applied by the load; no switch;
 //   (d) SetMotionOnSyncedItemsAtLoad;  (e) SkipMissingOptionParents;
 //   (f) PlayRootMotionInPlace: the Animator applies root motion as the game's does (with it off, Unity puts a clip's
 //       root-node orientation offset on the skeleton root instead of cf_J_Hips), and p_cf_anim is put back to its rest
@@ -46,7 +47,6 @@ namespace HS2Next.Motion.Animation
         public AnimationEngine Engine = AnimationEngine.Playable;
         public bool RestoreShapeBones = true;
         public bool ResampleOnSetTime = true;
-        public bool ReapplyHeightOnCardChange = true;
         public bool SetMotionOnSyncedItemsAtLoad = true;
         public bool SkipMissingOptionParents = true;
         public bool PlayRootMotionInPlace = true;
@@ -130,10 +130,8 @@ namespace HS2Next.Motion.Animation
 
         // ------------------------------------------------------------ state
 
-        /// <summary>The row last requested (plain or H); what Save stores.</summary>
+        /// <summary>The row last requested and playing (plain or H; null = no motion); what Save stores.</summary>
         public StudioAnime Current { get; private set; }
-        /// <summary>The row that drives the Animator (null = no motion).</summary>
-        public StudioAnime Playing { get; private set; }
         public bool IsLoaded => driver != null && driver.Valid;
         /// <summary>The engine of the current motion (null when none).</summary>
         public AnimationDriver Driver => driver;
@@ -160,8 +158,6 @@ namespace HS2Next.Motion.Animation
         public string HeightParameter => heightParam;
         /// <summary>H breast parameter name ("" = none).</summary>
         public string BreastParameter => breastParam;
-        /// <summary>Hash of the state that force loop restarts (`nameHadh`).</summary>
-        public int StateHash => stateHash;
         /// <summary>Unbaked root motion was seen with the current controller (played in place, deviation f).</summary>
         public bool UnbakedRootMotion { get; private set; }
         public int ShapeBoneCount => shapeGuard?.Count ?? 0;
@@ -247,12 +243,11 @@ namespace HS2Next.Motion.Animation
             if (b) b.Bare(read); else read();
         }
 
-        // BodyHeight / BodyBust from the character's documents (card builds carry documents
-        // converted from the card, with the values the card tree held).
+        // BodyHeight / BodyBust from the character's documents (a card is imported into
+        // documents before its build).
         void ReadBodyShape(CharaContext ctx)
         {
             var bv = ctx.Chara?.Body?.Shape;
-            if (bv == null) { try { bv = ctx.Card?.Body?.Get("shapeValueBody")?.Floats(); } catch (Exception) { } }
             BodyHeight = ctx.IsMale ? 0.75f : bv != null && bv.Length > 0 ? bv[0] : 0.5f;
             BodyBust = bv != null && bv.Length > 1 ? bv[1] : 0.5f;
         }
@@ -266,29 +261,39 @@ namespace HS2Next.Motion.Animation
         {
             if (ctx == null) return;
             ReadBodyShape(ctx);
-            if (IsLoaded && driver != null && driver.Valid)
+            if (IsLoaded)
             {
                 if (heightParam.Length > 0 && !IsHPlaying) driver.SetFloat(heightParam, BodyHeight);
-                if (breastParam.Length > 0 && !IsHPlaying) driver.SetFloat(breastParam, BodyBust);
             }
-            // the captures hold the body's own cf_N_height: the heels' lift off for them and back at once, so the later units of
-            // the flush (the bust chains) see the body as it stands
+            // the later units of the flush (the bust chains) see the body as it stands
+            if (RecaptureShapeValues(ctx) && ctx.Bones) ctx.Bones.ApplyNew();
+        }
+
+        // The shape-bone guard and the rest values of the shape bones, taken from the bones as the shape engine left them, without
+        // the card's modifiers. The captures hold the body's own cf_N_height: the heels' lift is off for them and back at once.
+        // True when the lift is on again (cf_N_height was rewritten without its modifier).
+        bool RecaptureShapeValues(CharaContext ctx)
+        {
             var lift = ctx.Motion?.Get<Heels.HeelsLift>();
             lift?.Unlift();
             Bare(ctx, () =>
             {
                 shapeGuard?.Recapture();
                 NoteShapeRecapture();
-                if (shapeGuard != null && restBones != null)
-                {
-                    var shapeSet = new HashSet<Transform>(shapeGuard.Bones);
-                    for (int i = 0; i < restBones.Length; i++)
-                        if (restBones[i] && shapeSet.Contains(restBones[i]))
-                        { restPos[i] = restBones[i].localPosition; restRot[i] = restBones[i].localRotation; restScale[i] = restBones[i].localScale; }
-                }
+                RefreshShapeRest();
             });
             lift?.Apply();
-            if (ctx.Bones && lift != null && lift.Lifted) ctx.Bones.ApplyNew();
+            return lift != null && lift.Lifted;
+        }
+
+        // The rest values (what Stop() returns to) of the rest bones that are shape bones, from the bones as they stand.
+        void RefreshShapeRest()
+        {
+            if (shapeGuard == null || restBones == null) return;
+            var shapeSet = new HashSet<Transform>(shapeGuard.Bones);
+            for (int i = 0; i < restBones.Length; i++)
+                if (restBones[i] && shapeSet.Contains(restBones[i]))
+                { restPos[i] = restBones[i].localPosition; restRot[i] = restBones[i].localRotation; restScale[i] = restBones[i].localScale; }
         }
 
         void CaptureRest(CharaContext ctx)
@@ -312,21 +317,6 @@ namespace HS2Next.Motion.Animation
             restBones = list.ToArray();
             restPos = new Vector3[restBones.Length]; restScale = new Vector3[restBones.Length]; restRot = new Quaternion[restBones.Length];
             for (int i = 0; i < restBones.Length; i++) { restPos[i] = restBones[i].localPosition; restRot[i] = restBones[i].localRotation; restScale[i] = restBones[i].localScale; }
-        }
-
-        /// <summary>Re-capture the shape-bone values after a body shape edit (otherwise deviation (a) would restore the old shape).</summary>
-        public void RecaptureShapeBones()
-        {
-            var lift = Context?.Motion?.Get<Heels.HeelsLift>();   // as RefreshBodyShape: the capture without the heels' lift
-            lift?.Unlift();
-            Bare(Context, () =>
-            {
-                shapeGuard?.Recapture();
-                NoteShapeRecapture();
-            });
-            lift?.Apply();
-            var mods = Context?.Bones;
-            if (mods && lift != null && lift.Lifted) mods.ApplyNew();
         }
 
         // A capture taken while a bust mask is on holds the masked values: opening the masks then evaluates the shapes again.
@@ -413,7 +403,7 @@ namespace HS2Next.Motion.Animation
             OptionParam1 = param1;
             OptionParam2 = param2;
             // step 8
-            Current = Playing = row;
+            Current = row;
             if (Options.ResampleOnSetTime) Resample();
             return true;
         }
@@ -540,7 +530,8 @@ namespace HS2Next.Motion.Animation
 
         // ------------------------------------------------------------ control
 
-        /// <summary>Jump to another state of the loaded controller (layer 0) at a normalized time; it becomes the force-loop state.</summary>
+        /// <summary>Jump to another state of the loaded controller (layer 0) at a normalized time; it becomes the force-loop state.
+        /// Used by the H tests (HAnimeTest) to step through a sway table's states.</summary>
         public void Play(string state, float normalizedTime = 0f)
         {
             if (!IsLoaded || string.IsNullOrEmpty(state)) return;
@@ -574,7 +565,7 @@ namespace HS2Next.Motion.Animation
             if (Sway.ResetApplied()) ApplySway();
             baseController = null;
             overrideKey = null;
-            Playing = Current = null;
+            Current = null;
             IsHPlaying = IsAnimeMotion = false;
             heightParam = breastParam = "";
             if (Animator) { Animator.runtimeAnimatorController = null; Animator.enabled = false; }
@@ -582,14 +573,6 @@ namespace HS2Next.Motion.Animation
                 for (int i = 0; i < restBones.Length; i++)
                     if (restBones[i]) { restBones[i].localPosition = restPos[i]; restBones[i].localRotation = restRot[i]; restBones[i].localScale = restScale[i]; }
             ShowModifiers();
-        }
-
-        /// <summary>Card replaced: re-apply `height` (deviation c), re-arm counter-scale, re-capture shape bones.</summary>
-        public void OnCardChanged()
-        {
-            RecaptureShapeBones();
-            if (Options.ReapplyHeightOnCardChange && IsLoaded && !IsHPlaying && heightParam.Length > 0) driver.SetFloat(heightParam, BodyHeight);
-            Items.RearmCounterScale();
         }
 
         /// <summary>Character guide scale changed: item roots back to their prefab scale.</summary>
@@ -694,7 +677,7 @@ namespace HS2Next.Motion.Animation
         /// Sets the body's bust shape masks (bit k = the k-th id of ShapeEngine.BustMaskIds evaluated at 0.5 on that side).
         /// A side whose mask changed is written and the bone modifiers go on top again; the shape-bone guard keeps the new
         /// values without them. A side whose masks all open again gets its build values back exactly (unless a shape edit happened while
-        /// masked: then the shapes are evaluated again). True when a mask changed.
+        /// masked: then the shapes are evaluated again and taken as the guard's and the rest pose's values). True when a mask changed.
         /// </summary>
         public bool ApplyShapeMasks(int maskL, int maskR)
         {
@@ -714,17 +697,19 @@ namespace HS2Next.Motion.Animation
                 else if (side == 0) wroteL = true; else wroteR = true;
             }
             if (!any) return false;
-            if (wroteL || wroteR)
-            {
-                if (wroteL) shapeGuard?.Adopt(shape.BustMaskBones(0));
-                if (wroteR) shapeGuard?.Adopt(shape.BustMaskBones(1));
-                var mods = Context.Bones;
-                if (mods) mods.Pass(!(Context.Motion && Context.Motion.Probing));   // the bone modifiers on top of the new shape values, as after a shape edit
-            }
+            if (wroteL) shapeGuard?.Adopt(shape.BustMaskBones(0));
+            if (wroteR) shapeGuard?.Adopt(shape.BustMaskBones(1));
+            // the last mask open after a shape edit under a mask: the guard and the rest values of the shape bones are taken
+            // again from the shapes just evaluated (as a shape edit takes them), before the modifiers go on top
             if (shapeBuildStale && shape.BustMask(0) == 0 && shape.BustMask(1) == 0)
             {
-                shapeGuard?.Recapture();
                 shapeBuildStale = false;
+                RecaptureShapeValues(Context);
+            }
+            if (wroteL || wroteR)
+            {
+                var mods = Context.Bones;
+                if (mods) mods.Pass(!(Context.Motion && Context.Motion.Probing));   // the bone modifiers on top of the new shape values, as after a shape edit
             }
             return true;
         }

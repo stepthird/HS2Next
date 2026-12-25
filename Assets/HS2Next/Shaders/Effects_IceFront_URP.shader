@@ -2,8 +2,8 @@
 // list and pass state: lit forward base / add passes, SrcAlpha / OneMinusSrcAlpha, colour mask RGB, ZWrite Off, Cull Back,
 // queue Transparent+1). Not probed: _MainTex x _Color lit by SH and every light (x _LightStr) with a BlinnPhong highlight
 // (_SpecColor, _Shininess, gloss = _MainTex.a), plus _Cube reflection x _ReflectColor x _ReflectionStrength weighted by the
-// Fresnel term _R0 + (1 - _R0)(1 - N.V)^_FPOW; alpha _Opacity raised by the same Fresnel term. Refraction of the scene
-// behind (the original's look through the ice) is not reproduced (no opaque texture before Phase 3.3).
+// Fresnel term _R0 + (1 - _R0)(1 - N.V)^_FPOW; alpha _Opacity raised by the same Fresnel term. The original has no
+// grab pass (no refraction of the scene behind).
 Shader "HS2Next/Effects/Ice/IceFront"
 {
     Properties
@@ -42,6 +42,7 @@ Shader "HS2Next/Effects/Ice/IceFront"
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile _ _LIGHT_LAYERS
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #include "HS2NextLights.hlsl"
             #include "HS2NextFog.hlsl"
             TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);

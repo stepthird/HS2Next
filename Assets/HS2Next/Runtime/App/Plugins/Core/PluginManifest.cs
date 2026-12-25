@@ -209,7 +209,7 @@ namespace HS2Next.App.Plugins
             {
                 var mv = o["manifestVersion"];
                 if (mv == null || mv.Type != JTokenType.Integer) throw Bad("manifestVersion (an integer) is required");
-                long mvl = (long)mv;
+                if (!(((JValue)mv).Value is long mvl)) throw Bad("manifestVersion " + mv.ToString(Formatting.None) + " is not supported (this loader reads " + CurrentManifestVersion + ")");
                 if (mvl != CurrentManifestVersion) throw Bad("manifestVersion " + mvl + " is not supported (this loader reads " + CurrentManifestVersion + ")");
                 m.ManifestVersion = (int)mvl;
                 m.Guid = ReqString(o, "guid");

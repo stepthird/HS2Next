@@ -87,25 +87,6 @@ namespace HS2Next.Scenes.Runtime
             try { MakerCatalog.For(catalog)?.Warm(WarmCategories); }
             catch (System.Exception e) { UnityEngine.Debug.LogWarning("[maker] list warm failed: " + e.Message); }
         }
-
-        /// <summary>Forgets this layer's services (tests that need the plain-Mono behaviour).</summary>
-        public static void Clear()
-        {
-            if (MakerServices.Defaults is PartDefaults) MakerServices.Defaults = null;
-            if (MakerServices.Rows is CatalogAppearanceRows) MakerServices.Rows = null;
-            if (MakerServices.Presets is CatalogFacePresets) MakerServices.Presets = null;
-            if (MakerServices.Sessions is CharaEditSessions) MakerServices.Sessions = null;
-            if (MakerServices.HeadNames is HeadNameFacts) MakerServices.HeadNames = null;
-            if (ReferenceEquals(MakerServices.MaleHeightPinned, HeightPin)) MakerServices.MaleHeightPinned = null;
-            if (ReferenceEquals(MakerServices.Hair, HairInfo.Instance)) MakerServices.Hair = null;
-            if (ReferenceEquals(MakerServices.Clothes, ClothesInfo.Instance)) MakerServices.Clothes = null;
-            if (ReferenceEquals(MakerServices.Accessories, AccessoryInfo.Instance)) MakerServices.Accessories = null;
-            if (ReferenceEquals(MakerServices.MoreAccessoriesLoaded, MoreAccessoriesOn)) MakerServices.MoreAccessoriesLoaded = null;
-            if (ReferenceEquals(MakerServices.AccessoryControlsOn, AccessoryControlsOn)) MakerServices.AccessoryControlsOn = null;
-            boundTo = null;
-            boundServices = null;
-            warmPending = false;
-        }
     }
 
     /// <summary>IAppearanceRows over the Maker lists of a catalog.</summary>

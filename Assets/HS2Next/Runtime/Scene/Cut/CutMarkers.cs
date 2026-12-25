@@ -54,12 +54,6 @@ namespace HS2Next.Scenes.Cut
 
         public static bool IsMarker(ItemNodeState s) => KindOf(s) != CutKind.None;
 
-        /// <summary>Marker renderers alive (all runtimes).</summary>
-        public static IReadOnlyCollection<Renderer> Renderers
-        {
-            get { Prune(); return new List<Renderer>(alive); }
-        }
-
         /// <summary>A new marker object of a kind: the face (triangles) on the object, the outline (lines) on its child "outline".</summary>
         public static GameObject Make(CutKind kind)
         {
@@ -295,10 +289,8 @@ namespace HS2Next.Scenes.Cut
             return StepOf(Matrix4x4.TRS(pos, rot, scale), sourceRootWorld, kind, keep, ragged, clothesOnly);
         }
 
-        /// <summary>A piece's world matrix: the source's root times the piece's root offset.</summary>
-        public static Matrix4x4 PieceWorld(Matrix4x4 sourceRootWorld, CutPieceResult piece) => Matrix(Xf(sourceRootWorld) * piece.RootOffset);
-
-        /// <summary>A piece's world pose for its node: position and rotation of PieceWorld, the source root's scale.</summary>
+        /// <summary>A piece's world pose for its node: position and rotation of the source's root times the piece's root offset, the source
+        /// root's scale.</summary>
         public static void PiecePose(Matrix4x4 sourceRootWorld, CutPieceResult piece, out Vector3 position, out Quaternion rotation, out Vector3 scale)
         {
             var w = Xf(sourceRootWorld) * piece.RootOffset;

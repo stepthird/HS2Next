@@ -5,7 +5,9 @@
 // (character cards and files, coordinates, poses) by the id of the folder they were found under and their path relative to it
 // ('/' separators, compared without case, as Windows does). Every change is written at once through a temporary file and a
 // replace; unknown members are kept. A file that cannot be read is kept as favorites.json.bak, the store starts empty and
-// says so once (Problem). Changed tells the open browsers. Unity-free.
+// says so once (Problem). A file that cannot be opened at the load (locked, access denied) stays in place; the first change
+// reads it again and merges it, and when it still cannot be read it is kept as favorites.json.bak by the replace. Changed
+// tells the open browsers. Unity-free.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -26,6 +28,10 @@ namespace HS2Next.UI.Core
         readonly Dictionary<string, HashSet<string>> rows = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         readonly Dictionary<string, HashSet<string>> files = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         JObject unknown = new JObject();
+        // The file exists but could not be opened at the load: the next save reads it again and merges it.
+        bool readFailed;
+        // The last save merged the file's content into the store.
+        bool lastSaveMerged;
 
         /// <summary>The file (null = kept in memory only).</summary>
         public string Path { get; private set; }
@@ -45,7 +51,9 @@ namespace HS2Next.UI.Core
         public FavoriteStore(string path) { Path = path; }
 
         /// <summary>Reads the store (no file = empty). An unreadable file is moved to "&lt;name&gt;.bak" (an older backup is
-        /// replaced) and the store starts empty with <see cref="Problem"/> set.</summary>
+        /// replaced) and the store starts empty with <see cref="Problem"/> set. A file that cannot be opened (locked, access
+        /// denied) stays in place and the store starts empty with <see cref="Problem"/> set; the first change reads it again
+        /// and merges it, or keeps it as "&lt;name&gt;.bak" when it still cannot be read.</summary>
         public static FavoriteStore Load(string path)
         {
             var s = new FavoriteStore(path);
@@ -72,13 +80,14 @@ namespace HS2Next.UI.Core
             Problem = null;
             BackupPath = null;
             ProblemShown = false;
+            readFailed = false;
             string path = Path;
             if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
             string text;
             try { text = File.ReadAllText(path); }
-            catch (Exception e) { Problem = "unreadable: " + e.Message; return; }
+            catch (Exception e) { Problem = "unreadable: " + e.Message; readFailed = true; return; }
             try { Parse(text); }
-            catch (Exception e) when (e is JsonException || e is FormatException || e is InvalidCastException || e is ArgumentException)
+            catch (Exception e) when (IsParseError(e))
             {
                 rows.Clear();
                 files.Clear();
@@ -95,7 +104,15 @@ namespace HS2Next.UI.Core
             }
         }
 
+        static bool IsParseError(Exception e) => e is JsonException || e is FormatException || e is InvalidCastException || e is ArgumentException;
+
         void Parse(string json)
+        {
+            ParseInto(json, rows, files, out var u);
+            unknown = u;
+        }
+
+        static void ParseInto(string json, Dictionary<string, HashSet<string>> rows, Dictionary<string, HashSet<string>> files, out JObject unknown)
         {
             var o = JObject.Parse(json);
             if (o["rows"] != null && o["rows"].Type != JTokenType.Object || o["files"] != null && o["files"].Type != JTokenType.Object)
@@ -162,7 +179,8 @@ namespace HS2Next.UI.Core
         {
             Revision++;
             Save();
-            try { Changed?.Invoke(what); }
+            // a merge brought in favourites of other kinds and roots: every open browser rebuilds
+            try { Changed?.Invoke(lastSaveMerged ? null : what); }
             catch (Exception) { }
         }
 
@@ -193,25 +211,60 @@ namespace HS2Next.UI.Core
         }
 
         /// <summary>Writes the file through a temporary file and a replace (null = written, else the problem, also kept in
-        /// <see cref="Problem"/>).</summary>
+        /// <see cref="Problem"/>). When the file could not be opened at the load, it is read again first and its favourites and
+        /// unknown members are merged into the store; when it still cannot be read, the replace keeps it as "&lt;name&gt;.bak".</summary>
         public string Save()
         {
+            lastSaveMerged = false;
             if (string.IsNullOrEmpty(Path)) return null;
             string tmp = null;
             try
             {
+                string backup = null;
+                if (readFailed && File.Exists(Path))
+                {
+                    if (MergeFromDisk())
+                    {
+                        lastSaveMerged = true;
+                        Problem = null;
+                        ProblemShown = true;
+                        readFailed = false;
+                    }
+                    else
+                    {
+                        backup = Path + ".bak";
+                        try { if (File.Exists(backup)) File.Delete(backup); } catch (Exception) { }
+                    }
+                }
                 string dir = System.IO.Path.GetDirectoryName(Path);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 tmp = Path + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
                 File.WriteAllText(tmp, ToJson(), new System.Text.UTF8Encoding(false));
-                if (File.Exists(Path)) File.Replace(tmp, Path, null, true);
+                if (File.Exists(Path)) File.Replace(tmp, Path, backup, true);
                 else File.Move(tmp, Path);
                 tmp = null;
+                if (backup != null) BackupPath = backup;
+                readFailed = false;
                 Writes++;
                 return null;
             }
             catch (Exception e) { Problem = "not written: " + e.Message; ProblemShown = false; return Problem; }
             finally { if (tmp != null) try { File.Delete(tmp); } catch (Exception) { } }
+        }
+
+        // Reads the file again and adds its favourites and unknown members to the store (the store started empty, so what it
+        // holds is only what was added since the load: the union loses nothing). False when it cannot be read or parsed.
+        bool MergeFromDisk()
+        {
+            var diskRows = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            var diskFiles = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            JObject diskUnknown;
+            try { ParseInto(File.ReadAllText(Path), diskRows, diskFiles, out diskUnknown); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || IsParseError(e)) { return false; }
+            foreach (var kv in diskRows) Set(rows, kv.Key, StringComparer.Ordinal).UnionWith(kv.Value);
+            foreach (var kv in diskFiles) Set(files, kv.Key, StringComparer.OrdinalIgnoreCase).UnionWith(kv.Value);
+            foreach (var p in diskUnknown.Properties()) if (unknown[p.Name] == null) unknown[p.Name] = p.Value.DeepClone();
+            return true;
         }
     }
 }

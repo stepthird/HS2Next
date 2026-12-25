@@ -231,7 +231,11 @@ namespace HS2Next.Content.Studio
                     var fi = new FileInfo(System.IO.Path.Combine(abdata, p));
                     return $"F\t{Esc(p)}\t{fi.Length}:{fi.LastWriteTimeUtc.Ticks}";
                 }).ToList();
-                if (TryReadVanillaCache(cacheFile, stamps, bundles)) { Count("vanilla.fromCache"); return; }
+                // A damaged cache gives a cold read, which rewrites it.
+                bool fromCache;
+                try { fromCache = TryReadVanillaCache(cacheFile, stamps, bundles); }
+                catch (Exception e) { Diag($"vanilla list cache unreadable, rebuilt: {e.Message}"); fromCache = false; }
+                if (fromCache) { Count("vanilla.fromCache"); return; }
             }
             var outLines = cacheFile != null ? new List<string> { VanillaCacheHeader } : null;
             outLines?.AddRange(stamps);
@@ -265,10 +269,10 @@ namespace HS2Next.Content.Studio
                         rb.Colors.Add((name, recs));
                         if (outLines != null)
                         {
-                            outLines.Add($"I\t{Esc(name)}\t{(recs == null ? -1 : recs.Count)}");
+                            outLines.Add($"I\t{Esc(name)}\t{(recs == null ? -1 : recs.Count).ToString(CultureInfo.InvariantCulture)}");
                             if (recs != null)
                                 foreach (var r in recs)
-                                    outLines.Add($"c\t{r.Group}\t{r.Category}\t{r.Id}\t{(r.Colors[0] ? 1 : 0)}{(r.Colors[1] ? 1 : 0)}{(r.Colors[2] ? 1 : 0)}{(r.Colors[3] ? 1 : 0)}");
+                                    outLines.Add($"c\t{r.Group.ToString(CultureInfo.InvariantCulture)}\t{r.Category.ToString(CultureInfo.InvariantCulture)}\t{r.Id.ToString(CultureInfo.InvariantCulture)}\t{(r.Colors[0] ? 1 : 0)}{(r.Colors[1] ? 1 : 0)}{(r.Colors[2] ? 1 : 0)}{(r.Colors[3] ? 1 : 0)}");
                         }
                         continue;
                     }
@@ -290,12 +294,20 @@ namespace HS2Next.Content.Studio
             }
             if (outLines != null)
             {
+                // Written to <file>.tmp and moved over the cache, so a write that ends early never leaves a cut cache.
+                var tmp = cacheFile + ".tmp";
                 try
                 {
                     Directory.CreateDirectory(System.IO.Path.GetDirectoryName(cacheFile));
-                    File.WriteAllLines(cacheFile, outLines);
+                    File.WriteAllLines(tmp, outLines);
+                    if (File.Exists(cacheFile)) File.Replace(tmp, cacheFile, null);
+                    else File.Move(tmp, cacheFile);
                 }
-                catch (Exception e) { Diag($"vanilla list cache not written: {e.Message}"); }
+                catch (Exception e)
+                {
+                    Diag($"vanilla list cache not written: {e.Message}");
+                    try { File.Delete(tmp); } catch { }
+                }
             }
         }
 
@@ -333,13 +345,13 @@ namespace HS2Next.Content.Studio
                         break;
                     case "I":
                         colorName = Unesc(t[1]);
-                        recs = int.Parse(t[2]) < 0 ? null : new List<StudioItemColor>();
+                        recs = int.Parse(t[2], NumberStyles.Integer, CultureInfo.InvariantCulture) < 0 ? null : new List<StudioItemColor>();
                         rb.Colors.Add((colorName, recs));
                         rl = null;
                         break;
                     case "c":
                         if (recs == null) break;
-                        var r = new StudioItemColor { Group = int.Parse(t[1]), Category = int.Parse(t[2]), Id = int.Parse(t[3]), ListName = colorName };
+                        var r = new StudioItemColor { Group = int.Parse(t[1], NumberStyles.Integer, CultureInfo.InvariantCulture), Category = int.Parse(t[2], NumberStyles.Integer, CultureInfo.InvariantCulture), Id = int.Parse(t[3], NumberStyles.Integer, CultureInfo.InvariantCulture), ListName = colorName };
                         for (int k = 0; k < 4; k++) r.Colors[k] = t[4][k] == '1';
                         recs.Add(r);
                         break;
@@ -357,7 +369,7 @@ namespace HS2Next.Content.Studio
         {
             var zips = catalog.ZipmodsByGuid.Values
                 .Where(z => z.Guid != null && !new ContentId(z.Guid, 0).IsVanilla && z.StudioCsvs.Count > 0)
-                .OrderBy(z => z.Guid, StudioCsv.LoadOrder).ToList();
+                .OrderBy(z => z.Guid, StudioCsv.GuidOrder).ToList();
             Count("mod.zipmodsWithStudioCsvs", zips.Count);
             var guidsPerBundle = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (var z in zips)
@@ -382,11 +394,26 @@ namespace HS2Next.Content.Studio
                     }
                     else
                     {
-                        // Same (virtual bundle, list name): merged, entries only.
+                        // Same (virtual bundle, list name): merged, entries only; Lenient keeps an integer line 1.
                         Count(rl.Csv ? "mod.csvMergedIntoSharedList" : "mod.csvMergedIntoVanillaList");
                         rl.Files++;
                         if (MultiPrefixes.Contains(rl.Prefix)) Diag($"multi-list CSV name shared by several files (merged): {rb.Path}:{name} [{z.Guid}]");
-                        first = Math.Min(csv.HeaderCount, csv.Rows.Count);
+                        if (opt.Lenient) first = 0;
+                        else
+                        {
+                            // Header rows dropped (parity); a row with an integer first cell among them is data the game swallows (logged).
+                            first = Math.Min(csv.HeaderCount, csv.Rows.Count);
+                            for (int k = 0; k < first; k++)
+                            {
+                                var hc = csv.Rows[k];
+                                if (TryInt(Cell(hc, 0), out _) && hc.Count(x => !string.IsNullOrWhiteSpace(x)) >= 2)
+                                {
+                                    Count("parity.csvDataRowReadAsHeader");
+                                    Count("parity.csvDataRowReadAsHeader.merged");
+                                    Diag($"CSV data row swallowed as header (merged into {rb.Path}:{name}, line {k + 1}) [{z.Guid}] {csv.EntryPath}: {string.Join(",", hc.Take(6))}");
+                                }
+                            }
+                        }
                     }
                     for (int k = first; k < csv.Rows.Count; k++)
                     {

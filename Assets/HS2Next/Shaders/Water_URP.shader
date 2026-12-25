@@ -102,9 +102,11 @@ Shader "HS2Next/Compatible/Water"
                 half3 a = Layer(wuv + _HS2WaterSpeed.xy * t), b = Layer(wuv * 1.37 + _HS2WaterSpeed.zw * t);
                 half3 nt = normalize(half3(a.xy + b.xy, a.z * b.z));
                 float3 ng = normalize(i.n) * (IS_FRONT_VFACE(face, true, false) ? 1 : -1);
-                // tangent frame of the world XZ mapping on the (mostly horizontal) surface
-                float3 tx = normalize(float3(1, 0, 0) - ng * ng.x), tz = cross(tx, ng);
-                float3 n = normalize(tx * nt.x - tz * nt.y + ng * nt.z);
+                // tangent frame of the world XZ mapping: u along +X, v along +Z projected onto the surface on both faces
+                // (Unity's convention, the map's green toward increasing v); SafeNormalize: on a face whose normal is
+                // exactly +-X (or +-Z) that axis collapses to 0 instead of NaN
+                float3 tx = SafeNormalize(float3(1, 0, 0) - ng * ng.x), tz = SafeNormalize(float3(0, 0, 1) - ng * ng.z);
+                float3 n = normalize(tx * nt.x + tz * nt.y + ng * nt.z);
                 float3 v = GetWorldSpaceNormalizeViewDir(i.wpos);
                 half nv = saturate(dot(n, v));
                 half fres = _HS2WaterF0 + (1 - _HS2WaterF0) * pow(1 - nv, 5);
@@ -117,10 +119,7 @@ Shader "HS2Next/Compatible/Water"
                 diffuse += _HS2WaterTint.rgb * lc * saturate(dot(n, main.direction));
                 spec += lc * Specular(n, v, main.direction, rough);
 #if defined(_ADDITIONAL_LIGHTS)
-                InputData inputData = (InputData)0;
-                inputData.positionWS = i.wpos;
-                inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.pos);
-                HS2LightIter it = HS2LightIterInit(i.wpos, inputData.normalizedScreenSpaceUV);
+                HS2LightIter it = HS2LightIterInit(i.wpos, GetNormalizedScreenSpaceUV(i.pos));
                 uint lightIndex;
                 [loop] while (HS2LightNext(it, lightIndex))
                 {

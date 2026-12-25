@@ -4,6 +4,8 @@
 //   reaction    the part hit and the rest of its body lose strength, regained by the second; what hits add up to, the stagger, takes a body down; with kill the first body stays limp
 //   a stain     asked for by the caller: the ray of the first body hit starts one, at most one a character per half a second of the world and four a character; the rest are counted
 //   no world    a shot still draws its tracer and its flash: nothing in the room can be hit, and a shot makes no world
+//   holes       (7.3a) with studio.shotHoles on, the bullet's ray up to its end goes on to the clothes it crosses (ClothShotHoles); the stain's ray and those rays
+//               share one skinned read a renderer a frame. With the option off nothing of this runs
 //   numbers     WetMath.Rng on the world's seed and its count of shots, so a fresh world repeats a run; the effects have a stream of their own, so showing blood changes no body
 // Effects stand beside the world, not in it: they outlive a body and stop with the scene clock. This part joins the runtime at the first shot, so a scene that never fired has none of it.
 using System;
@@ -32,7 +34,7 @@ namespace HS2Next.Scenes.Runtime
         public float Distance, Mass;
         /// <summary>The first hit of this rigid body: a body is taken once.</summary>
         public int First;
-        /// <summary>A surface seen from outside the room.</summary>
+        /// <summary>A room wall or a ground patch seen from outside the room.</summary>
         public bool Outer;
     }
 
@@ -198,30 +200,38 @@ namespace HS2Next.Scenes.Runtime
             var w = World;
             dir = dir.normalized;
             if (fx == null) fx = new RagdollFx(rt.Root.transform);
-            fx.BeginShot(w?.Seed ?? 0, w != null ? w.ShotCounter++ : loose++);
-            var r = result;
-            r.Bodies.Clear();
-            r.Blows.Clear();
-            r.Muzzle = muzzle;
-            r.Stopped = r.OnWall = r.Stained = r.StainSkipped = false;
-            float end = float.PositiveInfinity;
-            if (w != null)
+            long shot = w != null ? w.ShotCounter++ : loose++;
+            fx.BeginShot(w?.Seed ?? 0, shot);
+            var holes = ClothShotHoles.On ? ClothShotHoles.For(rt) : null;
+            holes?.Share(true);
+            try
             {
-                int n = Gather(w, origin, dir);
-                int b = Walk(hits, n, momentum, w.Values.Transfer, w.Values.MaxPartDv, blows, out end, out int wall);
-                for (int i = 0; i < b; i++) Strike(w, ref blows[i], dir, kill, r);
-                if (wall >= 0)
+                var r = result;
+                r.Bodies.Clear();
+                r.Blows.Clear();
+                r.Muzzle = muzzle;
+                r.Stopped = r.OnWall = r.Stained = r.StainSkipped = false;
+                float end = float.PositiveInfinity;
+                if (w != null)
                 {
-                    fx.DustAt(rays[wall].point, rays[wall].normal, dir);
-                    r.OnWall = true;
+                    int n = Gather(w, origin, dir);
+                    int b = Walk(hits, n, momentum, w.Values.Transfer, w.Values.MaxPartDv, blows, out end, out int wall);
+                    for (int i = 0; i < b; i++) Strike(w, ref blows[i], dir, kill, r);
+                    if (wall >= 0)
+                    {
+                        fx.DustAt(rays[wall].point, rays[wall].normal, dir);
+                        r.OnWall = true;
+                    }
+                    if (stain && r.Hits > 0) Stain(r.Bodies[0].NodeId, new Ray(origin, dir), r);
                 }
-                if (stain && r.Hits > 0) Stain(r.Bodies[0].NodeId, new Ray(origin, dir), r);
+                r.Stopped = !float.IsInfinity(end);
+                r.End = r.Stopped ? origin + dir * end : muzzle + dir * FreeTracer;
+                holes?.Shoot(origin, dir, Vector3.Dot(r.End - origin, dir), w?.Seed ?? 0, shot);   // 7.3a: the clothes on the bullet's way
+                fx.TracerTo(muzzle, r.End);
+                fx.FlashAt(muzzle + FlashAhead * dir, dir);
+                return r;
             }
-            r.Stopped = !float.IsInfinity(end);
-            r.End = r.Stopped ? origin + dir * end : muzzle + dir * FreeTracer;
-            fx.TracerTo(muzzle, r.End);
-            fx.FlashAt(muzzle + FlashAhead * dir, dir);
-            return r;
+            finally { holes?.Share(false); }
         }
 
         // the ray's hits in order of distance, each as the arithmetic reads it
@@ -244,7 +254,8 @@ namespace HS2Next.Scenes.Runtime
                 if (!rb)
                 {
                     h.Kind = ShotHitKind.Static;
-                    h.Outer = Vector3.Dot(rays[i].normal, rays[i].point - centre) > 0f;
+                    // an obstacle stops the bullet from every side: only the room and the ground let it in from outside
+                    h.Outer = RoomOrPatch(w, rays[i].collider) && Vector3.Dot(rays[i].normal, rays[i].point - centre) > 0f;
                     continue;
                 }
                 h.Kind = w.PartOf(rb) != null ? ShotHitKind.Part : w.IsProp(rb) ? ShotHitKind.Prop : ShotHitKind.None;
@@ -252,6 +263,17 @@ namespace HS2Next.Scenes.Runtime
                 for (int k = 0; k < i; k++) if (rays[k].rigidbody == rb) { h.First = k; break; }
             }
             return n;
+        }
+
+        // a wall of the room or a ground patch: what an outer face can belong to
+        static bool RoomOrPatch(RagdollWorld w, Collider c)
+        {
+            if (!c) return false;
+            if (w.RoomObject && c.transform.IsChildOf(w.RoomObject.transform)) return true;
+            var patches = w.Floor?.Patches;
+            if (patches == null) return false;
+            for (int k = 0; k < patches.Count; k++) if (patches[k].Collider == c) return true;
+            return false;
         }
 
         void Strike(RagdollWorld w, ref ShotBlow blow, Vector3 dir, bool kill, ShotResult r)

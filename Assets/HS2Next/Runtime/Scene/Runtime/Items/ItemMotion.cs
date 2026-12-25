@@ -38,9 +38,6 @@ namespace HS2Next.Scenes.Runtime
 {
     public sealed class ItemMotion : IDisposable
     {
-        /// <summary>false: items get no motion (the 2.2 behaviour); read at the next build.</summary>
-        public static bool Enabled = true;
-
         public readonly ItemRealization Item;
         /// <summary>The orchestrator on the instance root (AutoStep false).</summary>
         public CharaMotion Motion { get; private set; }
@@ -86,16 +83,6 @@ namespace HS2Next.Scenes.Runtime
         {
             it.Motion = null;
             if (!it.Instance) return;
-            if (!Enabled)
-            {
-                // the 2.2 behaviour without stepping
-                if (it.Animator)
-                {
-                    it.Animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-                    it.Animator.enabled = it.Component != null && it.Component.isAnime != 0;
-                }
-                return;
-            }
             var m = Build(it);
             if (m != null) it.Motion = m;
         }

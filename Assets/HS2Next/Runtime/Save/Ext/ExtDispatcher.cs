@@ -2,8 +2,9 @@
 // One ExtInstance per scope instance (scene, each node, each character's chara and coord scopes),
 // visited in the order the container hands them over, namespaces in ordinal order.
 // Read: data without a handler, declined data and data whose handler threw stay "unknown" and are
-// written back unchanged. Write: every registered handler is offered every instance of its scopes
-// except instances whose block is unknown; an exception keeps the block as loaded. Every call into
+// written back unchanged; so does a block whose stored namespace differs only in case from the registered handler's.
+// Write: every registered handler is offered every instance of its scopes except instances whose block is unknown or
+// that hold the namespace in another case; an exception keeps the block as loaded. Every call into
 // a handler is wrapped (fault isolation); `hs2.kkex` is core data and never dispatched: handlers that are also
 // IKkexConsumer get read-only copies of the imported entries of the plugin ids they list, after the instance's Read calls.
 // ReadAgain is the same pass limited to some namespaces (a plugin enabled while the app runs reads the open scene's blocks
@@ -108,11 +109,14 @@ namespace HS2Next.Save
                     if (only != null && !only.Contains(ns)) continue;
                     var block = inst.Data.GetOrAdd(ns);
                     var handler = registry?.Get(ns);
-                    bool scopeOk = handler != null && (SafeScopes(handler, registry, findings, inst) & inst.Scope) != 0;
-                    if (!scopeOk || registry.IsFaulted(ns))
+                    string spelling = handler == null ? null : registry.SpellingOf(ns);
+                    bool caseDiffers = handler != null && !string.Equals(spelling, ns, StringComparison.Ordinal);
+                    bool scopeOk = handler != null && !caseDiffers && (SafeScopes(handler, ns, registry, findings, inst) & inst.Scope) != 0;
+                    if (caseDiffers || !scopeOk || registry.IsFaulted(ns))
                     {
                         block.IsUnknown = true;
-                        block.UnknownReason = handler == null ? "no handler" : !scopeOk ? "handler does not take scope " + inst.Scope : "handler faulted";
+                        block.UnknownReason = handler == null ? "no handler" : caseDiffers ? "the handler's namespace is spelled " + spelling
+                            : !scopeOk ? "handler does not take scope " + inst.Scope : "handler faulted";
                         findings.Info("ext.unknown", inst.Where(ns), "ext block kept unchanged (" + block.UnknownReason + ")");
                     }
                     else
@@ -165,22 +169,25 @@ namespace HS2Next.Save
             if (registry == null || store == null || store.Entries.Count == 0) return;
             if (inst.Scope != ExtScope.Chara && inst.Scope != ExtScope.Coord) return;
             List<KkexEntry> sorted = null;
-            foreach (var h in registry.Handlers)
+            foreach (var kv in registry.Registered())
             {
+                var h = kv.Value;
                 if (!(h is IKkexConsumer consumer)) continue;
-                string ns = h.Namespace;
+                string ns = kv.Key;
                 if (only != null && !only.Contains(ns)) continue;
-                if (registry.IsFaulted(ns) || (SafeScopes(h, registry, findings, inst) & inst.Scope) == 0) continue;
-                IReadOnlyList<string> ids;
-                try { ids = consumer.KkexIds; }
+                if (registry.IsFaulted(ns) || (SafeScopes(h, ns, registry, findings, inst) & inst.Scope) == 0) continue;
+                var wanted = new HashSet<string>(StringComparer.Ordinal);
+                try
+                {
+                    var ids = consumer.KkexIds;
+                    if (ids != null) foreach (var id in ids) if (id != null) wanted.Add(id);
+                }
                 catch (Exception ex)
                 {
                     Fault(registry, ns, "KkexIds", ex, findings, inst);
                     continue;
                 }
-                if (ids == null || ids.Count == 0) continue;
-                var wanted = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var id in ids) if (id != null) wanted.Add(id);
+                if (wanted.Count == 0) continue;
                 if (sorted == null)
                 {
                     sorted = new List<KkexEntry>(store.Entries);
@@ -197,10 +204,11 @@ namespace HS2Next.Save
             }
         }
 
-        static ExtScope SafeScopes(IExtBlockHandler h, ExtRegistry registry, FindingList findings, ExtInstance inst)
+        /// <summary>The handler's scopes; a throw is a fault of the handler registered as <paramref name="ns"/> (scopes 0).</summary>
+        static ExtScope SafeScopes(IExtBlockHandler h, string ns, ExtRegistry registry, FindingList findings, ExtInstance inst)
         {
             try { return h.Scopes; }
-            catch (Exception ex) { Fault(registry, h.Namespace, "Scopes", ex, findings, inst); return 0; }
+            catch (Exception ex) { Fault(registry, ns, "Scopes", ex, findings, inst); return 0; }
         }
 
         static void Fault(ExtRegistry registry, string ns, string hook, Exception ex, FindingList findings, ExtInstance inst)
@@ -216,16 +224,18 @@ namespace HS2Next.Save
         public static void Write(IEnumerable<ExtInstance> instances, ExtRegistry registry, FindingList findings)
         {
             if (registry == null) return;
-            var handlers = registry.Handlers;
+            var handlers = registry.Registered();
             foreach (var inst in instances)
             {
-                foreach (var h in handlers)
+                foreach (var kv in handlers)
                 {
-                    string ns = h.Namespace;
+                    var h = kv.Value;
+                    string ns = kv.Key;
                     if (ns == ExtNamespaces.Kkex || registry.IsFaulted(ns)) continue;
-                    if ((SafeScopes(h, registry, findings, inst) & inst.Scope) == 0) continue;
+                    if ((SafeScopes(h, ns, registry, findings, inst) & inst.Scope) == 0) continue;
                     var block = inst.Data.Get(ns);
                     if (block != null && block.IsUnknown) continue;
+                    if (block == null && HeldInOtherCase(inst, ns)) continue;
                     ExtWriteContext ctx;
                     int version;
                     try
@@ -243,11 +253,19 @@ namespace HS2Next.Save
                     try { Apply(inst, ns, ctx, version, findings); }
                     catch (ArgumentException ex)
                     {
-                        // e.g. the document already holds a namespace that differs only in case; keep what was loaded
+                        // e.g. a holder refuses the value; keep what was loaded
                         findings.Error("ext.applyFailed", inst.Where(ns), "handler output not applied: " + ex.Message);
                     }
                 }
             }
+        }
+
+        /// <summary>True when the instance holds a block of <paramref name="ns"/> spelled in another case (kept unknown).</summary>
+        static bool HeldInOtherCase(ExtInstance inst, string ns)
+        {
+            foreach (var k in inst.Data.Blocks.Keys)
+                if (string.Equals(k, ns, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
 
         /// <summary>

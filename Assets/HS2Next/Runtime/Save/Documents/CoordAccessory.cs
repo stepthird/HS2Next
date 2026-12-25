@@ -28,7 +28,7 @@ namespace HS2Next.Save
         public int HideTiming = 1;
         /// <summary>Accessory physics off.</summary>
         public bool NoShake;
-        /// <summary>Absolute HS2 slot at import (diagnostic only, never used to address the entry); null = none.</summary>
+        /// <summary>The preferred build slot (AccessorySlotRule): the absolute HS2 slot at import, also written by add / copy to a slot and move-to-slot; never used to address the entry; null = none.</summary>
         public int? ImportSlot;
         /// <summary>ABMX modifiers aimed at this accessory (locations 10..29).</summary>
         public List<AccessoryBoneMod> BoneMods = new List<AccessoryBoneMod>();

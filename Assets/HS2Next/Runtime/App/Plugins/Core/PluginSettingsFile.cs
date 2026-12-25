@@ -43,10 +43,21 @@ namespace HS2Next.App.Plugins
             }
             catch (JsonException e) { throw new ArgumentException("the settings must be one JSON value: " + e.Message, nameof(json)); }
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path));
-            string tmp = Path + ".tmp" + System.Diagnostics.Process.GetCurrentProcess().Id;
-            File.WriteAllText(tmp, json, Utf8);
-            if (File.Exists(Path)) File.Replace(tmp, Path, null);
-            else File.Move(tmp, Path);
+            int pid;
+            using (var proc = System.Diagnostics.Process.GetCurrentProcess()) pid = proc.Id;
+            string tmp = Path + ".tmp" + pid;
+            try
+            {
+                File.WriteAllText(tmp, json, Utf8);
+                if (File.Exists(Path)) File.Replace(tmp, Path, null);
+                else File.Move(tmp, Path);
+            }
+            catch
+            {
+                // Best effort: do not leave the temporary file behind; the original exception reaches the caller.
+                try { File.Delete(tmp); } catch (Exception) { }
+                throw;
+            }
         }
 
         void Check()

@@ -2,6 +2,9 @@
 // (Runtime/App/PlayerSmoke.cs) and the app player (the HS2Next app with its bridge, started by AppBootstrap.AutoStart).
 // Run: Tools/unity_batch.ps1 -Method PlayerBuild.Build    -LogName playerbuild -TimeoutMin 90 [-MethodArgs '-buildOut','<exe path>']
 //      Tools/unity_batch.ps1 -Method PlayerBuild.BuildApp -LogName appbuild   -TimeoutMin 90 [-MethodArgs '-buildOut','<exe path>']
+//      Tools/unity_batch.ps1 -Method PlayerBuild.BuildAppDevelopment -LogName appdevbuild -TimeoutMin 90 -MethodArgs '-buildOut','<exe path>'
+//            (test probes only, Phase 7.4a: the app player as a development build, whose profiler recorders count allocations;
+//            never shipped, never into Builds/App, Builds/AppPrev or Builds/Dist; everything else as BuildApp)
 // Both: Standalone Windows 64, Mono, non-development, managed stripping as set (Disabled), the graphics APIs as set
 // (default: D3D12 then D3D11), the app's URP asset (AppPipeline.EditorAssetPath = Assets/HS2Next/Settings/HS2NextURP.asset
 // since Phase 3.2: Forward+, rendering layers; choosing the APIs is Phase 5.3). Outputs (Builds/ is gitignored):
@@ -31,7 +34,7 @@
 // Shader inclusion: Assets/HS2Next/Resources/HS2NextShaders.shadervariants, a ShaderVariantCollection written here (same
 // GUID) only when its content (shaders and variants) changed, so equal content keeps the committed bytes: every shader under Assets/HS2Next/Shaders, for the SRP and ShadowCaster pass types, with every combination of its
 // material-local keywords (multi_compile_local, e.g. _DITHERSWITCH_ON / _EMISSIONCOLORTEXBASE_ON), plus URP/Lit with the
-// keywords ShaderMap's fallback sets (_NORMALMAP, _ALPHATEST_ON). In a Resources folder the collection and its shaders are in
+// keywords ShaderMap's fallback and the item colour write set (_NORMALMAP, _ALPHATEST_ON, _EMISSION). In a Resources folder the collection and its shaders are in
 // every player and Shader.Find resolves them by name; PlayerSmoke and AppPipeline load it and call WarmUp before
 // ShaderMap.ApplyUrp. Map shaders outside that folder (URP's SpeedTree7 / Terrain Lit, Unity's skybox shaders) come from
 // MapShaderSet (Editor/MapShaderSet.cs, with their keyword sets). The fitted shaders declare only multi_compile / dynamic_branch keywords, so their variant count is the
@@ -48,6 +51,18 @@
 // name no local folder; the old list is set back after the build in the same process and ProjectSettings.asset keeps its
 // bytes (the Editor's own compile is not changed). After the build every managed assembly is searched for the project folder
 // (UTF-8 and UTF-16, either separator, case ignored): one hit fails the build.
+// Burst AOT (every player kind): ProjectSettings/BurstAotSettings_StandaloneWindows.json turns the player's Burst compile on
+// (EnableBurstCompilation; the command line -burst-disable-compilation turns it off). The player build reaches that compile
+// only through copies of the files already in its output folder Library/Bee/artifacts/WinPlayerBuildProgram/
+// AsyncPluginsFromLinker; a run of the step that wrote no library (a build with the setting off) leaves only a text file
+// there, and no later build asks for the step again, whatever the setting says. So, with the setting on, a step folder
+// without x86_64/lib_burst_generated.dll is removed before the build together with AsyncPluginsFromLinkerSymbols (the
+// folders themselves: an emptied folder keeps the lock; both are caches of that step); a reparse point in them stops the
+// build and nothing is removed. After the build <exe>_Data/Plugins/x86_64/lib_burst_generated.dll must exist (else the build
+// fails), and the folder <name>_BackUpThisFolder_ButDontShipItWithYourGame that Unity writes next to the player (the
+// compiler's symbols and command lines, with local paths) is moved to Builds/<folder>.burst_symbols/ (kept for crash
+// symbols, never shipped or scanned as the player); the report line "burst: library <bytes> B, targets <list>". With the
+// setting off nothing is removed or moved and the report says whether the player holds a library.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -83,7 +98,8 @@ public static class PlayerBuild
     public const string IconPath = "Assets/HS2Next/Branding/HS2Next_icon.png";
     static readonly GraphicsDeviceType[] AppApis = { GraphicsDeviceType.Direct3D12, GraphicsDeviceType.Direct3D11 };
     static readonly string[][] LitFallbackKeywords =
-        { new string[0], new[] { "_NORMALMAP" }, new[] { "_ALPHATEST_ON" }, new[] { "_NORMALMAP", "_ALPHATEST_ON" } };
+        { new string[0], new[] { "_NORMALMAP" }, new[] { "_ALPHATEST_ON" }, new[] { "_NORMALMAP", "_ALPHATEST_ON" },
+          new[] { "_EMISSION" }, new[] { "_NORMALMAP", "_EMISSION" }, new[] { "_ALPHATEST_ON", "_EMISSION" }, new[] { "_NORMALMAP", "_ALPHATEST_ON", "_EMISSION" } };
 
     /// <summary>What a build entry builds.</summary>
     sealed class Kind
@@ -91,10 +107,17 @@ public static class PlayerBuild
         public string Name;          // "smoke" | "app"
         public string Folder;        // Builds/<Folder>/HS2Next.exe, Builds/<Folder>.build_report.txt
         public Func<List<string>, Action<string>, string> WriteScene;   // (errors, line) -> scene path
+        public bool IsApp;           // the app player: its commit, the tree's state and build.json
+        public BuildOptions Options; // None for the players that ship; Development only for the probe variant
     }
 
     static readonly Kind Smoke = new Kind { Name = "smoke", Folder = "Smoke", WriteScene = WriteSmokeScene };
-    static readonly Kind App = new Kind { Name = "app", Folder = "App", WriteScene = WriteAppScene };
+    static readonly Kind App = new Kind { Name = "app", Folder = "App", WriteScene = WriteAppScene, IsApp = true };
+    /// <summary>The app player as a development build for the test probes (the allocation meter of Tests/ProbeKit counts only
+    /// in a development player); its folder is never one of <see cref="ShippedFolders"/>.</summary>
+    static readonly Kind AppDevelopment = new Kind { Name = "app-development", Folder = "AppDev", WriteScene = WriteAppScene, IsApp = true, Options = BuildOptions.Development };
+    /// <summary>The folders under Builds/ a development build never goes into: the tested app, its rollback copy, the release.</summary>
+    static readonly string[] ShippedFolders = { "App", "AppPrev", "Dist" };
 
     static string Arg(string name, string def)
     {
@@ -108,6 +131,9 @@ public static class PlayerBuild
 
     /// <summary>The app player: Builds/App/HS2Next.exe (-buildOut), report Builds/App.build_report.txt.</summary>
     public static void BuildApp() => Run(App);
+
+    /// <summary>The app player as a development build (test probes only): Builds/AppDev/HS2Next.exe or -buildOut, report beside it.</summary>
+    public static void BuildAppDevelopment() => Run(AppDevelopment);
 
     static void Run(Kind kind)
     {
@@ -128,6 +154,13 @@ public static class PlayerBuild
         string outDir = Path.GetDirectoryName(exe);
         string reportFile = Path.Combine(Path.GetDirectoryName(outDir), Path.GetFileName(outDir) + ".build_report.txt");
         Line($"{kind.Name} player build {DateTime.Now:yyyy-MM-dd HH:mm:ss}, Unity {Application.unityVersion}");
+        if (kind.Options != BuildOptions.None)
+        {
+            Line($"build options: {kind.Options} (a test player: never shipped)");
+            bool shipped = string.Equals(Path.GetFullPath(Path.Combine(outDir, "..")).TrimEnd('\\', '/'), Path.Combine(project, "Builds"), StringComparison.OrdinalIgnoreCase) &&
+                           ShippedFolders.Any(f => string.Equals(Path.GetFileName(outDir), f, StringComparison.OrdinalIgnoreCase));
+            if (shipped) { errors.Add($"a {kind.Name} build never goes into Builds/{Path.GetFileName(outDir)}: give -buildOut another folder"); return Finish(sb, errors, reportFile); }
+        }
 
         // 1. shaders and the shader set
         var shaders = WriteShaderSet(errors, Line);
@@ -142,10 +175,11 @@ public static class PlayerBuild
         var apis = ApiOverride(errors);
         if (errors.Count > 0) return Finish(sb, errors, reportFile);
         // the state of the sources before the build (the build itself rewrites settings and writes temporary files)
-        string commit = kind == App ? Git(project, "rev-parse --short HEAD")?.Trim() : null;
-        string status = kind == App ? Git(project, "status --porcelain -- Assets ProjectSettings Packages") : null;
+        string commit = kind.IsApp ? Git(project, "rev-parse --short HEAD")?.Trim() : null;
+        string status = kind.IsApp ? Git(project, "status --porcelain -- Assets ProjectSettings Packages") : null;
         ApiState apiState = apis != null ? ApiState.Set(project, apis, Line) : null;
         PathMapState pathMap = null;
+        BurstAot.Setting burst;
 
         BuildReport report;
         long wall;
@@ -153,6 +187,9 @@ public static class PlayerBuild
         try
         {
             CheckSettings(Line, errors);
+            if (errors.Count > 0) return Finish(sb, errors, reportFile);
+            // the Burst AOT step: a locked step folder is cleared when the setting is on
+            burst = BurstAot.Before(project, Line, errors);
             if (errors.Count > 0) return Finish(sb, errors, reportFile);
 
             // 4. build with URP as the default pipeline
@@ -163,7 +200,7 @@ public static class PlayerBuild
             if (HS2Next.Scenes.Runtime.MapAudio.IsReparsePoint(link))
                 Line("abdata junction next to the player: " + (HS2Next.Scenes.Runtime.MapAudio.RemoveJunction(link) ? "unlinked before the build" : "could NOT be unlinked"));
             pathMap = PathMapState.Set(project, Line);
-            report = BuildWithUrp(urp, scenePath, exe, out wall, out restored);
+            report = BuildWithUrp(urp, scenePath, exe, kind.Options, out wall, out restored);
         }
         finally
         {
@@ -188,14 +225,213 @@ public static class PlayerBuild
             return Finish(sb, errors, reportFile);
         }
 
+        // 4b. the Burst library in the player; the compiler's symbols folder out of the player folder
+        BurstAot.After(project, exe, burst, Line, errors);
+
         // 5. what went in (the packed-asset check); no project folder in the built assemblies
         CheckPackedAssets(report, shaders, errors, Line);
         CheckProjectFolder(project, exe, errors, Line);
-        if (kind == App) WriteBuildFile(exe, commit, status, errors, Line);
+        if (kind.IsApp) WriteBuildFile(exe, commit, status, errors, Line);
 
         // 6. shader programs (one per pass, stage and keyword set) before / after scriptable stripping
         ReportVariantCounts(Line);
         return Finish(sb, errors, reportFile);
+    }
+
+    // ------------------------------------------------------------ the Burst AOT step
+
+    /// <summary>
+    /// The player's Burst AOT compile (see the file header): the setting, the locked step folder cleared before the build,
+    /// the library checked and the compiler's symbols folder moved out of the player folder after it.
+    /// </summary>
+    public static class BurstAot
+    {
+        public const string SettingsPath = "ProjectSettings/BurstAotSettings_StandaloneWindows.json";
+        public const string LibraryName = "lib_burst_generated.dll";
+        public const string SymbolsSuffix = "_BackUpThisFolder_ButDontShipItWithYourGame";
+        public const string DisableArgument = "-burst-disable-compilation";
+        /// <summary>The step's output folder and its symbols folder (caches of that step only).</summary>
+        public static readonly string[] StepFolders = { "AsyncPluginsFromLinker", "AsyncPluginsFromLinkerSymbols" };
+
+        /// <summary>The effective setting of one build: on or off, why, and the x64 target bits (-1: not in the file).</summary>
+        public sealed class Setting
+        {
+            public bool On;
+            public string Why;
+            public int TargetsX64 = -1;
+        }
+
+        /// <summary>The step folders' parent: Library/Bee/artifacts/WinPlayerBuildProgram.</summary>
+        public static string StepRoot(string project) => Path.Combine(project, "Library", "Bee", "artifacts", "WinPlayerBuildProgram");
+
+        /// <summary>
+        /// The effective AOT setting for StandaloneWindows64: the settings file's EnableBurstCompilation (on when the file or
+        /// the member is absent, as the compiler's settings default), off when the command line carries -burst-disable-compilation.
+        /// </summary>
+        public static Setting Read(string project)
+        {
+            var s = new Setting();
+            string file = Path.Combine(project, SettingsPath);
+            string text = File.Exists(file) ? File.ReadAllText(file) : null;
+            var on = text == null ? null : System.Text.RegularExpressions.Regex.Match(text, "\"EnableBurstCompilation\"\\s*:\\s*(true|false)");
+            var targets = text == null ? null : System.Text.RegularExpressions.Regex.Match(text, "\"CpuTargetsX64\"\\s*:\\s*(\\d+)");
+            if (targets != null && targets.Success) s.TargetsX64 = int.Parse(targets.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
+            if (Environment.GetCommandLineArgs().Any(a => string.Equals(a, DisableArgument, StringComparison.OrdinalIgnoreCase)))
+            {
+                s.On = false;
+                s.Why = "the command line carries " + DisableArgument;
+            }
+            else if (text == null)
+            {
+                s.On = true;
+                s.Why = SettingsPath + " absent (the default: on)";
+            }
+            else if (!on.Success)
+            {
+                s.On = true;
+                s.Why = SettingsPath + " without EnableBurstCompilation (the default: on)";
+            }
+            else
+            {
+                s.On = on.Groups[1].Value == "true";
+                s.Why = SettingsPath + " EnableBurstCompilation " + on.Groups[1].Value + ", CpuTargetsX64 " + (s.TargetsX64 >= 0 ? s.TargetsX64.ToString(System.Globalization.CultureInfo.InvariantCulture) : "absent");
+            }
+            return s;
+        }
+
+        /// <summary>The x64 targets of the setting's bits (SSE2 8, SSE4 16, AVX 32, AVX2 64).</summary>
+        public static string Targets(int bits)
+        {
+            if (bits < 0) return "the compiler's default (no CpuTargetsX64 in the settings)";
+            var names = new List<string>();
+            int rest = bits;
+            foreach (var (bit, name) in new[] { (8, "SSE2"), (16, "SSE4"), (32, "AVX"), (64, "AVX2") })
+                if ((bits & bit) != 0) { names.Add(name); rest &= ~bit; }
+            if (rest != 0) names.Add("other bits " + rest.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return (names.Count == 0 ? "none" : string.Join(", ", names)) + " (CpuTargetsX64 " + bits.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+        }
+
+        /// <summary>
+        /// Before the build: with the setting on, a step folder that exists without x86_64/lib_burst_generated.dll is removed
+        /// together with the symbols folder (the folders themselves), after a walk that enters no reparse point and finds none;
+        /// a reparse point (or an entry that cannot be read) adds an error and nothing is removed. With the setting off nothing
+        /// is touched.
+        /// </summary>
+        public static Setting Before(string project, Action<string> line, List<string> errors)
+        {
+            var s = Read(project);
+            line($"burst: AOT {(s.On ? "on" : "off")} ({s.Why})");
+            string root = StepRoot(project);
+            string step = Path.Combine(root, StepFolders[0]);
+            if (!s.On) { line("burst: the step folders are left as they are (the setting is off)"); return s; }
+            if (!Directory.Exists(step)) { line("burst: no step folder (the step runs)"); return s; }
+            if (File.Exists(Path.Combine(step, "x86_64", LibraryName))) { line("burst: the step folder holds the library (the step runs)"); return s; }
+            var folders = StepFolders.Select(n => Path.Combine(root, n)).Where(d => Directory.Exists(d) || IsLink(d)).ToList();
+            foreach (var d in folders)
+            {
+                var links = Links(d);
+                if (links.Count > 0)
+                {
+                    errors.Add($"burst: a reparse point in the step folder {Rel(project, d)} ({Rel(project, links[0])}{(links.Count > 1 ? $" and {links.Count - 1} more" : "")}): nothing removed");
+                    return s;
+                }
+            }
+            var held = Directory.GetFileSystemEntries(step).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToList();
+            string locked = held.Count == 0 ? "empty" : string.Join(", ", held);
+            var removed = new List<string>();
+            foreach (var d in folders)
+            {
+                int n = Directory.GetFiles(d, "*", SearchOption.AllDirectories).Length;
+                try { Directory.Delete(d, true); }
+                catch (Exception e) { errors.Add($"burst: cannot remove the step folder {Rel(project, d)}: {e.Message}"); return s; }
+                if (Directory.Exists(d)) { errors.Add($"burst: the step folder {Rel(project, d)} is still there after its removal"); return s; }
+                removed.Add($"{Path.GetFileName(d)} ({n} file{(n == 1 ? "" : "s")})");
+            }
+            line($"burst: step folders cleared (locked: {locked}): removed {string.Join(", ", removed)}");
+            return s;
+        }
+
+        /// <summary>
+        /// After a build that succeeded: with the setting on, &lt;exe&gt;_Data/Plugins/x86_64/lib_burst_generated.dll must exist
+        /// (else an error "burst: no library"), and every &lt;name&gt;_BackUpThisFolder_ButDontShipItWithYourGame folder next to
+        /// the player is moved to Builds/&lt;folder&gt;.burst_symbols/ (an earlier one there is removed first; a reparse point in
+        /// either adds an error and nothing is moved). With the setting off: one line, whether the player holds a library.
+        /// </summary>
+        public static void After(string project, string exe, Setting s, Action<string> line, List<string> errors)
+        {
+            string outDir = Path.GetDirectoryName(exe);
+            string lib = Path.Combine(outDir, Path.GetFileNameWithoutExtension(exe) + "_Data", "Plugins", "x86_64", LibraryName);
+            var symbols = Directory.GetDirectories(outDir, "*" + SymbolsSuffix).OrderBy(d => d, StringComparer.Ordinal).ToList();
+            string libRel = Path.GetFileNameWithoutExtension(exe) + "_Data/Plugins/x86_64/" + LibraryName;
+            if (!s.On)
+            {
+                line($"burst: off: {libRel} {(File.Exists(lib) ? "present, " + new FileInfo(lib).Length + " B (not from this build's compile)" : "absent")}, " +
+                     $"symbols folder next to the player: {(symbols.Count == 0 ? "none" : string.Join(", ", symbols.Select(Path.GetFileName)))}");
+                return;
+            }
+            if (!File.Exists(lib)) { line("burst: no library"); errors.Add($"burst: no library ({libRel} is missing after a build with the setting on)"); }
+            else line($"burst: library {new FileInfo(lib).Length} B, targets {Targets(s.TargetsX64)}");
+            if (symbols.Count == 0) { line("burst: no symbols folder next to the player"); return; }
+            string dest = Path.Combine(Path.GetDirectoryName(outDir), Path.GetFileName(outDir) + ".burst_symbols");
+            foreach (var d in symbols.Concat(Directory.Exists(dest) || IsLink(dest) ? new[] { dest } : new string[0]))
+            {
+                var links = Links(d);
+                if (links.Count > 0) { errors.Add($"burst: a reparse point in {Rel(project, d)} ({Rel(project, links[0])}): the symbols folder is not moved"); return; }
+            }
+            try
+            {
+                if (Directory.Exists(dest)) Directory.Delete(dest, true);
+                Directory.CreateDirectory(dest);
+                long bytes = 0;
+                int files = 0;
+                foreach (var d in symbols)
+                {
+                    foreach (var f in Directory.GetFiles(d, "*", SearchOption.AllDirectories)) { files++; bytes += new FileInfo(f).Length; }
+                    Directory.Move(d, Path.Combine(dest, Path.GetFileName(d)));
+                }
+                if (symbols.Any(Directory.Exists)) { errors.Add("burst: a symbols folder is still next to the player after the move"); return; }
+                line($"burst: symbols folder {string.Join(", ", symbols.Select(Path.GetFileName))} ({files} file{(files == 1 ? "" : "s")}, {bytes} B) " +
+                     $"moved out of the player folder to {Path.GetFileName(Path.GetDirectoryName(outDir))}/{Path.GetFileName(dest)}/ (kept for crash symbols, never shipped)");
+            }
+            catch (Exception e) { errors.Add("burst: moving the symbols folder failed: " + e.Message); }
+        }
+
+        /// <summary>True when the path is a reparse point (a junction or link), never followed; an unreadable entry counts as one.</summary>
+        static bool IsLink(string path)
+        {
+            try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+            catch (Exception) { return true; }
+        }
+
+        /// <summary>The reparse points at or under <paramref name="root"/>, found without entering any.</summary>
+        static List<string> Links(string root)
+        {
+            var found = new List<string>();
+            if (IsLink(root)) { found.Add(root); return found; }
+            var stack = new Stack<string>();
+            stack.Push(root);
+            while (stack.Count > 0)
+            {
+                var d = stack.Pop();
+                string[] entries;
+                try { entries = Directory.GetFileSystemEntries(d); }
+                catch (Exception) { found.Add(d); continue; }
+                foreach (var e in entries.OrderBy(x => x, StringComparer.Ordinal))
+                {
+                    if (IsLink(e)) found.Add(e);
+                    else if (Directory.Exists(e)) stack.Push(e);
+                }
+            }
+            return found;
+        }
+
+        static string Rel(string project, string path)
+        {
+            string p = Path.GetFullPath(path), r = project.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            return (p.StartsWith(r, StringComparison.OrdinalIgnoreCase) ? p.Substring(r.Length) : p).Replace('\\', '/');
+        }
     }
 
     // ------------------------------------------------------------ shared steps
@@ -225,7 +461,7 @@ public static class PlayerBuild
             listed.Add($"{s.name}: {n} variants (material keywords: {(local.Length == 0 ? "none" : string.Join(" ", local))})");
             if (n == 0) errors.Add($"no variant of {s.name} could be listed");
         }
-        if (lit) listed.Add($"{LitName}: {AddVariants(svc, lit, LitFallbackKeywords)} variants (fallback keywords _NORMALMAP, _ALPHATEST_ON)");
+        if (lit) listed.Add($"{LitName}: {AddVariants(svc, lit, LitFallbackKeywords)} variants (fallback keywords _NORMALMAP, _ALPHATEST_ON, _EMISSION)");
         // package and built-in shaders the map shader families map to (SpeedTree7, Terrain Lit, skyboxes; Phase 3.2 package B)
         listed.AddRange(MapShaderSet.Add(svc, errors));
         // the Phase 3.3 effect shaders and package S's quality set (EffectShaderSet, package C)
@@ -400,8 +636,9 @@ public static class PlayerBuild
             {
                 if (p == null) return null;
                 var err = p.StandardError.ReadToEndAsync();
-                string o = p.StandardOutput.ReadToEnd();
+                var outTask = p.StandardOutput.ReadToEndAsync();
                 if (!p.WaitForExit(30000)) { try { p.Kill(); } catch (Exception) { } return null; }
+                string o = outTask.Result;
                 return p.ExitCode == 0 ? o : null;
             }
         }
@@ -640,7 +877,7 @@ public static class PlayerBuild
     }
 
     /// <summary>BuildPlayer of one scene with <paramref name="urp"/> as the default pipeline, restored afterwards; the variant counters run meanwhile.</summary>
-    static BuildReport BuildWithUrp(UniversalRenderPipelineAsset urp, string scenePath, string exe, out long wallMs, out bool restored)
+    static BuildReport BuildWithUrp(UniversalRenderPipelineAsset urp, string scenePath, string exe, BuildOptions options, out long wallMs, out bool restored)
     {
         var prevPipeline = GraphicsSettings.defaultRenderPipeline;
         VariantCount.Reset(true);
@@ -656,7 +893,7 @@ public static class PlayerBuild
                 locationPathName = exe,
                 target = BuildTarget.StandaloneWindows64,
                 targetGroup = BuildTargetGroup.Standalone,
-                options = BuildOptions.None,
+                options = options,
             });
         }
         finally

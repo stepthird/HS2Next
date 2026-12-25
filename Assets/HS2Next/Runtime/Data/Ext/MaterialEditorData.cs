@@ -94,7 +94,6 @@ namespace HS2Next.Data.Ext
         {
             /// <summary>Float as invariant text, as stored.</summary>
             public string Value, ValueOriginal;
-            public float ParsedValue => V.ParseFloat(Value, 0);
         }
 
         public class ColorProperty : MaterialPropertyItem

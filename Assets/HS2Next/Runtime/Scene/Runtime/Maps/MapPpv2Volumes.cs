@@ -53,11 +53,11 @@ namespace HS2Next.Scenes.Runtime
             {
                 if (row == null || string.IsNullOrEmpty(row.BundlePath)) return Fail("no map row / bundle", sw);
                 string scene = !string.IsNullOrEmpty(scenePath) ? Path.GetFileNameWithoutExtension(scenePath) : row.FileName;
-                var b = OpenBundle(row, catalog, hs2Root, out key);
-                if (b == null) return Fail("bundle file not found: " + row.BundlePath, sw);
+                var open = LocateBundle(row, catalog, hs2Root, out key);
+                if (open == null) return Fail("bundle file not found: " + row.BundlePath, sw);
                 key += "|" + scene;
                 if (cache.TryGetValue(key, out var hit)) return hit;
-                r = ReadBundle(b, scene);
+                r = ReadBundle(open(), scene);
             }
             catch (Exception e) { r = new MapPpv2Info { Error = e.GetType().Name + ": " + e.Message }; }
             r.Ms = sw.Elapsed.TotalMilliseconds;
@@ -68,8 +68,8 @@ namespace HS2Next.Scenes.Runtime
         static MapPpv2Info Fail(string why, Stopwatch sw) => new MapPpv2Info { Error = why, Ms = sw.Elapsed.TotalMilliseconds };
 
         // The bundle of a map row in the catalog's order: an abdata file of the install first, then the row's zipmod, then any
-        // zipmod shipping the path.
-        static Hs2BundleFile OpenBundle(StudioMap row, ContentCatalog cat, string root, out string key)
+        // zipmod shipping the path. Returns the opener (null when none is found), so the cache is looked up before opening.
+        static Func<Hs2BundleFile> LocateBundle(StudioMap row, ContentCatalog cat, string root, out string key)
         {
             string path = row.BundlePath.Replace('\\', '/');
             if (!string.IsNullOrEmpty(root) && (cat == null || cat.HasRealBundle(path)))
@@ -78,16 +78,17 @@ namespace HS2Next.Scenes.Runtime
                 if (File.Exists(f))
                 {
                     key = f;
-                    return Hs2BundleFile.OpenFile(f, 0, new FileInfo(f).Length, f);
+                    return () => Hs2BundleFile.OpenFile(f, 0, new FileInfo(f).Length, f);
                 }
             }
             var z = row.Zipmod != null && row.Zipmod.HasBundle(path) ? row.Zipmod : cat?.FindZipmodShipping(path);
             if (z != null && z.Index.Entries.TryGetValue("abdata/" + path, out var ze))
             {
-                key = z.Path + "!" + path;
+                string k = z.Path + "!" + path;
+                key = k;
                 return ze.Method == 0
-                    ? Hs2BundleFile.OpenFile(z.Path, ze.DataOffset, ze.Size, key)
-                    : Hs2BundleFile.FromBytes(z.Index.ReadAll(ze), key);
+                    ? (Func<Hs2BundleFile>)(() => Hs2BundleFile.OpenFile(z.Path, ze.DataOffset, ze.Size, k))
+                    : () => Hs2BundleFile.FromBytes(z.Index.ReadAll(ze), k);
             }
             key = path;
             return null;

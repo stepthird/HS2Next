@@ -1,0 +1,12 @@
+{
+  "manifestVersion": 1,
+  "guid": "stp3.test.undressplayerprobe",
+  "name": "Undress player probe",
+  "version": "0.1.0",
+  "apiVersion": "1.3",
+  "assemblies": ["Stp3.Test.UndressPlayerProbe.dll"],
+  "commandPrefixes": ["undressplayer."],
+  "author": "stp3",
+  "license": "CC0-1.0",
+  "description": "Test plugin of the rows UndressCheck.player and UndressRehearsal.player: on the player's main thread, frame brackets of the script phases, take-offs and their frames, the walks' moments in memory, and the times and bytes of tears that no command reports."
+}

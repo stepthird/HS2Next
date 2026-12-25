@@ -31,9 +31,23 @@ def _chunks(raw):
     return out
 
 
+def png_end(data):
+    """The offset just after the PNG's IEND chunk, found by walking the chunks (the bytes 'IEND' can also occur inside
+    another chunk's data); falls back to the first 'IEND' bytes when the signature is missing or the walk runs off."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        p = 8
+        while p + 8 <= len(data):
+            n = struct.unpack(">I", data[p:p + 4])[0]
+            t = data[p + 4:p + 8]
+            p += 12 + n
+            if t == b"IEND":
+                return p
+    return data.index(b"IEND") + 8
+
+
 def load_card(path):
     data = open(path, "rb").read()
-    f = io.BytesIO(data[data.index(b"IEND") + 8:])
+    f = io.BytesIO(data[png_end(data):])
     hdr = {"product": struct.unpack("<i", f.read(4))[0], "marker": _str(f), "version": _str(f),
            "language": struct.unpack("<i", f.read(4))[0], "userID": _str(f), "dataID": _str(f)}
     n = struct.unpack("<i", f.read(4))[0]

@@ -421,11 +421,13 @@ public static partial class BridgeCoreTest
         string other = C30Strs(c.Call(new { cmd = "chara.edit.list", key = f, path = "coord.clothes.top.item", limit = 10000 })["rows"])
             .Select(x => (string)x["ref"]).FirstOrDefault(x => x != cur && x.StartsWith("illusion.hs2#", StringComparison.Ordinal) && x != "illusion.hs2#0");
         if (other == null) { c.Check(false, "keepColours " + keep + ": another top row", cur); return; }
-        c.Ok(new { cmd = "chara.edit.item", key = f, path = "coord.clothes.top.item", @ref = other }, "keepColours " + keep + ": chara.edit.item top → " + other);
+        var ri = c.Ok(new { cmd = "chara.edit.item", key = f, path = "coord.clothes.top.item", @ref = other }, "keepColours " + keep + ": chara.edit.item top → " + other);
         string after = C34J(C30Value(c, f, "coord.clothes.top.colors[0].base"));
         if (keep) c.Check(after == marked, "keepColours on: an item change keeps the colour", marked + " → " + after);
-        else if (after != marked) c.Check(true, "keepColours off: an item change takes the new prefab's colour", marked + " → " + after);
-        else c.Warn("keepColours off: the new prefab's default colour equals the marked one (" + other + "); the switch's effect is not shown by this row");
+        else if (after == marked && C34Warned(ri, "edit.defaultsUnavailable"))
+            c.Warn("keepColours off: no prefab defaults for " + other + " (edit.defaultsUnavailable): the colour stays and the switch's effect is not shown by this row");
+        else c.Check(after != marked, "keepColours off: an item change takes the new prefab's colour",
+            marked + " → " + after + (after == marked ? "; warnings " + Ctx.Short(C34J(ri["warnings"])) : ""));
         while (W1UndoCount(c) > n0) c.Ok(new { cmd = "undo" }, "undo");
         c.Check(W1DocSha(c) == sha0, "keepColours " + keep + ": undo restores the scene");
     }

@@ -41,15 +41,11 @@ namespace HS2Next.Chara.Mosaic
     {
         /// <summary>The member's own mesh (the key) and its copy with the transferred UV0 (null when not a body-surface member).</summary>
         public Mesh Source, Copy;
-        public string BodyName;
-        public long BodyKey;
         /// <summary>Every vertex within <see cref="MosaicUvTransfer.SurfaceDistance"/> of the body (mesh units, body space).</summary>
         public bool BodySurface;
         public float MaxDistance, MedianDistance;
         /// <summary>The transferred UV0 per member vertex (also for members that are not body-surface members).</summary>
         public Vector2[] Uv;
-        /// <summary>The body triangle each vertex was projected onto (index into the body's triangle list / 3).</summary>
-        public int[] Triangle;
         /// <summary>The region with the transferred UVs (body-surface members).</summary>
         public MosaicRegion Region;
         /// <summary>The bone name the two meshes' spaces were matched through (null: the spaces taken as equal).</summary>
@@ -104,7 +100,7 @@ namespace HS2Next.Chara.Mosaic
             long key = BodyKey(bm);
             if (cache.TryGetValue((src, key), out var t)) return t;
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            t = Compute(src, member.bones, bm, body.bones, key);
+            t = Compute(src, member.bones, bm, body.bones);
             t.Milliseconds = sw.Elapsed.TotalMilliseconds;
             cache[(src, key)] = t;
             if (t.Copy) byCopy.Add(t.Copy, t);
@@ -184,9 +180,9 @@ namespace HS2Next.Chara.Mosaic
             return t;
         }
 
-        static MosaicTransfer Compute(Mesh src, Transform[] srcBones, Mesh body, Transform[] bodyBones, long key)
+        static MosaicTransfer Compute(Mesh src, Transform[] srcBones, Mesh body, Transform[] bodyBones)
         {
-            var t = new MosaicTransfer { Source = src, BodyName = body.name, BodyKey = key };
+            var t = new MosaicTransfer { Source = src };
             var toBody = MemberToBody(src, srcBones, body, bodyBones, out t.SharedBone);
             var mv = src.vertices;
             var p = new Vector3[mv.Length];
@@ -206,7 +202,6 @@ namespace HS2Next.Chara.Mosaic
                 if (tb.Intersects(box)) cand.Add(k);
             }
             t.Uv = new Vector2[p.Length];
-            t.Triangle = new int[p.Length];
             var dist = new float[p.Length];
             for (int i = 0; i < p.Length; i++)
             {
@@ -217,9 +212,8 @@ namespace HS2Next.Chara.Mosaic
                     float d = (q - p[i]).sqrMagnitude;
                     if (d < best) { best = d; bk = k; bw = w; }
                 }
-                if (bk < 0) { dist[i] = float.MaxValue; t.Triangle[i] = -1; continue; }
+                if (bk < 0) { dist[i] = float.MaxValue; continue; }
                 dist[i] = Mathf.Sqrt(best);
-                t.Triangle[i] = bk / 3;
                 if (buv.Length == bv.Length) t.Uv[i] = buv[tris[bk]] * bw.x + buv[tris[bk + 1]] * bw.y + buv[tris[bk + 2]] * bw.z;
             }
             if (p.Length > 0)

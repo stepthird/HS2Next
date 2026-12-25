@@ -163,6 +163,7 @@ namespace HS2Next.Scenes.Tests
             Kit.Fails(t, s.AddNodes(new[] { new NodeSpec { Doc = NodeDefaults.Route(null, s.NewId()), ParentId = inner } }), CommandCodes.WrongKind, "add a route inside a route's subtree");
             var nested = new NodeSpec { Doc = NodeDefaults.Route(null, s.NewId()), Children = new[] { new NodeSpec { Doc = NodeDefaults.Route(null, s.NewId()) } } };
             Kit.Fails(t, s.AddNodes(new[] { nested }), CommandCodes.WrongKind, "add a route holding a route");
+            Kit.Ok(t, s.Reorder(r1, s.Model.Roots.Count - 1), "routes reorder");
             Kit.Valid(t, s, "routes");
 
             var o = new SessionOptions { Rules = new TreeRules { AllowRouteReparent = true } };
@@ -170,7 +171,6 @@ namespace HS2Next.Scenes.Tests
             string a = Add(s2, NodeKind.Route), b = Add(s2, NodeKind.Route), f = Add(s2, NodeKind.Folder);
             Kit.Fails(t, s2.Move(b, a, null, -1), CommandCodes.WrongKind, "switch on: route under route");
             Kit.Ok(t, s2.Move(b, f, null, -1), "switch on: route under a folder");
-            Kit.Ok(t, s.Reorder(r1, s.Model.Roots.Count - 1), "routes reorder");
             Kit.Valid(t, s2, "route switch");
         }
 

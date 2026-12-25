@@ -28,7 +28,6 @@ namespace HS2Next.UI.Panels
         public string Point;
         /// <summary>RoutePoint rows: the point's index in route.points (0 = the start point); RoutePoints rows: the count.</summary>
         public int Index = -1;
-        public int Depth;
         public readonly List<TreeRow> Children = new List<TreeRow>();
         public TreeRow Parent;
         /// <summary>The text filter matched this row itself (not only a descendant).</summary>
@@ -60,9 +59,6 @@ namespace HS2Next.UI.Panels
             return id;
         }
 
-        /// <summary>The int id of a node's row (allocated when the node had none yet).</summary>
-        public int RowIdOfNode(string nodeId) => IdOf(nodeId);
-
         public TreeRow Row(int id) => byId.TryGetValue(id, out var r) ? r : null;
         public TreeRow RowOfNode(string nodeId) => nodeId != null && byNode.TryGetValue(nodeId, out var r) ? r : null;
 
@@ -84,20 +80,20 @@ namespace HS2Next.UI.Panels
             label = label ?? (n => n.Label);
             foreach (var n in model.Roots)
             {
-                var r = BuildNode(model, n, 0, null, q, label);
+                var r = BuildNode(model, n, null, q, label);
                 if (r != null) Roots.Add(r);
             }
         }
 
-        TreeRow BuildNode(SceneModel model, TreeNode n, int depth, TreeRow parent, SearchQuery q, Func<TreeNode, string> label)
+        TreeRow BuildNode(SceneModel model, TreeNode n, TreeRow parent, SearchQuery q, Func<TreeNode, string> label)
         {
-            var row = new TreeRow { Id = IdOf(n.Id), Kind = TreeRowKind.Node, NodeId = n.Id, Depth = depth, Parent = parent };
+            var row = new TreeRow { Id = IdOf(n.Id), Kind = TreeRowKind.Node, NodeId = n.Id, Parent = parent };
             row.Matched = q.IsEmpty || q.Matches(SearchText.Normalize(label(n)), null, null);
             if (n.Kind == NodeKind.Chara) BuildCharaChildren(model, n, row, q, label);
             else
                 foreach (var c in n.Children)
                 {
-                    var cr = BuildNode(model, c, depth + 1, row, q, label);
+                    var cr = BuildNode(model, c, row, q, label);
                     if (cr != null) row.Children.Add(cr);
                 }
             if (n.Kind == NodeKind.Route && (q.IsEmpty || row.Matched)) BuildRoutePoints(n, row);
@@ -115,7 +111,7 @@ namespace HS2Next.UI.Panels
             {
                 if (c.Point == null)
                 {
-                    var direct = BuildNode(model, c, row.Depth + 1, row, q, label);
+                    var direct = BuildNode(model, c, row, q, label);
                     if (direct != null) row.Children.Add(direct);
                     continue;
                 }
@@ -123,16 +119,16 @@ namespace HS2Next.UI.Panels
                 int gno = g?.No ?? -1;   // -1 = a stored point no group offers (kept verbatim)
                 if (!groupRows.TryGetValue(gno, out var gr))
                 {
-                    gr = new TreeRow { Id = IdOf(GroupKey(n.Id, gno)), Kind = TreeRowKind.Group, NodeId = n.Id, GroupNo = gno, Depth = row.Depth + 1, Parent = row };
+                    gr = new TreeRow { Id = IdOf(GroupKey(n.Id, gno)), Kind = TreeRowKind.Group, NodeId = n.Id, GroupNo = gno, Parent = row };
                     groupRows[gno] = gr;
                 }
                 if (!pointRows.TryGetValue(c.Point, out var pr))
                 {
-                    pr = new TreeRow { Id = IdOf(PointKey(n.Id, c.Point)), Kind = TreeRowKind.Point, NodeId = n.Id, GroupNo = gno, Point = c.Point, Depth = row.Depth + 2, Parent = gr };
+                    pr = new TreeRow { Id = IdOf(PointKey(n.Id, c.Point)), Kind = TreeRowKind.Point, NodeId = n.Id, GroupNo = gno, Point = c.Point, Parent = gr };
                     pointRows[c.Point] = pr;
                     gr.Children.Add(pr);
                 }
-                var cr = BuildNode(model, c, row.Depth + 3, pr, q, label);
+                var cr = BuildNode(model, c, pr, q, label);
                 if (cr != null) pr.Children.Add(cr);
             }
             // groups in table order (canonical child order already sorts the points by rank)
@@ -153,12 +149,12 @@ namespace HS2Next.UI.Panels
         void BuildRoutePoints(TreeNode n, TreeRow row)
         {
             if (!(n.State is HS2Next.Save.RouteNodeState st) || st.Points == null) return;
-            var g = new TreeRow { Id = IdOf(RoutePointsKey(n.Id)), Kind = TreeRowKind.RoutePoints, NodeId = n.Id, Depth = row.Depth + 1, Parent = row, Index = st.Points.Count };
+            var g = new TreeRow { Id = IdOf(RoutePointsKey(n.Id)), Kind = TreeRowKind.RoutePoints, NodeId = n.Id, Parent = row, Index = st.Points.Count };
             for (int i = 0; i < st.Points.Count; i++)
             {
                 var p = st.Points[i];
                 if (p?.Id == null) continue;
-                var pr = new TreeRow { Id = IdOf(RoutePointKey(n.Id, p.Id)), Kind = TreeRowKind.RoutePoint, NodeId = n.Id, Point = p.Id, Index = i, Depth = row.Depth + 2, Parent = g };
+                var pr = new TreeRow { Id = IdOf(RoutePointKey(n.Id, p.Id)), Kind = TreeRowKind.RoutePoint, NodeId = n.Id, Point = p.Id, Index = i, Parent = g };
                 g.Children.Add(pr);
                 Register(pr);
             }

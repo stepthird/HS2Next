@@ -49,11 +49,11 @@ namespace HS2Next.UI.Plugins
 
         /// <summary>The host row of the same kind and settings (no model path: the value comes from the read command); the
         /// number arithmetic (display scale, typed clamp, grid) is the host's.</summary>
-        public FieldSpec ToFieldSpec(string viewPath = null)
+        public FieldSpec ToFieldSpec()
         {
             var s = new FieldSpec
             {
-                Path = viewPath, Kind = PluginFormRules.FieldKindOf(Kind), LabelKey = LabelKey, TooltipKey = TooltipKey,
+                Kind = PluginFormRules.FieldKindOf(Kind), LabelKey = LabelKey, TooltipKey = TooltipKey,
                 Min = Min, Max = Max, TypedMin = TypedMin, TypedMax = TypedMax, Whole = Whole || Kind == RowKind.Int,
                 Format = Format, Scale = Scale == 0 ? 1 : Scale, Grid = Grid, GridTruncate = GridTruncate, Wrap360 = Wrap360,
                 Nullable = Nullable, ReadOnly = ReadOnly, ColorAlpha = ColorAlpha, CategoryFemale = CategoryFemale,
@@ -108,8 +108,6 @@ namespace HS2Next.UI.Plugins
     public static class PluginFormRules
     {
         public const string ElementPrefix = "plugin-form-";
-        /// <summary>The regions a panel form may use.</summary>
-        public static readonly IReadOnlyList<string> Regions = LayoutRegions.All;
         /// <summary>The node kinds an inspector section form may use.</summary>
         public static readonly IReadOnlyList<string> Kinds = new[] { "chara", "item", "light", "camera", "folder", "route" };
         /// <summary>The host's push sources (the push grids of its own rows).</summary>
@@ -344,13 +342,35 @@ namespace HS2Next.UI.Plugins
         /// <summary>A string, or JSON null.</summary>
         public static JToken Text(string s) => s == null ? (JToken)JValue.CreateNull() : new JValue(s);
 
-        /// <summary>Both values are the same JSON (null and absent are the same).</summary>
+        /// <summary>Both values are the same JSON: numbers by value (at float32 precision unless both are whole),
+        /// also inside arrays and objects; null and absent are the same.</summary>
         public static bool Same(JToken a, JToken b)
         {
             bool an = a == null || a.Type == JTokenType.Null, bn = b == null || b.Type == JTokenType.Null;
             if (an || bn) return an && bn;
-            if (IsNumber(a) && IsNumber(b)) return (double)a == (double)b;
+            if (IsNumber(a) && IsNumber(b)) return SameNumber(a, b);
+            if (a is JArray xa && b is JArray xb)
+            {
+                if (xa.Count != xb.Count) return false;
+                for (int i = 0; i < xa.Count; i++) if (!Same(xa[i], xb[i])) return false;
+                return true;
+            }
+            if (a is JObject oa && b is JObject ob)
+            {
+                foreach (var p in oa.Properties()) if (!Same(p.Value, ob[p.Name])) return false;
+                foreach (var p in ob.Properties()) if (oa[p.Name] == null && p.Value.Type != JTokenType.Null) return false;
+                return true;
+            }
             return JToken.DeepEquals(a, b);
+        }
+
+        // Two whole numbers compare exactly, so large whole rows never collapse; otherwise the numbers are the same
+        // when they agree at float32, the precision the colour and vector widgets keep.
+        static bool SameNumber(JToken a, JToken b)
+        {
+            if (a.Type == JTokenType.Integer && b.Type == JTokenType.Integer) return JToken.DeepEquals(a, b);
+            double x = (double)a, y = (double)b;
+            return x == y || (float)x == (float)y;
         }
 
         /// <summary>A short description of a value for the log.</summary>

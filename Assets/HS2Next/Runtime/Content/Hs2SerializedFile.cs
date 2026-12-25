@@ -63,11 +63,9 @@ namespace HS2Next.Content
         public string FilePath { get; private set; }
         public int Version { get; private set; }
         public string UnityVersion { get; private set; }
-        public int TargetPlatform { get; private set; }
         public bool HasTypeTrees { get; private set; }
         public long FileSize { get; private set; }
         public long DataOffset { get; private set; }
-        public IReadOnlyList<int> TypeClassIds => typeClassIds;
         public IReadOnlyList<Hs2SerializedObject> Objects => objects;
         public IReadOnlyList<Hs2SerializedExternal> Externals => externals;
 
@@ -93,13 +91,6 @@ namespace HS2Next.Content
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
                 f.ReadHeader(fs);
             return f;
-        }
-
-        /// <summary>A serialized file held in memory (<paramref name="label"/> names it in messages); see <see cref="Open"/>.</summary>
-        public static Hs2SerializedFile FromBytes(byte[] data, string label)
-        {
-            if (data == null) throw new ArgumentNullException(nameof(data));
-            return FromStream(() => new MemoryStream(data, false), label);
         }
 
         /// <summary>A serialized file held in memory at <paramref name="data"/>[<paramref name="offset"/>, +<paramref name="count"/>)
@@ -166,7 +157,7 @@ namespace HS2Next.Content
         {
             int v = Version;
             UnityVersion = r.CString();
-            TargetPlatform = r.I32();
+            r.I32();   // target platform (not used)
             HasTypeTrees = v >= 13 && r.U8() != 0;
             int typeCount = r.I32();
             if (typeCount < 0 || typeCount > 100000) throw new Hs2SerializedFileException("type count " + typeCount);
@@ -356,7 +347,7 @@ namespace HS2Next.Content
                 prevEnd = o.Start + o.Size;
             }
             long total = FileSize + shift;
-            if (total > int.MaxValue || (Version < 22 && total > uint.MaxValue)) throw new Hs2SerializedFileException("serialized file too large to rewrite");
+            if (total > int.MaxValue) throw new Hs2SerializedFileException("serialized file too large to rewrite");
             var r = new byte[total];
             Buffer.BlockCopy(buf, offset, r, 0, (int)DataOffset);
             long lastEnd = DataOffset;
@@ -450,7 +441,7 @@ namespace HS2Next.Content
             r.Skip((long)preload * pptr);
             int n = r.I32();
             if (n < 0 || n > 10000000) throw new Hs2SerializedFileException("container size " + n);
-            var keys = new List<string>(n);
+            var keys = new List<string>(Math.Min(n, (r.Length - r.Position) / 4));
             for (int i = 0; i < n; i++)
             {
                 keys.Add(r.AlignedString());
@@ -510,7 +501,6 @@ namespace HS2Next.Content
 
         public int Position => p;
         public int Length => b.Length;
-        public bool AtEnd => p == b.Length;
 
         void Need(long n)
         {
@@ -574,11 +564,6 @@ namespace HS2Next.Content
         public bool IsArray => (TypeFlags & 1) != 0;
         /// <summary>The stream is aligned to 4 bytes after this field.</summary>
         public bool AlignAfter => (MetaFlag & 0x4000) != 0;
-        public Hs2TypeNode Child(string name)
-        {
-            foreach (var c in Children) if (c.Name == name) return c;
-            return null;
-        }
 
         int fixedSize = int.MinValue;
 
@@ -751,12 +736,6 @@ namespace HS2Next.Content
             if (into != null && n.Name != null && !into.ContainsKey(n.Name)) into[n.Name] = f;
             return f;
         }
-
-        /// <summary>
-        /// True when an object's bytes end before its type tree does (a read past the object's end); false when the whole tree
-        /// reads. Other layouts the walker does not know count as complete.
-        /// </summary>
-        public static bool IsTruncated(Hs2TypeNode root, Hs2ObjectBytes r) => ZeroTail(root, r) != 0;
 
         /// <summary>
         /// How an object's bytes end against its type tree: 0 when the whole tree reads (or the tree has a layout the walker
@@ -993,6 +972,11 @@ namespace HS2Next.Content
             if (FormatVersion >= 7) o = (o + 15) & ~15;
             bool infoAtEnd = (flags & 0x80) != 0;
             long infoPos = infoAtEnd ? length - cInfo : o;
+            // sizes the file cannot hold are structural errors (the bundle is refused), not a read before the header or a
+            // huge allocation
+            if (infoAtEnd && cInfo > length - o) throw new Hs2SerializedFileException("bundle: blocks info of " + cInfo + " bytes outside the file");
+            if (uInfo > int.MaxValue - 64 || cInfo > int.MaxValue - 64)
+                throw new Hs2SerializedFileException("bundle: blocks info of " + Math.Max(uInfo, cInfo) + " bytes is malformed (over 2 GB)");
             var ci = readAt(infoPos, (int)cInfo);
             if (ci.Length != cInfo) throw new Hs2SerializedFileException("bundle: blocks info truncated");
             var info = Decompress(ci, (int)uInfo, (int)(flags & 0x3F), "blocks info", Lzma);
@@ -1117,22 +1101,7 @@ namespace HS2Next.Content
                 renamed[stem] = to;
             }
 
-            long total = 0;
-            foreach (var bk in blocks) total += bk.USize;
-            if (total > int.MaxValue - 4096) throw new Hs2SerializedFileException("bundle: " + total + " bytes are too large to rewrite in memory");
-            var data = new byte[total];
-            for (int i = 0; i < blocks.Count; i++)
-            {
-                var bk = blocks[i];
-                byte[] d;
-                if (!cache.TryGetValue(i, out d))
-                {
-                    var c = readAt(bk.COffset, (int)bk.CSize);
-                    if (c.Length != bk.CSize) throw new Hs2SerializedFileException("bundle: block " + i + " truncated");
-                    d = Decompress(c, (int)bk.USize, bk.Flags & 0x3F, "block " + i, Lzma);
-                }
-                Buffer.BlockCopy(d, 0, data, (int)bk.UOffset, d.Length);
-            }
+            var data = UncompressedData("rewrite");
             foreach (var kv in renamed) replaced += ReplaceAll(data, Encoding.UTF8.GetBytes(kv.Key), Encoding.UTF8.GetBytes(kv.Value));
 
             // blocks info: the data hash (zeros), the blocks (each stored), the nodes with their new names
@@ -1208,11 +1177,14 @@ namespace HS2Next.Content
         static void PutStr(Stream s, string v) { var b = Encoding.UTF8.GetBytes(v); s.Write(b, 0, b.Length); s.WriteByte(0); }
 
         /// <summary>The bundle's uncompressed data stream (every block decompressed). Throws over 2 GB.</summary>
-        public byte[] AllData()
+        public byte[] AllData() => UncompressedData("read");
+
+        // The body of AllData; verb names the purpose in the over-2-GB message.
+        byte[] UncompressedData(string verb)
         {
             long total = 0;
             foreach (var bk in blocks) total += bk.USize;
-            if (total > int.MaxValue - 4096) throw new Hs2SerializedFileException("bundle: " + total + " bytes are too large to read in memory");
+            if (total > int.MaxValue - 4096) throw new Hs2SerializedFileException("bundle: " + total + " bytes are too large to " + verb + " in memory");
             var data = new byte[total];
             for (int i = 0; i < blocks.Count; i++)
             {
@@ -1424,9 +1396,12 @@ namespace HS2Next.Content
     /// <summary>LZ4 block-format decoder (the LZ4 and LZ4HC blocks of UnityFS bundles).</summary>
     public static class Hs2Lz4
     {
-        /// <summary>Decodes one LZ4 block into exactly <paramref name="outSize"/> bytes; throws on malformed input.</summary>
+        /// <summary>Decodes one LZ4 block into exactly <paramref name="outSize"/> bytes; throws on malformed input (also a
+        /// declared size the block cannot produce: one input byte yields at most 255 output bytes).</summary>
         public static byte[] Decode(byte[] src, int outSize)
         {
+            if (outSize < 0 || outSize > 255L * src.Length + 64)
+                throw new Hs2SerializedFileException("lz4: declared size " + outSize + " exceeds what " + src.Length + " bytes can hold");
             var dst = new byte[outSize];
             int s = 0, d = 0;
             while (s < src.Length)
@@ -1436,9 +1411,9 @@ namespace HS2Next.Content
                 if (lit == 15)
                 {
                     int b;
-                    do { if (s >= src.Length) throw Bad(); b = src[s++]; lit += b; } while (b == 255);
+                    do { if (s >= src.Length) throw Bad(); b = src[s++]; lit += b; if (lit > src.Length - s) throw Bad(); } while (b == 255);
                 }
-                if (s + lit > src.Length || d + lit > outSize) throw Bad();
+                if (lit > src.Length - s || lit > outSize - d) throw Bad();
                 Buffer.BlockCopy(src, s, dst, d, lit);
                 s += lit;
                 d += lit;
@@ -1451,10 +1426,10 @@ namespace HS2Next.Content
                 if (len == 15)
                 {
                     int b;
-                    do { if (s >= src.Length) throw Bad(); b = src[s++]; len += b; } while (b == 255);
+                    do { if (s >= src.Length) throw Bad(); b = src[s++]; len += b; if (len > outSize - d) throw Bad(); } while (b == 255);
                 }
                 len += 4;
-                if (d + len > outSize) throw Bad();
+                if (len > outSize - d) throw Bad();
                 int m = d - off;
                 if (off >= len) { Buffer.BlockCopy(dst, m, dst, d, len); d += len; }
                 else for (int i = 0; i < len; i++) dst[d++] = dst[m++];

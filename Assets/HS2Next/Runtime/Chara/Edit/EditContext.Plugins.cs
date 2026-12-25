@@ -352,8 +352,12 @@ namespace HS2Next.Chara.Edit
         /// <summary>Step 7 of an edit: the final stage again from the state before the build's final stage.</summary>
         public void ReapplyFinal()
         {
-            if (Ctx.Ext == null || Ctx.Options == null || !Ctx.Options.Enabled) return;
+            // the modules are skipped by CharaExtApplier.Apply itself; plugins' Final hooks run in every build, so again here
+            bool modules = Ctx.Ext != null && Ctx.Options != null && Ctx.Options.Enabled;
+            if (!modules && !CharaBuildHooks.Any(HookStage.Final)) return;
             if (beforeFinal != null) Ctx.Stats.Set(beforeFinal, FinalFields);
+            // objects destroyed by part swaps since the build are never restored: drop their entries
+            foreach (var dead in finalActivity.Keys.Where(fk => !fk).ToList()) finalActivity.Remove(dead);
             foreach (var kv in finalActivity) if (kv.Key) kv.Key.SetActive(kv.Value);
             foreach (var r in invisibleDisabled) if (r) r.enabled = true;
             var bones = Ctx.Bones ? Ctx.Bones : Ctx.Root ? Ctx.Root.GetComponent<BoneModifierApplier>() : null;
@@ -423,14 +427,14 @@ namespace HS2Next.Chara.Edit
         {
             if (!ExtOn(o => o.MoreAccessories)) return;
             var st = Ctx.Stats;
-            int used = 0, loaded = 0, hidden = 0;
+            int used = 0, loaded = 0;
             foreach (var a in Ctx.Accessories)
             {
                 if (a == null || !a.Extra || a.IsEmpty) continue;
                 used++;
-                if (a.Object) { loaded++; if (!a.Show) hidden++; }
+                if (a.Object) loaded++;
             }
-            st.ExtraSlotsUsed = used; st.ExtraSlotsLoaded = loaded; st.ExtraSlotsHidden = hidden;
+            st.ExtraSlotsUsed = used; st.ExtraSlotsLoaded = loaded;
         }
     }
 }

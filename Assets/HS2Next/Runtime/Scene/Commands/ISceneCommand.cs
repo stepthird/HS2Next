@@ -33,8 +33,6 @@ namespace HS2Next.Scenes
         public IReadOnlyList<SceneChange> Changes => changes;
         public int Count => changes.Count;
 
-        public void Add(SceneChange c) { if (c != null) changes.Add(c); }
-
         public void NodeAdded(TreeNode n) => changes.Add(new SceneChange(SceneChangeKind.NodeAdded, n.Id));
         public void NodeRemoved(TreeNode n) => changes.Add(new SceneChange(SceneChangeKind.NodeRemoved, n.Id));
         public void NodeMoved(TreeNode n, string oldParentId, string oldPoint, int oldIndex) =>
@@ -42,8 +40,5 @@ namespace HS2Next.Scenes
         public void NodeChanged(string nodeId, string path) => changes.Add(new SceneChange(SceneChangeKind.NodeChanged, nodeId, path));
         public void SceneChanged(string path) => changes.Add(new SceneChange(SceneChangeKind.SceneChanged, null, path));
         public void AppearanceChanged(string nodeId) => changes.Add(new SceneChange(SceneChangeKind.AppearanceChanged, nodeId));
-
-        internal void AddRange(ChangeSink other) => changes.AddRange(other.changes);
-        internal void Clear() => changes.Clear();
     }
 }

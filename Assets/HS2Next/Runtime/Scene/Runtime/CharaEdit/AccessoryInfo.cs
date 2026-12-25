@@ -3,8 +3,8 @@
 // sets, the row's Parent column, dynamic bones and colliders — read from the realization (CharaContext.Accessories through
 // AccessoryReport), so the page shows what is drawn. A node without a built realization (a card-backed node, a failed load,
 // not built yet) has no facts. The node is resolved over the scene runtimes this class was shown: Track(rt) (weak, newest
-// first; called by the callers that have a runtime, e.g. StudioOps.MakerGateHolds) or the static TrySlotReport(rt, …),
-// which tracks too. The facts of a character are cached until its editor flushes again (CachedFacts); the reports are not.
+// first; called by the callers that have a runtime, e.g. StudioOps.MakerGateHolds). The facts of a character are cached
+// until its editor flushes again (CachedAccessoryFacts).
 // Implements IAccessoryInfo (MakerServices.Accessories) with the Unity-free AccessoryFacts.
 using System;
 using System.Collections.Generic;
@@ -53,38 +53,6 @@ namespace HS2Next.Scenes.Runtime
             return false;
         }
 
-        /// <summary>The facts of build slot <paramref name="slot"/> of node <paramref name="nodeId"/>'s built character in the
-        /// tracked runtimes (newest first); false when no tracked runtime has it built or the slot holds no accessory.</summary>
-        public bool TrySlotFacts(string nodeId, int slot, out AccessoryReport.PrefabFacts facts)
-        {
-            facts = null;
-            if (string.IsNullOrEmpty(nodeId) || slot < 0) return false;
-            foreach (var rt in Tracked())
-            {
-                var ctx = Built(rt, nodeId);
-                if (ctx != null) { facts = CachedFacts(ctx, slot); return facts != null; }
-            }
-            return false;
-        }
-
-        /// <summary>The build slot and facts of accessory <paramref name="accessoryId"/> of node <paramref name="nodeId"/>'s built
-        /// character (tracked runtimes, newest first); false when not built or the build's table has no slot for the id.</summary>
-        public bool TryAccessoryFacts(string nodeId, string accessoryId, out int slot, out AccessoryReport.PrefabFacts facts)
-        {
-            slot = -1; facts = null;
-            if (string.IsNullOrEmpty(nodeId) || accessoryId == null) return false;
-            foreach (var rt in Tracked())
-            {
-                var ctx = Built(rt, nodeId);
-                if (ctx == null) continue;
-                slot = AccessoryReport.SlotOfAccessory(ctx, accessoryId);
-                if (slot < 0) return false;
-                facts = CachedFacts(ctx, slot);
-                return facts != null;
-            }
-            return false;
-        }
-
         // ---- the facts cache: per built character, valid while its editor's flush count is unchanged (every change of what the
         // facts read — an item, category or parent change, a slot add / remove / move, a coordinate apply, an undo — goes through
         // the character's units and so through a flush that counts; a rebuild makes a new character context).
@@ -95,10 +63,9 @@ namespace HS2Next.Scenes.Runtime
             public readonly Dictionary<int, Entry> Slots = new Dictionary<int, Entry>();
         }
 
-        /// <summary>One slot's facts in both forms (null members: the slot holds no accessory / its object is not loaded).</summary>
+        /// <summary>One slot's facts (null: the slot holds no accessory / its object is not loaded).</summary>
         sealed class Entry
         {
-            public AccessoryReport.PrefabFacts Prefab;
             public AccessoryFacts Facts;
         }
 
@@ -110,12 +77,8 @@ namespace HS2Next.Scenes.Runtime
         public static int FactsBuilt { get; private set; }
         public static int FactsFromCache { get; private set; }
 
-        /// <summary>The facts of build slot <paramref name="slot"/> of a built character (a copy), from the cache while the
-        /// character's editor has not flushed since they were read; null when the slot holds no accessory.</summary>
-        public static AccessoryReport.PrefabFacts CachedFacts(CharaContext ctx, int slot) => CachedEntry(ctx, slot)?.Prefab?.Copy();
-
-        /// <summary>The facts of build slot <paramref name="slot"/> as the Unity-free AccessoryFacts (a copy, cached as
-        /// <see cref="CachedFacts"/>); null when the slot holds no accessory or its object is not loaded.</summary>
+        /// <summary>The facts of build slot <paramref name="slot"/> as the Unity-free AccessoryFacts (a copy, cached per editor
+        /// flush); null when the slot holds no accessory or its object is not loaded.</summary>
         public static AccessoryFacts CachedAccessoryFacts(CharaContext ctx, int slot) => CachedEntry(ctx, slot)?.Facts?.Clone();
 
         static Entry CachedEntry(CharaContext ctx, int slot)
@@ -146,7 +109,7 @@ namespace HS2Next.Scenes.Runtime
         {
             var r = AccessoryReport.SlotOf(ctx, slot, false, false);
             if (r == null || r.Category < 351 || r.Category > 363) return new Entry();
-            return new Entry { Prefab = r.Facts, Facts = r.Loaded ? ToFacts(r) : null };
+            return new Entry { Facts = r.Loaded ? ToFacts(r) : null };
         }
 
         /// <summary>The Unity-free facts of a slot report (the realized slot object's CmpAccessory, the row's columns and the
@@ -186,56 +149,6 @@ namespace HS2Next.Scenes.Runtime
                 runtimes.Add(new WeakReference<SceneRuntime>(rt));
             }
         }
-
-        /// <summary>The report of build slot <paramref name="slot"/> of node <paramref name="nodeId"/> in the tracked runtimes
-        /// (newest first); false when no tracked runtime has it built.</summary>
-        public bool TrySlotReport(string nodeId, int slot, out AccessoryReport.SlotReport report, bool served = false)
-        {
-            report = null;
-            if (string.IsNullOrEmpty(nodeId) || slot < 0) return false;
-            foreach (var rt in Tracked())
-            {
-                var ctx = Built(rt, nodeId);
-                if (ctx != null) { report = AccessoryReport.SlotOf(ctx, slot, served); return report != null; }
-            }
-            return false;
-        }
-
-        /// <summary>The report of build slot <paramref name="slot"/> of node <paramref name="nodeId"/> in <paramref name="rt"/>
-        /// (tracks the runtime); false when the node is not a built character there.</summary>
-        public static bool TrySlotReport(SceneRuntime rt, string nodeId, int slot, out AccessoryReport.SlotReport report, bool served = false)
-        {
-            report = null;
-            Track(rt);
-            if (slot < 0) return false;
-            var ctx = Built(rt, nodeId);
-            if (ctx == null) return false;
-            report = AccessoryReport.SlotOf(ctx, slot, served);
-            return report != null;
-        }
-
-        /// <summary>The report of the slot holding accessory <paramref name="accessoryId"/> of node <paramref name="nodeId"/> in
-        /// <paramref name="rt"/> (tracks the runtime); false when not built there or the id has no build slot.</summary>
-        public static bool TryAccessoryReport(SceneRuntime rt, string nodeId, string accessoryId, out AccessoryReport.SlotReport report, bool served = false)
-        {
-            report = null;
-            Track(rt);
-            var ctx = Built(rt, nodeId);
-            if (ctx == null) return false;
-            report = AccessoryReport.AccessoryOf(ctx, accessoryId, served);
-            return report != null;
-        }
-
-        /// <summary>The whole accessory report of node <paramref name="nodeId"/> in <paramref name="rt"/>; null when the node is
-        /// not a built character there.</summary>
-        public static AccessoryReport ReportOf(SceneRuntime rt, string nodeId, bool served = false)
-        {
-            var ctx = Built(rt, nodeId);
-            return ctx == null ? null : AccessoryReport.Of(ctx, served);
-        }
-
-        /// <summary>The built character of node <paramref name="nodeId"/> in <paramref name="rt"/> (null when not built there).</summary>
-        public static CharaContext ContextOf(SceneRuntime rt, string nodeId) => Built(rt, nodeId);
 
         static SceneRuntime[] Tracked()
         {

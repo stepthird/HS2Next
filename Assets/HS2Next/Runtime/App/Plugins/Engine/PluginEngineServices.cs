@@ -3,7 +3,8 @@
 // typed material overrides, the additive mosaic, shader supplies, skin layers and rebuild requests outside builds, the
 // experimental UI registration, the viewport tools (PluginViewportTools: the plugin's tool behind its fault wrapper, ended
 // when the plugin leaves), the map query, the character stages (PluginCharaStages: the plugin's stage behind its fault wrapper, taken
-// off when the plugin leaves) and the item rows (PluginItemRows: the plugin's item groups, removed when the plugin leaves).
+// off when the plugin leaves), the item rows (PluginItemRows: the plugin's item groups, removed when the plugin leaves) and the cloth services (PluginCloth:
+// the plugin's colliders of the scene's cloth, taken off when the plugin leaves).
 // Everything a plugin registers here is owned by its GUID: build hooks and FK node providers under "<guid>/<id>" (so the
 // build statistics and the build log name the plugin), skin layers under "<guid>/<id>", supplies on the shader map's owner
 // stack, UI entries under "<guid>/<id>", item groups by its GUID; Unload removes all of it (mosaic members a plugin added
@@ -49,7 +50,7 @@ namespace HS2Next.App.Plugins.Engine
     public sealed class PluginEngineServices : IUnityPluginServices, IShaderSupply
     {
         readonly PluginGuard guard;
-        readonly Action<string> logInfo, logWarning;
+        readonly Action<string> logWarning;
         readonly Func<SceneRuntime> runtime;
         readonly Func<UiContext> uiContext;
         readonly HookRegistry hooks;
@@ -59,22 +60,21 @@ namespace HS2Next.App.Plugins.Engine
         IMapQuery map;
         PluginCharaStages stages;
         PluginItemRows itemRows;
+        PluginCloth cloth;
         readonly HashSet<Renderer> loggedRefusals = new HashSet<Renderer>();
         int mosaicProtected;
         bool unloaded;
 
         /// <param name="guid">The plugin's GUID (the owner of everything registered here).</param>
         /// <param name="guard">The plugin's fault wrapper.</param>
-        /// <param name="logInfo">The plugin's log (info lines).</param>
         /// <param name="logWarning">The plugin's log (warnings).</param>
         /// <param name="runtime">The current scene runtime, or null (node lookups then give null).</param>
         /// <param name="ui">The UI context, or null when the UI does not run (Ui is then null).</param>
-        public PluginEngineServices(string guid, PluginGuard guard, Action<string> logInfo, Action<string> logWarning, Func<SceneRuntime> runtime, Func<UiContext> ui)
+        public PluginEngineServices(string guid, PluginGuard guard, Action<string> logWarning, Func<SceneRuntime> runtime, Func<UiContext> ui)
         {
             if (string.IsNullOrEmpty(guid)) throw new ArgumentException("a plugin GUID is needed", nameof(guid));
             Guid = guid;
             this.guard = guard ?? new PluginGuard(guid, logWarning);
-            this.logInfo = logInfo ?? (_ => { });
             this.logWarning = logWarning ?? (_ => { });
             this.runtime = runtime ?? (() => null);
             uiContext = ui ?? (() => null);
@@ -121,6 +121,7 @@ namespace HS2Next.App.Plugins.Engine
             tools?.Close();
             stages?.Close();
             itemRows?.Close();
+            cloth?.Close();
             unloaded = true;
             DropRuntimeLayers();
             CharaBuildHooks.UnregisterOwner(Guid);
@@ -269,7 +270,6 @@ namespace HS2Next.App.Plugins.Engine
             string src = LayerSource(id);
             int type = KindOf(kind);
             if (texture == null && (png == null || !ExtTextures.TrySize(png, out _, out _))) return null;
-            if (png == null && !texture) return null;
             return new SkinLayer
             {
                 TexType = type, Image = png != null ? (byte[])png.Clone() : null, Texture = png == null ? texture : null,
@@ -415,8 +415,20 @@ namespace HS2Next.App.Plugins.Engine
             }
         }
 
-        /// <summary>The plugin's item groups in the Studio list.</summary>
+        /// <summary>The plugin's item groups in the Studio list (plugin.list itemGroups).</summary>
         public int ItemRowGroups => itemRows?.Count ?? 0;
+
+        public ICloth Cloth
+        {
+            get
+            {
+                CheckLoaded();
+                return cloth ?? (cloth = new PluginCloth(guard, runtime));
+            }
+        }
+
+        /// <summary>The plugin's colliders of the scene's cloth (plugin.list clothColliders).</summary>
+        public int ClothColliders => cloth?.Count ?? 0;
 
         // ------------------------------------------------------------ IShaderSupply
 
@@ -485,7 +497,7 @@ namespace HS2Next.App.Plugins.Engine
         {
             mosaicProtected++;
             if (r && loggedRefusals.Add(r))
-                logWarning("[plugin " + Guid + "] " + what + " on " + (r ? r.name : "a renderer") + " refused: the mosaic set is protected");
+                logWarning("[plugin " + Guid + "] " + what + " on " + r.name + " refused: the mosaic set is protected");
             runtime()?.ReportOnce(FindingSeverity.Warning, MosaicSet.ProtectedCode, nodeId, "plugin " + Guid + ": " + what + " on a mosaic member refused");
         }
 
@@ -502,8 +514,6 @@ namespace HS2Next.App.Plugins.Engine
         internal void Fault(string hook, Exception e) => guard.Count(hook, e);
 
         internal bool Faulted => guard.Faulted;
-
-        internal void Info(string line) => logInfo("[plugin " + Guid + "] " + line);
 
         // ============================================================ build hooks
 
@@ -534,12 +544,14 @@ namespace HS2Next.App.Plugins.Engine
                 CharaBuildHooks.RegisterOwned(s.Guid, full, st, a =>
                 {
                     if (s.Faulted || s.unloaded) return;
+                    s.guard.Enter();
                     try { run(new HookArgsView(s, a, id)); }
                     catch (Exception e)
                     {
                         s.Fault(hookName, e);
                         throw;      // the build counts it in its statistics and goes on
                     }
+                    finally { s.guard.Exit(); }
                 }, order, path => s.Reasserted(full, path));
             }
 
@@ -557,12 +569,18 @@ namespace HS2Next.App.Plugins.Engine
                 CharaBuildHooks.RegisterFkNodesOwned(s.Guid, s.Prefix + id, catalog =>
                 {
                     if (s.Faulted || s.unloaded) return null;
-                    var rows = s.Run("fk nodes " + id, () => provider(), null);
-                    if (rows == null) return null;
+                    // the plugin's list is copied inside the guard: its enumeration is plugin code too
+                    var l = s.Run<List<FkRow>>("fk nodes " + id, () =>
+                    {
+                        var rows = provider();
+                        if (rows == null) return null;
+                        var c = new List<FkRow>(rows.Count);
+                        foreach (var r in rows)
+                            c.Add(new FkRow { No = r.No, Name = r.Name, GroupColumn = r.GroupColumn, Level = r.Level, SyncNo = r.SyncNo, Additional = true });
+                        return c;
+                    }, null);
+                    if (l == null) return null;
                     var set = new FkNodeSet();
-                    var l = new List<FkRow>(rows.Count);
-                    foreach (var r in rows)
-                        l.Add(new FkRow { No = r.No, Name = r.Name, GroupColumn = r.GroupColumn, Level = r.Level, SyncNo = r.SyncNo, Additional = true });
                     set.Rows = l;
                     return set;
                 });
@@ -750,6 +768,8 @@ namespace HS2Next.App.Plugins.Engine
             readonly List<string> panels = new List<string>(), actions = new List<string>();
             readonly List<(string kind, string id)> sections = new List<(string, string)>();
             readonly SortedDictionary<string, string[]> strings = new SortedDictionary<string, string[]>(StringComparer.Ordinal);
+            // one widget factory per plugin and UI session: its counter keeps the names of unnamed widgets unique
+            IUiWidgets widgets;
 
             public PluginUiServices(PluginEngineServices s, UiContext ctx, PluginUiServices previous)
             {
@@ -766,6 +786,7 @@ namespace HS2Next.App.Plugins.Engine
             {
                 var l = new Label("plugin " + s.Guid + ": " + what + " failed (" + (e?.GetType().Name ?? "no content") + ")");
                 l.AddToClassList("hs-plugin-error");
+                l.AddToClassList("hs-text--error");
                 return l;
             }
 
@@ -784,12 +805,14 @@ namespace HS2Next.App.Plugins.Engine
             {
                 VisualElement v = null;
                 Exception err = null;
+                s.guard.Enter();
                 try { v = factory(); }
                 catch (Exception e)
                 {
                     err = e;
                     s.Fault(what, e);
                 }
+                finally { s.guard.Exit(); }
                 return v ?? Failed(what, err);
             }
 
@@ -836,7 +859,7 @@ namespace HS2Next.App.Plugins.Engine
                 PluginStrings.Set(s.Guid, strings);
             }
 
-            public IUiWidgets Widgets => new HS2Next.UI.Plugins.PluginUiWidgets(() => Context, s.Guid, s.Run, () => !s.Faulted && !s.Unloaded);
+            public IUiWidgets Widgets => widgets ??= new HS2Next.UI.Plugins.PluginUiWidgets(() => Context, s.Guid, s.Run, () => !s.Faulted && !s.Unloaded);
 
             public void UnregisterAll()
             {

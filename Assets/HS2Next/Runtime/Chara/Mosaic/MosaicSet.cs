@@ -63,8 +63,6 @@ namespace HS2Next.Chara.Mosaic
         // this camera's geometry (MosaicCamera; the wide pass reads it)
         internal Vector3 WorldCentre;
         internal float WorldRadius;
-        internal bool Drawn;
-        internal int Frame = -1;
         internal float PxPerUv, SharedBlockUv;
     }
 
@@ -94,6 +92,9 @@ namespace HS2Next.Chara.Mosaic
         // MosaicSet.SurfaceOnlyBones of this run: the members change only when the stage runs or adopts one
         internal HashSet<Transform> SurfaceOnly;
         internal int SurfaceOnlyRuns, SurfaceOnlyMembers;
+        // MosaicWideFeature's layer candidates (renderers blended at run LayerRuns)
+        internal Renderer[] LayerBlended;
+        internal int LayerRuns;
     }
 
     /// <summary>The result of a typed override (E6).</summary>
@@ -183,36 +184,72 @@ namespace HS2Next.Chara.Mosaic
         public static List<MosaicState> LiveStates()
         {
             var l = new List<MosaicState>();
-            for (int i = live.Count - 1; i >= 0; i--)
-            {
-                if (live[i].TryGetTarget(out var s) && s.Alive) l.Add(s);
-                else if (!live[i].TryGetTarget(out _)) live.RemoveAt(i);
-            }
-            l.Reverse();
+            LiveStates(l);
             return l;
         }
 
+        /// <summary><see cref="LiveStates()"/> into <paramref name="into"/> (cleared first), without a new list.</summary>
+        public static void LiveStates(List<MosaicState> into)
+        {
+            into.Clear();
+            for (int i = live.Count - 1; i >= 0; i--)
+            {
+                if (live[i].TryGetTarget(out var s) && s.Alive) into.Add(s);
+                else if (!live[i].TryGetTarget(out _)) live.RemoveAt(i);
+            }
+            into.Reverse();
+        }
+
         /// <summary>Members that belong to no character record: renderers added outside a character and mosaic-shader
-        /// renderers the shader map swapped (Studio items, the silhouette body).</summary>
+        /// renderers the shader map swapped (Studio items, the silhouette body). Dead members are dropped; the mosaic materials
+        /// made for a dropped added member are destroyed unless another member holds them.</summary>
         public static List<MosaicMember> Standalone()
         {
-            standalone.RemoveAll(m => !m.Renderer);
+            if (standalone.Exists(m => !m.Renderer)) Prune();
             return standalone;
         }
 
-        /// <summary>The character record whose root holds <paramref name="r"/>, or null.</summary>
+        // drops the dead standalone members and destroys the unit-made materials of the added ones that no remaining member holds
+        static void Prune()
+        {
+            var dead = standalone.Where(m => !m.Renderer).ToList();
+            standalone.RemoveAll(m => !m.Renderer);
+            var held = new HashSet<Material>();
+            foreach (var m in standalone) Hold(held, m);
+            foreach (var s in LiveStates())
+                foreach (var m in s.Members) Hold(held, m);
+            foreach (var m in dead)
+            {
+                if (!m.Added || m.Materials == null) continue;
+                foreach (var x in m.Materials)
+                    if (x && MosaicUnit.IsUnitMaterial(x) && held.Add(x)) Object.DestroyImmediate(x);
+            }
+        }
+
+        static void Hold(HashSet<Material> held, MosaicMember m)
+        {
+            if (m.Materials == null) return;
+            foreach (var x in m.Materials) if (x) held.Add(x);
+        }
+
+        /// <summary>The character record whose root holds <paramref name="r"/> outside an attached scene node's holder, or null
+        /// (a renderer under the holder of a scene node attached to the character belongs to that node).</summary>
         public static MosaicState OwnerOf(Renderer r)
         {
             if (!r) return null;
             foreach (var s in LiveStates())
-                if (r.transform.IsChildOf(s.Chara.Root.transform)) return s;
+            {
+                var root = s.Chara.Root.transform;
+                if (r.transform.IsChildOf(root) && !UnderHolder(r.transform, root)) return s;
+            }
             return null;
         }
 
         /// <summary>
         /// Tracks a renderer that drew AIT/mnpb and was mapped to HS2Next/Mosaic outside a character's mosaic unit (the
         /// shader map: Studio items, map parts, a character's silhouette body built later): the camera step gives it the
-        /// per-camera cell and the wide mosaic covers it. A renderer of a character with a record joins that record.
+        /// per-camera cell and the wide mosaic covers it. A renderer of a character with a record joins that record; one
+        /// under an attached scene node's holder stays standalone.
         /// </summary>
         public static void Track(Renderer r)
         {
@@ -224,8 +261,9 @@ namespace HS2Next.Chara.Mosaic
 
         /// <summary>
         /// The additive mosaic (E7): <paramref name="r"/> becomes a member from now on. On a character the mosaic stage runs
-        /// again in the next flush (and once now); elsewhere the renderer gets the mosaic material at once. Returns false for
-        /// a missing renderer. Nothing removes a member.
+        /// again in the next flush (and once now); elsewhere the renderer gets the mosaic material at once, and a renderer the
+        /// shader map already tracks is made over the same way (every slot gets the mosaic material). Returns false for a
+        /// missing renderer. Nothing removes a member.
         /// </summary>
         public static bool Add(Renderer r)
         {
@@ -238,8 +276,12 @@ namespace HS2Next.Chara.Mosaic
                 MosaicUnit.ApplyAdded(owner, r);
                 return true;
             }
-            var m = standalone.Find(x => x.Renderer == r);
-            if (m != null) { m.Added = true; return true; }
+            int i = standalone.FindIndex(x => x.Renderer == r);
+            if (i >= 0)
+            {
+                if (!standalone[i].Added) standalone[i] = MosaicUnit.Standalone(r, added: true);
+                return true;
+            }
             standalone.Add(MosaicUnit.Standalone(r, added: true));
             return true;
         }
@@ -364,7 +406,7 @@ namespace HS2Next.Chara.Mosaic
             return false;
         }
 
-        static bool UnderHolder(Transform x, Transform top)
+        internal static bool UnderHolder(Transform x, Transform top)
         {
             for (; x && x != top; x = x.parent)
                 if (HS2Next.Scenes.Runtime.SceneNodeHolder.IsHolder(x)) return true;
@@ -414,7 +456,7 @@ namespace HS2Next.Chara.Mosaic
     /// </summary>
     public static class MaterialOverrides
     {
-        static OverrideResult Refuse(Renderer r, Material m, FindingList findings, string what)
+        static OverrideResult Refuse(Renderer r, FindingList findings, string what)
         {
             findings?.Warning(MosaicSet.ProtectedCode, r ? r.name : "", what + " refused: the mosaic set is protected");
             return OverrideResult.Protected;
@@ -424,11 +466,11 @@ namespace HS2Next.Chara.Mosaic
         {
             m = null;
             if (!r) return OverrideResult.Missing;
-            if (MosaicSet.Protects(r)) return Refuse(r, null, findings, what);
+            if (MosaicSet.Protects(r)) return Refuse(r, findings, what);
             var mats = r.sharedMaterials;
             if (slot < 0 || slot >= mats.Length || !mats[slot]) return OverrideResult.Missing;
             m = mats[slot];
-            if (MosaicSet.ProtectsMaterial(m)) { var x = m; m = null; return Refuse(r, x, findings, what); }
+            if (MosaicSet.ProtectsMaterial(m)) { m = null; return Refuse(r, findings, what); }
             return OverrideResult.Applied;
         }
 
@@ -473,7 +515,7 @@ namespace HS2Next.Chara.Mosaic
         public static OverrideResult SetEnabled(Renderer r, bool enabled, FindingList findings = null)
         {
             if (!r) return OverrideResult.Missing;
-            if (MosaicSet.Protects(r)) return Refuse(r, null, findings, "enabled");
+            if (MosaicSet.Protects(r)) return Refuse(r, findings, "enabled");
             r.enabled = enabled;
             return OverrideResult.Applied;
         }

@@ -4,7 +4,9 @@
 // faults of the handler; KW3 no call for unlisted ids, for an empty id list, for a scope the handler does not take or for a
 // faulted handler; KW4 the calls come after the handler's Read of the same instance, also where it has no block, and carry the
 // scene owner. Group PluginExt: the registry view of one plugin (fault callback, its namespaces, removal of all of them; the
-// blocks a removed handler read are written back unchanged). Synthetic ids and bytes only.
+// blocks a removed handler read are written back unchanged; the registry records the owner of each handler, so with nested
+// GUIDs each plugin lists and removes only its own, and a view refuses a namespace of a nested plugin). Synthetic ids and
+// bytes only.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -46,6 +48,15 @@ namespace HS2Next.Save.Tests
                 if (Scribble) for (int i = 0; i < b.Length; i++) b[i] ^= 0xFF;
                 if (ThrowInKkex) throw new InvalidOperationException("consumer fault");
             }
+        }
+
+        /// <summary>An id list with one element whose enumeration throws.</summary>
+        sealed class ThrowingIds : IReadOnlyList<string>
+        {
+            public int Count => 1;
+            public string this[int index] => throw new InvalidOperationException("ids fault");
+            public IEnumerator<string> GetEnumerator() => throw new InvalidOperationException("ids fault");
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
         }
 
         static readonly byte[] A = { 0x92, 0x02, 0x81, 0xA1, 0x61, 0x01 }, B = { 0x92, 0x01, 0xC0 }, C = { 0x92, 0x01, 0x80 }, D = { 0x91, 0x07 }, E = { 0x90 };
@@ -130,6 +141,11 @@ namespace HS2Next.Save.Tests
             var plain = new FakeHandler("stp3.kk", log);
             var lp = CharaContainer.Load(bytes, LOpts(Reg(plain)));
             t.Check(lp.Ok && log.Count == 1 && log[0].StartsWith("R stp3.kk Chara", StringComparison.Ordinal), "KW3: a handler that is not a consumer sees only its block");
+            var throwingIds = new Consumer("stp3.kk") { KkexIds = new ThrowingIds() };
+            var regT = Reg(throwingIds);
+            var lt = CharaContainer.Load(bytes, LOpts(regT));
+            t.Check(lt.Ok && lt.Findings.Has("ext.handlerFault") && regT.FaultCount("stp3.kk") >= 1 && !throwingIds.Log.Any(x => x.StartsWith("K ", StringComparison.Ordinal)),
+                "KW3: an id list whose enumeration throws is a fault of the handler, the load succeeds, no call (" + lt + ")");
 
             // KW4: a scene character carries its owner; a consumer that writes its own block keeps the store unchanged
             var scene = SmallScene(1, 0, Card());
@@ -204,6 +220,22 @@ namespace HS2Next.Save.Tests
             var l4 = CharaContainer.Load(bytes, LOpts(reg3));
             t.Check(l4.Ok && l4.Findings.CountOf("ext.unknown") == 2 && l4.Value.ToBytes(Opts(reg3)).SequenceEqual(bytes), "PluginExt: a later load keeps them unknown and writes them back");
             t.Equal(0, reg3.UnregisterOwner("stp3.plugin"), "PluginExt: a second removal finds nothing");
+
+            // nested GUIDs: each owner lists and removes exactly what its view registered
+            var reg5 = new ExtRegistry();
+            var log5 = new List<string>();
+            var outer = reg5.ForOwner("stp3.plugin");
+            var inner = reg5.ForOwner("stp3.plugin.sub");
+            inner.Register(new FakeHandler("stp3.plugin.sub", log5));
+            outer.Register(new FakeHandler("stp3.plugin", log5));
+            t.Equal("stp3.plugin", string.Join(",", reg5.NamespacesOf("stp3.plugin")), "PluginExt: NamespacesOf of a GUID with a nested one lists only its own registrations");
+            t.Equal(false, outer.Unregister("stp3.plugin.sub"), "PluginExt: a view cannot remove the nested plugin's handler");
+            t.Equal(1, reg5.UnregisterOwner("stp3.plugin"), "PluginExt: UnregisterOwner removes only the owner's own handler");
+            t.Check(reg5.Get("stp3.plugin.sub") != null && reg5.Get("stp3.plugin") == null, "PluginExt: the nested plugin's handler stays");
+            var guarded = reg5.ForOwner("stp3.plugin", null, ns => ExtNamespaces.IsOwnedBy(ns, "stp3.plugin.sub") ? "stp3.plugin.sub" : null);
+            t.Throws<ArgumentException>(() => guarded.Register(new FakeHandler("stp3.plugin.sub.x", log5)), "PluginExt: the view refuses a namespace of the nested plugin");
+            guarded.Register(new FakeHandler("stp3.plugin.y", log5));
+            t.Equal("stp3.plugin.y", string.Join(",", reg5.NamespacesOf("stp3.plugin")), "PluginExt: the guarded view registers its own namespace");
         }
     }
 }

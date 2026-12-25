@@ -426,6 +426,7 @@ namespace HS2Next.Save.Tests
             var now = FixtureScene().ToBytes(PoseOptions());
             foreach (var e in ContainerReader.Read(fixture).Entries)
                 t.Check(Same(e.Data, EntryBytes(now, e.Name)), "AS4: the fixture's " + e.Name + " is what this writer writes for it");
+            t.Equal(string.Join(",", ContainerReader.Read(fixture).Entries.Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal)), string.Join(",", ContainerReader.Read(now).Entries.Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal)), "AS4: this writer writes the fixture's entries and no others");
             t.Check(FormatOf(fixture) == 4 && (int)Entry(fixture, "manifest.json")["minReaderVersion"] == 1, "AS4: the fixture is revision 4, minReaderVersion 1");
             t.Check(Entry(fixture, "scene.json").Property("timeline") == null, "AS4: and has no Timeline");
 

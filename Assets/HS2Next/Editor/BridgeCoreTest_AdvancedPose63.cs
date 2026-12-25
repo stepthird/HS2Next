@@ -91,7 +91,8 @@ public static partial class BridgeCoreTest
         }
         c.Check((reg.Find("bones.dump")?.Returns.Select(r => r.Name) ?? new string[0]).SequenceEqual(new[] { "bones" }), "AC2: bones.dump keeps its returned fields");
         c.Check((reg.Find("chara.bones")?.Returns.Select(r => r.Name) ?? new string[0]).SequenceEqual(new[] { "bones", "time" }), "AC2: chara.bones keeps its returned fields");
-        c.Check((reg.Find("face.dump")?.Flags & CommandFlags.Experimental) != 0, "AC2: face.dump stays experimental");
+        var fd = reg.Find("face.dump");
+        c.Check(fd != null && (fd.Flags & CommandFlags.Experimental) != 0, "AC2: face.dump stays experimental", fd == null ? "not registered" : fd.Flags + "");
         c.Dispose(app);
     }
 
@@ -505,7 +506,7 @@ public static partial class BridgeCoreTest
         c.Check((byName["renderers"] as JArray).Count == 1, "pose.blendShapes renderer: only that one");
         string shape = (string)shapes[0]["name"], shape2 = (string)shapes[1]["name"];
         var byFilter = c.Ok(new { cmd = "pose.blendShapes", key = f, renderer = "head/o_tooth", filter = shape.ToUpperInvariant() }, "pose.blendShapes filter");
-        c.Check(((byFilter["renderers"] as JArray)?[0]?["shapes"] as JArray)?.Any(x => (string)x["name"] == shape) == true && ((byFilter["renderers"] as JArray)[0]["shapes"] as JArray).Count < 7 + 1, "pose.blendShapes filter: on shape names, ignoring case", Ctx.Short(c.LastText));
+        c.Check(((byFilter["renderers"] as JArray)?[0]?["shapes"] as JArray)?.Any(x => (string)x["name"] == shape) == true && ((byFilter["renderers"] as JArray)[0]["shapes"] as JArray).OfType<JObject>().All(x => ((string)x["name"] ?? "").IndexOf(shape, StringComparison.OrdinalIgnoreCase) >= 0), "pose.blendShapes filter: on shape names, ignoring case", Ctx.Short(c.LastText));
         c.Check((c.Ok(new { cmd = "pose.blendShapes", key = f, filter = "no such shape" }, "pose.blendShapes filter of nothing")["renderers"] as JArray).Count == 0, "pose.blendShapes filter: a renderer without a match is left out");
         C42Err(c, new { cmd = "pose.blendShapes", key = f, renderer = "nope" }, "bad_args", "renderer", "pose.blendShapes an address that does not read");
         C42Err(c, new { cmd = "pose.blendShapes", key = f, renderer = "head/" + C42Gone }, "not_found", "renderer", "pose.blendShapes a renderer this character lacks");
@@ -532,6 +533,7 @@ public static partial class BridgeCoreTest
         C42Err(c, new { cmd = "pose.blendShapes.set", key = f, renderer = r0, shape, weight = "x" }, "bad_args", "weight", "pose.blendShapes.set a text as weight");
         C42Err(c, new { cmd = "pose.blendShapes.set", key = f, renderer = r0, shape, weight = 301 }, "bad_args", "weight", "pose.blendShapes.set weight over 300");
         C42Err(c, new { cmd = "pose.blendShapes.set", key = f, renderer = r0, shape, weight = -201 }, "bad_args", "weight", "pose.blendShapes.set weight under -200");
+        C42Err(c, new { cmd = "pose.blendShapes.set", key = f, renderer = r0, shape = "", weight = 1 }, "bad_args", "shape", "pose.blendShapes.set an empty shape name");
         C42Err(c, new { cmd = "pose.blendShapes.set", key = f, renderer = r0, weights = new JObject() }, "bad_args", "weights", "pose.blendShapes.set an empty weights map");
         C42Err(c, new { cmd = "pose.blendShapes.set", key = f, renderer = r0, weights = 1 }, "bad_args", "weights", "pose.blendShapes.set a number as weights");
         C42Err(c, new { cmd = "pose.blendShapes.set", key = f, renderer = r0, weights = new JObject { [shape] = "x" } }, "bad_args", "weights." + shape, "pose.blendShapes.set a text in weights");
@@ -597,6 +599,11 @@ public static partial class BridgeCoreTest
         var many = new JObject();
         for (int i = 0; i <= AdvancedPoseLimits.MaxWeights; i++) many["s" + i] = 1;
         C42Err(c, new { cmd = "pose.blendShapes.set", key = f, renderer = r0, weights = many, keepMissing = true }, "bad_args", "weights", "more weights than the limit");
+        var full = new BlendValues();
+        for (int i = 0; i < AdvancedPoseLimits.MaxWeights; i++) full.Weights["s" + i] = 1;
+        C42Block(app, none).BlendShapes["head/full"] = full;
+        C42Err(c, new { cmd = "pose.blendShapes.set", key = none, renderer = "head/full", shape = "extra", weight = 1 }, "bad_args", "shape", "pose.blendShapes.set (single form) past the weight limit");
+        C42Block(app, none).BlendShapes.Clear();
         var block = C42Block(app, none);
         for (int i = 0; i < AdvancedPoseLimits.MaxRenderers; i++) block.BlendShapes["head/r" + i] = new BlendValues();
         C42Err(c, new { cmd = "pose.blendShapes.set", key = none, renderer = "head/other", shape, weight = 1 }, "bad_args", "renderer", "more renderers than the limit");

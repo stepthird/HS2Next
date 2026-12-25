@@ -114,6 +114,8 @@ namespace HS2Next.App.Plugins
         public double LoadMs { get; internal set; }
         public bool IsLoaded => State == PluginStates.Loaded;
         internal IPluginUpdate Updater;
+        /// <summary>The cached call of Updater.Update with the host's current frame (null without an updater).</summary>
+        internal Action UpdateCall;
         internal IPluginSceneLoaded SceneLoadedHandler;
         internal ScenePostCaller ScenePost;
         internal PluginEngineParts Engine;
@@ -199,6 +201,8 @@ namespace HS2Next.App.Plugins
         readonly HashSet<string> builtIds = new HashSet<string>(StringComparer.Ordinal);
         readonly ScenePostStage scenePost = new ScenePostStage();
         readonly Action<float> scenePostCall;
+        /// <summary>The frame UpdateFrame passes to the cached update calls (set before each call).</summary>
+        PluginFrame updateFrame;
         AppCore attachedApp;
         SceneSession attachedSession;
         SceneRuntime attachedRuntime;
@@ -226,8 +230,6 @@ namespace HS2Next.App.Plugins
         public PluginScanResult Scan { get; private set; }
         /// <summary>Every candidate: the load order first, then the others by GUID.</summary>
         public IReadOnlyList<PluginEntry> Entries => entries;
-        /// <summary>The loaded plugins in load order.</summary>
-        public IReadOnlyList<PluginEntry> Loaded => entries.Where(e => e.IsLoaded).ToList();
         /// <summary>The whole stage: scan, loads, the initial SceneLoaded, ms.</summary>
         public double TotalMs { get; private set; }
         /// <summary>"N loaded, M refused, K disabled (&lt;root&gt;)" of the last load (the stage line's text).</summary>
@@ -236,8 +238,29 @@ namespace HS2Next.App.Plugins
 
         public PluginEntry Find(string guid) => entries.FirstOrDefault(e => string.Equals(e.Guid, guid, StringComparison.OrdinalIgnoreCase));
 
+        /// <summary>
+        /// The GUID of another installed plugin (any state, with a manifest) whose GUID is nested under
+        /// <paramref name="guid"/> and owns the ext namespace <paramref name="ns"/> (equal to it or under it), or null: the
+        /// namespace stays reserved for that plugin, also while it is disabled.
+        /// </summary>
+        internal string NestedOwnerOf(string ns, string guid)
+        {
+            if (ns == null || guid == null) return null;
+            lock (entries)
+            {
+                foreach (var x in entries)
+                    if (x.Manifest != null && x.Guid != null && !string.Equals(x.Guid, guid, StringComparison.OrdinalIgnoreCase) &&
+                        x.Guid.Length > guid.Length && ExtNamespaces.IsOwnedBy(ns, x.Guid))
+                        return x.Guid;
+            }
+            return null;
+        }
+
         /// <summary>The scene session plugins see (the attached app's, else this host's app's), or null.</summary>
         internal SceneSession Session => attachedSession ?? App?.Session;
+
+        /// <summary>The scene runtime plugins see (the attached app's, else this host's app's), or null.</summary>
+        internal SceneRuntime CurrentRuntime => attachedRuntime ?? App?.Runtime;
 
         bool OnMainThread => Thread.CurrentThread.ManagedThreadId == mainThread;
 
@@ -271,7 +294,8 @@ namespace HS2Next.App.Plugins
                     Disabled = launch.Disabled,
                 });
                 infos.AddRange(Scan.Infos);
-                foreach (var c in Scan.Candidates) entries.Add(new PluginEntry(c) { NeverLoaded = c.State == PluginStates.Disabled });
+                lock (entries)
+                    foreach (var c in Scan.Candidates) entries.Add(new PluginEntry(c) { NeverLoaded = c.State == PluginStates.Disabled });
                 foreach (var i in Scan.Infos) Debug.Log("[app] " + i);
                 foreach (var e in entries.Where(x => !x.Candidate.IsPending))
                     Debug.Log("[app] plugin " + e.Guid + " " + e.State + ": " + e.Code + (e.Reason != null ? ": " + e.Reason : ""));
@@ -396,11 +420,15 @@ namespace HS2Next.App.Plugins
                 return;
             }
             e.Instance = instance;
-            e.Guard = new PluginGuard(e.Guid, s => Debug.LogWarning(s));
-            e.Guard.BecameFaulted += () => OnFaulted(e);
+            var guard = new PluginGuard(e.Guid, s => Debug.LogWarning(s));
+            e.Guard = guard;
+            guard.BecameFaulted += () => OnFaulted(e, guard);
             e.Events = new PluginEvents(e.Guard);
-            e.Commands = new ScopedCommandRegistry(Bridge.Commands, e.Guid, m.Version, m.CommandPrefixes, e.Guard, () => e.State == PluginStates.Faulted, g => hostGroups.Contains(g));
+            // a command's handler gets the plugin's frames view in its context (its Frames and AfterReply belong to the plugin)
+            e.Commands = new ScopedCommandRegistry(Bridge.Commands, e.Guid, m.Version, m.CommandPrefixes, e.Guard, () => e.State == PluginStates.Faulted, g => hostGroups.Contains(g),
+                ctx => e.Context?.FramesView is PluginFrames v ? new PluginCommandContext(ctx, v) : ctx);
             e.Context = new PluginContext(this, e);
+            e.Engine = null;
             try { e.Engine = EngineFactory?.Invoke(this, e); }
             catch (Exception ex) { Debug.LogWarning("[app] plugin " + e.Guid + ": the engine services could not be created: " + ex); }
             // an optional strings.tsv in the plugin folder goes to the UI's string table (keys plugin.<guid>.*) before Load, so the
@@ -422,7 +450,18 @@ namespace HS2Next.App.Plugins
                 e.Context.Invalidate();
                 return;
             }
+            if (e.Guard.Faulted)
+            {
+                // the fault threshold was reached while Load ran (OnFaulted ignored it: the state was still pending): a failed Load
+                Fail(e, PluginCodes.LoadFailed, "faulted during Load (" + e.Guard.Threshold + " faults; last: " + e.Guard.LastError + ")");
+                TryUnload(e);
+                RemoveRegistrations(e, removeCommands: true);
+                e.Context.Invalidate();
+                return;
+            }
             e.Updater = instance as IPluginUpdate;
+            var u = e.Updater;
+            e.UpdateCall = u != null ? () => { var fr = updateFrame; u.Update(in fr); } : (Action)null;
             e.SceneLoadedHandler = instance as IPluginSceneLoaded;
             e.ScenePost = instance is IPluginScenePost post ? new ScenePostCaller(post, e.Guard, e.ScenePostTime) : null;
             e.Set(PluginStates.Loaded, null, null);
@@ -537,17 +576,22 @@ namespace HS2Next.App.Plugins
 
         /// <summary>
         /// One frame of the plugins (the pump at execution order −7500 in play mode and players; AppCore.Frame in edit-mode
-        /// test hosts): each loaded plugin's Update in load order, timed and inside its fault wrapper.
+        /// test hosts): each loaded plugin's Update in load order, timed and inside its fault wrapper. Allocates nothing per
+        /// frame (cached calls, as the scene post stage).
         /// </summary>
         public void UpdateFrame(int frame, float unscaledDt, float sceneDt, double sceneTime, bool paused)
         {
             if (shutDown) return;
             var f = new PluginFrame(frame, unscaledDt, sceneDt, sceneTime, paused);
-            foreach (var e in entries.ToArray())
+            // entries only grow (at the load), so an index loop needs no copy
+            for (int i = 0; i < entries.Count; i++)
             {
-                if (!e.IsLoaded || e.Updater == null) continue;
+                var e = entries[i];
+                var call = e.UpdateCall;
+                if (!e.IsLoaded || call == null) continue;
                 long t0 = Stopwatch.GetTimestamp();
-                e.Guard.Run("update", () => e.Updater.Update(in f));
+                updateFrame = f;
+                e.Guard.Run("update", call);
                 e.UpdateTime.Add((Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency);
             }
         }
@@ -763,27 +807,31 @@ namespace HS2Next.App.Plugins
 
         // ------------------------------------------------------------ faults and unload
 
-        void OnFaulted(PluginEntry e)
+        void OnFaulted(PluginEntry e, PluginGuard guard)
         {
             if (!OnMainThread)
             {
-                Bridge.Frames.AtUpdate(1, () => OnFaulted(e));
+                Bridge.Frames.AtUpdate(1, () => OnFaulted(e, guard));
                 return;
             }
-            if (e.State != PluginStates.Loaded) return;
+            // a previous instance's guard (before a disable and enable) does not fault the current instance
+            if (e.State != PluginStates.Loaded || e.Guard != guard) return;
             e.Set(PluginStates.Faulted, null, "faulted after " + e.Guard.Threshold + " faults (last: " + e.Guard.LastError + ")");
             Debug.LogWarning("[app] plugin " + e.Guid + " faulted: its updates, events and registrations stop; its commands answer plugin_fault");
             e.Events.Clear();
             TryUnload(e);
             RemoveRegistrations(e, removeCommands: false);
+            e.Context?.Invalidate();
         }
 
         void TryUnload(PluginEntry e)
         {
             if (e.UnloadTried || e.Instance == null) return;
             e.UnloadTried = true;
+            e.Guard?.Enter();
             try { e.Instance.Unload(); }
             catch (Exception ex) { Debug.LogWarning("[plugin " + e.Guid + "] Unload threw " + ex); }
+            finally { e.Guard?.Exit(); }
         }
 
         /// <summary>Removes what the plugin registered through its context (commands only when asked: a faulted plugin's stay).</summary>
@@ -794,6 +842,8 @@ namespace HS2Next.App.Plugins
                 try { e.Commands?.UnregisterAll(); }
                 catch (Exception ex) { Debug.LogWarning("[app] plugin " + e.Guid + ": removing its commands threw " + ex.Message); }
             }
+            // later registrations through the plugin's command registry are refused (a faulted plugin's commands stay)
+            e.Commands?.Close();
             try
             {
                 ExtRegistry.Default.UnregisterOwner(e.Guid);
@@ -802,6 +852,8 @@ namespace HS2Next.App.Plugins
             e.Events?.Clear();
             // handlers the plugin added to the frame clock's events (its scheduled actions are dropped by its context's view)
             e.Context?.FramesView?.Clear();
+            // the readiness stages it created leave ping and bridge.ready
+            e.Context?.ReadinessView?.Clear();
             // the plugin's undo entries leave both lists at once (the others keep their order)
             try { Session?.Commands.RemoveOwner(e.Guid); }
             catch (Exception ex) { Debug.LogWarning("[app] plugin " + e.Guid + ": removing its undo entries threw " + ex.Message); }
@@ -811,12 +863,13 @@ namespace HS2Next.App.Plugins
                 catch (Exception ex) { Debug.LogWarning("[app] plugin " + e.Guid + ": removing its engine registrations threw " + ex.Message); }
             }
             e.Updater = null;
+            e.UpdateCall = null;
             e.SceneLoadedHandler = null;
             e.ScenePost?.Close();
             e.ScenePost = null;
             SyncScenePost();
             // its runtime override slots: the model values show again in this frame
-            try { e.OverridesReleased = App?.Runtime != null && !App.Runtime.IsDisposed ? App.Runtime.Overrides.ReleaseOwner(e.Guid) : 0; }
+            try { var rt = CurrentRuntime; e.OverridesReleased = rt != null && !rt.IsDisposed ? rt.Overrides.ReleaseOwner(e.Guid) : 0; }
             catch (Exception ex) { e.OverridesReleased = 0; Debug.LogWarning("[app] plugin " + e.Guid + ": releasing its runtime overrides threw " + ex.Message); }
         }
 
@@ -962,8 +1015,10 @@ namespace HS2Next.App.Plugins
 
         /// <summary>
         /// Enables a disabled plugin while the app runs (also one disabled at start, a faulted one after the rest of the
-        /// disable steps, and one whose Load threw): its dependencies must be loaded; a plugin that never loaded first runs the
-        /// scan's checks it skipped; then the load steps on the images already in the process (a DLL that changed on disk is
+        /// disable steps, and one whose Load threw or reached the fault threshold): its dependencies must be loaded, each at
+        /// least at its minVersion; a plugin that never loaded first runs the
+        /// scan's checks it skipped; any other re-checks that its command prefixes are free of the loaded plugins' prefixes
+        /// (plugin.prefixTaken); then the load steps on the images already in the process (a DLL that changed on disk is
         /// refused with plugin.staleAssembly and the plugin stays disabled: it loads after a restart), a new instance with a
         /// new context, Load; then its ext handlers read the open scene's blocks of their namespaces again, it gets
         /// SceneLoaded(Initial) with the open scene's path and node count and then AppReady, and when it registered build
@@ -998,11 +1053,17 @@ namespace HS2Next.App.Plugins
                     reason = "the dependency " + d.Guid + " is " + (dep?.State ?? "absent") + (dep?.Code != null ? " (" + dep.Code + ")" : "");
                     break;
                 }
+                if (d.MinVersion != null && dep.Manifest != null && SemVer.TryParse(d.MinVersion, out var need) && SemVer.TryParse(dep.Manifest.Version, out var have) && have.CompareTo(need) < 0)
+                {
+                    code = PluginCodes.Dependency;
+                    reason = "the dependency " + d.Guid + " is " + dep.Manifest.Version + ", older than " + d.MinVersion;
+                    break;
+                }
             }
+            var held = entries.Where(x => x != e && Active(x) && x.Manifest != null)
+                .SelectMany(x => x.Manifest.CommandPrefixes.Select(p => new KeyValuePair<string, string>(p, x.Guid))).ToList();
             if (code == null && e.NeverLoaded)
             {
-                var held = entries.Where(x => x != e && Active(x) && x.Manifest != null)
-                    .SelectMany(x => x.Manifest.CommandPrefixes.Select(p => new KeyValuePair<string, string>(p, x.Guid))).ToList();
                 code = PluginScan.Revalidate(e.Candidate, new PluginScanOptions
                 {
                     AppVersion = Application.version,
@@ -1010,6 +1071,7 @@ namespace HS2Next.App.Plugins
                     ReservedGroups = hostGroups.Where(g => g.IndexOf(' ') < 0 && g.IndexOf('/') < 0).ToList(),
                 }, held, out reason);
             }
+            else if (code == null) code = PluginScan.LoadedPrefixClash(e.Candidate, held, out reason);
             if (code == null)
             {
                 InstallResolver();
@@ -1075,15 +1137,18 @@ namespace HS2Next.App.Plugins
         // ------------------------------------------------------------ reports
 
         /// <summary>bridge.version's plugins: every candidate with its version and state.</summary>
-        public IReadOnlyList<BridgePluginInfo> Info() =>
-            entries.Select(e => new BridgePluginInfo { Guid = e.Guid, Version = e.Manifest?.Version, State = e.State }).ToList();
+        public IReadOnlyList<BridgePluginInfo> Info()
+        {
+            // called on a listener thread (bridge.version) while the main thread may still be adding entries
+            lock (entries)
+                return entries.Select(e => new BridgePluginInfo { Guid = e.Guid, Version = e.Manifest?.Version, State = e.State }).ToList();
+        }
 
-        /// <summary>The plugin.list reply.</summary>
         /// <summary>A plugin's runtime override slots for plugin.list: {key, path, priority, hasValue, winning, effective, targetExists}.</summary>
         JArray OverridesJson(string guid)
         {
             var a = new JArray();
-            var rt = App?.Runtime;
+            var rt = CurrentRuntime;
             if (rt == null || rt.IsDisposed) return a;
             foreach (var s in rt.Overrides.Slots(null, guid))
                 a.Add(new JObject
@@ -1094,6 +1159,7 @@ namespace HS2Next.App.Plugins
             return a;
         }
 
+        /// <summary>The plugin.list reply.</summary>
         public JObject ListJson(bool diagnostics = false)
         {
             var arr = new JArray();

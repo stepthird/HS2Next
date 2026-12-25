@@ -8,10 +8,14 @@
 //   HS2_CLOTHES_TRUE         colour baked into _MainTex, metal (R) / smoothness (B) from the composited _DetailMainTex
 //                            (with its tiling / offset); wet smoothness max(gloss, 0.6 ExGloss) unless blended;
 //                            translucency 0.4 x on back faces unless blended
-//   HS2_CLOTHES_BLEND        alpha-blended output (Clothes Alpha*), no cutoff, no main-light shadows received; the scene's
-//                            height-fog term of HS2NextFog.hlsl at the end, gated per material by _HS2FogModes (Phase 5.R)
+//   HS2_CLOTHES_BLEND        alpha-blended output (Clothes Alpha*), no cutoff, no realtime shadows received
+//                            (HS2ShadowReceive = 0); the scene's height-fog term of HS2NextFog.hlsl at the end, gated per
+//                            material by _HS2FogModes (Phase 5.R)
 //   HS2_CLOTHES_MEKA         Item Meka studio: pattern UV transforms, _EffectMap emission mask, _alpha cutout,
 //                            emission ramp; no translucency / transmission / tearing (properties absent)
+//   HS2_TEAR_LOOK        the tear look of Phase 7.3a (HS2NextTearLook.hlsl): the look stream on TEXCOORD6, the clip in every pass and the
+//                        tint in the colour pass while the material carries the local dynamic-branch keyword _HS2_TEAR (set
+//                        with `#pragma dynamic_branch_local _HS2_TEAR` by the 21 garment shaders and the wet film only)
 //   HS2_CLOTHES_STUDIO       Item studio (with HS2_CLOTHES_ITEM): Meka's pattern UV transforms and _alpha cutout,
 //                            AIT/Item's translucency and transmission, no tearing (_AlphaEx absent); measured differences
 //                            from AIT/Item: emission lerp(albedo, EmissionColor.rgb, EmissionColor.a) * strength * G
@@ -21,7 +25,9 @@
 //   HS2_CLOTHES_CALPHA       Clothes Alpha: _AlphaMask (min with _alpha_a / _alpha_b channels, uv0 / uv1),
 //                            tiled pattern UVs (_patternuv*), emission view falloff (_EmissionRim)
 // Material keywords (multi_compile_local in every variant): _DITHERSWITCH_ON (MainTex alpha becomes the 4x4
-// ordered-dither coverage, _Cutoff unused) and _EMISSIONCOLORTEXBASE_ON (emission = albedo * strength * G). Bundle
+// ordered-dither coverage, _Cutoff unused) and _EMISSIONCOLORTEXBASE_ON (emission = albedo * strength * G; under
+// HS2_CLOTHES_MEKA the Meka emission chain takes precedence and the keyword changes nothing: its effect on the original
+// Item Meka studio is not measured, and the pragma is kept so that a material of the original keeps its keyword). Bundle
 // copies of the originals compile them or not; ShaderMap.Swap drops keywords the original's copy does not declare.
 //
 // Measured (flat probe values exact to the 4th decimal; see the case files):
@@ -105,13 +111,28 @@ CBUFFER_START(UnityPerMaterial)
 #if defined(HS2_CLOTHES_BLEND)
     float _HS2FogModes;
 #endif
+#if defined(HS2_TEAR_LOOK)
+    float4 _HS2TearFray, _HS2TearRag, _HS2TearMisc;   // the tear look's values (HS2NextTearLook.hlsl), hidden properties
+#endif
 CBUFFER_END
+#if defined(HS2_TEAR_LOOK)
+#include "HS2NextTearLook.hlsl"
+#endif
 
-struct HS2ClothesAttributes { float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0; float2 uv1 : TEXCOORD1; };
+struct HS2ClothesAttributes
+{
+    float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0; float2 uv1 : TEXCOORD1;
+#if defined(HS2_TEAR_LOOK)
+    float4 look : TEXCOORD6;   // the tear look's stream: rest position, edge distance (HS2NextTearLook.hlsl)
+#endif
+};
 struct HS2ClothesVaryings
 {
     float4 pos : SV_POSITION; float4 uv : TEXCOORD0; float3 wpos : TEXCOORD1;   // uv: xy = uv0, zw = uv1
     float3 n : TEXCOORD2; float4 t : TEXCOORD3; float3 b : TEXCOORD4;
+#if defined(HS2_TEAR_LOOK)
+    float4 look : TEXCOORD5;
+#endif
 };
 
 HS2ClothesVaryings HS2ClothesVert(HS2ClothesAttributes a)
@@ -123,6 +144,9 @@ HS2ClothesVaryings HS2ClothesVert(HS2ClothesAttributes a)
     o.n = nn.normalWS; o.t = float4(nn.tangentWS, a.t.w * GetOddNegativeScale());
     o.b = cross(o.n, o.t.xyz) * o.t.w;   // Built-in surface shaders build the binormal per vertex
     o.uv = float4(a.uv, a.uv1);
+#if defined(HS2_TEAR_LOOK)
+    o.look = a.look;
+#endif
     return o;
 }
 
@@ -175,7 +199,7 @@ float HS2Bayer4(float4 positionCS)
 
 struct HS2ClothesSurface
 {
-    half3 albedo; half metallic, smoothness, occlusion, alpha; half3 emission; float3 normalWS;
+    half3 albedo; half metallic, smoothness, occlusion; half3 emission; float3 normalWS;
     half transMask;
 };
 
@@ -223,7 +247,7 @@ half HS2ClothesAlpha(float4 uv01, float4 positionCS)
     return a;
 }
 
-HS2ClothesSurface HS2ClothesSurf(HS2ClothesVaryings i, bool front)
+HS2ClothesSurface HS2ClothesSurf(HS2ClothesVaryings i)
 {
     HS2ClothesSurface s;
     float2 uv = i.uv.xy;
@@ -269,7 +293,6 @@ HS2ClothesSurface HS2ClothesSurf(HS2ClothesVaryings i, bool front)
     metal = dmt.r; gloss = dmt.b;
 #endif
     s.albedo = saturate(tex.rgb * _BaseColor.rgb * col * (1 - 0.2 * _ExGloss) + _CarvatureStrength * oc.r);
-    s.alpha = tex.a;
 
     // The detail mask scales the strengths: scale * mask.
     half metalF = saturate(d1.r + 1 - _DetailMetallicScale * dm.r) * saturate(d2.r + 1 - _DetailMetallicScale2 * dm.g);
@@ -291,6 +314,7 @@ HS2ClothesSurface HS2ClothesSurf(HS2ClothesVaryings i, bool front)
     half x = _EmissionStrength * mg.g;
     s.emission = fx * saturate(x) * (lerp(s.albedo, _EmissionColor.rgb, _EmissionColor.a) * x + 0.1 * s.smoothness * s.occlusion);
 #elif defined(_EMISSIONCOLORTEXBASE_ON)
+    // Not reached under HS2_CLOTHES_MEKA (the keyword's effect there is unmeasured, see the header).
     s.emission = s.albedo * _EmissionStrength * mg.g;   // measured: albedo replaces the emission colour
 #elif defined(HS2_CLOTHES_STUDIO)
     // Measured (Item studio): the emission colour's alpha blends from the albedo to the colour.
@@ -311,8 +335,7 @@ HS2ClothesSurface HS2ClothesSurf(HS2ClothesVaryings i, bool front)
 
     // Normal map plus the two detail height maps (forward differences in detail texture space).
     const float kDelta = 0.0027;
-    half h1 = SAMPLE_TEXTURE2D(_DetailGlossMap, sampler_DetailGlossMap, t1).g;
-    half h2 = SAMPLE_TEXTURE2D(_DetailGlossMap2, sampler_DetailGlossMap2, t2).g;
+    half h1 = d1.g, h2 = d2.g;
     half h1x = SAMPLE_TEXTURE2D(_DetailGlossMap, sampler_DetailGlossMap, t1 + float2(kDelta, 0)).g;
     half h1y = SAMPLE_TEXTURE2D(_DetailGlossMap, sampler_DetailGlossMap, t1 + float2(0, kDelta)).g;
     half h2x = SAMPLE_TEXTURE2D(_DetailGlossMap2, sampler_DetailGlossMap2, t2 + float2(kDelta, 0)).g;
@@ -352,7 +375,13 @@ HS2ClothesSurface HS2ClothesSurf(HS2ClothesVaryings i, bool front)
 half4 HS2ClothesFrag(HS2ClothesVaryings i, bool front : SV_IsFrontFace) : SV_Target
 {
     half alpha = HS2ClothesAlpha(i.uv, i.pos);
-    HS2ClothesSurface cs = HS2ClothesSurf(i, front);
+#if defined(HS2_TEAR_LOOK)
+    HS2TearResult tr = HS2TearApply(i.look, i.uv.xy, i.pos);
+#endif
+    HS2ClothesSurface cs = HS2ClothesSurf(i);
+#if defined(HS2_TEAR_LOOK)
+    if (_HS2_TEAR) cs.albedo = HS2TearTint(cs.albedo, tr);
+#endif
     HS2Surface s = HS2SurfaceMetallic(cs.albedo, cs.metallic, cs.smoothness, cs.occlusion, cs.normalWS);
     s.emission = cs.emission;
     s.transStrength = _Translucency * cs.transMask; s.transDirect = _TransDirect; s.transAmbient = _TransAmbient;
@@ -361,6 +390,9 @@ half4 HS2ClothesFrag(HS2ClothesVaryings i, bool front : SV_IsFrontFace) : SV_Tar
 #endif
     s.transScattering = _TransScattering; s.transDistortion = _TransNormalDistortion; s.transShadow = _TransShadow;
     s.transmission = cs.albedo * (_TransmissionStrength * 0.25 * cs.transMask);
+#if defined(HS2_CLOTHES_BLEND)
+    HS2ShadowReceive = 0;   // Built-in forward rendering: no realtime shadow of any light in the transparent queues
+#endif
     half3 c = HS2Shade(s, i.wpos, GetNormalizedScreenSpaceUV(i.pos));
 #if defined(HS2_CLOTHES_BLEND)
     return half4(HS2ApplyFog(c, i.wpos, _HS2FogModes), alpha);
@@ -395,6 +427,9 @@ half4 HS2ClothesDepthFrag(HS2ClothesVaryings i) : SV_Target
     half a = HS2ClothesAlpha(i.uv, i.pos);
 #if defined(HS2_CLOTHES_BLEND)
     clip(a - 0.5);   // blended variants: shadows from the half-opaque parts (approximation)
+#endif
+#if defined(HS2_TEAR_LOOK)
+    HS2TearClip(i.look, i.uv.xy, i.pos);
 #endif
     return 0;
 }

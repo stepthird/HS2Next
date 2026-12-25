@@ -34,7 +34,7 @@ namespace HS2Next.App
             public UiContext Ui;
             public int Fallbacks, StreamSize, ReadFailed, MipAsserts, DeviceLost;
             public readonly List<string> Bad = new List<string>();
-            public int Lists, Cells, Wheels, NotAtEnd, Fallback, PendingLeft;
+            public int Lists, Cells, Wheels, NotAtEnd, Fallback;
             public readonly HashSet<MakerThumbList> Done = new HashSet<MakerThumbList>();
         }
 
@@ -204,12 +204,14 @@ namespace HS2Next.App
             yield return c.Call(new { cmd = "ui.input", frames = 3, events = new object[] { new { type = "pointer", phase = "click", x = p[0].x, y = p[0].y, button = 0 } } });
         }
 
+        /// <summary>Polls ui.state until thumbs.pending is 0 (at most 120 polls); pending[0] is the last value read, -1 when the
+        /// reply failed or carried no thumbs.pending (unknown, keeps polling).</summary>
         static IEnumerator TsWaitIdle(AcceptanceCtx c, int[] pending)
         {
             for (int i = 0; i < 120; i++)
             {
                 yield return c.Call(new { cmd = "ui.state" });
-                int p = (int?)c.J["thumbs"]?["pending"] ?? 0;
+                int p = c.Last != null && c.Last.Ok ? ((int?)c.J["thumbs"]?["pending"] ?? -1) : -1;
                 pending[0] = p;
                 if (p == 0) yield break;
                 yield return c.Frames(5);
@@ -262,9 +264,8 @@ namespace HS2Next.App
             yield return TsWaitIdle(c, pending);
             bool atEnd = sc.value >= sc.highValue - 0.5f;
             if (!atEnd) s.NotAtEnd++;
-            if (pending[0] != 0) s.PendingLeft++;
             c.Check(atEnd && pending[0] == 0, $"{what}: {list.Items.Count} cells scrolled to the end with {wheels} wheel events, nothing pending",
-                $"scroller {sc.value:0} of {sc.highValue:0}, pending {pending[0]}");
+                $"scroller {sc.value:0} of {sc.highValue:0}, pending {(pending[0] < 0 ? "unknown (no ui.state thumbs reply)" : pending[0].ToString())}");
             if (expandedHere && TsVisible(expand)) yield return TsClick(c, s, expand, what + " ▾ (folded again)");
         }
     }

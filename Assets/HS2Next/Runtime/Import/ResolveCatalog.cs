@@ -66,7 +66,7 @@ namespace HS2Next.Import
                 foreach (var e in Catalog.EntriesOf(category)) if (!e.IsVanilla) rows.Add((e, seq++));
                 rows.Sort((a, b) =>
                 {
-                    int c = StudioCsv.LoadOrder.Compare(a.e.Key.SourceGuid, b.e.Key.SourceGuid);
+                    int c = StudioCsv.GuidOrder.Compare(a.e.Key.SourceGuid, b.e.Key.SourceGuid);
                     return c != 0 ? c : a.seq.CompareTo(b.seq);
                 });
                 foreach (var (e, _) in rows)

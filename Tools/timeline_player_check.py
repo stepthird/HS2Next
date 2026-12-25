@@ -64,9 +64,7 @@ import http.client
 import json
 import math
 import os
-import shutil
 import socket
-import statistics
 import struct
 import subprocess
 import sys
@@ -75,6 +73,11 @@ import time
 import traceback
 import zipfile
 from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)  # python -I does not add the script's folder
+from player_checks import port_listeners  # noqa: E402  (the listener table and netstat: netstat's state column can be wrong)
 
 DEFAULT_PORT = 17387
 PERF_BAR_US = 479.0
@@ -179,24 +182,11 @@ def free_gb():
     return None
 
 
-def port_listeners(port):
-    p = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
-    pids = set()
-    for line in p.stdout.decode("oem", "replace").splitlines():
-        t = line.split()
-        if len(t) >= 5 and t[0] == "TCP" and t[3] == "LISTENING" and t[1].rpartition(":")[2] == str(port):
-            try:
-                pids.add(int(t[-1]))
-            except ValueError:
-                pass
-    return pids
-
-
 def game_processes():
     """(process name prefixes of the game gate, warning or None) from Tools\\session_gate.json (a local file naming the
     machine owner's processes; never shipped). Missing or unreadable: no game gate, with a warning."""
     try:
-        with open(GATE_FILE, encoding="utf-8") as f:
+        with open(GATE_FILE, encoding="utf-8-sig") as f:
             names = [str(x).lower() for x in json.load(f).get("processes") or [] if str(x).strip()]
         return names, (None if names else "session_gate.json names no process: no game gate")
     except (OSError, ValueError, TypeError, AttributeError) as e:
@@ -662,7 +652,7 @@ def tw8(C):
 
 # ---------------------------------------------------------------- TA1, TA6 of walk
 
-def sample(C, key):
+def sample(C):
     """The values the Timeline shows (paused): every slot's value from overrides.list (the character's position, rotation,
     animation row and speed, the camera) and camera.get's view."""
     ov = C.call({"cmd": "overrides.list"}).get("overrides") or []
@@ -691,8 +681,7 @@ SEEKS = [0.0, 1.25, 4.5, 7.75, 11.9]
 
 
 def ta1(C):
-    keys = build(C, "walk")
-    key = keys["$b"]
+    build(C, "walk")
     C.call({"cmd": "timeline.play", "from": 0})
     C.frames(120)
     C.call({"cmd": "timeline.pause"})   # a playing head moves on in the frame after a seek
@@ -700,7 +689,7 @@ def ta1(C):
     for t in SEEKS:
         C.call({"cmd": "timeline.seek", "t": t})
         C.frames(3)
-        before.append(sample(C, key))
+        before.append(sample(C))
     get1 = json.loads(C.text({"cmd": "timeline.get"})).get("timeline")
     C.call({"cmd": "scene.save", "name": "ta1_walk", "overwrite": True, "thumb": "placeholder", "clock": CLOCK}, timeout=300)
     C.call({"cmd": "scene.new"}, timeout=300)
@@ -711,7 +700,7 @@ def ta1(C):
     for t in SEEKS:
         C.call({"cmd": "timeline.seek", "t": t})
         C.frames(3)
-        after.append(sample(C, key))
+        after.append(sample(C))
     worst = max(max_diff(x, y) for x, y in zip(before, after))
     same_doc = json.dumps(get1, sort_keys=False, separators=(",", ":")) == json.dumps(get2, sort_keys=False, separators=(",", ":"))
     ok = same_doc and worst <= 1e-6
@@ -848,7 +837,7 @@ def main(argv):
         if exit_code == 0:
             try:
                 if C.want("TP1") or C.want("TP2"):
-                    guard(C, "TP1", tp)
+                    guard(C, "TP1" if C.want("TP1") else "TP2", tp)
                 for cid, fn in (("TW6", tw6), ("TW7", tw7), ("TW8", tw8), ("TA1", ta1), ("TA6", ta6)):
                     if C.want(cid):
                         guard(C, cid, fn)

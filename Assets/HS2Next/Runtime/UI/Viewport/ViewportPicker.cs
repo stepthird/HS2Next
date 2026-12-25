@@ -1,11 +1,13 @@
 // Viewport picking (U21): CPU, on click only. Candidates = the realized renderers of the
 // scene's nodes whose world AABB the pick ray hits (hidden renderers skipped; maps are not nodes, so never picked);
 // the owner of a renderer is the deepest node whose holder contains it (an item attached to a character resolves to
-// the item; clothes and accessories to the character). The nearest 8 by AABB entry distance get a triangle raycast in
-// world space on MeshFilter.sharedMesh (readable meshes) or a SkinnedMeshRenderer.BakeMesh copy (cached for the click);
-// a candidate whose mesh cannot be read falls back to its AABB distance. The nearest hit wins. Selection rules of
+// the item; clothes and accessories to the character). The nearest MaxPrecise (32, as PickSurface) by AABB entry
+// distance, while their box is entered before the nearest triangle hit so far, get a triangle raycast in world space
+// on MeshFilter.sharedMesh (readable meshes) or a SkinnedMeshRenderer.BakeMesh copy (cached for the click); a candidate
+// whose mesh cannot be read falls back to its AABB distance. The nearest hit wins. Selection rules of
 // (viewport column): click selects the hit node (empty space clears), Ctrl toggles, Shift adds; the hs2studio
-// click modifiers (P / P+Ctrl / O / O+Ctrl / X+Ctrl) go through StudioOps.Move / CopyTransform.
+// click modifiers (P / P+Ctrl / O / O+Ctrl / X+Ctrl) run the tree's implementation (WorkspacePanel.ModifierClick, chords of
+// the key map through CInput.HeldClickModifier); a P+click onto a character asks for the attach point at the click.
 // PickSurface (Phase 6.6): the same candidates and triangle test for the viewport tools, with what a tool needs of the surface
 // (ViewportPicker.Surface.cs). PickRay and a click do not use it.
 using System;
@@ -14,6 +16,7 @@ using System.Diagnostics;
 using HS2Next.Scenes;
 using HS2Next.Scenes.Runtime;
 using HS2Next.UI.Core;
+using HS2Next.UI.Panels;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -27,18 +30,17 @@ namespace HS2Next.UI.Viewport
         public string Renderer;
         /// <summary>Time of the pick (ms).</summary>
         public double Ms;
-        public int Candidates, Tested;
+        public int Candidates;
         public bool Precise;
     }
 
     public sealed partial class ViewportPicker
     {
-        public const int MaxPrecise = 8;
+        /// <summary>Candidates that get a triangle test, nearest box first; the loop stops at the first box behind the nearest triangle hit, so the limit only bounds the work (as MaxSurfaceTests): a far triangle must not win over nearer boxes left untested.</summary>
+        public const int MaxPrecise = 32;
         readonly UiContext ctx;
         /// <summary>The last pick (ui.state, timing lines).</summary>
         public PickHit Last { get; private set; }
-        readonly List<double> times = new List<double>();
-        public IReadOnlyList<double> Times => times;
 
         public ViewportPicker(UiContext ctx) { this.ctx = ctx; }
 
@@ -58,7 +60,7 @@ namespace HS2Next.UI.Viewport
             {
                 foreach (var r in kv.Key.GetComponentsInChildren<Renderer>(false))
                 {
-                    if (!r.enabled || !r.gameObject.activeInHierarchy || r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
+                    if (!r.enabled || r.forceRenderingOff || !r.gameObject.activeInHierarchy || r is ParticleSystemRenderer || r is TrailRenderer || r is LineRenderer) continue;
                     if (!r.bounds.IntersectRay(ray, out float d)) continue;
                     string owner = OwnerOf(r.transform, holders);
                     if (owner != kv.Value) continue;   // counted once, for its deepest holder
@@ -78,7 +80,6 @@ namespace HS2Next.UI.Viewport
                 if (d >= hit.Distance) break;
                 if (i < MaxPrecise)
                 {
-                    hit.Tested++;
                     if (Raycast(r, ray, ref baked, out float td, out bool readable))
                     {
                         if (td < hit.Distance) { hit.Distance = td; hit.NodeId = id; hit.Renderer = r.name; hit.Precise = true; }
@@ -95,8 +96,6 @@ namespace HS2Next.UI.Viewport
             if (baked) UnityEngine.Object.Destroy(baked);
             if (hit.NodeId != null) hit.Point = ray.GetPoint(hit.Distance);
             hit.Ms = sw.Elapsed.TotalMilliseconds;
-            times.Add(hit.Ms);
-            if (times.Count > 200) times.RemoveAt(0);
             Last = hit;
             return hit;
         }
@@ -131,18 +130,19 @@ namespace HS2Next.UI.Viewport
                 mesh = mf.sharedMesh;
                 m = r.transform.localToWorldMatrix;
             }
-            Vector3[] v;
-            int[] tris;
-            try { v = mesh.vertices; tris = mesh.triangles; }
+            // the shared buffers of the surface pick: no vertex or index array is allocated per tested candidate
+            var v = pickVerts;
+            var tris = pickTris;
+            try { ReadMesh(mesh); }
             catch (Exception) { return false; }
-            if (v == null || v.Length == 0 || tris == null || tris.Length == 0) return false;
+            if (v.Count == 0 || tris.Count == 0) return false;
             readable = true;
             // ray into mesh space (no inverse-transpose needed: distances are measured back in world space)
             var inv = m.inverse;
             var o = inv.MultiplyPoint3x4(ray.origin);
             var dir = inv.MultiplyVector(ray.direction);
             float best = float.PositiveInfinity;
-            for (int i = 0; i + 2 < tris.Length; i += 3)
+            for (int i = 0; i + 2 < tris.Count; i += 3)
             {
                 if (Tri(o, dir, v[tris[i]], v[tris[i + 1]], v[tris[i + 2]], out float t) && t < best) best = t;
             }
@@ -176,67 +176,26 @@ namespace HS2Next.UI.Viewport
         public void Click(ViewportHost vp, Vector2 panelPoint, EventModifiers mods)
         {
             var hit = Pick(vp, panelPoint);
-            Apply(hit.NodeId, Input.ShortcutRouter.Mods(mods));
+            Apply(hit.NodeId, Input.ShortcutRouter.Mods(mods), panelPoint);
         }
 
         /// <summary>The selection effect of a click on <paramref name="id"/> (null = empty space). A click that leaves a
-        /// node selected shows the inspector tab when the workspace and the inspector share a region.</summary>
-        public void Apply(string id, KeyMods mods)
+        /// node selected shows the inspector tab when the workspace and the inspector share a region. A menu the click opens
+        /// (the attach point of a character) shows at <paramref name="menuAt"/>.</summary>
+        public void Apply(string id, KeyMods mods, Vector2? menuAt = null)
         {
-            ApplySelection(id, mods);
+            ApplySelection(id, mods, menuAt);
             if (id != null && ctx.Selection.Count > 0) ctx.Shell?.AutoShowInspector();
         }
 
-        void ApplySelection(string id, KeyMods mods)
+        void ApplySelection(string id, KeyMods mods, Vector2? menuAt)
         {
             var sel = ctx.Selection;
-            var keys = ctx.Keys;
-            var router = ctx.Host?.Router;
-            if (keys.Resolver != null && router != null && id != null && sel.Primary != null)
+            if (id != null)
             {
-                var down = HeldKeys(router);
-                string primary = sel.Primary;
-                if (keys.Resolver.IsModifierHeld(ActionIds.ClickCopyTransform, down, mods))
-                {
-                    ctx.ShowResult(ctx.Ops.CopyTransform(primary, new[] { id }, UiContext.User()));
-                    ctx.Ops.Select(new[] { id });
-                    return;
-                }
-                if (keys.Resolver.IsModifierHeld(ActionIds.ClickParentAll, down, mods))
-                {
-                    using (var e = ctx.BeginEdit(OpLabels.Parent))
-                    {
-                        foreach (var other in new List<string>(sel.Ids)) if (other != id) ctx.Ops.Move(other, id, null, -1, true, UiContext.User());
-                        ctx.ShowResult(e.Commit());
-                    }
-                    ctx.Ops.Select(new[] { id });
-                    return;
-                }
-                if (keys.Resolver.IsModifierHeld(ActionIds.ClickParent, down, mods))
-                {
-                    if (primary != id) ctx.ShowResult(ctx.Ops.Move(primary, id, null, -1, true, UiContext.User()));
-                    ctx.Ops.Select(new[] { id });
-                    return;
-                }
-            }
-            if (keys.Resolver != null && router != null && id != null)
-            {
-                var down = HeldKeys(router);
-                if (keys.Resolver.IsModifierHeld(ActionIds.ClickDetachAll, down, mods))
-                {
-                    using (var e = ctx.BeginEdit(OpLabels.Parent))
-                    {
-                        foreach (var s in new List<string>(sel.Ids)) ctx.Ops.Move(s, null, null, -1, true, UiContext.User());
-                        ctx.ShowResult(e.Commit());
-                    }
-                    return;
-                }
-                if (keys.Resolver.IsModifierHeld(ActionIds.ClickDetach, down, mods))
-                {
-                    ctx.ShowResult(ctx.Ops.Move(id, null, null, -1, true, UiContext.User()));
-                    ctx.Ops.Select(new[] { id });
-                    return;
-                }
+                string mod = CInput.HeldClickModifier(ctx, mods);
+                var ws = mod != null ? ctx.Shell?.PanelRoot(WorkspacePanel.PanelId)?.Q<WorkspacePanel>() : null;
+                if (ws != null && ws.ModifierClick(mod, id, menuAt)) return;
             }
             if (id == null)
             {
@@ -251,14 +210,6 @@ namespace HS2Next.UI.Viewport
             }
             else if ((mods & KeyMods.Shift) != 0) ctx.Ops.Select(new[] { id }, add: true);
             else ctx.Ops.Select(new[] { id });
-        }
-
-        static List<string> HeldKeys(Input.ShortcutRouter router)
-        {
-            var l = new List<string>();
-            foreach (var k in new[] { KeyCode.P, KeyCode.O, KeyCode.X, KeyCode.V, KeyCode.B })
-                if (router.Source.GetKey(k)) l.Add(k.ToString());
-            return l;
         }
     }
 }

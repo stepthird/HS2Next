@@ -15,7 +15,12 @@ namespace HS2Next.UI.Panels
         JObject unknown = new JObject();
 
         public string Path { get; }
-        public int Max { get; set; } = 8;
+        int max = 8;
+        public int Max
+        {
+            get => max;
+            set { max = Math.Max(0, value); Trim(); }
+        }
         public IReadOnlyList<string> Files => files;
         /// <summary>Why the last load failed (null = fine or no file).</summary>
         public string Problem { get; private set; }
@@ -50,7 +55,6 @@ namespace HS2Next.UI.Panels
 
         void Trim()
         {
-            int max = Math.Max(0, Max);
             if (files.Count > max) files.RemoveRange(max, files.Count - max);
         }
 
@@ -82,9 +86,17 @@ namespace HS2Next.UI.Panels
             try
             {
                 Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path));
-                string tmp = Path + ".tmp";
-                File.WriteAllText(tmp, ToJson());
-                if (File.Exists(Path)) File.Replace(tmp, Path, null); else File.Move(tmp, Path);
+                // a per-process temporary file, removed when the write or the replace fails
+                string tmp = Path + ".tmp-" + System.Diagnostics.Process.GetCurrentProcess().Id;
+                try
+                {
+                    File.WriteAllText(tmp, ToJson());
+                    if (File.Exists(Path)) File.Replace(tmp, Path, null); else File.Move(tmp, Path);
+                }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { }
+                }
             }
             catch (Exception e) { Problem = e.Message; }
         }

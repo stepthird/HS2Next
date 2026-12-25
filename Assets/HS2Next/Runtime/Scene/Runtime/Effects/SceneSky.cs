@@ -60,7 +60,6 @@ namespace HS2Next.Scenes.Runtime
         public AmbientProbe Ambient => ambient;
         /// <summary>The sun-source transform (HS2's Sky Dummy Light: a directional light of intensity 0 lighting nothing).</summary>
         public Transform SkySun => sun;
-        public Light SkySunLight => sunLight;
         /// <summary>The owned copy of the current pattern's material (null before a pattern was applied).</summary>
         public Material SkyMaterial => skyCopy;
         /// <summary>The StudioSky ref the copy was made from and whether that row resolved.</summary>
@@ -275,7 +274,9 @@ namespace HS2Next.Scenes.Runtime
         /// not one of URP's visible lights, so URP then takes the brightest directional light as its main light: the light
         /// MainLight chose gets an intensity just above every other directional light's for that render (× 1.0001 of the
         /// largest; restored at endCameraRendering), so URP's main light and its shadows stay MainLight's (U3: the chara-lit
-        /// test sphere is the same to the byte with and without the swap).
+        /// test sphere is the same to the byte with and without the swap). The scene's lights are listed once per frame (at
+        /// the frame's first camera render), so a directional light created, enabled or loaded in this frame's update already
+        /// counts.
         /// </summary>
         static class SunSwap
         {
@@ -292,7 +293,7 @@ namespace HS2Next.Scenes.Runtime
                 RenderSettings.sun = sky;
                 active = true;
                 if (!main || !main.isActiveAndEnabled) return;
-                if (Time.frameCount - lightsFrame > 30 || Time.frameCount < lightsFrame)
+                if (Time.frameCount != lightsFrame)
                 {
                     lights = Object.FindObjectsByType<Light>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
                     lightsFrame = Time.frameCount;

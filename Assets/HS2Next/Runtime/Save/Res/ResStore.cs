@@ -58,8 +58,6 @@ namespace HS2Next.Save
 
         public static string ExtensionOf(ResMediaType t) => t == ResMediaType.Png ? "png" : t == ResMediaType.Jpeg ? "jpg" : "bin";
 
-        public static string MediaTypeOf(ResMediaType t) => t == ResMediaType.Png ? "image/png" : t == ResMediaType.Jpeg ? "image/jpeg" : "application/octet-stream";
-
         public static string Sha256Hex(byte[] data)
         {
             using (var sha = SHA256.Create()) return JsonText.Hex(sha.ComputeHash(data));
@@ -73,7 +71,7 @@ namespace HS2Next.Save
         /// <summary>
         /// Adds a PNG or JPEG (editor and runtime use) and returns its `res` name; identical bytes are stored once.
         /// Other content throws <see cref="ArgumentException"/>: `bin` resources come only from imports (<see cref="AddImported"/>)
-        /// and bakes (<see cref="AddBlob"/>).
+        /// and bakes and cloth (<see cref="AddBlob"/>).
         /// </summary>
         public string Add(byte[] data)
         {
@@ -96,15 +94,19 @@ namespace HS2Next.Save
         public static bool IsBakeBlob(byte[] data) =>
             data != null && data.Length >= 4 && data[0] == (byte)'H' && data[1] == (byte)'N' && data[2] == (byte)'B' && (data[3] == (byte)'K' || data[3] == (byte)'G' || data[3] == (byte)'T');
 
+        /// <summary>True when <paramref name="data"/> starts with a cloth blob's magic: <c>HNCG</c> (garment definition) or <c>HNCS</c> (drape).</summary>
+        public static bool IsClothBlob(byte[] data) =>
+            data != null && data.Length >= 4 && data[0] == (byte)'H' && data[1] == (byte)'N' && data[2] == (byte)'C' && (data[3] == (byte)'G' || data[3] == (byte)'S');
+
         /// <summary>
-        /// Adds a bake blob (content that starts with a bake magic, <see cref="IsBakeBlob"/>) as `bin`, with no finding, and returns its `res`
-        /// name; identical bytes are stored once. Other content throws <see cref="ArgumentException"/>. The run time reads such entries
-        /// through the bake reader only.
+        /// Adds a bake blob or a cloth blob (content that starts with a bake magic, <see cref="IsBakeBlob"/>, or a cloth magic, <see cref="IsClothBlob"/>) as `bin`,
+        /// with no finding, and returns its `res` name; identical bytes are stored once. Other content throws <see cref="ArgumentException"/>. The run time reads
+        /// such entries through the bake reader or the cloth blob reader only.
         /// </summary>
         public string AddBlob(byte[] data)
         {
             if (data == null) throw new ArgumentNullException(nameof(data));
-            if (!IsBakeBlob(data)) throw new ArgumentException("not a bake blob (magic HNBK, HNBG or HNBT)", nameof(data));
+            if (!IsBakeBlob(data) && !IsClothBlob(data)) throw new ArgumentException("not a bake or cloth blob (magic HNBK, HNBG, HNBT, HNCG or HNCS)", nameof(data));
             return Put(data, ResMediaType.Other);
         }
 
@@ -178,15 +180,6 @@ namespace HS2Next.Save
                 else findings?.Warning("res.dangling", n, "a document references a resource that is not in the file");
             }
             return list;
-        }
-
-        /// <summary>Drops every resource not in <paramref name="reachable"/>; returns how many were dropped.</summary>
-        public int Retain(ISet<string> reachable)
-        {
-            var drop = new List<string>();
-            foreach (var n in items.Keys) if (!reachable.Contains(n)) drop.Add(n);
-            foreach (var n in drop) items.Remove(n);
-            return drop.Count;
         }
     }
 }

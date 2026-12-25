@@ -26,8 +26,8 @@ namespace HS2Next.Scenes
         /// <summary>The families (the text between "maker." and the first ':').</summary>
         public const string HeadList = "headList", BodyHeight = "bodyHeight", List = "list", Hair = "hair", Clothes = "clothes", Acc = "acc";
 
-        /// <summary>The family (<see cref="HeadList"/>, <see cref="BodyHeight"/>, <see cref="List"/>, <see cref="Hair"/>); null for
-        /// default(MakerGate).</summary>
+        /// <summary>The family (<see cref="HeadList"/>, <see cref="BodyHeight"/>, <see cref="List"/>, <see cref="Hair"/>,
+        /// <see cref="Clothes"/>, <see cref="Acc"/>); null for default(MakerGate).</summary>
         public readonly string Family;
         /// <summary>The part as written (the category of a list gate, the hair part name); null for a family without parts.</summary>
         public readonly string Part;
@@ -136,7 +136,7 @@ namespace HS2Next.Scenes
         /// family) holds.</summary>
         public static bool UnparsedHolds(string gate) => Claim(gate) == null;
 
-        /// <summary>The features of a three-component family in their fixed order (the hair features); null for another family.</summary>
+        /// <summary>The features of a three-component family in their fixed order (hair, clothes, acc); null for another family.</summary>
         public static IReadOnlyList<string> FeaturesOf(string family)
         {
             foreach (var f in Families) if (f.Name == family) return f.Features;
@@ -148,7 +148,8 @@ namespace HS2Next.Scenes
     /// What the Maker gates are evaluated against (one character, the primary of the Edit tab): its sex (0 male, 1 female),
     /// the list facts (`maker.headList`), the male height pin (`maker.bodyHeight`), the list predicate (`maker.list:&lt;c&gt;`;
     /// open when null), the node id with its hair document and the hair prefab facts (`maker.hair:*`; MakerServices.Hair, null =
-    /// plain Mono: every prefab feature holds). 4.4 adds the clothes facts.
+    /// plain Mono: every prefab feature holds), and the clothes and accessory facts (Coord, ClothesInfo, AccessoryInfo,
+    /// Defaults) for `maker.clothes:*` / `maker.acc:*`.
     /// </summary>
     public sealed class GateContext
     {

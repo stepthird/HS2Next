@@ -83,17 +83,32 @@ Shader "HS2Next/AIT main Item Glass"
             Name "ShadowCaster"
             Tags { "LightMode"="ShadowCaster" }
             ColorMask 0
+            Cull Off
             HLSLPROGRAM
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             float3 _LightDirection;
+            float3 _LightPosition;
             struct A { float4 pos : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; };
             struct V { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
             V vert(A a)
             {
                 V o;
-                o.pos = TransformWorldToHClip(ApplyShadowBias(TransformObjectToWorld(a.pos.xyz), TransformObjectToWorldNormal(a.n), _LightDirection));
+                float3 w = TransformObjectToWorld(a.pos.xyz);
+                float3 n = TransformObjectToWorldNormal(a.n);
+            #if _CASTING_PUNCTUAL_LIGHT_SHADOW
+                float3 lightDir = normalize(_LightPosition - w);
+            #else
+                float3 lightDir = _LightDirection;
+            #endif
+                o.pos = TransformWorldToHClip(ApplyShadowBias(w, n, lightDir));
+            #if UNITY_REVERSED_Z
+                o.pos.z = min(o.pos.z, o.pos.w * UNITY_NEAR_CLIP_VALUE);
+            #else
+                o.pos.z = max(o.pos.z, o.pos.w * UNITY_NEAR_CLIP_VALUE);
+            #endif
                 o.uv = a.uv;
                 return o;
             }

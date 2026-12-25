@@ -84,6 +84,9 @@ namespace HS2Next.Bridge.Tests
                              "{\"cmd\":\"batch\"}", "{\"cmd\":\"batch\",\"cmds\":{}}", "{\"cmd\":\"batch\",\"cmds\":[1]}", "{\"cmd\":\"batch\",\"cmds\":[{\"x\":1}]}",
                              "{\"cmd\":\"batch\",\"cmds\":[{\"cmd\":\"batch\",\"cmds\":[]}]}", "{\"cmd\":\"batch\",\"stopOnError\":1,\"cmds\":[]}",
                              "{\"cmd\":\"batch\",\"cmds\":[{\"cmd\":\"t.a\",\"as\":\"x\"},{\"cmd\":\"t.a\",\"as\":\"x\"}]}", "{\"cmd\":\"batch\",\"cmds\":[{\"cmd\":\"t.a\",\"as\":\"1x\"}]}",
+                             "{\"cmd\":\"batch\",\"waitFrames\":\"3\",\"cmds\":[]}", "{\"cmd\":\"batch\",\"waitFrames\":-1,\"cmds\":[]}",
+                             "{\"cmd\":\"batch\",\"waitFrames\":100001,\"cmds\":[]}", "{\"cmd\":\"batch\",\"waitFrames\":2147483647,\"cmds\":[]}",
+                             "{\"cmd\":\"batch\",\"strict\":\"yes\",\"cmds\":[]}", "{\"cmd\":\"batch\",\"undo\":\"no\",\"cmds\":[]}",
                          })
                 {
                     var rr = JObject.Parse(s.SubmitAsync(bad).Result);
@@ -259,6 +262,8 @@ namespace HS2Next.Bridge.Tests
             t.Equal("array<string>", ArgTypes.Infer(typeof(List<string>)), "ArgTypes.Infer(List<string>)");
             t.Equal("int", ArgTypes.Infer(typeof(long?)), "ArgTypes.Infer(long?)");
             t.Equal("contentId", ArgTypes.Infer(typeof(HS2Next.Content.ContentId)), "ArgTypes.Infer(ContentId)");
+            t.Equal("any", ArgTypes.Infer(typeof(Newtonsoft.Json.Linq.JToken)), "ArgTypes.Infer(JToken) ends: any JSON value");
+            t.Equal("array<any>", ArgTypes.Infer(typeof(Newtonsoft.Json.Linq.JArray)), "ArgTypes.Infer(JArray) ends: array<any>");
         }
     }
 }

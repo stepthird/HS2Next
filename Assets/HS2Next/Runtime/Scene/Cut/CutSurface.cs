@@ -13,6 +13,8 @@
 //   Rag = A·(zig·h·(1 − 0.4r) + 0.4r·fine);
 // H(i, j, seed) is this file's integer hash to [0, 1] and N the value noise on its lattice with smoothstep interpolation; the
 // seed of face k is seed·131 + k·7919, so both sides of one face use one pattern and the pieces mesh with each other.
+//   Sheet  1 face   f = the caller's value function (7.3: a garment's cut sheet or hole), no ragged term;
+//          the clip treats it as a plane (front f > 0, back f ≤ 0). 6.8's shapes never take this path.
 using System;
 
 namespace HS2Next.Scenes.Cut
@@ -86,6 +88,8 @@ namespace HS2Next.Scenes.Cut
         public readonly int Seed;
         public readonly int FaceCount;
         readonly int[] faceSeeds;
+        /// <summary>(7.3) A sheet's value function (null for 6.8's shapes).</summary>
+        readonly Func<CutVec, double> sheet;
 
         public CutSurface(CutKind kind, CutVec pos, CutQuat rot, CutVec size, CutRagParams ragged)
         {
@@ -108,12 +112,30 @@ namespace HS2Next.Scenes.Cut
 
         public static CutSurface Of(CutStepDef s) => new CutSurface(s.Kind, s.Pos, s.Rot, s.Size, s.Ragged);
 
+        CutSurface(Func<CutVec, double> value)
+        {
+            Kind = CutKind.Plane;
+            C = CutVec.Zero;
+            Ex = new CutVec(1, 0, 0); Ey = new CutVec(0, 1, 0); Ez = new CutVec(0, 0, 1);
+            FaceCount = 1;
+            faceSeeds = new int[1];
+            sheet = value ?? throw new ArgumentNullException(nameof(value));
+        }
+
+        /// <summary>
+        /// (7.3) A sheet: one face whose value at a point is <paramref name="value"/> (the signed distance to a garment's cut sheet, or |p − c| − r of a
+        /// hole), clipped as a plane: the front keeps f &gt; 0, the back f ≤ 0; no ragged term.
+        /// </summary>
+        public static CutSurface Sheet(Func<CutVec, double> value) => new CutSurface(value);
+
         public bool Ragged => Amp > 0;
         /// <summary>The widening of the whole-mesh tests: 2 × amplitude + 0.02.</summary>
         public double Margin => 2 * Amp + 0.02;
         /// <summary>A plane splits by one face; a box and the openings by the union.</summary>
         public bool IsPlane => Kind == CutKind.Plane;
         public bool IsOpening => Kind == CutKind.Tear || Kind == CutKind.Hole;
+        /// <summary>A tear or hole with a zero X or Z size: it has no inside; it cuts nothing and is not refined.</summary>
+        public bool IsEmptyOpening => IsOpening && !(Math.Min(Hx, Hz) > 0);
 
         /// <summary>The shape's coordinates of p: u along X, w along Y, v along Z.</summary>
         public void Local(CutVec p, out double u, out double w, out double v)
@@ -127,6 +149,7 @@ namespace HS2Next.Scenes.Cut
         /// <summary>Face k without the ragged term.</summary>
         public double Clean(int k, CutVec p)
         {
+            if (sheet != null) return sheet(p);
             Local(p, out double u, out double w, out double v);
             return Clean(k, u, w, v);
         }
@@ -159,6 +182,8 @@ namespace HS2Next.Scenes.Cut
                     {
                         case 0:
                             {
+                                // a zero X or Z size: an empty hole, outside everywhere
+                                if (!(Math.Min(Hx, Hz) > 0)) return 1e9;
                                 double nx = Hx > 0 ? u / Hx : 1e9, nz = Hz > 0 ? v / Hz : 1e9;
                                 return (Math.Sqrt(nx * nx + nz * nz) - 1) * Math.Min(Hx, Hz);
                             }
@@ -198,6 +223,7 @@ namespace HS2Next.Scenes.Cut
         /// <summary>Face k with the ragged term: the value the clip uses.</summary>
         public double Face(int k, CutVec p)
         {
+            if (sheet != null) return sheet(p);
             Local(p, out double u, out double w, out double v);
             return Clean(k, u, w, v) + RagAt(k, u, w, v);
         }
@@ -205,6 +231,7 @@ namespace HS2Next.Scenes.Cut
         /// <summary>Every face's value at p into f[o..o + FaceCount).</summary>
         public void Faces(CutVec p, double[] f, int o)
         {
+            if (sheet != null) { f[o] = sheet(p); return; }
             Local(p, out double u, out double w, out double v);
             for (int k = 0; k < FaceCount; k++) f[o + k] = Clean(k, u, w, v) + RagAt(k, u, w, v);
         }
@@ -212,6 +239,7 @@ namespace HS2Next.Scenes.Cut
         /// <summary>The unragged region value: the plane's f; for a box or an opening the largest face (≤ 0 inside).</summary>
         public double Region(CutVec p)
         {
+            if (sheet != null) return sheet(p);
             Local(p, out double u, out double w, out double v);
             if (Kind == CutKind.Plane) return w;
             double m = double.NegativeInfinity;
@@ -223,6 +251,7 @@ namespace HS2Next.Scenes.Cut
         /// −1 inside (every f_k ≤ 0) or the outside piece k (f_k > 0 and f_j ≤ 0 for every j &lt; k).</summary>
         public int Classify(CutVec p)
         {
+            if (sheet != null) return sheet(p) > 0 ? 0 : 1;
             Local(p, out double u, out double w, out double v);
             if (Kind == CutKind.Plane) return Clean(0, u, w, v) + RagAt(0, u, w, v) > 0 ? 0 : 1;
             for (int k = 0; k < FaceCount; k++)

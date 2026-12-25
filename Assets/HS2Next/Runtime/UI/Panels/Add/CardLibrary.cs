@@ -98,7 +98,7 @@ namespace HS2Next.UI.Panels
             string full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             Roots.Add((id, full));
             var files = new List<string>();
-            try { Walk(full, pattern, files); }
+            try { FolderWalk.Collect(full, pattern, files, Problems); }
             catch (Exception e) { Problems.Add(id + ": " + e.Message); }
             files.Sort(StringComparer.Ordinal);
             string ext = pattern.Substring(1);
@@ -115,16 +115,6 @@ namespace HS2Next.UI.Panels
                     Size = fi.Length, ModifiedUtc = fi.LastWriteTimeUtc, CreatedUtc = fi.CreationTimeUtc, IsHs2n = hs2n,
                 });
             }
-        }
-
-        void Walk(string dir, string pattern, List<string> into)
-        {
-            try { into.AddRange(Directory.GetFiles(dir, pattern)); }
-            catch (Exception e) { Problems.Add(dir + ": " + e.Message); return; }
-            string[] subs;
-            try { subs = Directory.GetDirectories(dir); }
-            catch (Exception e) { Problems.Add(dir + ": " + e.Message); return; }
-            foreach (var s in subs) Walk(s, pattern, into);
         }
 
         /// <summary>True when <paramref name="entry"/> lies in the folder <paramref name="folderKey"/> or below (null = all).</summary>

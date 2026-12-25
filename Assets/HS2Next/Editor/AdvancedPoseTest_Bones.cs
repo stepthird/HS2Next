@@ -43,13 +43,17 @@ public static partial class AdvancedPoseTest
     static Twins NewTwins(string card, string sex, string what, bool physics = false)
     {
         var f = new Twins { H = NewHost() };
-        f.A = Key(f.H.Ok(new { cmd = "chara.load", path = card, sex }, what + ": chara.load A"));
-        f.B = Key(f.H.Ok(new { cmd = "chara.load", path = card, sex }, what + ": chara.load B"));
-        foreach (var k in new[] { f.A, f.B })
+        try
         {
-            f.H.Ok(new { cmd = "chara.anime", key = k, group = 19, category = 0, no = 0, time = 0.5f, speed = 0f }, what + ": chara.anime idle");
-            f.H.Ok(new { cmd = "chara.motion", key = k, autoStep = false, physics, reset = true }, what + ": chara.motion by hand");
+            f.A = Key(f.H.Ok(new { cmd = "chara.load", path = card, sex }, what + ": chara.load A"));
+            f.B = Key(f.H.Ok(new { cmd = "chara.load", path = card, sex }, what + ": chara.load B"));
+            foreach (var k in new[] { f.A, f.B })
+            {
+                f.H.Ok(new { cmd = "chara.anime", key = k, group = 19, category = 0, no = 0, time = 0.5f, speed = 0f }, what + ": chara.anime idle");
+                f.H.Ok(new { cmd = "chara.motion", key = k, autoStep = false, physics, reset = true }, what + ": chara.motion by hand");
+            }
         }
+        catch { f.Dispose(); throw; }
         return f;
     }
 
@@ -84,11 +88,12 @@ public static partial class AdvancedPoseTest
 
     static Transform Bone(CharaRealization r, string name) => AdvancedPoseResolver.Resolve(r, name);
 
-    /// <summary>A's bone against B's local values with the correction composed on the shown channels; returns the worst numbers.</summary>
-    static void Composed(CharaRealization ra, CharaRealization rb, string bone, BoneCorrection c, bool scaleXShown, ref double worstPos, ref double worstRot, ref double worstScale, ref string worst)
+    /// <summary>A's bone against B's local values with the correction composed on the shown channels; returns the worst numbers.
+    /// Returns false when A's or B's bone does not resolve (nothing compared).</summary>
+    static bool Composed(CharaRealization ra, CharaRealization rb, string bone, BoneCorrection c, bool scaleXShown, ref double worstPos, ref double worstRot, ref double worstScale, ref string worst)
     {
         var a = Bone(ra, bone); var b = Bone(rb, bone);
-        if (!a || !b) return;
+        if (!a || !b) return false;
         var pos = Dist(a.localPosition, b.localPosition + UnityObjects.V(c.Pos));
         var q = b.localRotation * Quaternion.Euler(UnityObjects.V(c.Rot));
         var rot = Angle(a.localRotation, q);
@@ -99,6 +104,7 @@ public static partial class AdvancedPoseTest
         if (pos > worstPos) { worstPos = pos; worst = bone; }
         if (rot > worstRot) { worstRot = rot; worst = bone; }
         if (sc > worstScale) { worstScale = sc; worst = bone; }
+        return true;
     }
 
     // ------------------------------------------------------------ AB1
@@ -153,11 +159,13 @@ public static partial class AdvancedPoseTest
                     {
                         SetBones(f.H, f.A, Map(AB1Bones.Select(x => (x.bone, c)).ToArray()));
                         double wp = 0, wr = 0, ws = 0; string w = "";
+                        int cmp = 0;
                         // at once (the same request's dump shows it), then after steps
-                        foreach (var (bone, _) in AB1Bones) Composed(f.RA, f.RB, bone, c, bone != "cf_J_MouthMove", ref wp, ref wr, ref ws, ref w);
+                        foreach (var (bone, _) in AB1Bones) if (Composed(f.RA, f.RB, bone, c, bone != "cf_J_MouthMove", ref wp, ref wr, ref ws, ref w)) cmp++;
                         f.Step(3);
-                        foreach (var (bone, _) in AB1Bones) Composed(f.RA, f.RB, bone, c, bone != "cf_J_MouthMove", ref wp, ref wr, ref ws, ref w);
-                        Check($"{mode}, time {time}, {vname}: composed", wp <= 1e-5 && wr <= 0.01 && ws <= 1e-5, $"pos {wp:G3} rot {wr:G3} scale {ws:G3} ({w})");
+                        foreach (var (bone, _) in AB1Bones) if (Composed(f.RA, f.RB, bone, c, bone != "cf_J_MouthMove", ref wp, ref wr, ref ws, ref w)) cmp++;
+                        Check($"{mode}, time {time}, {vname}: composed", cmp == 2 * AB1Bones.Length && wp <= 1e-5 && wr <= 0.01 && ws <= 1e-5,
+                            $"{cmp} of {2 * AB1Bones.Length} compared, pos {wp:G3} rot {wr:G3} scale {ws:G3} ({w})");
                         SetBones(f.H, f.A, Map());
                         f.Step(1);
                     }
@@ -205,8 +213,10 @@ public static partial class AdvancedPoseTest
             SetBones(g.H, g.A, Map(bones.Select(x => (x.bone, c)).ToArray()));
             g.Step(3);
             double wp = 0, wr = 0, ws = 0; string w = "";
-            foreach (var (bone, _) in bones) Composed(g.RA, g.RB, bone, c, bone != "cf_J_MouthMove", ref wp, ref wr, ref ws, ref w);
-            Check("male: composed", wp <= 1e-5 && wr <= 0.01 && ws <= 1e-5, $"pos {wp:G3} rot {wr:G3} scale {ws:G3} ({w})");
+            int cmp = 0;
+            foreach (var (bone, _) in bones) if (Composed(g.RA, g.RB, bone, c, bone != "cf_J_MouthMove", ref wp, ref wr, ref ws, ref w)) cmp++;
+            Check("male: composed", bones.Count > 0 && cmp == bones.Count && wp <= 1e-5 && wr <= 0.01 && ws <= 1e-5,
+                $"{cmp} of {bones.Count} compared, pos {wp:G3} rot {wr:G3} scale {ws:G3} ({w})");
         }
         finally { g.Dispose(); }
     }

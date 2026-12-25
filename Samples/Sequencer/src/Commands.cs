@@ -144,6 +144,9 @@ namespace Stp3.Samples.Sequencer
             if (c.Args.Kind("keys") != ArgKind.Array) throw new BridgeException(BridgeError.BadArgs("keys", ArgTypes.ArrayOf(ArgTypes.Node)));
             var keys = c.Args.Get<string[]>("keys");
             if (keys == null || keys.Length < 1 || keys.Length > 64) throw new BridgeException(BridgeError.BadArgs("keys", "1-64 node ids"));
+            var distinct = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var k in keys)
+                if (string.IsNullOrEmpty(k) || !distinct.Add(k)) throw new BridgeException(BridgeError.BadArgs("keys", "1-64 distinct node ids"));
             int frames = c.Args.Get("frames", 600);
             if (frames < 240 || frames > 6000) throw new BridgeException(BridgeError.BadArgs("frames", "240-6000"));
             p.Measurement = Measurement.Start(p.Context, keys, frames);

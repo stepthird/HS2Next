@@ -52,8 +52,6 @@ namespace HS2Next.UI.Panels
         public bool Mixed { get; private set; }
         /// <summary>The text the button shows (the pattern's name).</summary>
         public string CurrentName => nameLabel.text;
-        /// <summary>The thumbnail texture drawn on the button (null while loading, failed or without a pattern; tests count, never view).</summary>
-        public Texture2D ShownTexture => shownTexture;
         /// <summary>Time of the list's construction on the first open (ms).</summary>
         public double ListBuildMs { get; private set; } = -1;
 

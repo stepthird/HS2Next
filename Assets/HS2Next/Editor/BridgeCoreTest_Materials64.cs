@@ -3,7 +3,7 @@
 // entry with its label and undo, redo and `undo: false`, `merge`, a batch that stores all or nothing, `strict`, wrong_kind, a target that
 // is not built, read-only types, a removal that needs no target, a card-backed character imported by its first edit and left alone by a
 // no-op; a new item on a property only the mapping's replacement declares; the mosaic refusal with its warning, leaving no entry and no
-// change; item.set under the array; MC2 the registration:
+// change; item.set under the array and under the bake and cut blocks; MC2 the registration:
 // Phase64Names, group, Since, flags, the convention; MC3 Tools/api/commands.surface.json against the registry. What the values do to the
 // materials is MaterialEditTest's; the mosaic rule on its fixtures is MosaicTest's. A map loads only in play mode, so here the map
 // commands answer for no map; the loaded map's rows are MaterialEditTest.play's.
@@ -119,23 +119,28 @@ public static partial class BridgeCoreTest
 
     // ---------------------------------------------------------------- MC3
 
+    /// <summary>New experimental command names of the phase in progress, absent from Tools/api/commands.surface.json until the integrator rewrites it at the phase's close (empty then).</summary>
+    static readonly string[] C43Unlisted = { };
+
     static void C43Surface(Ctx c)
     {
         var app = c.Host();
         var reg = app.BridgeServices.Commands;
         var specs = reg.Specs.Where(s => s.Owner == BridgeOwners.Core || s.Owner == BridgeOwners.Bridge).ToList();
         var experimental = specs.Where(s => (s.Flags & CommandFlags.Experimental) != 0).Select(s => s.Name).OrderBy(s => s, StringComparer.Ordinal).ToList();
-        c.Check(specs.Count == 265, "MC3: 265 commands", specs.Count + "");
-        c.Check(specs.Count(s => s.Owner == BridgeOwners.Core) == 260 && specs.Count(s => s.Owner == BridgeOwners.Bridge) == 5, "MC3: 260 core, 5 bridge");
-        c.Check(experimental.Count == 107, "MC3: 107 experimental", experimental.Count + "");
+        c.Check(specs.Count == 313, "MC3: 313 commands", specs.Count + "");
+        c.Check(specs.Count(s => s.Owner == BridgeOwners.Core) == 308 && specs.Count(s => s.Owner == BridgeOwners.Bridge) == 5, "MC3: 308 core, 5 bridge");
+        c.Check(experimental.Count == 155, "MC3: 155 experimental", experimental.Count + "");
         c.Check(CoreCommands.ParityNames.Count == 111, "MC3: 111 parity");
         var listing = JObject.Parse(File.ReadAllText(Path.Combine(ApiSurfaceTest.ListingDir, ApiSurfaceTest.CommandsFile)));
         var frozen = (listing["commands"] as JArray).OfType<JObject>().Select(x => (string)x["name"]).ToList();
         var live = specs.Where(s => (s.Flags & CommandFlags.Experimental) == 0).Select(s => s.Name).ToList();
         c.Check(frozen.OrderBy(s => s, StringComparer.Ordinal).SequenceEqual(live.OrderBy(s => s, StringComparer.Ordinal)), "MC3: the listing's frozen commands are the registry's: none added, removed or moved", frozen.Count + " / " + live.Count);
         var old = (listing["experimental"] as JArray).Select(x => x is JObject o ? (string)o["name"] : (string)x).ToList();
-        c.Check(old.All(experimental.Contains) && (old.Count == 74 || old.Count == 87 || old.Count == 107), "MC3: the listing's experimental commands are in the registry (74 before the integrator's 6.8 rewrite, 87 after it, 107 after the 6.9 one)", old.Count + "");
-        c.Check(experimental.Except(old).All(n => CoreCommands.Phase68Names.Contains(n) || CoreCommands.Phase69Names.Contains(n)), "MC3: what the listing lacks is of the 13 of Phase 6.8 and the 20 of Phase 6.9", string.Join(", ", experimental.Except(old).Take(24)));
+        var missing = experimental.Except(old).ToList();
+        var extra = old.Except(experimental).ToList();
+        c.Check(extra.Count == 0 && missing.All(C43Unlisted.Contains) && old.Count == old.Distinct().Count(), "MC3: the listing's experimental commands are the registry's (none extra; absent only the open phase's C43Unlisted)",
+            "extra: " + string.Join(", ", extra.Take(24)) + "; missing: " + string.Join(", ", missing.Take(24)));
         var entry = (listing["commands"] as JArray).OfType<JObject>().First(x => (string)x["name"] == "item.materials");
         var args = (entry["args"] as JArray).OfType<JObject>().Select(x => (string)x["name"]).ToList();
         var now = reg.Find("item.materials").Args.Select(a => a.Name).ToList();
@@ -383,7 +388,7 @@ public static partial class BridgeCoreTest
         c.Check(trow != null && (trow["offset"] == null || trow["offset"].Type == JTokenType.Null) && trow["scale"]?.Count() == 2, "... clears that member", trow?.ToString(Formatting.None));
         var empty = c.Ok(C43Text(C43Set(x, new { type = "texture", material = x.Material, property = x.Texture, scale = (object)null })), "the last member given as null");
         c.Check((empty["removed"] as JArray)?.Count == 1 && (empty["items"] as JArray)?.Count == 0, "... removes the item", Ctx.Short(c.LastText));
-        var shaders = c.Ok(new { cmd = "materials.shaders" }, "materials.shaders")["shaders"] as JArray;
+        c.Ok(new { cmd = "materials.shaders" }, "materials.shaders");
         var queue = c.Ok(C43Text(C43Set(x, new { type = "shader", material = x.Material, renderQueue = 3000 })), "set a queue");
         x.Live = C43Live(app, x);   // a queue is what the URP mapping reads: the part reloaded
         c.Check(x.Live && x.Live.renderQueue == 3000, "the queue is on the material", x.Live ? x.Live.renderQueue + "" : "no material");
@@ -545,7 +550,7 @@ public static partial class BridgeCoreTest
         // what a file left: an item nothing acts on is no reason to refuse its removal, and read-only items stay
         string path = "coord.clothes." + ClothesSet.Names[C43Slot(x)] + ".materialOverrides";
         var stale = JArray.Parse("[{\"type\":\"vector\",\"material\":\"" + x.Material + "\",\"property\":\"Nope\",\"value\":[1,2,3,4],\"original\":null},{\"type\":\"float\",\"material\":\"gone\",\"property\":\"Gone\",\"value\":1,\"original\":null},{\"type\":\"texture\",\"material\":\"gone\",\"property\":\"Gone\",\"image\":null,\"offset\":[1,1],\"offsetOriginal\":null,\"scale\":null,\"scaleOriginal\":null}]");
-        var raw = c.Ok(new { cmd = "chara.edit.set", key = x.Key, set = new Dictionary<string, object> { [path] = stale } }, "a raw array with leftovers");
+        c.Ok(new { cmd = "chara.edit.set", key = x.Key, set = new Dictionary<string, object> { [path] = stale } }, "a raw array with leftovers");
         var items = c.Ok(new { cmd = "chara.edit.materials.items", key = x.Key, target = x.Target }, "items with leftovers");
         var rows = (items["targets"] as JArray)?.OfType<JObject>().Single()["items"] as JArray;
         c.Check(rows?.Count == 3 && (string)rows[1]["status"] == "materialMissing" && (string)rows[1]["why"] != null && !(bool)rows[0]["editable"] && (bool)rows[1]["editable"], "items: a stale item says why, a vector is not editable", Ctx.Short(c.LastText));
@@ -578,6 +583,7 @@ public static partial class BridgeCoreTest
         c.Check((string)top["targets"][0]["target"] == "clothes:0", "target by a kind's name", Ctx.Short(c.LastText));
         string acc = targets.Select(t => (string)t["target"]).FirstOrDefault(t => t.StartsWith("acc:", StringComparison.Ordinal));
         if (acc != null) c.Ok(new { cmd = "chara.edit.materials.items", key = x.Key, target = acc }, "items of an accessory");
+        else c.Warn("items of an accessory: the character lists no acc: target: not read");
     }
 
     // ---------------------------------------------------------------- a property only the replacement declares
@@ -702,6 +708,7 @@ public static partial class BridgeCoreTest
         // 2. the material of a member, and a swap to a mosaic shader on any material
         var mat = member.sharedMaterials.FirstOrDefault(m => m);
         if (mat) C43Refused(c, app, x, C43Text(whole(new { type = "float", material = MaterialEditorApplier.Fmt(mat.name), property = "Gloss", value = 0.5 })), "a float on a member's material");
+        else c.Warn("the member has no material: the refusal of a float on a member's material is not exercised");
         foreach (var name in new[] { "AIT/mnpb", "HS2Next/Mosaic", "HS2Next/AIT mnpb" })
             C43Refused(c, app, x, C43Text(C43Set(x, new { type = "shader", material = x.Material, shader = name })), "a swap to " + name);
         // 3. a batch with one such edit: all or nothing
@@ -722,6 +729,14 @@ public static partial class BridgeCoreTest
         }
         var op = app.Ops.SetItem(new[] { item }, new (string, object)[] { ("materialOverrides", new List<MaterialOverride>()) });
         c.Check(op.Code == "bad_args" && op.Message == "use item.materials.set", "StudioOps.SetItem: the same refusal", op.ToString());
+        // the bake and cut blocks have one door too, also on an item without them
+        foreach (var path in new[] { "bake", "bake.main", "item.cut", "cut.source.main" })
+        {
+            var r = c.Call(new { cmd = "item.set", key = item, set = new Dictionary<string, object> { [path] = "x" } });
+            c.Check(r.Value<string>("code") == "bad_args" && r.Value<string>("error") == "use the bake and cut commands" && ((string)r["detail"]?["arg"]) == "set." + path, "item.set " + path + ": bad_args, \"use the bake and cut commands\"", Ctx.Short(c.LastText));
+        }
+        var opBake = app.Ops.SetItem(new[] { item }, new (string, object)[] { ("bake.main", "x") });
+        c.Check(opBake.Code == "bad_args" && opBake.Message == "use the bake and cut commands", "StudioOps.SetItem: the same refusal under bake", opBake.ToString());
 
         var all = c.Ok(new { cmd = "item.materials", key = item, allProps = true }, "item.materials allProps");
         var some = c.Ok(new { cmd = "item.materials", key = item }, "item.materials");
@@ -781,7 +796,7 @@ public static partial class BridgeCoreTest
         var mods = (c.Ok(new { cmd = "chara.edit.boneMods", key = f }, "boneMods")["mods"] as JArray).OfType<JObject>().ToList();
         var mod = mods.FirstOrDefault(m => (string)m["bone"] == bone);
         c.Check(mod != null && mod.Properties().Select(p => p.Name).SequenceEqual(new[] { "bone", "location", "scale", "length", "position", "rotation", "found" }) && (string)mod["location"] == "bodyTop" && (float)mod["length"] == 1.25f && (bool)mod["found"], "boneMods: a row's members, location bodyTop", mod?.ToString(Formatting.None));
-        var keep = c.Ok(new { cmd = "chara.edit.boneMods.set", key = f, bone, scale = new[] { 1.1, 1, 1 } }, "boneMods.set scale");
+        c.Ok(new { cmd = "chara.edit.boneMods.set", key = f, bone, scale = new[] { 1.1, 1, 1 } }, "boneMods.set scale");
         mod = (c.Ok(new { cmd = "chara.edit.boneMods", key = f }, "boneMods")["mods"] as JArray).OfType<JObject>().First(m => (string)m["bone"] == bone);
         c.Check((float)mod["length"] == 1.25f && (float)mod["scale"][0] == 1.1f, "boneMods.set: members left out keep their value", mod.ToString(Formatting.None));
         int n0 = W1UndoCount(c);

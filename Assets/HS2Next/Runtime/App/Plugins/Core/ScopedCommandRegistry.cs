@@ -4,7 +4,9 @@
 // the version shown by help defaults to the plugin's. Handlers are wrapped: a faulted plugin's command answers
 // plugin_fault without running, and an exception other than a BridgeException counts as a fault of the plugin (the
 // dispatcher answers plugin_fault for it). A handler's run counts in the guard's depth (the plugin's code is on the stack).
-// Unregistering only reaches the plugin's own commands.
+// The handler receives the host's view of the command context when the host supplies one (its Frames and AfterReply
+// belong to the plugin). Unregistering only reaches the plugin's own commands. After the host closes it (unload, fault,
+// disable) Register throws (ObjectDisposedException; InvalidOperationException while the plugin is faulted).
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -19,12 +21,16 @@ namespace HS2Next.App.Plugins
         readonly PluginGuard guard;
         readonly Func<bool> faulted;
         readonly Func<string, bool> hostGroup;
+        readonly Func<ICommandContext, ICommandContext> wrapContext;
         readonly List<string> names = new List<string>();
         readonly object gate = new object();
+        volatile bool closed;
 
         /// <param name="hostGroup">True for a group name that belongs to the host (a plugin may not put its commands there).</param>
+        /// <param name="wrapContext">The context the plugin's handler receives in place of the dispatcher's (the host's owned
+        /// view); null: the dispatcher's.</param>
         public ScopedCommandRegistry(ICommandRegistry inner, string guid, string version, IReadOnlyList<string> prefixes, PluginGuard guard,
-                                     Func<bool> faulted, Func<string, bool> hostGroup = null)
+                                     Func<bool> faulted, Func<string, bool> hostGroup = null, Func<ICommandContext, ICommandContext> wrapContext = null)
         {
             this.inner = inner ?? throw new ArgumentNullException(nameof(inner));
             Guid = guid;
@@ -33,7 +39,12 @@ namespace HS2Next.App.Plugins
             this.guard = guard;
             this.faulted = faulted ?? (() => false);
             this.hostGroup = hostGroup ?? (_ => false);
+            this.wrapContext = wrapContext;
         }
+
+        /// <summary>Ends registration through this view (the host's unload, fault and disable); the commands already
+        /// registered are untouched.</summary>
+        public void Close() => closed = true;
 
         public string Guid { get; }
         public string Version { get; }
@@ -49,7 +60,7 @@ namespace HS2Next.App.Plugins
             {
                 CheckFaulted();
                 guard?.Enter();
-                try { return handler(ctx); }
+                try { return handler(Wrap(ctx)); }
                 catch (Exception e) when (Counts(e))
                 {
                     guard?.Count("command " + name, e);
@@ -70,7 +81,7 @@ namespace HS2Next.App.Plugins
                 CheckFaulted();
                 Task<object> t;
                 guard?.Enter();
-                try { t = handler(ctx); }
+                try { t = handler(Wrap(ctx)); }
                 catch (Exception e) when (Counts(e))
                 {
                     guard?.Count("command " + name, e);
@@ -90,6 +101,8 @@ namespace HS2Next.App.Plugins
 
         static bool Counts(Exception e) => !(e is BridgeException) && !(e is OperationCanceledException);
 
+        ICommandContext Wrap(ICommandContext ctx) => ctx == null || wrapContext == null ? ctx : wrapContext(ctx);
+
         void CheckFaulted()
         {
             if (!faulted()) return;
@@ -102,6 +115,7 @@ namespace HS2Next.App.Plugins
             if (spec == null) throw new ArgumentNullException(nameof(spec));
             if (spec.IsFrozen) throw new ArgumentException("command spec " + spec.Name + " is already registered", nameof(spec));
             if (faulted()) throw new InvalidOperationException("the plugin " + Guid + " is faulted");
+            if (closed) throw new ObjectDisposedException("plugin command registry " + Guid, "the plugin has unloaded");
             CheckPrefix(spec.Name);
             foreach (var a in spec.Aliases) CheckPrefix(a);
             spec.Owner = Guid;

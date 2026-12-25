@@ -1,8 +1,8 @@
 // The generated item rows of the Studio list, headless (edit mode, AppCore.ForTests hosts, frames pumped by hand): the registry of
 // generated groups, the item's instance from a generated row, the item browser's rows and item.search, the plugin view
 // (IUnityPluginServices.ItemRows) with its faults, a plugin that comes late, leaves or is disabled, and the app's own group.
-//   BakeRowsTest.Run   report Spike/out/bake/rows_report.txt (first line "SUMMARY: N PASS, M FAIL"); -only BR1+BR5 runs those groups.
-//   BakeRowsTest.RunInto(...)  the same groups into another report (BakeTest's part).
+//   BakeRowsTest.RunInto(...)  the groups into BakeTest's report, run by BakeTest.Run (part Headless_Rows): -only BR4+BR5 etc.
+//   selects groups there (BR5 needs BR4's scene).
 // Every check that passes on a difference of 0 prints in its line what shows the thing compared is there. Each group removes the
 // generated groups it added and disposes its hosts.
 using System;
@@ -26,20 +26,13 @@ using Newtonsoft.Json.Linq;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
-public static partial class BakeRowsTest
+public static class BakeRowsTest
 {
     public const float Dt = 1f / 60f;
     public const ulong DefaultSeed = 0x68a0a5eedUL;
     public const string TestGuid = "stp3.test.rows";
     public static string OutDir => Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "bake");
-    static string Report => Arg("-report") ?? Path.Combine(OutDir, "rows_report.txt");
 
-    static StringBuilder rep;
-    static int passes, fails, warns;
-    static string current = "";
-    static readonly Dictionary<string, (int pass, int fail)> perGroup = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
-    static readonly List<string> measurements = new List<string>();
-    static string[] only;
     static RuntimeServices services;
 
     // ------------------------------------------------------------ report
@@ -51,96 +44,41 @@ public static partial class BakeRowsTest
         return i >= 0 && i + 1 < a.Length ? a[i + 1] : null;
     }
 
-    // another report's helpers while RunInto runs (BakeTest's part); null: this class's own report
+    // the report's helpers, set by RunInto for its run (BakeTest's part)
     static Func<string, bool, string, bool> checkInto;
     static Action<string> infoInto, warnInto, measureInto;
     static Func<string, bool> wantInto;
     static Action<string, string, Action> groupInto;
+    static Action<string> labelInto;
 
-    static bool Want(string id) => wantInto != null ? wantInto(id) : only == null || only.Contains(id, StringComparer.OrdinalIgnoreCase);
+    /// <summary>Sets the label of the following checks (outside a group) in the report RunInto writes to.</summary>
+    static void Label(string id) => labelInto?.Invoke(id);
 
-    static bool Check(string what, bool ok, string detail = "")
-    {
-        if (checkInto != null) return checkInto(what, ok, detail);
-        rep.AppendLine($"{(ok ? "PASS" : "FAIL")}  [{current}] {what}{(string.IsNullOrEmpty(detail) ? "" : "  " + detail)}");
-        if (ok) passes++; else fails++;
-        perGroup.TryGetValue(current, out var v);
-        perGroup[current] = ok ? (v.pass + 1, v.fail) : (v.pass, v.fail + 1);
-        return ok;
-    }
+    static bool Want(string id) => wantInto(id);
 
-    static void Warn(string what, string detail = "")
-    {
-        if (warnInto != null) { warnInto(what + (string.IsNullOrEmpty(detail) ? "" : "  " + detail)); return; }
-        rep.AppendLine($"WARN  [{current}] {what}{(string.IsNullOrEmpty(detail) ? "" : "  " + detail)}");
-        warns++;
-    }
+    static bool Check(string what, bool ok, string detail = "") => checkInto(what, ok, detail);
 
-    static void Info(string s)
-    {
-        if (infoInto != null) infoInto(s);
-        else rep.AppendLine("      " + s);
-    }
+    static void Warn(string what, string detail = "") => warnInto(what + (string.IsNullOrEmpty(detail) ? "" : "  " + detail));
 
-    static void Measure(string s)
-    {
-        if (measureInto != null) { measureInto(s); return; }
-        measurements.Add("[" + current + "] " + s);
-        Info(s);
-    }
+    static void Info(string s) => infoInto(s);
+
+    static void Measure(string s) => measureInto(s);
 
     static string Short(string s) => s == null ? "null" : s.Length > 400 ? s.Substring(0, 400) + "..." : s;
 
     /// <summary>One group of checks: its title, then the action; an exception is a FAIL of the group.</summary>
-    static void Group(string id, string title, Action run)
-    {
-        if (groupInto != null) { groupInto(id, title, run); return; }
-        if (!Want(id)) return;
-        current = id;
-        rep.AppendLine();
-        rep.AppendLine(id + " " + title);
-        try { run(); }
-        catch (Exception e) { Check("no exception", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
-    }
+    static void Group(string id, string title, Action run) => groupInto(id, title, run);
 
     // ------------------------------------------------------------ run
 
-    public static void Run()
-    {
-        rep = new StringBuilder(); passes = fails = warns = 0; perGroup.Clear(); measurements.Clear();
-        var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
-        Directory.CreateDirectory(OutDir);
-        var sw = Stopwatch.StartNew();
-        var head = new StringBuilder();
-        try
-        {
-            services = SceneRuntimeTest.NewServices(head);
-            rep.AppendLine($"BakeRowsTest (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType})");
-            rep.Append(head);
-            RunAll();
-        }
-        catch (Exception e) { current = "run"; Check("run (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
-        var sum = new StringBuilder();
-        sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
-        foreach (var kv in perGroup.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
-        if (measurements.Count > 0) { sum.AppendLine("measurements:"); foreach (var m in measurements) sum.AppendLine("  " + m); }
-        sum.AppendLine("BakeRowsTest.Run (headless): the generated item rows");
-        rep.Insert(0, sum.ToString());
-        File.WriteAllText(Report, rep.ToString(), new UTF8Encoding(false));
-        services?.Catalog?.UnloadAll();
-        Debug.Log($"BAKE ROWS TEST DONE: {passes} PASS, {fails} FAIL");
-        if (fails > 0) TestExit.Exit(1);
-    }
-
     /// <summary>
     /// Every group of this file into another report (the part of BakeTest.Run): its check, info, warning, measurement, selection
-    /// (-only) and group. <paramref name="s"/> null: lists of its own (one catalog per batch, its own Studio lists).
+    /// (-only), group and the label of the checks outside a group. <paramref name="s"/> null: lists of its own (one catalog per batch, its own Studio lists).
     /// </summary>
     public static void RunInto(RuntimeServices s, Func<string, bool, string, bool> check, Action<string> info, Action<string> warn, Action<string> measure,
-        Func<string, bool> want, Action<string, string, Action> group)
+        Func<string, bool> want, Action<string, string, Action> group, Action<string> label = null)
     {
-        checkInto = check; infoInto = info; warnInto = warn; measureInto = measure; wantInto = want; groupInto = group;
+        checkInto = check; infoInto = info; warnInto = warn; measureInto = measure; wantInto = want; groupInto = group; labelInto = label;
         try
         {
             services = s ?? SceneRuntimeTest.NewServices(new StringBuilder());
@@ -148,7 +86,7 @@ public static partial class BakeRowsTest
         }
         finally
         {
-            checkInto = null; infoInto = null; warnInto = null; measureInto = null; wantInto = null; groupInto = null;
+            checkInto = null; infoInto = null; warnInto = null; measureInto = null; wantInto = null; groupInto = null; labelInto = null;
         }
     }
 
@@ -168,12 +106,12 @@ public static partial class BakeRowsTest
         {
             byte[] scene = null;
             Group("BR4", "an absent provider: the scene loads with fallbacks and saves byte-equal; with the plugin it builds the rows", () => scene = BR4());
-            Group("BR5", "a plugin that comes late builds the fallback items again; Refresh and a changed row build theirs", () => BR5(scene));
+            Group("BR5", "a plugin that comes late builds the fallback items again; Refresh and a changed row build theirs; a deleted item is built at the apply after its undo",() => BR5(scene));
             Group("BR8", "a plugin disabled or a group disposed: the group goes, items keep their objects until their next build", BR8);
             Group("BR9", "the sample Shapes: five rows, the torus bent by its eight FK bones, save and load with and without it", BR9);
             Group("BR6", "a function that throws or makes nothing: the fallback item, the finding, a fault; ten faults stop the plugin", BR6);
         }
-        current = "end";
+        Label("end");
         Check("no generated group is left on the shared lists", services.Db.Generated.Groups.Count == 0, services.Db.Generated.Groups.Count + " groups: " + string.Join("; ", services.Db.Generated.Groups));
     }
 
@@ -206,7 +144,7 @@ public static partial class BakeRowsTest
             for (int i = 0; i < n; i++) App.Frame(dt);
         }
 
-        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Info("host dispose threw: " + e.Message); } }
+        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Warn("host dispose threw", e.ToString()); } }
     }
 
     static string UserDataDir => Path.Combine(OutDir, "rows_userdata");
@@ -288,9 +226,11 @@ public static partial class BakeRowsTest
             int itemsBefore = db.Items.Count, groupsBefore = db.ItemGroups(true).Count();
             int G = FreeGroup(db, 731490);
             var made = new List<GameObject>();
+            var madeMats = new List<Material>();
             g = db.Generated.Add(G, "Rows test", TestGuid, TestGuid, r =>
             {
                 var go = Cube("row" + r.Id, 2);
+                madeMats.Add(go.GetComponent<MeshRenderer>().sharedMaterial);
                 made.Add(go);
                 return go;
             });
@@ -334,7 +274,7 @@ public static partial class BakeRowsTest
             bool againOk = db.Generated.TryAdd(G, "x", "other", "other", _ => null, out _, out string why3);
             Check("a number another provider holds is refused", !againOk && why3 != null && why3.StartsWith(GeneratedRows.TakenCode, StringComparison.Ordinal) && why3.Contains(TestGuid), why3);
             var guard = new PluginGuard("stp3.test.rows.view", null, 100000);
-            var view = new PluginEngineServices("stp3.test.rows.view", guard, null, null, () => host.Rt, null);
+            var view = new PluginEngineServices("stp3.test.rows.view", guard, null, () => host.Rt, null);
             string ex1 = Throws(() => view.ItemRows.AddGroup(G, "x", _ => null));
             string ex2 = Throws(() => view.ItemRows.AddGroup(listGroup, "x", _ => null));
             Check("the plugin view throws ArgumentException for a held and a list number", ex1 != null && ex1.StartsWith("ArgumentException") && ex1.Contains(GeneratedRows.TakenCode)
@@ -352,8 +292,10 @@ public static partial class BakeRowsTest
                 "state " + it1?.State + ", source " + it1?.Source + ", row " + it1?.Row + ", made " + made.Count);
             Check("its FK bones are found by name in the object", it1?.Features != null && it1.Features.FkBones.SequenceEqual(new[] { "b1", "b2" }) && it1.Features.FkMissing.Count == 0,
                 it1?.Features == null ? "no features" : string.Join(",", it1.Features.FkBones) + " / missing " + string.Join(",", it1.Features.FkMissing));
-            Check("its material slot is the item's own copy", it1?.Instance.GetComponent<MeshRenderer>().sharedMaterial != made[0].GetComponent<MeshRenderer>().sharedMaterial || it1?.Writer.OwnedMaterials == 1,
-                "owned " + it1?.Writer.OwnedMaterials);
+            var slot = it1 != null && it1.Instance ? it1.Instance.GetComponent<MeshRenderer>().sharedMaterial : null;
+            Check("its material slot is the item's own copy", it1 != null && madeMats.Count == 1 && slot != null && madeMats[0] != null && !ReferenceEquals(slot, madeMats[0])
+                && it1.Writer.OwnedMaterials == 1,
+                "slot " + (slot ? slot.name : "null") + ", the generator's " + (madeMats.Count > 0 && madeMats[0] ? madeMats[0].name : "none") + ", owned " + it1?.Writer.OwnedMaterials);
             Check("an item of a generated group gets the rebuild part", GeneratedRowRebuilds.Of(host.Rt) != null, host.Rt.Parts.Count + " parts");
 
             // a missing row falls back with the reference kept
@@ -393,7 +335,7 @@ public static partial class BakeRowsTest
     /// per process: an assembly loads once).</summary>
     static bool StagePlugins()
     {
-        current = "plugins";
+        Label("plugins");
         if (pluginsStaged || Arg("-rowsPlugins") != null) return pluginsStaged = Directory.Exists(PluginsDir);
         string tool = Path.Combine(ContentSettings.ProjectRoot, "Tools", "plugins.ps1");
         foreach (var proj in new[] { Path.Combine("Tests", "Plugins", "RowProbe"), Path.Combine("Samples", "PluginKit", "Shapes") })
@@ -402,12 +344,8 @@ public static partial class BakeRowsTest
             {
                 UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = ContentSettings.ProjectRoot,
             };
-            using (var p = Process.Start(psi))
-            {
-                string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-                bool exited = p.WaitForExit(300000);
-                if (!Check(proj + " is built and staged", exited && p.ExitCode == 0, Short(o.Trim().Split('\n').LastOrDefault()))) return false;
-            }
+            bool exited = BridgeCoreTest.RunTool(psi, 300000, out int code, out string o);
+            if (!Check(proj + " is built and staged", exited && code == 0, Short(exited ? o.Trim().Split('\n').LastOrDefault() : "timeout after 300 s"))) return false;
         }
         return pluginsStaged = true;
     }
@@ -587,7 +525,7 @@ public static partial class BakeRowsTest
         {
             int G = FreeGroup(db, 731490);
             var guard = new PluginGuard("stp3.test.rows.bv8", null, 100000);
-            view = new PluginEngineServices("stp3.test.rows.bv8", guard, null, null, () => host.Rt, null);
+            view = new PluginEngineServices("stp3.test.rows.bv8", guard, null, () => host.Rt, null);
             var u = (HS2Next.Api.Unity.IUnityPluginServices)view;
             Renderer Part(Transform root, string name, string shader)
             {
@@ -719,6 +657,14 @@ public static partial class BakeRowsTest
                 ItemInstanceSource.Bake = keepBake;
                 lh.Dispose();
             }
+            // a number only a list row names (no item group, no category of it): the row is in the lists, the number is refused
+            int orphanGroup = AppItemRows.Group + 1;
+            var listedRows = (List<StudioItem>)typeof(StudioTable<StudioItem>).GetField("all", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(listed.Items);
+            listedRows.Add(new StudioItem { Key = new ContentId("test.orphan", 1), Group = orphanGroup, Category = 0, Name = "orphan" });
+            bool orphanOk = listed.Generated.TryAdd(orphanGroup, "x", "other", "other", _ => null, out var orphanAdded, out string why4);
+            if (orphanOk) orphanAdded.Remove();
+            Check("a group number only a list row names (no group, no category defined) is refused (rows.groupTaken)", !orphanOk && why4 != null
+                && why4.StartsWith(GeneratedRows.TakenCode, StringComparison.Ordinal) && why4.Contains("rows in the lists"), "group " + orphanGroup + ": " + (why4 ?? "added"));
         }
         finally
         {
@@ -935,6 +881,21 @@ public static partial class BakeRowsTest
             h.Ok(new { cmd = "rowprobe.rename", row = 3, name = "Probe three renamed" }, "rowprobe.rename 3 to the same name");
             h.Frames(1);
             Check("rows set again unchanged build nothing", three.Instance == inst3 && one.Instance == inst1 && part.Rebuilt == 4, "rebuilt " + part.Rebuilt);
+
+            // a row refreshed while its item is deleted (held for undo): built at the apply after the undo, not while deleted
+            h.Ok(new { cmd = "delete", key = one.NodeId }, "delete the item of row 1");
+            h.Frames(1);
+            var held = one.Instance;
+            h.Ok(new { cmd = "rowprobe.refresh", row = 1 }, "rowprobe.refresh 1 while deleted");
+            h.Frames(1);
+            Check("a deleted item of a refreshed row is not built while deleted", one.InGraveyard && one.Instance == held && part.Rebuilt == 4,
+                "in the graveyard " + one.InGraveyard + ", rebuilt " + part.Rebuilt + ", same object " + (one.Instance == held));
+            h.Ok(new { cmd = "undo" }, "undo the delete");
+            h.Frames(2);
+            var back = h.Rt.FindItem(one.NodeId);
+            Check("undo brings it back and the next apply builds it from the refreshed row", back == one && !one.InGraveyard && one.Instance && one.Instance != held
+                && part.Rebuilt == 5 && one.Source == "generated" && !one.IsFallback,
+                "same realization " + (back == one) + ", rebuilt " + part.Rebuilt + ", new object " + (one.Instance != held) + ", source " + one.Source);
         }
         finally { h.Dispose(); }
     }
@@ -960,9 +921,11 @@ public static partial class BakeRowsTest
             h.Ok(new { cmd = "plugin.enable", guid = ProbeGuid }, "plugin.enable");
             h.Frames(1);
             Check("enabled again: the group is back and the fallback item is built from its row", h.Db.Generated.Holds(ProbeGroup) && i1.Source == "generated" && !i1.IsFallback, "source " + i1.Source);
+            Check("plugin.list counts the group (itemGroups 1)", (int?)PluginEntry(h, ProbeGuid)?["itemGroups"] == 1, (string)PluginEntry(h, ProbeGuid)?["itemGroups"]);
             var inst2 = i2.Instance;
             h.Ok(new { cmd = "rowprobe.dispose" }, "rowprobe.dispose");
             Check("a disposed group is gone, the items keep their objects", !h.Db.Generated.Holds(ProbeGroup) && i2.Instance == inst2 && i2.Source == "generated", "");
+            Check("plugin.list counts no group after the dispose (itemGroups 0)", (int?)PluginEntry(h, ProbeGuid)?["itemGroups"] == 0, (string)PluginEntry(h, ProbeGuid)?["itemGroups"]);
             h.Ok(new { cmd = "rowprobe.add" }, "rowprobe.add");
             Check("the plugin can add it again", h.Db.Generated.Holds(ProbeGroup), (string)ProbeState(h)["addError"]);
         }
@@ -1110,5 +1073,5 @@ public static partial class BakeRowsTest
 public static partial class BakeTest
 {
     /// <summary>The generated item rows (BakeRowsTest's groups BR1-BR10 and BV8) as a part of BakeTest.Run.</summary>
-    static void Headless_Rows() => BakeRowsTest.RunInto(null, Check, Info, Warn, Measure, Want, Group);
+    static void Headless_Rows() => BakeRowsTest.RunInto(null, Check, Info, Warn, Measure, Want, Group, id => current = id);
 }

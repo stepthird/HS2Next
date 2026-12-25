@@ -47,6 +47,14 @@ namespace HS2Next.Scenes.Tests
             return c;
         }
 
+        /// <summary>A copy of a container that shares no document object with it (the scene through its bytes, each subtree cloned).</summary>
+        static SceneContainer PrivateCopy(SceneContainer c)
+        {
+            var copy = new SceneContainer { Scene = Kit.ReadScene(DocIo.Bytes(c.Scene)), Title = c.Title };
+            foreach (var kv in c.Charas) copy.Charas[kv.Key] = kv.Value.Clone();
+            return copy;
+        }
+
         static double Median(List<double> l)
         {
             l.Sort();
@@ -77,6 +85,10 @@ namespace HS2Next.Scenes.Tests
             }
             t.Check(s.Model.Count == 211 && !s.Commands.IsDirty, "S10/200 bound, consistent (nothing normalised)");
             Row(t, "Bind S10/200 (median of 7)", Median(binds), 10);
+            // Bind keeps the container's objects, so the seven sessions above share one document: the rows below edit a session
+            // of a private copy (as SceneTests_Fuzz does), and the container stays as built for the subtree cloned further down
+            s = Kit.Session(107);
+            s.Bind(PrivateCopy(container));
 
             // ExportDocument + canonical write
             var ex = new List<double>();
@@ -129,7 +141,7 @@ namespace HS2Next.Scenes.Tests
             Row(t, "Set + 3 listeners, p99", p99, 200, "µs");
 
             // transaction with 1,000 updates
-            int entries = s.Commands.UndoList.Count;
+            s.Commands.ClearHistory();
             var swt = Stopwatch.StartNew();
             using (var tx = s.Commands.Begin("drag"))
             {
@@ -137,7 +149,7 @@ namespace HS2Next.Scenes.Tests
                 tx.Commit();
             }
             double txMs = swt.Elapsed.TotalMilliseconds;
-            t.Check(s.Commands.UndoList.Count == Math.Min(entries + 1, 200) && s.Commands.UndoList[0].Label == "drag", "exactly one history entry for the transaction");
+            t.Check(s.Commands.UndoList.Count == 1 && s.Commands.UndoList[0].Label == "drag", "exactly one history entry for the transaction");
             Row(t, "transaction of 1,000 updates + commit", txMs, 20);
 
             // duplicate a character with its subtree (10 attached items, stored subtree)

@@ -52,7 +52,9 @@
 //          input; the first installed heel shoes with fixed toes and clamped rolls on BR-Chan, the motion stepped by hand: the
 //          body lifted by root.y, the six foot joints = an independent computation from their bases, still steps do not
 //          accumulate (also with a bone modifier on a foot joint), shoes off = no lift and the bases back, a body-height edit
-//          then the card's shoes = no lift left behind; through a BR-Chan node the clothes state sets ShoesOn; G1
+//          then the card's shoes = no lift left behind, a motion reset in a still pose does not apply the rolls again, a
+//          rotation-only writer after the heels then shoes off = the bare scale back; through a BR-Chan node the clothes state
+//          sets ShoesOn; G1
 //     WT17 (added after 1.0.0) additional bones: the line rules of additional_bones and the move on objects made under
 //          the body top and under the head bone (a listed bone moves under the transform named like its parent with its local
 //          transform, a renderer keeps it unless the skeleton has its name, a bone whose parent name is nowhere stays in the
@@ -291,7 +293,7 @@ public static class MakerClothesTest
 
     /// <summary>The first vanilla row of the Maker list of kind k (the character's sex) whose realized report passes
     /// <paramref name="ok"/> (each candidate is set on the live character; the item is left on the found row, else back on
-    /// the first). Null when none.</summary>
+    /// the item worn before the search). Null when none.</summary>
     static string FindRow(MakerCoreTest.Harness h, MakerCoreTest.Built live, int k, Func<ListRow, bool> rowOk, Func<ClothesReport.KindReport, bool> ok, int cap = 400)
     {
         var ctx = live.Context;
@@ -399,6 +401,8 @@ public static class MakerClothesTest
         Check("UM clothes.top.colors[0].gloss: the colour pass only", !r2 && u2.SetEquals(new[] { "clothes.top#colors" }), J(u2));
         var u3 = Map("appearance.coord.clothes.bottom.breakRate", out bool r3, out _);
         Check("UM clothes.bottom.breakRate: the break pass and the masks", !r3 && u3.SetEquals(new[] { "clothes.bottom#break", UnitMap.Masks }), J(u3));
+        var u3b = Map("appearance.coord.clothes.gloves.breakRate", out bool r3b, out _);
+        Check("UM clothes.gloves.breakRate: the break pass only (the masks read the break rates of top / bottom only)", !r3b && u3b.SetEquals(new[] { "clothes.gloves#break" }), J(u3b));
         var u4 = Map("appearance.coord.clothes.top.hideOptions[1]", out bool r4, out _);
         Check("UM clothes.top.hideOptions[1]: the part unit only", !r4 && u4.SetEquals(new[] { "clothes.top" }), J(u4));
         var ids = new[] { "a1", "b2" };
@@ -1693,6 +1697,50 @@ public static class MakerClothesTest
                   lift.Height.localPosition.ToString("F4"));
             var s = live.Snapshot();
             Check("WT16 after the heels: G1", s.G1Pass, s.G1Text);
+            // the card's shoes again: the joints hold their bare values
+            var bareP = joints.Select(j => j.localPosition).ToArray(); var bareR = joints.Select(j => j.localRotation).ToArray(); var bareS = joints.Select(j => j.localScale).ToArray();
+            // a motion reset in a still pose keeps the latch: the next step goes back to the base before it poses (an ankle roll
+            // without "fixed", so a second application would show)
+            var rrow = rows.FirstOrDefault(e =>
+            {
+                var x = HeelsData.For(e).Ankle;
+                bool clamped = x.RollMin != Vector3.zero || x.RollMax != Vector3.zero;
+                var roll = clamped ? Vector3.Max(x.RollMin, Vector3.Min(x.Roll, x.RollMax)) : x.Roll;
+                return !x.Fixed && roll != Vector3.zero;
+            });
+            if (Check("WT16 an installed heel shoe with an ankle roll", rrow != null))
+            {
+                SetItem(live, 7, rrow.Key.ToString());
+                for (int k = 0; k < 3; k++) ctx.Motion.Step(1f / 60f);
+                var held = joints.Select(j => j.localRotation).ToArray();
+                ctx.Motion.ResetAll();
+                ctx.Motion.Step(1f / 60f);
+                Check("WT16 a motion reset in a still pose: the joints unchanged (the rolls are not applied twice)",
+                      Enumerable.Range(0, 6).All(i => RotationCompare.Deg(joints[i].localRotation, held[i]) < 1e-3f),
+                      string.Join(", ", Enumerable.Range(0, 6).Select(i => RotationCompare.Deg(joints[i].localRotation, held[i]).ToString("F4"))));
+            }
+            // a writer after the heels that rewrites only the rotation (as FK at phase 400 in a still pose), then shoes off: the
+            // scale and the position latch per channel, so the bare values come back
+            var srow = rows.FirstOrDefault(e => { var x = HeelsData.For(e); return x.Ankle.Scale != Vector3.one || x.Foot.Scale != Vector3.one || x.Toes.Scale != Vector3.one; });
+            if (Check("WT16 an installed heel shoe with a joint scale other than 1", srow != null))
+            {
+                SetItem(live, 7, srow.Key.ToString());
+                for (int k = 0; k < 2; k++) ctx.Motion.Step(1f / 60f);
+                for (int k = 0; k < 3; k++)
+                {
+                    ctx.Motion.Step(1f / 60f);
+                    foreach (var j in joints) j.localRotation = j.localRotation * Quaternion.Euler(0f, 0f, 3f);
+                }
+                lift.State.ShoesOn = false;
+                ctx.Motion.Step(1f / 60f);
+                Check("WT16 a rotation-only writer after the heels, shoes off: every joint's scale and position back to the bare value",
+                      Enumerable.Range(0, 6).All(i => (joints[i].localScale - bareS[i]).sqrMagnitude < 1e-12f && (joints[i].localPosition - bareP[i]).sqrMagnitude < 1e-12f),
+                      string.Join(", ", joints.Select(j => j.localScale.ToString("F4"))));
+                for (int i = 0; i < 6; i++) joints[i].localRotation = bareR[i];
+                lift.State.ShoesOn = true;
+                SetItem(live, 7, was);
+                ctx.Motion.Step(1f / 60f);
+            }
         }
         h.ReleaseBundles();
         // the scene's clothes state reaches the stage
@@ -1709,7 +1757,10 @@ public static class MakerClothesTest
             n.Ops.SetClothes(ids, 7, ClothesStateSet.Off, false, User); n.Apply();
             bool off = !st.ShoesOn && st.Active == null;
             n.Ops.SetClothes(ids, 7, ClothesStateSet.On, false, User); n.Apply();
-            Check("WT16 node: shoes on = heels in effect, off = none, on again = in effect", on && off && st.ShoesOn && st.Active == heel);
+            // the release above forgot the parsed heel tables: the shoe row's heel data is the object read again since then
+            var heelNow = HeelsData.For(row);
+            Check("WT16 node: shoes on = heels in effect, off = none, on again = in effect", on && off && st.ShoesOn && heelNow != null && st.Active == heelNow,
+                  $"on {on}, off {off}, on again {st.ShoesOn}, in effect {(st.Active == null ? "none" : st.Active == heelNow ? "the row's" : "another")}");
         }
         finally { n.Dispose(); h.ReleaseBundles(); }
     }
@@ -1862,9 +1913,11 @@ public static class MakerClothesTest
             c.enabled = true;
             c.TopA = new List<GameObject> { sw, cut.gameObject, second.gameObject };
             sw.SetActive(false); x.ApplyBodyCuts();
+            bool inactiveOk = !body.enabled && !cut.enabled && second.enabled && second.sharedMaterials[0] == body.sharedMaterials[0];
+            sw.SetActive(true); x.ApplyBodyCuts();
+            bool activeOk = cut.enabled && !second.enabled && !body.enabled;
             Check("WT15 rules: with a second cut body, switch inactive = the second on, the first off, the body off; switch active = the first on",
-                  !body.enabled && !cut.enabled && second.enabled && second.sharedMaterials[0] == body.sharedMaterials[0]
-                  && SwitchOn(sw, x) && cut.enabled && !second.enabled && !body.enabled);
+                  inactiveOk && activeOk);
             c.TopA = new List<GameObject> { sw, cut.gameObject };
             ctx.Stats.InvisibleBody = true; x.ApplyBodyCuts();
             Check("WT15 rules: a body the card hides (Invisible Body) stays hidden, and the cut body too", !body.enabled && !cut.enabled);
@@ -1876,8 +1929,6 @@ public static class MakerClothesTest
         }
         finally { ctx.Stats.InvisibleBody = invisible; if (part) Object.DestroyImmediate(part); x.ApplyBodyCuts(); }
     }
-
-    static bool SwitchOn(GameObject sw, EditContext x) { sw.SetActive(true); x.ApplyBodyCuts(); return true; }
 
     // ---------------------------------------------------------------- WT14 (after 1.0.0)
 
@@ -2200,12 +2251,6 @@ public static class MakerClothesTest
         finally { Object.DestroyImmediate(t); }
     }
 
-    /// <summary>
-    /// The KCOX-grown fixture: BR-Chan wearing 240#2 with a synthetic main overlay twice the top's main texture (the
-    /// default OriginalX2 limit grows the colour RT to 2×). The colour creator owns the grown RT (bound to the group's
-    /// materials); a colour edit equals a fresh node (RT read-backs); a detail edit rebuilds the detail creators only and
-    /// leaves the colour RT (with the overlay) as it was; the release destroys every creator's material and RT.
-    /// </summary>
     /// <summary>The KCOX-grown fixture of the render and leak rows: a copy of <paramref name="basis"/> (BR-Chan) wearing 240#2
     /// with a synthetic KCOX main overlay of twice the top's main texture size (the default OriginalX2 limit grows the colour
     /// RT to 2×); null when 240#2 is not installed. <paramref name="mainW"/> / <paramref name="mainH"/>: the main texture's size.</summary>
@@ -2225,6 +2270,12 @@ public static class MakerClothesTest
         return c;
     }
 
+    /// <summary>
+    /// R3, the KCOX-grown fixture: BR-Chan wearing 240#2 with a synthetic main overlay twice the top's main texture (the
+    /// default OriginalX2 limit grows the colour RT to 2×). The colour creator owns the grown RT (bound to the group's
+    /// materials); a colour edit equals a fresh node (RT read-backs); a detail edit rebuilds the detail creators only and
+    /// leaves the colour RT (with the overlay) as it was; the release destroys every creator's material and RT.
+    /// </summary>
     static void R3(MakerCoreTest.Harness h)
     {
         var basis = MakerEditTest.Import(h, FemaleCard, out string err);
@@ -2328,20 +2379,23 @@ public static class MakerClothesTest
             using (var h = MakerCoreTest.Harness.Open())
             {
                 Info("redirect after the catalog's settings: " + RedirectState(h.Catalog));
-                if (!FaceDigest.HasDevice) { Check("graphics device present", false); return; }
-                int wreps = Math.Max(reps, 60);
-                using (var bb = new Disposer(BuildOk(h, FemaleCard, "BR-Chan")))
-                    if (bb.B.Ok) WU1(h, bb.B, wreps, "BR-Chan's top", 2, 1);
-                h.ReleaseBundles();
-                // the worst vanilla item: the most compositing pixels over its groups (two 2048² groups or more)
-                string worst = WorstVanillaTop(h, out string worstWhat);
-                Info("WU1 worst vanilla item: " + worstWhat);
-                if (worst != null)
-                    using (var bb = new Disposer(BuildOk(h, FemaleCard, "BR-Chan + " + worst)))
-                        if (bb.B.Ok) { SetItem(bb.B, 0, worst); WU1(h, bb.B, wreps, "the worst vanilla item " + worst, 4, 0); }
-                h.ReleaseBundles();
-                Guard("WU2 / swaps (scene node, op + flush)", () => WU2(h, reps));
-                h.ReleaseBundles();
+                if (!FaceDigest.HasDevice) Check("graphics device present", false);
+                else
+                {
+                    int wreps = Math.Max(reps, 60);
+                    using (var bb = new Disposer(BuildOk(h, FemaleCard, "BR-Chan")))
+                        if (bb.B.Ok) WU1(h, bb.B, wreps, "BR-Chan's top", 2, 1);
+                    h.ReleaseBundles();
+                    // the worst vanilla item: the most compositing pixels over its groups (two 2048² groups or more)
+                    string worst = WorstVanillaTop(h, out string worstWhat);
+                    Info("WU1 worst vanilla item: " + worstWhat);
+                    if (worst != null)
+                        using (var bb = new Disposer(BuildOk(h, FemaleCard, "BR-Chan + " + worst)))
+                            if (bb.B.Ok) { SetItem(bb.B, 0, worst); WU1(h, bb.B, wreps, "the worst vanilla item " + worst, 4, 0); }
+                    h.ReleaseBundles();
+                    Guard("WU2 / swaps (scene node, op + flush)", () => WU2(h, reps));
+                    h.ReleaseBundles();
+                }
             }
         }
         finally { FaceSetup.Seed = fseed; ReleaseFence(); }
@@ -2547,28 +2601,31 @@ public static class MakerClothesTest
             {
                 if (!keepRedirect) { before = RedirectSwitch(h.Catalog); if (before != null) { RedirectSwitch(h.Catalog, false); h.Catalog.UnloadAll(); } }
                 Rep.AppendLine($"maker clothes S1 explain (Unity {Application.unityVersion}): {cards.Count} files, {what}; redirect {RedirectState(h.Catalog)}{(keepRedirect ? " (kept)" : before == null ? " (no switch yet)" : " (switched off for the run: its lines are R's explain)")}; baselines {MakerCoreTest.BaselineDir}");
-                foreach (var file in cards)
+                try
                 {
-                    n++;
-                    if (n % 25 == 0) Debug.Log($"MakerClothesTest S1 explain: {n}/{cards.Count}, {sw.Elapsed.TotalSeconds:F0} s");
-                    MakerCoreTest.Built b = null;
-                    try
+                    foreach (var file in cards)
                     {
-                        b = h.Build(file);
-                        if (b.NotCharacter) { notChara++; continue; }
-                        if (!b.Ok) { failed++; Check(Path.GetFileName(file) + ": built", false, b.Error); continue; }
-                        var basis = MakerCoreTest.LoadBaseline(b.CardSha);
-                        if (basis == null) { missing++; Info(Path.GetFileName(file) + ": no baseline"); continue; }
-                        var s = b.Snapshot();
-                        if (s.Sha256 == basis.Sha256) { equal++; continue; }
-                        differ++;
-                        Classify(b, basis, s, cls, others);
+                        n++;
+                        if (n % 25 == 0) Debug.Log($"MakerClothesTest S1 explain: {n}/{cards.Count}, {sw.Elapsed.TotalSeconds:F0} s");
+                        MakerCoreTest.Built b = null;
+                        try
+                        {
+                            b = h.Build(file);
+                            if (b.NotCharacter) { notChara++; continue; }
+                            if (!b.Ok) { failed++; Check(Path.GetFileName(file) + ": built", false, b.Error); continue; }
+                            var basis = MakerCoreTest.LoadBaseline(b.CardSha);
+                            if (basis == null) { missing++; Info(Path.GetFileName(file) + ": no baseline"); continue; }
+                            var s = b.Snapshot();
+                            if (s.Sha256 == basis.Sha256) { equal++; continue; }
+                            differ++;
+                            Classify(b, basis, s, cls, others);
+                        }
+                        catch (Exception e) { failed++; Check(Path.GetFileName(file) + ": no exception", false, e.GetType().Name + ": " + e.Message + " " + Short(e.StackTrace)); }
+                        finally { b?.Dispose(); }
+                        if (n % 10 == 0) h.ReleaseBundles();
                     }
-                    catch (Exception e) { failed++; Check(Path.GetFileName(file) + ": no exception", false, e.GetType().Name + ": " + e.Message + " " + Short(e.StackTrace)); }
-                    finally { b?.Dispose(); }
-                    if (n % 10 == 0) h.ReleaseBundles();
                 }
-                if (before != null) { RedirectSwitch(h.Catalog, before.Value); h.Catalog.UnloadAll(); }
+                finally { if (before != null) { RedirectSwitch(h.Catalog, before.Value); h.Catalog.UnloadAll(); } }
             }
         }
         catch (Exception e) { Check("S1 explain: no exception", false, e.GetType().Name + ": " + e.Message + " " + Short(e.StackTrace)); }
@@ -2576,6 +2633,7 @@ public static class MakerClothesTest
         foreach (var kv in cls.Lines) Info($"class {kv.Key}: {kv.Value} lines on {cls.PerCard[kv.Key].Count} cards");
         foreach (var kc in cls.PerCard) foreach (var oc in kc.Value) Info($"{kc.Key} card: {oc.Key} ({oc.Value} lines)");
         foreach (var o in Flag("-other") ? others : others.Take(40)) Info("other: " + o);
+        Check("S1 explain: every card has a baseline, at least one card compared", missing == 0 && equal + differ > 0, $"{equal + differ} compared, {missing} without a baseline");
         Check("S1 explain: every differing line is classified (clothes.break, clothes.state, me.shaderRegistry); 0 other", failed == 0 && !cls.Lines.ContainsKey("other"),
               $"other {(cls.Lines.TryGetValue("other", out var on) ? on : 0)} lines");
         Finish("maker_clothes_s1explain_report.txt", "MakerClothesTest.RunS1Explain", sw);

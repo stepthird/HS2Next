@@ -67,8 +67,12 @@ Licence: each of these packages except `com.unity.burst` carries a `LICENSE.md` 
 License for Unity-dependent projects" (<https://unity3d.com/legal/licenses/unity_companion_license>). The `com.unity.burst`
 package of this editor version has no licence file in its package folder; the Burst package's published licence reads:
 copyright Unity Technologies, the source code of the package under the Unity Companion License, the package otherwise under
-the Unity Package Distribution License. The release zip holds its managed part `Unity.Burst.dll` and no Burst-compiled
-native library.
+the Unity Package Distribution License. The release zip holds its managed part `Unity.Burst.dll` and
+`HS2Next_Data/Plugins/x86_64/lib_burst_generated.dll`: native code that the Burst compiler generates when the player is
+built, from the C# of HS2Next and of the Unity packages and engine modules the player runs (the jobs of Collections, the
+render pipelines and the engine's core module). That code stays under the terms of the source it was generated from: the
+licences named in this paragraph for the packages, the Unity runtime's terms (below) for the engine modules, and CC0 1.0
+for HS2Next's own code.
 
 URP and the core package also carry third-party notices for code compiled into their shaders and assemblies. Their texts,
 as the packages' notice files give them:

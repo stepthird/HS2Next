@@ -1,9 +1,9 @@
 // IK driver tests (Phase 3.4 package B; measurements U1 (ops), U3, U7).
 // Run: -executeMethod IkDriverTest.Run [-only D1+D5] (',' or '+'; the runner splits ',' arguments) (headless, -nographics, edit mode, ManualStepping).
 // Cards: the SFW visual targets of Tools/targets.json (BR-Chan female, HERO107 male). Characters are added through
-// SceneOps.AddCharaFromCard into a session + runtime; the IK and FK drivers are the defaults (attached by the test when
-// they are not). D5 / D7 use the SFW-named comparison poses (P1–P8) from <HS2>/UserData/studio/pose
-// (read-only); D8 the 15 FK compare poses of Tools/compare_poses.json. D13 is the FkWriterTest row (run it separately).
+// SceneOps.AddCharaFromCard into a session + runtime; the IK and FK drivers are the defaults (D1 checks the registration
+// found at entry; the test attaches them when missing so the other groups still run). D5 / D7 use the SFW-named
+// comparison poses (P1–P8) from <HS2>/UserData/studio/pose (read-only); D8 the 15 FK compare poses of Tools/compare_poses.json. D13 is the FkWriterTest row (run it separately).
 // Report: Spike/out/pose/ik_driver_report.txt, first line "SUMMARY: N PASS, M FAIL"; EditorApplication.Exit(1) on any FAIL.
 using System;
 using System.Collections.Generic;
@@ -33,11 +33,13 @@ public static class IkDriverTest
     static int passes, fails;
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perTest = new Dictionary<string, (int, int)>();
-    static string[] only;
+    static TestOnly only;
     static RuntimeServices services;
     static string femaleCard, maleCard, poseRoot;
     static readonly AnimeRef Idle = new AnimeRef(ContentIds.Vanilla, 19, 0, 0);
     static readonly List<string> measurements = new List<string>();
+    /// <summary>CharaPoseDrivers.Ik / .Fk as found when the run starts (before the test attaches anything): D1 judges these.</summary>
+    static ICharaPoseDriver entryIk, entryFk;
 
     /// <summary>The comparison poses (paths relative to UserData/studio/pose).</summary>
     static readonly string[] ComparePoses =
@@ -82,17 +84,17 @@ public static class IkDriverTest
     {
         rep = new StringBuilder(); passes = fails = 0; perTest.Clear(); measurements.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
         var sw = Stopwatch.StartNew();
         var oldIk = CharaPoseDrivers.Ik; var oldFk = CharaPoseDrivers.Fk;
+        entryIk = oldIk; entryFk = oldFk;
         var oldSuspend = StudioDefaultPoseScope.SuspendPoseDrivers;
         var head = new StringBuilder();
         try
         {
             if (!(CharaPoseDrivers.Ik is IkDriver)) CharaPoseDrivers.Ik = IkDriver.Instance;
             if (!(CharaPoseDrivers.Fk is FkDriver)) CharaPoseDrivers.Fk = FkDriver.Instance;
-            if (StudioDefaultPoseScope.SuspendPoseDrivers == null) StudioDefaultPoseScope.SuspendPoseDrivers = CharaPoseDrivers.SuspendAll;
             services = SceneRuntimeTest.NewServices(head);
             var t = TestTargets.Load();
             femaleCard = TestTargets.Abs(t.visual.female);
@@ -122,6 +124,7 @@ public static class IkDriverTest
             LookTargets.DefaultCamera = null;
             if (camGo) Object.DestroyImmediate(camGo);
         }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -269,21 +272,6 @@ public static class IkDriverTest
         return m;
     }
 
-    static bool Reachable(IkCharacter c)
-    {
-        foreach (int i in EndTargets)
-        {
-            var l = c.Bones.Limb(IkGroupInfo.GroupOf((IkTargetId)i));
-            if (l == null || !l.Available) continue;
-            int ri = i - 2;
-            var a = c.Effective((IkTargetId)ri); var e = c.Effective((IkTargetId)i);
-            if (!a.Has || !e.Has) continue;
-            float L = (l.Mid.position - l.Root.position).magnitude + (l.End.position - l.Mid.position).magnitude;
-            if ((c.Root.transform.TransformPoint(e.Pos) - c.Root.transform.TransformPoint(a.Pos)).magnitude > 0.999f * L) return false;
-        }
-        return true;
-    }
-
     static string PosePath(string rel) => Path.Combine(poseRoot, rel.Replace('/', Path.DirectorySeparatorChar));
 
     // ================================================================ D1 build
@@ -291,7 +279,8 @@ public static class IkDriverTest
     static void D1()
     {
         Section("D1", "build: IkBones, IkStage placement, registration");
-        Check("CharaPoseDrivers.Ik is the IkDriver", CharaPoseDrivers.Ik is IkDriver);
+        Check("CharaPoseDrivers.Ik is the IkDriver (registered by default, value at entry)", entryIk is IkDriver, entryIk?.GetType().Name ?? "null");
+        Check("CharaPoseDrivers.Fk is the FkDriver (registered by default, value at entry)", entryFk is FkDriver, entryFk?.GetType().Name ?? "null");
         using (var e = new Env())
         {
             foreach (var (card, who) in new[] { (femaleCard, "BR-Chan"), (maleCard, "HERO107") })
@@ -515,6 +504,45 @@ public static class IkDriverTest
             st = e.St(id);
             Check("enable = true: one entry switching IK on (FK untouched without the preset)", ke.Ok && st.Ik.Enabled && !st.Fk.Enabled);
         }
+        // an FK copy with enable on a character whose FK is off captures the other flagged groups (Neck by default)
+        using (var e = new Env())
+        {
+            var id = e.AddStill(femaleCard);
+            var neck = NeckBare(e, id);
+            int n0 = e.Entries;
+            var k = e.Copies.FkFromCurrent(id, new[] { FkGroup.Body }, true);
+            var st = e.St(id);
+            var bad = NotCaptured(st, neck);
+            var copiedNeck = k.Copied.Where(x => neck.Any(b => b.key == x)).ToList();
+            Check("FK from current (Body) with enable on FK off: the flagged Neck group's bones captured in the same entry, not in Copied",
+                  k.Ok && st.Fk.Enabled && e.Entries == n0 + 1 && neck.Count > 0 && bad.Count == 0 && copiedNeck.Count == 0,
+                  $"{k}; {e.Entries - n0} entries; neck bones {neck.Count}; not captured {Few(bad)}; in Copied {Few(copiedNeck)}");
+            e.S.Commands.Undo(); e.Rt.ApplyNow();
+            var left = neck.Where(b => e.St(id).Fk.Bones.ContainsKey(b.key)).Select(b => b.key).ToList();
+            Check("undo removes the captured Neck values and the flag", left.Count == 0 && !e.St(id).Fk.Enabled, Few(left));
+        }
+    }
+
+    /// <summary>The Neck-group FK bones (with a transform, used) and their local Euler angles as the capture reads them.</summary>
+    static List<(string key, Vector3 euler)> NeckBare(Env e, string id)
+    {
+        var l = new List<(string, Vector3)>();
+        var bones = e.FkC(id).Table.Of(FkGroup.Neck).Where(b => b.Bone && b.Used).ToList();
+        AdvancedPoseDriver.Bare(e.C(id), () => { foreach (var b in bones) l.Add((b.Key, b.Bone.localEulerAngles)); });
+        return l;
+    }
+
+    /// <summary>Recorded bones whose model value is missing or differs from the recorded Euler angles (component, 1e-4).</summary>
+    static List<string> NotCaptured(CharaNodeState st, List<(string key, Vector3 euler)> rec)
+    {
+        var bad = new List<string>();
+        foreach (var (key, eu) in rec)
+        {
+            if (!st.Fk.Bones.TryGetValue(key, out var v)) { bad.Add(key + " missing"); continue; }
+            var d = U(v) - eu;
+            if (Mathf.Abs(d.x) > 1e-4f || Mathf.Abs(d.y) > 1e-4f || Mathf.Abs(d.z) > 1e-4f) bad.Add($"{key} {F(U(v))} vs {F(eu)}");
+        }
+        return bad;
     }
 
     // ================================================================ D5 bake (U7)
@@ -559,6 +587,23 @@ public static class IkDriverTest
             }
         }
         Check("at least one comparison pose present", done > 0, done + " of 8");
+        // bake on a character whose FK is off: the flagged Neck group (default) is captured from the visible pose
+        using (var e = new Env())
+        {
+            var id = e.AddStill(femaleCard);
+            e.Ik.SetEnabled(id, true);
+            e.Step(3);
+            var neck = NeckBare(e, id);
+            var neckBone = Bone(e.C(id), "cf_J_Neck");
+            var neckBefore = neckBone ? neckBone.localRotation : Quaternion.identity;
+            int n0 = e.Entries;
+            var k = e.Copies.Bake(id);
+            var bad = NotCaptured(e.St(id), neck);
+            Check("bake with FK off: the flagged Neck group's bones are captured in the same entry",
+                  k.Ok && e.Entries == n0 + 1 && neck.Count > 0 && bad.Count == 0, $"{k}; {e.Entries - n0} entries; neck bones {neck.Count}; not captured {Few(bad)}");
+            e.Step(1);
+            Measure($"bake with FK off: cf_J_Neck turned {(neckBone ? Angle(neckBone.localRotation, neckBefore) : float.NaN):G3}° after one step");
+        }
     }
 
     // ================================================================ D6 exclusive preset
@@ -630,6 +675,7 @@ public static class IkDriverTest
         var perBone = LimbBones.ToDictionary(x => x, x => new List<float>());
         var posErr = LimbBones.ToDictionary(x => x, x => new List<float>());
         int n = 0;
+        int total = ((JArray)table["poses"]).Count;
         foreach (var p in (JArray)table["poses"])
         {
             var path = PosePath((string)p["path"]);
@@ -644,9 +690,16 @@ public static class IkDriverTest
                 var before = LimbBones.Select(x => Bone(r, x).localRotation).ToArray();
                 var beforeW = LimbBones.Select(x => r.Root.transform.InverseTransformPoint(Bone(r, x).position)).ToArray();
                 var k = e.Copies.IkFromCurrent(id);
-                e.Ik.SetGroups(id, KinematicCopies.AllIkGroups, true);   // a file's stored Body-off would hide the hips turn
-                e.Fk.SetEnabled(id, false);
-                e.Ik.SetEnabled(id, true);
+                var rg = e.Ik.SetGroups(id, KinematicCopies.AllIkGroups, true);   // a file's stored Body-off would hide the hips turn
+                var rf = e.Fk.SetEnabled(id, false);
+                var ri = e.Ik.SetEnabled(id, true);
+                if (!(rp != null && rp.Applied && k.Ok && rg.Ok && rf.Ok && ri.Ok))
+                {
+                    // a pose that did not import (or an operation that failed) would round-trip the idle pose: FAIL, not counted
+                    Check($"case {p["case"]} {p["path"]}: import applied, copy and switches Ok", false,
+                          $"import {(rp?.Applied == true ? "applied" : rp?.Error ?? "null")}; copy {k}; groups {rg}; fk off {rf}; ik on {ri}");
+                    continue;
+                }
                 e.Step(1);
                 var ang = LimbBones.Select((x, i) => Angle(Bone(r, x).localRotation, before[i])).ToList();
                 all.AddRange(ang);
@@ -672,10 +725,10 @@ public static class IkDriverTest
         var ends = new[] { "cf_J_Hand_L", "cf_J_Hand_R", "cf_J_Foot01_L", "cf_J_Foot01_R" }.SelectMany(b => posErr[b]).OrderBy(x => x).ToList();
         var thighs = new[] { "cf_J_LegUp00_L", "cf_J_LegUp00_R" }.SelectMany(b => posErr[b]).OrderBy(x => x).ToList();
         // gate accepted by the integrator after A's fix round (bend-plane limbs, K25): the spec's 0.5° / 2° is not reachable
-        Check($"{n} poses: hands / feet back on the FK pose positions (median ≤ 1e-4)", ends[ends.Count / 2] <= 1e-4f, $"median {ends[ends.Count / 2]:G3}, max {ends[ends.Count - 1]:G3}");
-        Check($"{n} poses: thigh roots (LegUp00 root-space position) vs the FK pose max ≤ 0.15", thighs[thighs.Count - 1] <= 0.15f, $"median {thighs[thighs.Count / 2]:G3}, max {thighs[thighs.Count - 1]:G3}");
-        Check($"{n} poses: limb local angles vs the FK pose median ≤ 10° (p95 / max reported)", med <= 10f, $"median {med:G3}°, p95 {p95:G3}°, max {max:G3}°");
-        Measure($"D8 round trip over {n} poses: limb local angles median {med:G3}°, p95 {p95:G3}°, max {max:G3}°; thigh roots max {thighs[thighs.Count - 1]:G3}; hands / feet median {ends[ends.Count / 2]:G3}");
+        Check($"{n} of {total} poses: hands / feet back on the FK pose positions (median ≤ 1e-4)", ends[ends.Count / 2] <= 1e-4f, $"median {ends[ends.Count / 2]:G3}, max {ends[ends.Count - 1]:G3}");
+        Check($"{n} of {total} poses: thigh roots (LegUp00 root-space position) vs the FK pose max ≤ 0.15", thighs[thighs.Count - 1] <= 0.15f, $"median {thighs[thighs.Count / 2]:G3}, max {thighs[thighs.Count - 1]:G3}");
+        Check($"{n} of {total} poses: limb local angles vs the FK pose median ≤ 10° (p95 / max reported)", med <= 10f, $"median {med:G3}°, p95 {p95:G3}°, max {max:G3}°");
+        Measure($"D8 round trip over {n} of {total} poses: limb local angles median {med:G3}°, p95 {p95:G3}°, max {max:G3}°; thigh roots max {thighs[thighs.Count - 1]:G3}; hands / feet median {ends[ends.Count / 2]:G3}");
     }
 
     // ================================================================ D9 animation under IK
@@ -687,11 +740,14 @@ public static class IkDriverTest
         {
             var a = e.AddStill(femaleCard, Idle, 0f); var b = e.AddStill(femaleCard, Idle, 0f);
             foreach (var id in new[] { a, b }) e.Set(id, "chara.look.neck", 3);   // animation
-            e.Copies.IkFromAnimation(a);
-            e.Ik.SetEnabled(a, true);
+            var ka = e.Copies.IkFromAnimation(a);
+            var ea = e.Ik.SetEnabled(a, true);
             foreach (var id in new[] { a, b }) e.Set(id, "chara.anime.speed", 1f);
             e.Rt.ApplyNow();
             var ca = e.IkC(a);
+            var limbs = new[] { IkGroup.RightLeg, IkGroup.LeftLeg, IkGroup.RightArm, IkGroup.LeftArm };
+            Check("IK on A: copy from animation and enable Ok, four limb groups applied, stage enabled", ka.Ok && ea.Ok && ca.Stage.Enabled && limbs.All(ca.Applied),
+                  $"copy {ka}; enable {ea}; stage {ca.Stage.Enabled}; applied {string.Join(",", limbs.Where(g => ca.Applied(g)))}");
             var follow = new[] { "cf_J_Spine03", "cf_J_Neck", "cf_J_Head" }.Select(x => (Bone(e.C(a), x), Bone(e.C(b), x))).ToList();
             var fingersA = e.FkC(a).Table.Of(FkGroup.RightHand).Where(x => x.Bone).Select(x => x.Bone).ToList();
             var fingersB = e.FkC(b).Table.Of(FkGroup.RightHand).Where(x => x.Bone).Select(x => x.Bone).ToList();
@@ -707,7 +763,8 @@ public static class IkDriverTest
                 for (int j = 0; j < fingersA.Count && j < fingersB.Count; j++) if (!Bits(fingersA[j].localRotation, fingersB[j].localRotation)) { badFollow++; badNames.Add(fingersA[j].name); }
             }
             bool animated = SnapDiff(t0).Count > 0;
-            Check("reachable effectors at their targets ≤ 1e-4 every step (60 steps at speed 1)", worst <= 1e-4f, $"{worst:G3} {w}");
+            Check("reachable effectors at their targets ≤ 1e-4 every step (60 steps at speed 1), solve valid", worst <= 1e-4f && ca.Stage.LastSolve.Valid && limbs.All(ca.Applied),
+                  $"{worst:G3} {w}; solve valid {ca.Stage.LastSolve.Valid}");
             Check("Spine03 / neck / head / fingers = a twin without IK (bit-equal) every step; the clip moves", badFollow == 0 && animated, $"{badFollow} differences ({string.Join(", ", badNames.Take(10))}); clip moved {animated}");
             Info($"solve info: {(ca.Stage.LastSolve.Valid ? $"{ca.Stage.LastSolve.Milliseconds:F4} ms solver, {ca.Stage.LastSolve.StageMilliseconds:F4} ms stage" : "no solve")}");
         }
@@ -779,9 +836,9 @@ public static class IkDriverTest
     static void D12()
     {
         Section("D12", "determinism: two runtimes, the same commands, 120 steps");
-        List<(Transform, Vector3, Quaternion)>[] Run1(Env e, out string id)
+        List<(Transform, Vector3, Quaternion)>[] Run1(Env e)
         {
-            id = e.AddStill(femaleCard, Idle, 1f);
+            var id = e.AddStill(femaleCard, Idle, 1f);
             e.Copies.IkFromAnimation(id);
             var t = e.St(id).Ik.Targets[3];
             e.Ik.SetTargets(id, new Dictionary<IkTargetId, IkTargetEdit> { [IkTargetId.LeftHand] = new IkTargetEdit(U(t.Pos) + new Vector3(0.6f, 1.2f, 0.8f), new Vector3(20, 30, 0)) });
@@ -799,7 +856,7 @@ public static class IkDriverTest
         using (var e1 = new Env(0x77UL))
         using (var e2 = new Env(0x77UL))
         {
-            var s1 = Run1(e1, out _); var s2 = Run1(e2, out _);
+            var s1 = Run1(e1); var s2 = Run1(e2);
             int bad = 0; string first = null;
             for (int k = 0; k < 12; k++)
             {

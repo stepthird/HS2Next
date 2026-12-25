@@ -97,7 +97,14 @@ class BridgeError(RuntimeError):
 
 
 class TransportError(BridgeError):
-    """No usable HTTP exchange: connection refused after the retries, or an HTTP 4xx refusal (403, 401, 405, 413)."""
+    """No usable HTTP exchange: connection refused after the retries, no reply within the timeout (code timeout, never
+    resent), or an HTTP 4xx refusal (403, 401, 405, 413)."""
+
+
+def _is_timeout(e):
+    """True for a send or read timeout: TimeoutError (socket.timeout) directly, or wrapped in a URLError by urllib."""
+    return isinstance(e, TimeoutError) or (isinstance(e, urllib.error.URLError)
+                                           and isinstance(getattr(e, "reason", None), TimeoutError))
 
 
 def _bridge_dir_from(path):
@@ -285,7 +292,11 @@ class Bridge:
                     raise TransportError(cmd, "HTTP 401 %s (%s)" % (text, TOKEN_HINT), code="http_401", status=401)
                 else:
                     raise TransportError(cmd, "HTTP %d %s" % (e.code, text), code="http_%d" % e.code, status=e.code)
-            except (OSError, ValueError) as e:  # refused, reset, empty reply, timeout (bridge reloading)
+            except (OSError, ValueError) as e:  # refused, reset, empty reply (bridge reloading)
+                if isinstance(e, OSError) and _is_timeout(e):
+                    # the request may have been delivered and still be running: resending would run it twice
+                    raise TransportError(cmd, "no reply from %s within %s s (not resent: the request may still be running)"
+                                         % (self.url, t), code="timeout")
                 last = e
             if attempt < n:
                 time.sleep(0.5)
@@ -384,12 +395,12 @@ def _main(argv):
     if a.self_test:
         return _self_test()
     if a.file:
-        text = sys.stdin.read() if a.file == "-" else open(a.file, encoding="utf-8").read()
+        text = sys.stdin.read() if a.file == "-" else open(a.file, encoding="utf-8-sig").read()
     elif a.request is not None:
         text = a.request
     else:
         text = '{"cmd":"ping"}'
-    text = text.strip()
+    text = text.lstrip("\ufeff").strip()
     try:
         req = json.loads(text) if text[:1] in "{[" else {"cmd": text}
     except ValueError as e:

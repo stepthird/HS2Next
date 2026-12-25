@@ -11,7 +11,8 @@
 //       load; pose numbers recorded (info)
 //   HA3 sway tables: per state line of rows with a table, the four enables, the per-side shape masks, the chains, the bust
 //       bones (masked side moved, open side bit-exact); a plain row keeps the table (as HS2) but matches no line: everything
-//       enabled and the bones back bit-exactly; an H row without a table and Stop clear it;
+//       enabled and the bones back bit-exactly; an H row without a table and Stop clear it; a shape edit under a bust mask
+//       then Stop: the bust bones show the edited shape;
 //       ZU5: the table step's cost (constant state, state change), a mask change's cost, no allocation per motion step
 //   HA4 scene save / load with an H row: the document's anime ref, the row playing again at the same time, the same pose
 //   HA5 an HS2 pose file whose anime record is an H row: loading it plays the row at the file's time
@@ -181,7 +182,7 @@ public static class HAnimeTest
         catch (Exception e) { Check("run (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
         finally
         {
-            try { app?.Dispose(); } catch (Exception e) { Info("host dispose threw: " + e.Message); }
+            try { app?.Dispose(); } catch (Exception e) { Warn("host dispose threw: " + e); }
             app = null;
         }
         rep.Insert(0, $"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)\n");
@@ -330,7 +331,7 @@ public static class HAnimeTest
         var d = a.Driver;
         if (!a.IsLoaded || d == null) { why.Add("no motion loaded"); return why; }
         if (!a.IsHPlaying) why.Add("not H");
-        if (a.Playing != row) why.Add("playing " + Row(a.Playing));
+        if (a.Current != row) why.Add("playing " + Row(a.Current));
         if (!a.BaseController || !string.Equals(a.BaseController.name, row.FileName, StringComparison.OrdinalIgnoreCase))
             why.Add($"base {(a.BaseController ? a.BaseController.name : "-")} != {row.FileName}");
         bool hasOverride = !string.IsNullOrEmpty(row.OverrideBundle) && !string.IsNullOrEmpty(row.OverrideFile);
@@ -397,12 +398,12 @@ public static class HAnimeTest
     static bool Bits(Vector3 a, Vector3 b) => a.x.Equals(b.x) && a.y.Equals(b.y) && a.z.Equals(b.z);
 
     // Rows with a sway table whose lines cover the cases: a breast sway flag off, a hip flag off, masks on, masks differing
-    // per side.
+    // per side, both sides masked on one line, the left side masked.
     static List<StudioAnime> SwayRows(out Dictionary<StudioAnime, HSwayTable> tables)
     {
         tables = new Dictionary<StudioAnime, HSwayTable>();
         var seen = new HashSet<string>();
-        bool bust = false, hip = false, mask = false, sides = false;
+        bool bust = false, hip = false, mask = false, sides = false, both = false, left = false;
         var pick = new List<StudioAnime>();
         foreach (var r in ListedH().Where(r => r.IsVanilla && !string.IsNullOrEmpty(r.YureFile) && r.Options.Count == 0))
         {
@@ -411,12 +412,13 @@ public static class HAnimeTest
             if (!t.Load(services.Catalog, r, out _) || t.Lines.Count == 0) continue;
             bool b = t.Lines.Any(l => !l.Left[0] || !l.Right[0]), h = t.Lines.Any(l => !l.HipL || !l.HipR);
             bool m = t.Lines.Any(l => l.MaskL != 0 || l.MaskR != 0), s = t.Lines.Any(l => l.MaskL != l.MaskR);
-            if ((b && !bust) || (h && !hip) || (m && !mask) || (s && !sides))
+            bool bo = t.Lines.Any(l => l.MaskL != 0 && l.MaskR != 0), le = t.Lines.Any(l => l.MaskL != 0);
+            if ((b && !bust) || (h && !hip) || (m && !mask) || (s && !sides) || (bo && !both) || (le && !left))
             {
                 pick.Add(r); tables[r] = t;
-                bust |= b; hip |= h; mask |= m; sides |= s;
+                bust |= b; hip |= h; mask |= m; sides |= s; both |= bo; left |= le;
             }
-            if (bust && hip && mask && sides && pick.Count >= 2) break;
+            if (bust && hip && mask && sides && both && left && pick.Count >= 2) break;
         }
         return pick;
     }
@@ -428,8 +430,10 @@ public static class HAnimeTest
         Info("rows: " + string.Join(", ", rows.Select(r => $"{Row(r)} ({r.YureFile}, motion {r.MotionId}, {tables[r].Lines.Count} lines)")));
         bool cBust = rows.Any(r => tables[r].Lines.Any(l => !l.Left[0] || !l.Right[0])), cHip = rows.Any(r => tables[r].Lines.Any(l => !l.HipL || !l.HipR));
         bool cMask = rows.Any(r => tables[r].Lines.Any(l => l.MaskL != 0 || l.MaskR != 0)), cSides = rows.Any(r => tables[r].Lines.Any(l => l.MaskL != l.MaskR));
-        Check("rows with a sway table cover a breast flag off, a hip flag off, masks on and masks differing per side", cBust && cHip && cMask && cSides,
-            $"{rows.Count} rows; breast {cBust}, hip {cHip}, masks {cMask}, per side {cSides}");
+        bool cBoth = rows.Any(r => tables[r].Lines.Any(l => l.MaskL != 0 && l.MaskR != 0)), cLeft = rows.Any(r => tables[r].Lines.Any(l => l.MaskL != 0));
+        Check("rows with a sway table cover a breast flag off, a hip flag off, masks on, masks differing per side, both sides masked on one line and the left side masked",
+            cBust && cHip && cMask && cSides && cBoth && cLeft,
+            $"{rows.Count} rows; breast {cBust}, hip {cHip}, masks {cMask}, per side {cSides}, both {cBoth}, left {cLeft}");
         var plain = CharaAnimation.Resolve(db, ContentIds.Vanilla, 19, 0, 0);
         var real = Real(female);
         var shape = real?.Animation?.Context?.BodyShape;
@@ -518,6 +522,8 @@ public static class HAnimeTest
                   shape.BustMask(0) == mline.l.MaskL && DifferBits(Snap(nipples), nipBuild) == 0 && DifferBits(Snap(bonesL), maskedL) == 0,
                   $"nipple bones differing {DifferBits(Snap(nipples), nipBuild)}, bust bones differing {DifferBits(Snap(bonesL), maskedL)}");
         }
+        else Check("a full shape update while masked: the nipple bones keep the build values, the masked bust bones stay masked", false,
+                   "no picked row has a line masked on both sides");
 
         // ZU5: cost of the sway step and of a mask change; no allocation per motion step with a table loaded
         var row0 = rows.FirstOrDefault(r => tables[r].Lines.Any(l => l.MaskL != 0 || l.MaskR != 0)) ?? rows.FirstOrDefault();
@@ -528,10 +534,10 @@ public static class HAnimeTest
             a = Anim(female);
             var frame = new MotionFrame(Dt, Dt, 0, 0);
             for (int i = 0; i < 30; i++) a.Stage.Step(frame);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 300; i++) a.Stage.Step(frame);
-            long alloc = GC.GetAllocatedBytesForCurrentThread() - before;
-            Check("no allocation per motion step with a sway table loaded (300 steps of the animation stage)", alloc == 0, alloc + " bytes");
+            Action<int> step = i => a.Stage.Step(frame);
+            var r = AllocMeter.Measure(300, step);
+            if (r.Live) Check("no allocation per motion step with a sway table loaded (300 steps of the animation stage)", r.Clean, r.Detail);
+            else Warn("no allocation per motion step with a sway table loaded (300 steps of the animation stage): not measured, the meter did not count the control: " + r.Detail);
             var t = tables[row0];
             int h0 = t.Lines[0].StateHash, h1 = t.Lines.FirstOrDefault(l => l.StateHash != h0)?.StateHash ?? 12345;
             var sw = Stopwatch.StartNew();
@@ -575,6 +581,7 @@ public static class HAnimeTest
                   shape.BustMask(0) == 0 && shape.BustMask(1) == 0, a.Sway.ToString());
             PlayRow(female, plain, 0f, 0f);
         }
+        else Info("skipped: no vanilla H row without a sway table and without option items in the list (install-dependent)");
         // Stop clears it too
         var mrow = rows.FirstOrDefault(r => tables[r].Lines.Any(l => l.MaskL != 0));
         if (mrow != null)
@@ -589,6 +596,48 @@ public static class HAnimeTest
                 $"masked before {masked}");
             PlayRow(female, plain, 0f, 0f);
         }
+        else Check("Stop clears the table and opens the masks (bones back to the build values)", false, "no picked row has a line masked on the left side");
+        // a shape edit under a bust mask, then Stop: the rest values of the bust bones are the edited shape's, not the masked
+        // values; the reference is a Stop after the shapes were evaluated and taken again with the masks open
+        const string editName = "a shape edit under a bust mask, then Stop: the bust bones show the edited shape, not the masked values";
+        var eline = rows.SelectMany(r => tables[r].Lines.Select(l => (r, l))).FirstOrDefault(x => FirstBustBit(x.l.MaskL) >= 0);
+        int eBit = eline.l != null ? FirstBustBit(eline.l.MaskL) : -1;
+        int eId = eBit >= 0 ? ShapeEngine.BustMaskIds[eBit] : -1;
+        if (eBit >= 0 && card != null && eId < card.Length)
+        {
+            float v0 = card[eId];
+            PlayRow(female, eline.r, 0f, 0f);
+            a = Anim(female);
+            if (a.Driver.HasState(0, eline.l.StateHash)) a.Play(eline.l.State, 0f);
+            bool maskedE = (shape.BustMask(0) & (1 << eBit)) != 0;
+            Ok(new { cmd = "shape.set", key = female, bodyIndex = eId, bodyValue = v0 == 0.8f ? 0.2f : 0.8f }, "shape.set while masked");
+            Frames(1);
+            a = Anim(female);
+            bool stillMasked = (shape.BustMask(0) & (1 << eBit)) != 0;
+            a.Stop();
+            var afterStop = Snap(bonesL);
+            var emods = a.Context.Bones;
+            if (emods) emods.RestoreBases();   // the full update starts from the bases, as an edit does
+            shape.Apply();
+            if (emods) emods.ApplyNow();   // the bone modifiers on top again, as an edit does
+            a.RefreshBodyShape(a.Context);
+            a.Stop();
+            int de = DifferBits(afterStop, Snap(bonesL));
+            Check(editName, maskedE && stillMasked && de == 0,
+                $"id {eId} masked before / after the edit {maskedE} / {stillMasked}, {de} bones differ from the rest values taken with the masks open");
+            Ok(new { cmd = "shape.set", key = female, bodyIndex = eId, bodyValue = v0 }, "shape.set back");
+            Frames(1);
+            PlayRow(female, plain, 0f, 0f);
+        }
+        else Check(editName, false, "no picked row has a line masking a bust id on the left side, or no body values on the card");
+    }
+
+    // The first bust id (not the nipple flag) of a mask, as an index into ShapeEngine.BustMaskIds; -1 when none.
+    static int FirstBustBit(int mask)
+    {
+        for (int k = 0; k < ShapeEngine.BustMaskIds.Length - 1; k++)
+            if ((mask & (1 << k)) != 0) return k;
+        return -1;
     }
 
     // ---------------------------------------------------------------- HA4 scene save / load
@@ -644,7 +693,7 @@ public static class HAnimeTest
             Short(an?.ToString(Formatting.None)));
         var a = Anim(female);
         Check("the H row plays again at the saved time (speed 0), the sway table and masks as before",
-            a && a.IsHPlaying && a.Playing == row && Mathf.Abs(a.NormalizedTime - 0.4f) < 1e-3f && a.Speed == 0f && a.Sway.Lines.Count == lines0 &&
+            a && a.IsHPlaying && a.Current == row && Mathf.Abs(a.NormalizedTime - 0.4f) < 1e-3f && a.Speed == 0f && a.Sway.Lines.Count == lines0 &&
             a.Context.BodyShape.BustMask(0) == mask0 && a.Context.BodyShape.BustMask(1) == mask1,
             a ? $"time {F(a.NormalizedTime)}, speed {F(a.Speed)}, lines {a.Sway.Lines.Count} / {lines0}" : "not built");
         var (dp, dr) = PoseDiff(before, Pose(female));
@@ -671,8 +720,8 @@ public static class HAnimeTest
         Frames(2);
         var a = Anim(female);
         var codes = (r?["findings"] as JArray)?.OfType<JObject>().Select(f => (string)f["code"]).ToList() ?? new List<string>();
-        Check("loading it plays the H row at the file's time", a && a.IsHPlaying && a.Playing == row && Mathf.Abs(a.NormalizedTime - 0.6f) < 1e-3f,
-            a ? $"playing {Row(a.Playing)}, time {F(a.NormalizedTime)}; findings {string.Join(", ", codes)}" : "not built");
+        Check("loading it plays the H row at the file's time", a && a.IsHPlaying && a.Current == row && Mathf.Abs(a.NormalizedTime - 0.6f) < 1e-3f,
+            a ? $"playing {Row(a.Current)}, time {F(a.NormalizedTime)}; findings {string.Join(", ", codes)}" : "not built");
         Check("no anime finding (missing / H)", !codes.Any(c => c.StartsWith("pose.anime", StringComparison.Ordinal) && c != "pose.animeHidden"), string.Join(", ", codes));
         PlayRow(female, plain, 0f, 0f);
     }
@@ -701,7 +750,8 @@ public static class HAnimeTest
             bones.TryGetValue("cf_J_Hips", out var hips);
             var animT = a.Animator.transform;
             Vector3 rp = root.localPosition, ap = animT.localPosition; Quaternion rq = root.localRotation, aq = animT.localRotation;
-            foreach (var row in offsetRows.Concat(more))
+            // the offset rows are visited once (a per-group pick that is an offset row is skipped)
+            foreach (var row in offsetRows.Concat(more.Where(r => !offsetRows.Contains(r))))
             {
                 loads++;
                 a.Speed = 1f;
@@ -734,6 +784,7 @@ public static class HAnimeTest
             if (seen.Add(r.Options[0].Bundle + "|" + r.Options[0].Asset) && rows.Count < 3) rows.Add(r);
         Info("rows: " + string.Join(", ", rows.Select(r => $"{Row(r)} ({r.Options.Count} items)")));
         Check("rows with option items exist", rows.Count > 0, rows.Count.ToString());
+        int totalSynced = 0;
         foreach (var row in rows)
         {
             var a = Anim(female);
@@ -758,12 +809,15 @@ public static class HAnimeTest
                 if (s.shortNameHash == st.shortNameHash && Mathf.Abs(s.normalizedTime - st.normalizedTime) <= 1e-3f) syncOk++;
             }
             Check($"{Row(row)}: synced items on the body's state and time ({syncOk} / {synced} animated items)", syncOk == synced, $"body time {F(st.normalizedTime)}");
+            totalSynced += synced;
             Ok(new { cmd = "chara.animeOption", key = female, visible = false }, "chara.animeOption visible false");
             bool hidden = items.All(it => it.Renderers.All(rn => !rn || !rn.enabled));
             Ok(new { cmd = "chara.animeOption", key = female, visible = true }, "chara.animeOption visible true");
             bool shown = items.All(it => it.Renderers.All(rn => !rn || rn.enabled));
-            Check($"{Row(row)}: the items' visibility follows the option", hidden && shown);
+            int rnCount = items.Sum(it => it.Renderers.Count(rn => rn));
+            Check($"{Row(row)}: the items' visibility follows the option ({rnCount} renderers)", rnCount > 0 && hidden && shown);
         }
+        Check($"HA6 rows have at least one synced animated (controller-backed) option item ({totalSynced})", totalSynced > 0);
         PlayRow(female, CharaAnimation.Resolve(db, ContentIds.Vanilla, 19, 0, 0), 0f, 1f);
     }
 
@@ -887,13 +941,21 @@ public static class HAnimeTest
             Check("no exception", Of("exception") == 0, Of("exception").ToString());
             Check("every failure is a known data class within its maximum (0 unclassified)", over.Count == 0, over.Count == 0 ? $"{fl.Count} classified rows" : string.Join(", ", over));
             Check("every base controller loads", baseOk == rows.Count, $"{baseOk} / {rows.Count}");
-            Check("every override controller loads; its clip names are within the base's except the known rows", ovOk == ovRows && subsetOk + Of("override.clipsOutsideBase") == ovOk,
-                $"{ovOk} / {ovRows}, within {subsetOk}");
-            Check("every row's clip state exists on layer 0 or its breast layer except the known rows", stateOk + Of("state.missing") == baseOk, $"{stateOk} / {baseOk}");
-            Check($"sway tables: {swayOk} of {swayRows} rows find lines, the others known", swayOk + Of("sway.noLines") + Of("sway.missing") == swayRows && (!full || swayRows == 1136),
-                $"rows {swayRows} (1,136 expected), with lines {swayOk}");
-            Check("option items of every row with a block load except the known rows (494 rows expected)", optOk + RowsOf(fl, "option.missing") == optRows && (!full || optRows == 494),
-                $"{optOk} / {optRows}");
+            // Each check below bounds the failures of its own subject by their known classes and maxima (KnownCorpus); a sum of the
+            // counters with their failures would hold by construction (review T092#7). The bound is tried on made-up counts first.
+            Check("self-test of the known-class bound: a known class at its maximum passes, one over it, an unknown class and a class with no maximum fail",
+                WithinKnown(new Dictionary<string, int> { ["state.missing"] = 6 }, "state.missing") && WithinKnown(new Dictionary<string, int>(), "state.missing") &&
+                !WithinKnown(new Dictionary<string, int> { ["state.missing"] = 7 }, "state.missing") && !WithinKnown(new Dictionary<string, int> { ["made.up"] = 1 }, "made.up"));
+            Check("every override controller loads; its clip names are within the base's except the known rows", ovOk == ovRows && WithinKnown(byClass, "override.clipsOutsideBase"),
+                $"{ovOk} / {ovRows}, within {subsetOk}, outside {Of("override.clipsOutsideBase")} (known at most {KnownMax("override.clipsOutsideBase")})");
+            Check("every row's clip state exists on layer 0 or its breast layer except the known rows", WithinKnown(byClass, "state.missing"),
+                $"{stateOk} / {baseOk}, missing {Of("state.missing")} (known at most {KnownMax("state.missing")})");
+            Check($"sway tables: {swayOk} of {swayRows} rows find lines, the others known", WithinKnown(byClass, "sway.noLines") && WithinKnown(byClass, "sway.missing") && (!full || swayRows == 1136),
+                $"rows {swayRows} (1,136 expected), with lines {swayOk}; no lines {Of("sway.noLines")} (known at most {KnownMax("sway.noLines")}), missing {Of("sway.missing")} (known at most {KnownMax("sway.missing")})");
+            Check("option items of every row with a block load except the known rows (494 rows expected)",
+                WithinKnown(byClass, "option.missing") && WithinKnown(byClass, "option.controllerMissing") && WithinKnown(byClass, "option.overrideMissing") && (!full || optRows == 494),
+                $"{optOk} / {optRows}; items missing {Of("option.missing")} in {RowsOf(fl, "option.missing")} rows (known at most {KnownMax("option.missing")}), " +
+                $"controllers missing {Of("option.controllerMissing")}, overrides missing {Of("option.overrideMissing")}");
         }
         catch (Exception e) { Check("corpus (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
         finally { Object.DestroyImmediate(host); }
@@ -905,6 +967,12 @@ public static class HAnimeTest
     }
 
     static int RowsOf(List<(StudioAnime row, Fail f)> fl, string cls) => fl.Where(x => x.f.Cls == cls).Select(x => x.row).Distinct().Count();
+
+    /// <summary>The known maximum of a failure class of the corpus (0 for a class KnownCorpus does not list).</summary>
+    static int KnownMax(string cls) => KnownCorpus.TryGetValue(cls, out var k) ? k.max : 0;
+
+    /// <summary>True when the corpus's count of <paramref name="cls"/> is within its known maximum (an unlisted class: none allowed).</summary>
+    static bool WithinKnown(Dictionary<string, int> byClass, string cls) => (byClass.TryGetValue(cls, out int n) ? n : 0) <= KnownMax(cls);
 
     // Failures of the installed list data (measured over the 6,145 vanilla H rows; the game cannot play them either):
     // class -> (maximum rows, why).

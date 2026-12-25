@@ -1,5 +1,8 @@
-// Sub-object addresses: the strings gizmos, the bridge and
-// ext data use for parts of a node without an id of their own. Each is equivalent to a field path:
+// Sub-object addresses: the reference mapping between the
+// address strings of parts of a node without an id of their own and field paths, pinned by SceneTests_FieldPath
+// (SPEC M7). The product does not call it: the viewport's sub-selection addresses (these forms plus hair, accmove
+// and bone) are parsed by StudioOps.Selection.TryParseSub and built by concatenation. Format and TryParse accept
+// the same forms (node kind, known accessory ids). Each is equivalent to a field path:
 //   <id>/fk/<bone>                       chara.fk.bones["<bone>"]  (item: item.fk.bones["<bone>"])
 //   <id>/ik/<Target>                     chara.ik.targets.<Target>
 //   <id>/look                            chara.look.target
@@ -79,11 +82,15 @@ namespace HS2Next.Scenes
             if (s.Count == 4 && (Names("chara", "fk", "bones") && n.Kind == NodeKind.Chara || Names("item", "fk", "bones") && n.Kind == NodeKind.Item) &&
                 s[3].Kind == FieldStepKind.Key && s[3].Name.IndexOf('/') < 0 && s[3].Name.Length > 0)
                 return n.Id + "/fk/" + s[3].Name;
-            if (s.Count == 4 && Names("chara", "ik", "targets") && s[3].Kind == FieldStepKind.Name && Array.IndexOf(IkTargets.Names, s[3].Name) >= 0)
+            if (s.Count == 4 && n.Kind == NodeKind.Chara && Names("chara", "ik", "targets") && s[3].Kind == FieldStepKind.Name && Array.IndexOf(IkTargets.Names, s[3].Name) >= 0)
                 return n.Id + "/ik/" + s[3].Name;
-            if (s.Count == 3 && Names("chara", "look", "target")) return n.Id + "/look";
-            if (s.Count == 4 && Names("chara", "state", "accessories") && s[3].Kind == FieldStepKind.Key && s[3].Name.IndexOf('/') < 0 && s[3].Name.Length > 0)
+            if (s.Count == 3 && n.Kind == NodeKind.Chara && Names("chara", "look", "target")) return n.Id + "/look";
+            if (s.Count == 4 && n.Kind == NodeKind.Chara && Names("chara", "state", "accessories") && s[3].Kind == FieldStepKind.Key && s[3].Name.IndexOf('/') < 0 && s[3].Name.Length > 0)
+            {
+                var ids = AccessoryNormalizer.KnownIds(n);
+                if (ids != null && !Contains(ids, s[3].Name)) return null;
                 return n.Id + "/acc/" + s[3].Name;
+            }
             if ((s.Count == 3 || s.Count == 4 && s[3].Kind == FieldStepKind.Name && s[3].Name == "aid") && Names("route", "points") && s[2].Kind == FieldStepKind.Index &&
                 n.Doc.State is RouteNodeState r && s[2].Index < r.Points.Count && r.Points[s[2].Index]?.Id != null)
                 return n.Id + "/points/" + r.Points[s[2].Index].Id + (s.Count == 4 ? "/aid" : "");

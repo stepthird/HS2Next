@@ -182,6 +182,7 @@ public static partial class ConstraintTest
     static string Co0Moved(Co0Data x, out int bones, out int shapes)
     {
         bones = shapes = 0;
+        if (x.Frames.Count == 0) return "0 steps sampled";
         var first = x.Frames[0];
         for (int k = 0; k < first.Length; k++)
         {

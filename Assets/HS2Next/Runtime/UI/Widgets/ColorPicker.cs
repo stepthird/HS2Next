@@ -1,8 +1,9 @@
 // Colour widgets: ColorSwatch (the row's button showing the colour, "—" when
 // mixed) opens the ColorPicker popup: SV square + hue strip + alpha strip, HSV (H 0–360, S / V 0–100), RGB (0–255),
 // alpha 0–100 (vanilla ranges), hex, an HDR intensity row for emission (items T5), recent colours (12) and the user's
-// sets (colors.json, 5 sets of up to 90). Live preview through the edit transaction: OK, Enter or a click outside =
-// commit, Esc / Cancel = revert — Enter and Esc also from the number and hex fields (a typed value is applied first).
+// set (colors.json: one set of up to 90; "+" adds the current colour and shows it at once, at 90 the oldest drops).
+// Live preview through the edit transaction: OK, Enter or a click outside = commit, Esc / Cancel = revert — Enter and
+// Esc also from the number and hex fields (a typed value is applied first).
 // No eyedropper (vanilla has none).
 using System;
 using System.Collections.Generic;
@@ -55,7 +56,7 @@ namespace HS2Next.UI.Widgets
 
     public sealed class ColorPicker : VisualElement
     {
-        public const int RecentMax = 12, SetMax = 90, SetCount = 5;
+        public const int RecentMax = 12, SetMax = 90, SetCount = 1;
         static readonly List<Color> recent = new List<Color>();
         static List<List<Color>> sets;
         public static string ColorsFile;
@@ -133,10 +134,12 @@ namespace HS2Next.UI.Widgets
             var sw = new VisualElement(); sw.AddToClassList("hs-colorpicker__swatches");
             foreach (var c in recent) sw.Add(SwatchButton(c));
             LoadSets();
+            int setStart = sw.childCount;
             if (sets.Count > 0) foreach (var c in sets[0]) sw.Add(SwatchButton(c));
             Add(sw);
             var buttons = new VisualElement(); buttons.AddToClassList("hs-colorpicker__buttons");
-            var add = new Button(() => { AddToSet(Current); }) { text = "+", name = "add-swatch" };
+            // "+" shows the new swatch at once; when the set was full its oldest swatch leaves the row as it leaves the set
+            var add = new Button(() => { var c = Current; if (AddToSet(c) && sw.childCount > setStart) sw.RemoveAt(setStart); sw.Add(SwatchButton(c)); }) { text = "+", name = "add-swatch" };
             var ok = new Button(() => Close(true)) { text = HS2Next.UI.Core.L10n.Get("common.ok"), name = "ok" };
             var cancel = new Button(() => Close(false)) { text = HS2Next.UI.Core.L10n.Get("common.cancel"), name = "cancel" };
             buttons.Add(add); buttons.Add(ok); buttons.Add(cancel);
@@ -269,21 +272,24 @@ namespace HS2Next.UI.Widgets
             while (sets.Count < SetCount) sets.Add(new List<Color>());
         }
 
-        static void AddToSet(Color c)
+        /// <summary>Appends a colour to the user's set and writes colors.json (every set it holds); true when the oldest colour
+        /// was dropped to make room.</summary>
+        static bool AddToSet(Color c)
         {
             LoadSets();
             var s0 = sets[0];
-            if (s0.Count >= SetMax) s0.RemoveAt(0);
+            bool dropped = s0.Count >= SetMax;
+            if (dropped) s0.RemoveAt(0);
             s0.Add(c);
-            if (ColorsFile == null) return;
+            if (ColorsFile == null) return dropped;
             try
             {
                 var arr = new JArray();
                 foreach (var set in sets) { var a = new JArray(); foreach (var x in set) a.Add(ColorUtility.ToHtmlStringRGBA(x)); arr.Add(a); }
-                Directory.CreateDirectory(Path.GetDirectoryName(ColorsFile));
-                File.WriteAllText(ColorsFile, new JObject { ["version"] = 1, ["sets"] = arr }.ToString());
+                HS2Next.App.Setup.SettingsFile.WriteAtomic(ColorsFile, new JObject { ["version"] = 1, ["sets"] = arr }.ToString());
             }
             catch (Exception e) { Debug.LogWarning("[ui] colors.json not written: " + e.Message); }
+            return dropped;
         }
 
         /// <summary>The saturation / value square (drawn as a coloured grid).</summary>

@@ -550,7 +550,6 @@ namespace HS2Next.Scenes.Runtime
             finally
             {
                 foreach (var h in holds) ExtTextures.Release(h);
-                if (flush) ReleaseImportedTexture();
             }
         }
 
@@ -736,6 +735,9 @@ namespace HS2Next.Scenes.Runtime
             mats.RemoveAll(MaterialGuard.Material);
             if (mats.Count == 0) return MosaicRefused();
             string prop = "_" + q.Property;
+            // the tear look's mark and hidden properties (Phase 7.3a) belong to the cloth runtime: no material edit stores them
+            if ((q.Type == "keyword" && TearLookNames.IsKeyword(prop)) || ((q.Type == "float" || q.Type == "color" || q.Type == "texture") && TearLookNames.IsProperty(prop)))
+                return OpResult.BadArgs(q.ArgOf("property"), "a property or keyword a material edit may change", "the tear look is set by cloth.look");
             if (site.ItemsBeforeMapping && (q.Type == "float" || q.Type == "color" || q.Type == "texture") && MaterialEdits.LastIndex(list, q.Key) < 0)
                 f.OutOfReach = !WithinReach(list, mats, q.Material, prop);
             switch (q.Type)
@@ -868,39 +870,6 @@ namespace HS2Next.Scenes.Runtime
             return r;
         }
 
-        // ------------------------------------------------------------ textures
-
-        // The decoded images of ImportMaterialTexture held until the next edit has applied them.
-        readonly List<string> importHolds = new List<string>();
-
-        /// <summary>
-        /// Takes an image file into the scene's store (no history entry): <paramref name="resName"/> is the res name an edit then names. The
-        /// image stays decoded until that edit has applied, so that its apply decodes nothing. A refusal stores nothing and answers bad_args
-        /// on <c>file</c> with the reason.
-        /// </summary>
-        public OpResult ImportMaterialTexture(string picked, bool linear, out string resName)
-        {
-            resName = null;
-            ReleaseImportedTexture();
-            var res = Model.File?.Res;
-            if (res == null) return OpResult.BadArgs("file", "a PNG or JPEG file", "there is no scene to take the image");
-            var bytes = MaterialTextureImport.Read(picked, FileRefContext.Of(rt), out string why);
-            if (bytes == null) return OpResult.BadArgs("file", "a PNG or JPEG file", why);
-            string key = MaterialTextureImport.Decode(bytes, linear, out why);
-            if (key == null) return OpResult.BadArgs("file", "a PNG or JPEG file", why);
-            importHolds.Add(key);
-            resName = res.Add(bytes);
-            return OpResult.Success();
-        }
-
-        /// <summary>Drops what <see cref="ImportMaterialTexture"/> held. An edit does this when it has applied; a caller that makes no edit
-        /// after all calls it.</summary>
-        public void ReleaseImportedTexture()
-        {
-            foreach (var k in importHolds) ExtTextures.Release(k);
-            importHolds.Clear();
-        }
-
         // ------------------------------------------------------------ hair bone modifiers
 
         /// <summary>The character's bone modifiers: the document's list, read-only, or the list a card-backed node was built from; empty when
@@ -931,7 +900,17 @@ namespace HS2Next.Scenes.Runtime
                 var list = from ?? cur;
                 List<BodyBoneMod> next;
                 try { next = BoneModEdits.Set(list, bone, scale, length, position, rotation); }
-                catch (CommandException e) { return ArrayStep<BodyBoneMod>.Refused(OpResult.Fail(e.Code, e.Message, string.IsNullOrEmpty(bone) ? "bone" : "scale")); }
+                catch (CommandException e)
+                {
+                    // The argument at fault: the bone when unnamed, else the first member that is not finite.
+                    string arg = string.IsNullOrEmpty(bone) ? "bone"
+                        : scale.HasValue && !Finite3(scale.Value) ? "scale"
+                        : length.HasValue && !Finite(length.Value) ? "length"
+                        : position.HasValue && !Finite3(position.Value) ? "position"
+                        : rotation.HasValue && !Finite3(rotation.Value) ? "rotation"
+                        : "scale";
+                    return ArrayStep<BodyBoneMod>.Refused(OpResult.Fail(e.Code, e.Message, arg));
+                }
                 if (ReferenceEquals(next, list)) return new ArrayStep<BodyBoneMod> { Next = next };
                 bool goes = BoneModEdits.LastIndex(next, bone) < 0;
                 if (!goes)

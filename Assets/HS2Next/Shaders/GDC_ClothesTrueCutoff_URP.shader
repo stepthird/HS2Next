@@ -1,12 +1,16 @@
 // URP replacement for the mod shader "GDC/Clothes True Cutoff" (mod clothes; Phase 3.7 package F2r2). Same property
 // names, types and defaults as the original (an Amplify surface shader of the Hanmen clothes family, "v3" generation):
 // composited colour / metal / gloss, region 4 by ColorMask.B, detail maps, translucency by MetallicGlossMap.B, transmission,
-// 4x4 dither (_DITHERSWITCH_ON), tearing; Cull Off. Formulas in HS2NextHanmenV3.hlsl. Inferred by black-box probing only
+// 8x8 dither (_DITHERSWITCH_ON), tearing; Cull Off. Formulas in HS2NextHanmenV3.hlsl. Inferred by black-box probing only
 // (Tests/FitCases/hv3_*.txt).
 Shader "HS2Next/Compatible/GDC/Clothes True Cutoff"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         _Cutoff ("Cutoff", Range(0, 1)) = 0.5
         [NoScaleOffset] _DetailMainTex ("DetailMainTex", 2D) = "black" {}
         [NoScaleOffset] _MainTex ("MainTex", 2D) = "white" {}
@@ -117,6 +121,8 @@ Shader "HS2Next/Compatible/GDC/Clothes True Cutoff"
             #pragma multi_compile_local _ _DITHERBLUENOISE_ON
             #pragma dynamic_branch_local _RECEIVE_SHADOWS_OFF
             #define HS2_HV3_FORWARD
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmenV3.hlsl"
             ENDHLSL
         }
@@ -132,6 +138,8 @@ Shader "HS2Next/Compatible/GDC/Clothes True Cutoff"
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #pragma multi_compile_local _ _DITHERSWITCH_ON
             #pragma multi_compile_local _ _DITHERBLUENOISE_ON
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmenV3.hlsl"
             ENDHLSL
         }
@@ -146,6 +154,8 @@ Shader "HS2Next/Compatible/GDC/Clothes True Cutoff"
             #pragma fragment HS2HmV3DepthFrag
             #pragma multi_compile_local _ _DITHERSWITCH_ON
             #pragma multi_compile_local _ _DITHERBLUENOISE_ON
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmenV3.hlsl"
             ENDHLSL
         }
@@ -160,6 +170,8 @@ Shader "HS2Next/Compatible/GDC/Clothes True Cutoff"
             #pragma fragment HS2MotionFrag
             #pragma multi_compile_local _ _DITHERSWITCH_ON
             #pragma multi_compile_local _ _DITHERBLUENOISE_ON
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmenV3.hlsl"
             #define HS2_PASS_A HS2HmV3Attributes
             #define HS2_PASS_V HS2HmV3Varyings
@@ -181,6 +193,8 @@ Shader "HS2Next/Compatible/GDC/Clothes True Cutoff"
             #pragma fragment HS2DepthNormalsFrag
             #pragma multi_compile_local _ _DITHERSWITCH_ON
             #pragma multi_compile_local _ _DITHERBLUENOISE_ON
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmenV3.hlsl"
             #define HS2_PASS_A HS2HmV3Attributes
             #define HS2_PASS_V HS2HmV3Varyings

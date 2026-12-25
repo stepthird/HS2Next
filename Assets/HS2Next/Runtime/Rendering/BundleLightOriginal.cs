@@ -8,7 +8,6 @@ namespace HS2Next
     [AddComponentMenu("")]
     public sealed class BundleLightOriginal : MonoBehaviour
     {
-        public Light Light;
         public Color Color = Color.white;
         public float Intensity = 1f;
     }

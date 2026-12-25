@@ -16,8 +16,9 @@ its process (`mod_sweep_report.py player-rows`), or the item rows of the bundles
 continues after a death, in one UserData per pass (--userdata, else a new <out>/userdata_<time>), so the app's crash
 quarantine learns from a death and refuses that bundle's later rows; the RESULT line adds firstDeaths (the first death of
 a bundle), repeatDeaths (a bundle that had already ended a player: the quarantine did not hold), quitDeaths and players.
-Without it, the per-row mode below (its UserData: --userdata, else <out>/userdata). Per row: the game gate (Tools/session_gate.json; no row starts while a listed process runs, a running row polls and
-ends the player by PID when one appears: "aborted by the game gate", not a verdict), the player started by path
+Without it, the per-row mode below (its UserData: --userdata, else <out>/userdata). Per row: the game gate (Tools/session_gate.json; no row starts while a listed process runs; in both modes
+a watcher thread polls a running row every pollSec of that file (at most 30 s) and ends the player by PID when a listed
+process appears: the row, and in --one-player the rows left, are recorded "aborted by the game gate", not a verdict), the player started by path
 (-batchmode, its bridge on --port, HS2NEXT_NO_PLUGINS=1, HS2NEXT_PRIVATE_OFF=1, its own UserData under --out), ready =
 ping.appReady; item.add {guid, no, group, category}; --settle-s of pings (frames advance); delete; app.quit; the exit.
 Verdicts: added (the player built the row and quit normally), refused (item.add answered ok false: its code), died (the
@@ -30,14 +31,17 @@ folder (--lock-dir, HS2NEXT_LOCK_DIR, else <system drive>\\tmp\\hs2next_tests) a
 exclusively for the pass, and removed at its end (also on failure); the helpers are those of Tools/maker_session.py.
 Report <out>/mod_sweep_player_report.txt: one line per row, then "RESULT rows=N added=N refused=N died=N hung=N aborted=N
 deaths=N deviceLoss=N" and the last line "SUMMARY: N PASS, M FAIL" (a row that ends or hangs the player is a FAIL).
-Exit code 0 = no row ended a player, 1 = some row did, 2 = setup error (no player, port taken, locks held, game running).
+Exit code 0 = no row ended a player, 1 = some row did, 2 = setup error (no player, port taken, locks held, game running),
+3 = rows aborted by the game gate and none ended a player (rows left unchecked: repeat later).
 """
 import argparse
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta
 
@@ -50,6 +54,12 @@ from maker_session import (DEVICE_TEXT, EXC_LINE, Locks, SetupError, device_even
 
 CREATE_NO_WINDOW = 0x08000000
 ROW = re.compile(r"^\s*([^#|\s][^#|]*)#(-?\d+)\|(-?\d+)\|(-?\d+)(?:\|([^|\r\n]*))?")
+
+
+def port_busy(port):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
 
 
 def game_running(names):
@@ -66,6 +76,34 @@ def game_running(names):
             if image.startswith(n.lower()):
                 return image
     return None
+
+
+class GateWatch:
+    """The game gate during a running player: a daemon thread polls the listed processes every `poll` seconds and, when
+    one runs, records it in `hit` and ends the player by PID."""
+
+    def __init__(self, names, poll, proc):
+        self.names, self.poll, self.proc = names, max(float(poll), 1.0), proc
+        self.hit = None
+        self._stop = threading.Event()
+
+    def start(self):
+        if self.names:
+            threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        while not self._stop.wait(self.poll):
+            g = game_running(self.names)
+            if g and not self._stop.is_set():
+                self.hit = g
+                try:
+                    self.proc.kill()
+                except Exception:
+                    pass
+                return
+
+    def stop(self):
+        self._stop.set()
 
 
 def read_rows(path):
@@ -97,13 +135,14 @@ def one_player(a, rows, names, poll, locks, env, settings, dev0, counts, extra, 
     The UserData is --userdata, else a new folder <out>/userdata_<time> per pass. Deaths are split: firstDeaths (the first
     death of a bundle in the pass), repeatDeaths (a bundle that had already ended a player: the quarantine did not hold),
     quitDeaths (a nonzero exit at app.quit). The System log is read every 25 rows and after each death; a device loss ends
-    the pass, as does the game gate (the rows left are aborted). Returns 2 on a setup error, else 0."""
+    the pass, as does the game gate, checked between rows and by a watcher thread while a player runs (the player is ended
+    by PID; the current row and the rows left are aborted). Returns 2 on a setup error, else 0."""
     ud = a.userdata or os.path.join(a.out, "userdata_" + time.strftime("%Y%m%d-%H%M%S"))
     bo = os.path.join(a.out, "bridge_out")
     say("one player: UserData %s; settle %.1f s" % (ud, a.settle_s))
     extra.update({"firstDeaths": 0, "repeatDeaths": 0, "quitDeaths": 0, "players": 0})
     died_bundles = set()
-    proc = br = None
+    proc = br = gw = None
     logf = None
     last_gate = 0.0
 
@@ -116,6 +155,17 @@ def one_player(a, rows, names, poll, locks, env, settings, dev0, counts, extra, 
     def stop_device(devline, dnv):
         counts["deviceLoss"] += 1
         say("STOP: a device loss (device-removed lines %d, nvlddmkm events since the start +%d) ends the pass" % (devline, dnv))
+
+    def gate_abort(counted):
+        # the watcher ended the player: the current row (already in counts["rows"] when counted) and the rows after it
+        left = len(rows) - i
+        counts["rows"] += left - (1 if counted else 0); counts["aborted"] += left
+        say("aborted by the game gate (%s running): the player was ended by PID; %d rows left" % (gw.hit, left))
+        gw.stop()
+        try:
+            proc.wait(60)
+        except Exception:
+            pass
 
     i = 0
     try:
@@ -140,9 +190,13 @@ def one_player(a, rows, names, poll, locks, env, settings, dev0, counts, extra, 
                                         stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW, env=env)
                 if locks:
                     locks.note_player(proc.pid)
+                gw = GateWatch(names, poll, proc)
+                gw.start()
                 br = Bridge(url="http://127.0.0.1:%d/" % a.port)
                 err = None
                 while True:
+                    if gw.hit:
+                        break
                     if proc.poll() is not None:
                         err = "the player exited before ready (%s)" % proc.returncode
                         break
@@ -155,6 +209,10 @@ def one_player(a, rows, names, poll, locks, env, settings, dev0, counts, extra, 
                         err = "not ready"
                         break
                     time.sleep(1)
+                if gw.hit:
+                    gate_abort(False)
+                    proc = br = None
+                    break
                 if err:
                     say("player %d: setup failed: %s" % (extra["players"], err))
                     return 2
@@ -197,9 +255,19 @@ def one_player(a, rows, names, poll, locks, env, settings, dev0, counts, extra, 
                 if proc.poll() is not None:
                     verdict, detail = "died", "exit %s within %.1f s after the add" % (proc.returncode, a.settle_s)
                 else:
-                    for k in keys:
-                        br.call({"cmd": "delete", "key": k}, timeout=a.row_timeout_s, check=False)
+                    try:
+                        for k in keys:
+                            if gw.hit:
+                                break
+                            br.call({"cmd": "delete", "key": k}, timeout=a.row_timeout_s, check=False)
+                    except Exception:
+                        if not gw.hit:
+                            raise
                     verdict, detail = "added", "item.add %.2f s, %d node(s)" % (add_s, len(keys))
+            if gw.hit:
+                gate_abort(True)
+                proc = br = None
+                break
             counts[verdict] += 1
             i += 1
             if verdict in ("died", "hung"):
@@ -215,6 +283,7 @@ def one_player(a, rows, names, poll, locks, env, settings, dev0, counts, extra, 
                 exc, devline, dnv = device_loss(logf)
                 say("%s %d/%d: %s - %s; player %d; bundle %s; log: %d exceptions, %d device-removed lines; nvlddmkm +%d"
                     % (ref, group, category, verdict, detail, extra["players"], bundle or "-", exc, devline, dnv))
+                gw.stop()
                 proc = br = None
                 if devline or dnv > 0:
                     stop_device(devline, dnv)
@@ -227,6 +296,8 @@ def one_player(a, rows, names, poll, locks, env, settings, dev0, counts, extra, 
                     stop_device(devline, dnv)
                     break
     finally:
+        if gw is not None:
+            gw.stop()
         if proc is not None and proc.poll() is None:
             try:
                 q = br.call({"cmd": "content.quarantine"}, timeout=30, check=False)
@@ -292,7 +363,7 @@ def main():
         say("SUMMARY: %d PASS, %d FAIL" % (counts["added"] + counts["refused"], fails))
         with open(os.path.join(a.out, "mod_sweep_player_report.txt"), "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(lines) + "\n")
-        return code if code else (1 if fails else 0)
+        return code if code else (1 if fails else (3 if counts["aborted"] else 0))
 
     say("mod_sweep_player %s; player %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), os.path.basename(a.exe)))
     if not os.path.isfile(a.exe):
@@ -306,6 +377,8 @@ def main():
     g = game_running(names)
     if g:
         say("setup: the game gate holds (%s running)" % g); return finish(2)
+    if port_busy(a.port):
+        say("setup: port %d is already in use" % a.port); return finish(2)
     lock_dir = a.lock_dir or os.environ.get("HS2NEXT_LOCK_DIR") or os.path.join(os.environ.get("SystemDrive", "C:") + os.sep, "tmp", "hs2next_tests")
     locks = None if a.no_locks else Locks(lock_dir, "mod_sweep_player", say)
     if locks:
@@ -339,10 +412,15 @@ def main():
                                     stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW, env=env)
             if locks:
                 locks.note_player(proc.pid)
+            gw = GateWatch(names, poll, proc)
+            gw.start()
             br = Bridge(url="http://127.0.0.1:%d/" % a.port)
             verdict, detail = None, ""
             try:
                 while verdict is None:
+                    if gw.hit:
+                        verdict, detail = "aborted", "aborted by the game gate (%s running) before ready" % gw.hit
+                        break
                     if proc.poll() is not None:
                         verdict, detail = "setup", "the player exited before ready (%s)" % proc.returncode
                         break
@@ -354,19 +432,22 @@ def main():
                     if time.time() - t0 > a.ready_timeout_s:
                         verdict, detail = "setup", "not ready"
                     time.sleep(1)
-                if verdict == "setup":
+                if verdict == "setup" and not gw.hit:
                     say("%s %d/%d: setup failed: %s" % (ref, group, category, detail))
                     return finish(2)
                 ready = time.time() - t0
-                t1 = time.time()
-                reply, err = None, None
-                try:
-                    reply = br.call({"cmd": "item.add", "guid": guid, "no": no, "group": group, "category": category},
-                                    timeout=a.row_timeout_s, check=False)
-                except Exception as e:
-                    err = "%s: %s" % (type(e).__name__, str(e)[:160])
-                add_s = time.time() - t1
-                if proc.poll() is not None:
+                if verdict is None:
+                    t1 = time.time()
+                    reply, err = None, None
+                    try:
+                        reply = br.call({"cmd": "item.add", "guid": guid, "no": no, "group": group, "category": category},
+                                        timeout=a.row_timeout_s, check=False)
+                    except Exception as e:
+                        err = "%s: %s" % (type(e).__name__, str(e)[:160])
+                    add_s = time.time() - t1
+                if verdict is not None:
+                    pass   # aborted (or ended) before ready: no item.add
+                elif proc.poll() is not None:
                     verdict, detail = "died", "exit %s during item.add (%.1f s)" % (proc.returncode, add_s)
                 elif err is not None:
                     verdict, detail = "hung", "no reply to item.add within %.0f s (%s)" % (a.row_timeout_s, err)
@@ -381,16 +462,19 @@ def main():
                         except Exception:
                             break
                         time.sleep(0.2)
-                        g = game_running(names) if time.time() - t2 > poll else None
-                        if g:
-                            break
                     if proc.poll() is not None:
                         verdict, detail = "died", "exit %s within %.0f s after the add" % (proc.returncode, a.settle_s)
                     else:
-                        for k in keys:
-                            br.call({"cmd": "delete", "key": k}, timeout=a.row_timeout_s, check=False)
+                        try:
+                            for k in keys:
+                                if gw.hit:
+                                    break
+                                br.call({"cmd": "delete", "key": k}, timeout=a.row_timeout_s, check=False)
+                        except Exception:
+                            if not gw.hit:
+                                raise
                         verdict, detail = "added", "item.add %.2f s, %d node(s)" % (add_s, len(keys))
-                if proc.poll() is None and verdict in ("added", "refused"):
+                if proc.poll() is None and verdict in ("added", "refused") and not gw.hit:
                     try:
                         br.call({"cmd": "app.quit"}, timeout=30, check=False)
                     except Exception:
@@ -404,12 +488,16 @@ def main():
                     elif proc.returncode != 0:
                         verdict, detail = "died", detail + "; exit %s after app.quit" % proc.returncode
             finally:
+                gw.stop()
                 if proc.poll() is None:
                     proc.kill()
                     try:
                         proc.wait(60)
                     except Exception:
                         pass
+            if gw.hit:
+                # the watcher ended the player: this overrides a died / hung / added verdict caused by the kill
+                verdict, detail = "aborted", "aborted by the game gate (%s running): the player was ended by PID" % gw.hit
             counts[verdict] += 1
             exc = devline = 0
             if os.path.isfile(logf):

@@ -268,7 +268,8 @@ namespace HS2Next.Scenes.Tests
             t.Equal("plugin " + A + ": undo failed (InvalidOperationException)", w.Count > 0 ? w[0] : null, "throw: the warning text");
             t.Equal(0, bus.TakeWarnings().Count, "throw: warnings are taken once");
             Kit.Ok(t, bus.Redo(), "throw: redo answers ok");
-            t.Equal("redo failed (FormatException)", bus.TakeWarnings()[0].Substring(("plugin " + A + ": ").Length), "throw: the redo warning");
+            var w2 = bus.TakeWarnings();
+            t.Equal("plugin " + A + ": redo failed (FormatException)", w2.Count > 0 ? w2[0] : null, "throw: the redo warning");
             t.Equal("undo:InvalidOperationException|redo:FormatException", string.Join("|", faults), "throw: the runner saw both (counted as faults)");
             Kit.Ok(t, bus.Undo(), "throw: undo again");
             Kit.Ok(t, bus.Undo(), "throw: the host entry undoes");
@@ -277,7 +278,8 @@ namespace HS2Next.Scenes.Tests
             bus.TakeWarnings();
             bus.RecordExternal(B, new PluginHistoryCommand(B, "bad2", () => throw new ArgumentException(), () => { }), "bad2");
             Kit.Ok(t, bus.Undo(), "throw: no runner, undo ok");
-            t.Equal("plugin " + B + ": undo failed (ArgumentException)", bus.TakeWarnings()[0], "throw: no runner, the warning");
+            var w3 = bus.TakeWarnings();
+            t.Equal("plugin " + B + ": undo failed (ArgumentException)", w3.Count > 0 ? w3[0] : null, "throw: no runner, the warning");
         }
 
         static void Busy(TestRunner t)

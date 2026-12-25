@@ -129,7 +129,7 @@ namespace HS2Next.UI.Gizmos
             return true;
         }
 
-        void HairDraws(GizmoPass pass, Camera cam)
+        void HairDraws(GizmoPass pass)
         {
             int n = 0;
             string sub = ctx.SubSelection;

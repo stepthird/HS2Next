@@ -1,9 +1,9 @@
 // Card sources of character nodes: reads a card file once, hashes it
 // (SHA-256 of the whole file), parses it (Card.Load) and its KKEx blocks (CardExtensions.Decode, for the
 // MoreAccessories slots), and fills the Unity-free CardAppearanceSource: path relative to the HS2 install, hash,
-// sex, name and the ids of the worn coordinate's accessories (the importer's formula
-// 6). The parsed card and the bytes go to the CardCache. (The card-reference resolver of the retired hs2next.cardref
-// block went with Phase 4.6.)
+// sex, name and, computed when first read, the ids of the worn coordinate's accessories (the importer's formula,
+// 6) and the ones a Studio load hides. The parsed card and the bytes go to the CardCache.
+// (The card-reference resolver of the retired hs2next.cardref block went with Phase 4.6.)
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -38,12 +38,13 @@ namespace HS2Next.Scenes.Runtime
                 Sha256 = sha,
                 Sex = card.Parameter.Get("sex").Int(1),
                 Name = card.Name,
-                AccessoryIds = AccessoryIds(card, sha),
             };
             var cache = services.Cards;
             src.ReadBytes = () => cache.BytesOf(src);
-            // the accessory hides of a Studio load (Phase 4.5): folded into the state when the card is added
-            src.HiddenAccessoryIds = HS2Next.Import.CardStateImport.HiddenAtCardLoad(card, src, () => CharaImport.Importer ?? ImportSetup.ImporterFor(services.Catalog));
+            // the accessory ids and the accessory hides of a Studio load (Phase 4.5) are computed when first read, i.e. when a
+            // card-backed node is added (the hides are folded into its state then); a product add imports the card instead
+            src.AccessoryIdsLater = () => AccessoryIds(card, sha);
+            src.HiddenAccessoryIdsLater = () => HS2Next.Import.CardStateImport.HiddenAtCardLoad(card, src, () => ImportSetup.ImporterOf(services));
             return src;
         }
 

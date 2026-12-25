@@ -1,0 +1,12 @@
+{
+  "manifestVersion": 1,
+  "guid": "stp3.test.drapeplayerprobe",
+  "name": "Drape player probe",
+  "version": "0.1.0",
+  "apiVersion": "1.3",
+  "assemblies": ["Stp3.Test.DrapePlayerProbe.dll"],
+  "commandPrefixes": ["drapeplayer."],
+  "author": "stp3",
+  "license": "CC0-1.0",
+  "description": "Test plugin of the row DrapeCheck.player: on the player's main thread, frame brackets of the script phases, the drape tool's stroke frame, and the times and memory of draping that no command reports."
+}

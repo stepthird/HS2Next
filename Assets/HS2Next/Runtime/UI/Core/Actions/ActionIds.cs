@@ -90,6 +90,12 @@ namespace HS2Next.UI.Core
         public const string BakePanel = "bake.panel", CutPanel = "cut.panel";
         /// <summary>Scene scripts (Phase 6.9): the panel (open / collapse).</summary>
         public const string ScriptsPanel = "scripts.panel";
+        /// <summary>The drape tools (Phase 7.2): the panel (open / collapse).</summary>
+        public const string DrapePanel = "drape.panel";
+        /// <summary>Hair physics (Phase 7.4): the panel (open / collapse).</summary>
+        public const string ChainsPanel = "chains.panel";
+        /// <summary>The «Messages» panel (7.4a): the toasts and the findings of the session (open / collapse); unbound.</summary>
+        public const string MessagesPanel = "messages.panel";
 
         // screenshots (Phase 3.6, F11 takes one, Shift+F11 opens the dialog, both presets)
         public const string CaptureScreenshot = "capture.screenshot", CaptureDialog = "capture.dialog";
@@ -274,6 +280,9 @@ namespace HS2Next.UI.Core
             A(ActionIds.BakePanel, G);   // Phase 6.8
             A(ActionIds.CutPanel, G);
             A(ActionIds.ScriptsPanel, G);   // Phase 6.9
+            A(ActionIds.DrapePanel, G);   // Phase 7.2
+            A(ActionIds.ChainsPanel, G);   // Phase 7.4
+            A(ActionIds.MessagesPanel, G);   // 7.4a
 
             A(ActionIds.HelpKeys, G);
             A(ActionIds.HelpAbout, G);

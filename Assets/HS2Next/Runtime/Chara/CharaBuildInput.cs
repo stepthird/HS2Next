@@ -1,8 +1,8 @@
-// What CharaAssembler.Build reads: the documents of a stored character subtree, the HS2 MessagePack node trees the
-// document adapter derives from them (Card), the typed plugin data and the resolver that hands the assembler the list row
-// of each reference - all filled by the document adapter (Runtime/Chara/Documents, CharaDocumentInput.From). The
-// assembler asks every list row through ICharaPartResolver with a part key, the save-format path of the reference. A card
-// is always imported into documents first; the earlier build straight from a card is retired.
+// What CharaAssembler.Build reads: the documents of a stored character subtree, the typed plugin data and the resolver
+// that hands the assembler the list row of each reference - all filled by the document adapter (Runtime/Chara/Documents,
+// CharaDocumentInput.From). The assembler asks every list row through ICharaPartResolver with a part key, the save-format
+// path of the reference. A card is always imported into documents first; the earlier build straight from a card is
+// retired.
 using System.Collections.Generic;
 using System.Globalization;
 using HS2Next.Content;
@@ -13,23 +13,21 @@ namespace HS2Next.Chara
 {
     public sealed class CharaBuildInput
     {
-        /// <summary>HS2 blocks as MessagePack node trees (HS2 keys); the root name comes from Parameter.fullname.</summary>
-        public Card Card;
-        /// <summary>Typed plugin data; null = CardExtensions.Decode(Card) as in Phase 1.</summary>
+        /// <summary>Typed plugin data (ExtSections.Build, set by CharaDocumentInput.From).</summary>
         public CardExtData Ext;
         /// <summary>Resolver of the list rows (DocumentPartResolver).</summary>
         public ICharaPartResolver Parts;
-        /// <summary>Build slot → accessory id (documents); null for cards.</summary>
+        /// <summary>Build slot → accessory id (documents): the IdBySlot of <see cref="Slots"/>, replaced with it by the
+        /// accessory list unit (acc.list) when the list changes in place.</summary>
         public IReadOnlyDictionary<int, string> AccessoryIds;
-        /// <summary>Log text: "card &lt;path&gt;" or "document &lt;name&gt;".</summary>
-        public string Source;
-        /// <summary>The stored documents of a document build (live objects; the edit units read them
-        /// 1); null for a card build.</summary>
+        /// <summary>The stored documents of the build (live objects; the edit units read them
+        /// 1).</summary>
         public HS2Next.Save.CharaDocument Chara;
         public HS2Next.Save.CoordDocument Coord;
-        /// <summary>Resources of the documents' plugin images (null for cards).</summary>
+        /// <summary>Resources of the documents' plugin images.</summary>
         public HS2Next.Save.ResStore Res;
-        /// <summary>Accessory id ↔ build slot of the documents (null for cards).</summary>
+        /// <summary>Accessory id ↔ build slot of the documents. In a built character the same table object as the edit
+        /// input's (CharaEditInput.Slots): the accessory list unit (acc.list) sets both when the list changes in place.</summary>
         public HS2Next.Chara.Documents.AccessorySlotTable Slots;
 
     }
@@ -50,7 +48,7 @@ namespace HS2Next.Chara
     /// </summary>
     public static class PartKeys
     {
-        public const string CharaPrefix = "chara:", CoordPrefix = "coord:", AccessoryPrefix = "acc:";
+        public const string AccessoryPrefix = "acc:";
 
         public const string BodySkin = "chara:body.skin.item", BodyDetail = "chara:body.detail.item", BodySunburn = "chara:body.sunburn.item";
         public const string BodyNipple = "chara:body.nipple.item", BodyUnderhair = "chara:body.underhair.item";

@@ -1031,7 +1031,7 @@ namespace Stp3.Test.BakeProbe
                     if (r is SkinnedMeshRenderer s)
                     {
                         s.BakeMesh(tmp, true);
-                        var m = s.transform.localToWorldMatrix;
+                        var m = Matrix4x4.TRS(s.transform.position, s.transform.rotation, Vector3.one);
                         foreach (var v in tmp.vertices) pts.Add(m.MultiplyPoint3x4(v));
                         foreach (var b in s.bones) if (b) bones[b.name] = new[] { b.localEulerAngles.x, b.localEulerAngles.y, b.localEulerAngles.z };
                     }

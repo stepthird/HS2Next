@@ -21,7 +21,6 @@
 //   colour: black is exact (the pass darkens towards black); other colours are ignored (finding effects.aoColorIgnored)
 // Fit constants in the code with their measurement; EffectFit overrides them in the Editor while fitting.
 using System;
-using System.Text.RegularExpressions;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -80,7 +79,6 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>"asset" (the renderer asset's HS2AoFeature), "runtime" (added by this control), "none" (no URP renderer).</summary>
         public string Source => feature ? (runtimeFeature ? "runtime" : "asset") : "none";
         public HS2AoFeature Feature => feature;
-        public AoParams Applied { get; private set; }
 
         static UniversalRendererData ActiveRendererData()
         {
@@ -129,31 +127,8 @@ namespace HS2Next.Scenes.Runtime
         public bool Apply(AoParams p)
         {
             Ensure();
-            Applied = p;
             HS2AoFeature.Inputs = new HS2AoFeature.Input { Active = p.Active, Radius = p.Radius, Intensity = p.Intensity, Thickness = p.Thickness, ScaleWeights = p.ScaleWeights };
             return feature;
-        }
-
-        /// <summary>Reads an SSAO feature's intensity, radius, after-opaque and source (diagnostics, tests of the JSON route).</summary>
-        public static bool TryRead(ScreenSpaceAmbientOcclusion f, out float intensity, out float radius, out bool afterOpaque, out int source)
-        {
-            intensity = radius = 0f; afterOpaque = false; source = -1;
-            if (!f) return false;
-            string json = JsonUtility.ToJson(f);
-            bool ok = TryGet(json, "Intensity", out string a) & TryGet(json, "Radius", out string b) & TryGet(json, "AfterOpaque", out string c) & TryGet(json, "Source", out string d);
-            if (!ok) return false;
-            intensity = float.Parse(a, System.Globalization.CultureInfo.InvariantCulture);
-            radius = float.Parse(b, System.Globalization.CultureInfo.InvariantCulture);
-            afterOpaque = c == "true";
-            source = int.Parse(d, System.Globalization.CultureInfo.InvariantCulture);
-            return true;
-        }
-
-        static bool TryGet(string json, string name, out string value)
-        {
-            var m = Regex.Match(json, "\"" + name + "\"\\s*:\\s*(-?[0-9.eE+\\-]+|true|false)");
-            value = m.Success ? m.Groups[1].Value : null;
-            return m.Success;
         }
 
         /// <summary>Removes the run-time feature, restores URP's SSAO feature and clears the inputs.</summary>

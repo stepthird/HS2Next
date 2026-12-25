@@ -227,12 +227,14 @@ namespace HS2Next.Scenes.Tests
             var linkNoCurve = RoutePath.Build(R(false, P(0, 0, 0, 2f, "linear", "curve"), P(10, 0, 0, 2f, "linear", "line", true), P(10, 0, 10)));
             t.Check(linkNoCurve.Segments.Count == 2 && linkNoCurve.Segments[0].To == 1, "link on a Line point has no effect (isLink needs Curve)");
             // Closing segment with loop uses the last point's connection, speed and ease.
-            var closing = RoutePath.Build(R(true, P(0, 0, 0), P(10, 0, 0), P(10, 0, 10, 5f, "easeOutQuad", "curve")));
+            var rc = R(true, P(0, 0, 0), P(10, 0, 0), P(10, 0, 10, 5f, "easeOutQuad", "curve"));
+            var closing = RoutePath.Build(rc);
             var cl = closing.Segments[2];
             t.Check(cl.From == 2 && cl.To == 0 && cl.Connection == RouteConnection.Curve && cl.Speed == 5f && cl.Ease == "easeOutQuad" && cl.Path.Length == 3,
                 "the closing segment takes the last point's connection, speed and ease");
             // Ids.
-            t.Check(closing.Segments[2].FromId == closing.Segments[2].FromId && closing.Segments[0].ToId != null, "segment ids filled");
+            t.Check(cl.FromId == rc.Points[2].Id && cl.ToId == rc.Points[0].Id && closing.Segments[0].FromId == rc.Points[0].Id && closing.Segments[0].ToId == rc.Points[1].Id,
+                "segment ids filled");
         }
 
         static void PingPong(TestRunner t)

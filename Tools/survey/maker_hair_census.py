@@ -145,7 +145,8 @@ def hair_rows(a):
 
 # ---------------------------------------------------------------- bundles
 class Bundles:
-    """Bundle bytes from a zipmod (exact or case-insensitive entry), the first zipmod that ships the path, or abdata."""
+    """Bundle bytes from the row's zipmod (exact or case-insensitive entry), for a mod row then the first zipmod that ships
+    the path, else abdata (vanilla rows: abdata only, as ContentCatalog.LoadBundle)."""
     def __init__(self, hs2, ship):
         self.hs2, self.ship, self.names = hs2, ship, {}
 
@@ -159,7 +160,10 @@ class Bundles:
 
     def get(self, zpath, ab):
         ab = (ab or '').replace('\\', '/')
-        for z in ([zpath] if zpath else []) + ([self.ship.get(ab.lower())] if self.ship.get(ab.lower()) not in (None, zpath) else []):
+        s = self.ship.get(ab.lower())
+        cand = [zpath] if zpath else []
+        if zpath and s not in (None, zpath): cand.append(s)
+        for z in cand:
             ent = self._names(z).get('abdata/' + ab.lower())
             if ent is not None:
                 try:
@@ -361,14 +365,18 @@ def prefab_info(bv, name):
 
 
 def tex_header(bv_env, names):
-    r = {}
+    """requested name -> (w, h, format, mips, wrapU, wrapV) of the first Texture2D whose name equals it ignoring case
+    (as Unity's name lookup and the texture guard's list); headers only."""
+    r, want = {}, collections.defaultdict(list)   # name lower -> the requested names of that key
+    for n in names: want[n.lower()].append(n)
     for obj in bv_env.objects:
         if obj.type.name != 'Texture2D': continue
         try:
             nm = obj.peek_name() if hasattr(obj, 'peek_name') else None
-            if nm is not None and nm not in names: continue
+            if nm is not None and nm.lower() not in want: continue
             t = obj.read()
-            if t.m_Name not in names or t.m_Name in r: continue
+            req = want.get(t.m_Name.lower())
+            if not req or req[0] in r: continue
             ts = t.m_TextureSettings
             wu = getattr(ts, 'm_WrapU', getattr(ts, 'm_WrapMode', -1))
             wv = getattr(ts, 'm_WrapV', getattr(ts, 'm_WrapMode', -1))
@@ -376,7 +384,7 @@ def tex_header(bv_env, names):
             if fmt is None:
                 try: fmt = UnityPy.enums.TextureFormat(int(t.m_TextureFormat)).name
                 except Exception: fmt = str(t.m_TextureFormat)
-            r[t.m_Name] = (t.m_Width, t.m_Height, fmt, t.m_MipCount, int(wu), int(wv))
+            for n in req: r[n] = (t.m_Width, t.m_Height, fmt, t.m_MipCount, int(wu), int(wv))
         except Exception:
             pass
     return r
@@ -737,7 +745,6 @@ def main():
                         if ok:
                             nbp = len(info['bundles'])
                             st['bundles: count = prefab' if len(db) == nbp else 'bundles: count != prefab (HS2 resets to the defaults)'] += 1
-                            if len(db) != nbp: st[f'  count mismatch {len(db)} vs {nbp}'] += 0
                         else:
                             st['bundles: prefab not read'] += 1
                         for bk, bv_ in db.items():

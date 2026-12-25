@@ -3,8 +3,9 @@
 // owner = the plugin's GUID), so it interleaves with the host commands the plugin calls through Call / Request, and undo
 // / redo (the UI, the keys, the bridge) step through both. Busy while a scene transaction is open (also a client's batch
 // that runs the plugin's own command), while the bus applies a command or delivers a scene event, and inside an undo or
-// redo callback; NoScene without a session. A label starting with "plugin.<guid>." is a key of the plugin's strings,
-// resolved when the entry is recorded. The callbacks run inside the plugin's fault wrapper: a throw is a fault of the
+// redo callback; NoScene without a session. Bound to the context that handed it out: once that context ends (or a
+// runtime enable makes a new one) it records nothing. A label starting with "plugin.<guid>." is a key of the plugin's
+// strings, resolved when the entry is recorded. The callbacks run inside the plugin's fault wrapper: a throw is a fault of the
 // plugin, the entry still moves to the other list and the undo / redo reply carries the bus's warning; the history is
 // never cleared for it. The host removes the plugin's entries when it leaves the loaded state. Main thread only.
 using System;
@@ -21,12 +22,15 @@ namespace HS2Next.App.Plugins
     {
         readonly PluginHost host;
         readonly PluginEntry entry;
+        readonly Func<bool> alive;
         readonly int mainThread = Thread.CurrentThread.ManagedThreadId;
 
-        internal PluginHistory(PluginHost host, PluginEntry entry)
+        /// <param name="alive">True while the context that handed out this history is the plugin's current, valid one.</param>
+        internal PluginHistory(PluginHost host, PluginEntry entry, Func<bool> alive)
         {
             this.host = host;
             this.entry = entry;
+            this.alive = alive ?? (() => true);
         }
 
         CommandBus Bus => host.Session?.Commands;
@@ -36,7 +40,7 @@ namespace HS2Next.App.Plugins
             get
             {
                 var b = Bus;
-                return b != null && entry.IsLoaded && b.AcceptsExternal;
+                return b != null && alive() && entry.IsLoaded && b.AcceptsExternal;
             }
         }
 
@@ -63,7 +67,7 @@ namespace HS2Next.App.Plugins
 
         HistoryRecordResult Push(PluginHistoryCommand cmd, string label, string mergeKey)
         {
-            if (!entry.IsLoaded) throw new ObjectDisposedException("plugin history " + entry.Guid, "the plugin is not loaded");
+            if (!alive() || !entry.IsLoaded) throw new ObjectDisposedException("plugin history " + entry.Guid, "the plugin is not loaded");
             var bus = Bus;
             if (bus == null) return HistoryRecordResult.NoScene;
             switch (bus.RecordExternal(entry.Guid, cmd, label, mergeKey))

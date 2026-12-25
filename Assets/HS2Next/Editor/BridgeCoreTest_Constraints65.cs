@@ -167,7 +167,7 @@ public static partial class BridgeCoreTest
             c.Check(got.SequenceEqual(kv.Value), "CR1: " + kv.Key + ": the arguments of the spec", string.Join(", ", got));
         }
         var live = reg.Specs.Where(s => s.Owner == BridgeOwners.Core || s.Owner == BridgeOwners.Bridge).ToList();
-        c.Check(live.Count == 265 && live.Count(s => (s.Flags & CommandFlags.Experimental) != 0) == 107, "CR1: 265 commands, 107 experimental", live.Count + "");
+        c.Check(live.Count == 313 && live.Count(s => (s.Flags & CommandFlags.Experimental) != 0) == 155, "CR1: 313 commands, 155 experimental", live.Count + "");
         c.Dispose(app);
         // the host above is gone: the next c.Host() is the one the checks use
     }

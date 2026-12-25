@@ -13,7 +13,6 @@
 // 1 s) and at quit. Unity-free.
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -145,7 +144,7 @@ namespace HS2Next.UI.Core
             foreach (var r in LayoutRegions.All)
             {
                 if (!Regions.TryGetValue(r, out var reg)) { Regions[r] = reg = new LayoutRegion { Size = LayoutRegions.DefaultSize(r) }; fixes.Add("region " + r + " added"); }
-                if (double.IsNaN(reg.Size) || reg.Size <= 0) { reg.Size = LayoutRegions.DefaultSize(r); fixes.Add(r + ".size defaulted"); }
+                if (double.IsNaN(reg.Size) || reg.Size <= 0 || reg.Size > float.MaxValue) { reg.Size = LayoutRegions.DefaultSize(r); fixes.Add(r + ".size defaulted"); }
                 else if (reg.Size < LayoutRegions.MinSize(r)) { reg.Size = LayoutRegions.MinSize(r); fixes.Add(r + ".size raised to the minimum"); }
             }
             foreach (var k in Regions.Keys.Where(k => !LayoutRegions.IsRegion(k)).ToList())
@@ -204,7 +203,8 @@ namespace HS2Next.UI.Core
             else if (d.Version == 0 && o["panels"] is JObject flat)
             {
                 // version 0 draft: { "panels": { "<id>": "<region>" }, "sizes": { "<region>": n } }
-                foreach (var r in LayoutRegions.All) d.Regions[r] = new LayoutRegion { Size = Num(o["sizes"]?[r]) ?? LayoutRegions.DefaultSize(r) };
+                var sizes = o["sizes"] as JObject;
+                foreach (var r in LayoutRegions.All) d.Regions[r] = new LayoutRegion { Size = Num(sizes?[r]) ?? LayoutRegions.DefaultSize(r) };
                 foreach (var p in flat.Properties())
                 {
                     string region = p.Value.Type == JTokenType.String && LayoutRegions.IsRegion((string)p.Value) ? (string)p.Value : LayoutRegions.Bottom;

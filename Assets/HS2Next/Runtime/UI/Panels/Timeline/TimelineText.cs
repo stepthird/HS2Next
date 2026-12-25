@@ -29,8 +29,9 @@ namespace HS2Next.UI.Panels
             double total = 0;
             for (int i = 0; i < parts.Length; i++)
             {
-                if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out double v) || v < 0 || double.IsInfinity(v)) return false;
+                if (!double.TryParse(parts[i], NumberStyles.Float, CultureInfo.InvariantCulture, out double v) || v < 0) return false;
                 total = total * 60 + v;
+                if (double.IsNaN(total) || double.IsInfinity(total)) return false;
             }
             seconds = total;
             return true;

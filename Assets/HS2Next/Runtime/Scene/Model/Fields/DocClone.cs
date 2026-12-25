@@ -1,8 +1,8 @@
 // Deep copies of document objects: a canonical write → read round
 // trip, the technique of CharaSubtree.CloneChara. The copy is exactly what a save and reload would give
 // (unknown members kept, −0 written as 0.0, refs and ids validated by the writer), so commands that hold old
-// and new values never share objects with the model. The canonical byte count doubles as the history size of
-// the value.
+// and new values never share objects with the model. The canonical byte count (Bytes) doubles as the history size
+// of the value (FieldSchema.SizeOf).
 using System;
 using HS2Next.Save;
 
@@ -12,7 +12,7 @@ namespace HS2Next.Scenes
     {
         /// <summary>A deep copy of <paramref name="value"/> (null for null). Throws when the writer rejects the object
         /// (<see cref="SaveFormatException"/>: a null required member, a non-finite float, a bad ref or id).</summary>
-        public static T Clone<T>(T value) where T : DocObject => (T)Clone(value, out _, null);
+        public static T Clone<T>(T value) where T : DocObject => (T)Clone(value, null);
 
         /// <summary>The canonical JSON bytes of one object (the bytes a clone is read from).</summary>
         public static byte[] Bytes(DocObject value)
@@ -31,13 +31,11 @@ namespace HS2Next.Scenes
             return CanonicalJsonWriter.ToBytes(SceneDocument.EntryName, value.WriteTo);
         }
 
-        /// <summary>The copy, its canonical byte count, and reader findings (e.g. <c>json.unknownEnum</c>) in <paramref name="findings"/>.</summary>
-        internal static DocObject Clone(DocObject value, out int bytes, FindingList findings)
+        /// <summary>The copy, and reader findings (e.g. <c>json.unknownEnum</c>) in <paramref name="findings"/>.</summary>
+        internal static DocObject Clone(DocObject value, FindingList findings)
         {
-            bytes = 0;
             if (value == null) return null;
             var b = Bytes(value);
-            bytes = b.Length;
             var r = DocReader.ForDocument(b, new DocReadContext(SceneDocument.EntryName, false, findings ?? new FindingList()));
             if (value is SceneNode) return SceneNode.Read(r);
             DocObject c;

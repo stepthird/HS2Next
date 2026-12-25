@@ -138,21 +138,28 @@ public sealed class Plugin : IPlugin, IPluginUpdate, IPluginSceneLoaded
 - `IPluginScenePost.ScenePost` (`[Experimental]`) comes after all motion, once per frame and once per scene step (see
   "The scene post stage").
 - Every call comes on the main thread. After `Unload` returns, the host removes everything the plugin registered through
-  its context; the context then throws `ObjectDisposedException` except for `Guid`, `Log` and `IsActive`. `IsActive` is
-  also false once the plugin is faulted.
+  its context; the context then throws `ObjectDisposedException` except for `Guid`, `Name`, `Version`, `Directory`,
+  `DataDirectory`, `Log` and `IsActive`. This holds also after a fault (the host tries `Unload` then). Parts taken from
+  the context earlier stop working with it: registering through `Ext` or `Commands` throws, `History` records nothing
+  (`CanRecord` is false, `Record` throws `ObjectDisposedException`), actions scheduled through `Frames` are dropped and
+  `Overrides` throws; a re-enabled plugin gets new ones from its new context. `IsActive` is also false once the plugin
+  is faulted.
 - A plugin can be disabled and enabled again while the app runs (`plugin.disable`, `plugin.enable`, the Options toggles).
   Enabling creates a **new instance** of the entry type from the assembly already loaded and calls `Load` on it again,
   then `SceneLoaded` with `Initial` for the open scene and `AppReady`. So `Load` can run more than once per process, each
   time on a new instance.
 - Mono does not unload assemblies: a disabled plugin's assembly stays in memory until the app restarts, and a DLL that
   was replaced in the plugin folder loads only after a restart (`plugin.enable` answers `plugin.staleAssembly`).
+- Enabling a faulted plugin loads a new instance while the plugins that depend on it stay loaded: a dependent must cope
+  with a dependency that was loaded again. A plugin enabled at run time is refused (`plugin.dependency`) when a dependency
+  is older than its `minVersion`.
 
 **Clean up in `Unload`.** Undo there every effect the plugin made outside its context: static fields, GameObjects and
 components it created, Unity callbacks it subscribed, threads and timers it started, files it holds open, deferred replies
 it still owes. A disabled plugin's assembly, its static state and its objects stay in the process, and a re-enabled plugin
 starts from them. What the host removes itself: commands, event handlers, ext handlers, build hooks, FK providers, shader
 supplies, UI registrations and forms, undo entries, runtime override slots, runtime skin layers, frame actions scheduled
-through `ctx.Frames` and its frame clock handlers, strings. What stays: mosaic members the plugin added (nothing removes a
+through `ctx.Frames` or through a command's `ICommandContext` (`Frames`, `AfterReply`) and its frame clock handlers, readiness stages it declared, strings. What stays: mosaic members the plugin added (nothing removes a
 member), values it set through the material overrides (until that object is built again) and files it wrote.
 The plugin's ext blocks in the open scene keep the values of the last load or save: unsaved plugin state is lost, file data
 is not, and the new instance reads the open scene's blocks again before its `SceneLoaded`.
@@ -160,7 +167,8 @@ is not, and the new instance reads the open scene's blocks again before its `Sce
 **Faults.** Every call into the plugin goes through a guard. An exception is logged once per hook and exception type, with
 its stack, and never stops the caller. After 10 counted faults the plugin is faulted: its updates, post-stage calls and
 events stop, its other registrations are removed, `Unload` is tried once, and its commands answer `plugin_fault`.
-`plugin.enable` loads a faulted plugin again.
+A plugin that reaches 10 faults while its `Load` runs does not load: it is failed (`plugin.loadFailed`) like a `Load` that
+threw. `plugin.enable` loads a faulted plugin again.
 
 ## The context
 
@@ -169,12 +177,12 @@ events stop, its other registrations are removed, `Unload` is tried once, and it
 | Member | What it is |
 | --- | --- |
 | `Guid`, `Name`, `Version`, `Directory` | from the manifest and the plugin folder (treat the folder as read-only: an update may replace it) |
-| `DataDirectory` | `<UserData>/Plugins/<guid>/`, the plugin's own data, created on first use |
+| `DataDirectory` | `<UserData>/Plugins/<guid>/`, the plugin's own data, created when the property is first read |
 | `Host` | app and API versions, Editor / batch / player, whether the UI runs, the UserData folder |
 | `Log` | Unity's log with the prefix `[plugin <guid>]`; the bridge's `log.tail` shows it |
 | `Settings` | `<UserData>/Plugins/<guid>/settings.json` as JSON text; the plugin owns the schema; writes are atomic |
 | `Commands` | the bridge's command registry, scoped: the owner is the GUID, names outside `commandPrefixes` are refused |
-| `Frames`, `Readiness`, `Output` | the bridge's frame clock (scheduled and late actions; those of a plugin that unloads are dropped, not run; a running action counts as the plugin's code, so a disable answers `busy` meanwhile), readiness stages (a plugin may declare its own), the output folder for captures and dumps |
+| `Frames`, `Readiness`, `Output` | the bridge's frame clock (scheduled and late actions; those of a plugin that unloads are dropped, not run; a running action or frame handler counts as the plugin's code, so a disable answers `busy` meanwhile, and its exception is a counted fault of the plugin; a command handler's `ICommandContext.Frames` is this same view, and its `AfterReply` actions follow the same rule), readiness stages (a plugin may declare and set only stages it created, never required for the app and removed when it unloads; a stage the host or another plugin declared throws `InvalidOperationException`), the output folder for captures and dumps |
 | `Ext` | handlers for ext blocks of the plugin's namespaces |
 | `Events` | typed main-thread events |
 | `Clock` | the scene clock (time, frame delta, paused, frames, steps) |
@@ -361,7 +369,7 @@ the read may be `CommandFlags.ReadOnly`.
   kind: `Float`, `Int` (whole numbers), `Bool`, `Color` (alpha on by default), `Vec2`, `Vec3`, `Enum`, `Ref`, `File`,
   `Text`, `Node`, `Button`, `AttachPoint`, `PartList`, `Push` (a ColorHdr row is a `UiRow` with that `Kind`); and settable
   members: `Key` (unique in the form: the value's name), `LabelKey`, `TooltipKey`, `Min` and `Max` (the slider range),
-  `TypedMin` and `TypedMax` (typed values are clamped to these), `Whole`, `Default` (the value of the reset button; null: no
+  `TypedMin` and `TypedMax` (typed values and label drags are clamped to these), `Whole`, `Default` (the value of the reset button; null: no
   reset button), `Format`, `Scale` (the display scale), `Grid`, `GridTruncate`, `Wrap360`, `Nullable`, `ReadOnly`,
   `ColorAlpha`, `Choices` (Enum rows), `ChoicesCommand` (Ref and Node rows: a command answering
   `{"choices": [{"value", "label"}]}`), `Command` and `CommandArgs` (Button rows), `CategoryFemale` and `CategoryMale`
@@ -401,7 +409,8 @@ read.
   focus), a button, the attach-point picker, the character editor's thumbnail list of the row's category (by the sex of the
   section's character, else the female list) and the character editor's push grid.
 - **Writes and undo.** A drag sends `preview` writes while it moves (at most one per frame), `commit` on release and
-  `cancel` on Esc (with the value from before the drag); a typed value, a toggle, a choice or a pick sends one `commit`.
+  `cancel` on Esc (with the value from before the drag); a press without a move, or a colour picker closed without a change,
+  sends nothing; a typed value, a toggle, a choice or a pick sends one `commit`.
   Every phase carries the value to show. With `UiForm.Undo` true (the default) the app records, in the plugin's name, one
   undo entry for each commit that changed the value (a whole drag is one entry), labelled with the row's label: its undo
   writes the value read before the edit with phase `undo`, its redo the committed value with phase `redo`; typed values of
@@ -427,10 +436,11 @@ guard, and none after the plugin unloaded): `Number` (a slider with drag phases)
 `Ref`, `File`, `Text`, `Button`, `AttachPoint`, each returning an `IUiWidget` (`Element`, `SetValue(value, mixed)` shows a
 value without calling back, `Enabled` to read and set); the callbacks of `Number`, `Vector` and `Color` get the value with
 its `EditPhase`: `Preview` while a drag or the colour picker moves, `Commit` for a finished edit, `Cancel` when Esc ends a
-drag or the picker is reverted; `Toast(text, level)` (plain text; `ToastLevel` `Info`, `Success`, `Warning` or `Error`);
+drag or the picker is reverted (a press without a move, or a picker closed without a change, calls nothing);
+`Toast(text, level)` (plain text; `ToastLevel` `Info`, `Success`, `Warning` or `Error`);
 `Dialog` (its callback gets the button's index, -1 when it was closed another way), `Confirm` and `Prompt` (null when
 cancelled); `Menu(items, anchor)` with `UiMenuItem(labelKey, run)` entries (`Enabled` true by default). The forms above are
-drawn with the same widgets. Element names: `plugin-widget-<labelKey>` with the same part suffixes, a dialog
+drawn with the same widgets. Element names: `plugin-widget-<labelKey>` (a widget without a label key: `plugin-widget-<guid>-<n>`, unique while the plugin is loaded but renumbered when a panel is rebuilt, so give a widget you want to address a label key) with the same part suffixes, a dialog
 `dialog-plugin-<guid>` with buttons `dialog-button-<index>`, a menu `plugin-menu-<guid>` with items
 `menu-item-plugin-<guid>-<index>`.
 
@@ -654,6 +664,7 @@ engine:
 - `Map` (`[Experimental]`): the loaded map's roots and the height of its surface under a point (below).
 - `Stages` (`[Experimental]`): motion stages on scene characters, kept across rebuilds (below).
 - `ItemRows` (`[Experimental]`): groups of the Studio item list whose rows the plugin makes (below).
+- `Cloth` (`[Experimental]`): colliders for the cloth of the scene and a read of a character's cloth (below).
 
 ### Skin layers and body-part replacement (experimental)
 
@@ -865,11 +876,47 @@ group.SetRows(new[]
 - **Without the plugin** (not installed, disabled, faulted), an item of its rows loads as the fallback item with `item.missing` and
   keeps its saved data as it was: the scene saved again is unchanged, and with the plugin back it is the row's object again.
 - **The end.** `Dispose` removes the group and its rows; so do the plugin's unload, disable and fault. Items already built keep
-  their objects until they are built again; then they load as the fallback item.
+  their objects until they are built again; then they load as the fallback item. `plugin.list` counts the plugin's groups (`itemGroups`).
 - **Faults.** `make` throwing or returning null loads the fallback item with the warning `item.generatorFailed` and counts as a fault
   of the plugin (`plugin.list` names it `item rows <group>`). Main thread only.
 
 The kit's sample `Shapes/` adds five rows built in code, a torus among them whose eight bones item FK bends.
+
+### Cloth (experimental)
+
+`ctx.Unity().Cloth` (`ICloth`, never null) lets a plugin put obstacles into the cloth of the scene and read what the cloth does. The cloth
+itself is the scene's: a part of a character is made cloth, settled, pinned and saved through the commands `cloth.*` and `hair.*`, which a
+plugin calls through `ctx.Request` like any other command.
+
+```csharp
+var cloth = ctx.Unity().Cloth;
+IDisposable ball = cloth.AddCollider(new ClothCollider
+{
+    Shape = ClothShape.Sphere, Follow = hand, Radius = 0.4f, StaticFriction = 0.7f, KineticFriction = 0.6f,
+});
+cloth.Settled += (nodeId, part, cameToRest) => lastSettled = part;
+```
+
+- **Colliders.** `AddCollider(ClothCollider)` adds a sphere, a capsule or a box (`ClothShape`) that every cloth and chain instance of the scene
+  collides with from its next solve on. One way: the cloth never moves the collider. With `Follow` set, `Center`, `Axis` and the box's axes are
+  in that transform's space and are read where it stands at every solve; without it they are world. A capsule is the points within `Radius` of
+  the segment of `Length` along `Axis`, centred on `Center`; a box has the full edge lengths `Size`. `StaticFriction` holds cloth at rest on it
+  and `KineticFriction` slows it as it slides (the body's are 0.7 and 0.6; 0 to 2, the kinetic one not above the static one). A value below 0,
+  one that is no number or a kinetic friction above the static one throws `ArgumentException`. Units are the scene's (1 unit = 10 cm).
+- **The end.** `Dispose` on the result takes the collider off; a second call does nothing. A collider stays across scenes until it is
+  disposed; when the plugin unloads, is disabled or faults, all of its colliders go. A collider whose `Follow` was destroyed rests.
+  `plugin.list` counts the plugin's colliders (`clothColliders`).
+- **Reading.** `Instances(nodeId)` lists a character's cloth instances (`ClothInstanceInfo`: `Part`, `Renderer`, `Mode` still or live,
+  `Particles`, `Settled`), empty for a node with none. `ReadPositions(nodeId, part, renderer, into)` copies the world positions of an
+  instance's particles into an array (a live instance's as last solved; a still instance's drape skinned with the bones as they stand at
+  the call) and returns how many it wrote (0 for no such instance). Neither applies anything, so a stage may call them.
+  `Chains(nodeId)` lists the parts of a character whose dynamic-bone chains are under hair physics (`ChainInfo`: `Part`, `Chains`,
+  `Particles`, `Active`), in part order, empty for none; `ReadChain(nodeId, part, into)` copies the world positions of a part's chain
+  points as last solved (the chains in the part's order, each root first, tips included) and returns how many it wrote (0 when the part's
+  chains are not under hair physics). The colliders above reach chains under hair physics as they reach cloth.
+- **Settles.** `Settled` is raised once per instance when a settle ends, with the node, the part key and whether the cloth came to rest before
+  its last step; not for a settle that was cancelled. A handler that throws counts as a fault of the plugin (`plugin.list` names it
+  `cloth settled`). Main thread only.
 
 ## Shaders
 
@@ -886,23 +933,24 @@ the original.
 ## Versions
 
 The API follows semantic versioning; `ApiVersion` (and the informational version of both assemblies) gives it, and the
-assembly version is `MAJOR.0.0.0`, so a plugin binds across minor and patch releases. This guide describes 1.3.
+assembly version is `MAJOR.0.0.0`, so a plugin binds across minor and patch releases. This guide describes 1.4.
 
 - A plugin declares the `MAJOR.MINOR` it was built against in `apiVersion`. It loads when the host has the same major and
-  a minor at least as high: a `1.0` plugin loads on every 1.x host, a `1.3` plugin needs a 1.3 or later host. A plugin that
+  a minor at least as high: a `1.0` plugin loads on every 1.x host, a `1.4` plugin needs a 1.4 or later host. A plugin that
   uses a member added in 1.1 declares `"1.1"`, one that uses a member added in 1.2 `"1.2"`, one that uses a member added in
-  1.3 `"1.3"`.
+  1.3 `"1.3"`, one that uses a member added in 1.4 `"1.4"`.
 - Within a major version nothing public is removed or changed. Interfaces the host implements (the context, the services,
   the events, the replies) may gain members in a minor version; plugins only call them. Interfaces plugins implement
   (`IPlugin`, `IPluginUpdate`, `IPluginSceneLoaded`, `IPluginScenePost`, `IExtBlockHandler`, `IKkexConsumer`, `IBatchHook`,
   `IMotionStage`) never change: a new capability comes as a new optional interface or a delegate. A class plugins derive from
   (`ViewportTool`) may gain virtual methods, never an abstract one.
-- Types and members marked `[Experimental]` are outside the promise and may change in any minor version. In 1.3 these are
+- Types and members marked `[Experimental]` are outside the promise and may change in any minor version. In 1.4 these are
   the forms (`HS2Next.Api.Ui`, `ctx.Forms`), the widgets, the undo entries (`ctx.History`), the runtime overrides
   (`ctx.Overrides`), the scene post stage (`IPluginScenePost`, `BoneWritten`), skin layers, body-part replacement and
   rebuild requests, the engine-side UI registration, the viewport tools (`Tools`, `ViewportTool` and the types around it), the
-  map query (`Map`, `IMapQuery`, `MapSurfaceHit`), the character stages (`Stages`, `ICharaStages`) and the item rows
-  (`ItemRows`, `IItemRows`, `IItemRowGroup`, `ItemRow`, `ItemRowRequest`). The call helpers, the capture events with their kinds and the commands `plugin.disable` / `plugin.enable` are stable.
+  map query (`Map`, `IMapQuery`, `MapSurfaceHit`), the character stages (`Stages`, `ICharaStages`), the item rows
+  (`ItemRows`, `IItemRows`, `IItemRowGroup`, `ItemRow`, `ItemRowRequest`) and the cloth services (`Cloth`, `ICloth`, `ClothCollider`,
+  `ClothShape`, `ClothInstanceInfo`, `ChainInfo`). The call helpers, the capture events with their kinds and the commands `plugin.disable` / `plugin.enable` are stable.
 - 1.1 added: `Request` / `RequestAsync` with `CommandRequest` and `ICommandReply`, `IsActive`, the capture events, undo
   entries, forms and widgets, skin layers, body-part replacement, rebuild requests, disabling and enabling at run time, and
   the XML documentation of every public member.
@@ -912,6 +960,8 @@ assembly version is `MAJOR.0.0.0`, so a plugin binds across minor and patch rele
 - 1.3 added: the viewport tools (`Tools`, `IViewportTools`, `ViewportTool`, `ToolPointer`, `ToolPick`), the map query
   (`Map`, `IMapQuery`, `MapSurfaceHit`), the character stages (`Stages`, `ICharaStages`) and the item rows (`ItemRows`,
   `IItemRows`, `IItemRowGroup`, `ItemRow`, `ItemRowRequest`).
+- 1.4 added: the cloth services (`Cloth`, `ICloth`, `ClothCollider`, `ClothShape`, `ClothInstanceInfo`) and the read of chains under hair
+  physics (`ICloth.Chains`, `ICloth.ReadChain`, `ChainInfo`).
 
 ## Testing a plugin
 

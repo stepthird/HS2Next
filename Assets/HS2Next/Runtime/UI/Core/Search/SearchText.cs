@@ -68,7 +68,7 @@ namespace HS2Next.UI.Core
             var refs = new List<RefToken>();
             foreach (var t in n.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                int h = t.IndexOf('#');
+                int h = t.LastIndexOf('#');
                 if (h < 0) { if (!plain.Contains(t)) plain.Add(t); continue; }
                 string id = t.Substring(h + 1);
                 refs.Add(new RefToken { Guid = t.Substring(0, h), Id = id.Length == 0 ? null : id, Text = t });

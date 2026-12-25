@@ -8,7 +8,7 @@
 // written only when the scene has one (SceneTimeline.cs); its constraints (revision 4) the array `constraints` after that, written
 // only when it has an entry (SceneConstraints.cs); its ragdoll block (revision 5) the object `ragdoll` after that, written only when
 // it is not empty (SceneRagdoll.cs); its scene scripts (revision 5) the array `scripts` after that, written only when it has a script
-// (SceneScripts.cs).
+// (SceneScripts.cs); its cloth block (revision 6) the object `cloth` after that, written only when it is not empty (SceneCloth.cs).
 using System;
 using System.Collections.Generic;
 
@@ -33,6 +33,9 @@ namespace HS2Next.Save
         /// <summary>The scene's scripts (member <c>scripts</c>, after <c>ragdoll</c>); null or empty = the scene has none and the member is not
         /// written.</summary>
         public SceneScriptList Scripts;
+        /// <summary>The scene's cloth block (member <c>cloth</c>, after <c>scripts</c>); null or empty = the scene has none and the member is not
+        /// written.</summary>
+        public SceneClothWorld Cloth;
         /// <summary>Inline ext of the scene scope.</summary>
         public ExtInline Ext = new ExtInline();
 
@@ -71,6 +74,7 @@ namespace HS2Next.Save
             Constraints = ConstraintList.Read(r);
             Ragdoll = SceneRagdollWorld.Read(r);
             Scripts = SceneScriptList.Read(r);
+            Cloth = SceneClothWorld.Read(r);
             Ext = r.Ext();
 
             RepairParents(nodes, byId, r);
@@ -107,6 +111,7 @@ namespace HS2Next.Save
             if (Constraints != null && Constraints.Count > 0) Constraints.WriteTo(w, ConstraintList.MemberName);
             if (Ragdoll != null && !Ragdoll.IsEmpty) Ragdoll.WriteTo(w, SceneRagdollWorld.MemberName);
             if (Scripts != null && Scripts.Count > 0) Scripts.WriteTo(w, SceneScriptList.MemberName);
+            if (Cloth != null && !Cloth.IsEmpty) Cloth.WriteTo(w, SceneClothWorld.MemberName);
         }
 
         static void CheckNodeRef(DocReader r, Dictionary<string, SceneNode> byId, string id, string path)

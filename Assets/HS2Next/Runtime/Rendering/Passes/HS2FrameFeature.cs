@@ -48,9 +48,6 @@ namespace HS2Next
             }
         }
 
-        /// <summary>Frames in which the pass was enqueued (tests).</summary>
-        public static int EnqueuedCount { get; private set; }
-
         [SerializeField] Shader shader;
         Material material;
         FramePass pass;
@@ -84,7 +81,6 @@ namespace HS2Next
             pass.Setup(tex);
             pass.requiresIntermediateTexture = true;
             renderer.EnqueuePass(pass);
-            EnqueuedCount++;
         }
 
         protected override void Dispose(bool disposing)

@@ -1,5 +1,5 @@
 // Win32 helpers of the UI (in-process only): the player window, its client-area offset inside the window rect (the IME
-// candidate position of ImeCaretFix, spike S2a), its DPI, and the keyboard layout of the key labels (a Japanese keyboard
+// candidate position of ImeCaretFix, spike S2a), and the keyboard layout of the key labels (a Japanese keyboard
 // type → JIS; spike S8 / H's K5). Non-Windows and the Editor's game view: offset 0, layout US unless detected.
 using System;
 using System.Runtime.InteropServices;
@@ -12,7 +12,6 @@ namespace HS2Next.UI.Input
     {
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR_WIN
         [DllImport("user32.dll")] static extern IntPtr GetActiveWindow();
-        [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
         [DllImport("user32.dll")] static extern int GetKeyboardType(int type);
         [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
@@ -67,17 +66,6 @@ namespace HS2Next.UI.Input
             catch (Exception) { }
 #endif
             return Vector2.zero;
-        }
-
-        public static int WindowDpi
-        {
-            get
-            {
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-                try { return (int)GetDpiForWindow(Window); } catch (Exception) { }
-#endif
-                return (int)Screen.dpi;
-            }
         }
 
         /// <summary>JIS when the keyboard type is Japanese (7) or the input language is Japanese (0x0411); else US.</summary>

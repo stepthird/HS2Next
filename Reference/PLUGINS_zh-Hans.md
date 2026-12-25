@@ -130,24 +130,30 @@ public sealed class Plugin : IPlugin, IPluginUpdate, IPluginSceneLoaded
 - `IPluginSceneLoaded.SceneLoaded` 在每次新建或加载场景之后调用（场景的扩展块已在此之前读取），并在插件加载之后立即以
   `SceneLoadKind.Initial` 调用一次。
 - `IPluginScenePost.ScenePost`（`[Experimental]`）在所有运动之后调用，每帧一次，每次场景步进一次（见“场景后置阶段”）。
-- 所有调用都在主线程上进行。`Unload` 返回后，宿主会移除插件通过其上下文注册的所有内容；此后上下文除 `Guid`、`Log` 和
-  `IsActive` 外都会抛出 `ObjectDisposedException`。插件进入故障状态后，`IsActive` 也为 false。
+- 所有调用都在主线程上进行。`Unload` 返回后，宿主会移除插件通过其上下文注册的所有内容；此后上下文除 `Guid`、`Name`、`Version`、`Directory`、
+  `DataDirectory`、`Log` 和 `IsActive` 外都会抛出 `ObjectDisposedException`。插件进入故障状态后也是如此（此时宿主也会尝试调用
+  `Unload`）。之前从上下文取得的部件也随之失效：通过 `Ext` 或 `Commands` 注册会抛出异常，`History` 不再记录（`CanRecord` 为
+  false，`Record` 抛出 `ObjectDisposedException`），通过 `Frames` 安排的操作被丢弃，`Overrides` 会抛出异常；再次启用的插件从
+  新的上下文获得新的部件。插件进入故障状态后，`IsActive` 也为 false。
 - 程序运行期间可以停用插件并再次启用（`plugin.disable`、`plugin.enable`、选项中的开关）。启用时，宿主从已加载的程序集
   创建入口类型的**新实例**，再次调用其 `Load`，然后为打开的场景发送 `Initial` 的 `SceneLoaded` 以及 `AppReady`。因此
   `Load` 在一个进程中可能运行多次，每次都在新的实例上。
 - Mono 不会卸载程序集：被停用插件的程序集会留在内存中，直到程序重新启动；在插件文件夹中被替换的 DLL 只有在重新启动后才会
   加载（`plugin.enable` 返回 `plugin.staleAssembly`）。
+- 启用处于故障状态的插件时，会加载一个新实例，而依赖它的插件保持加载：依赖方必须能应对被重新加载的依赖。运行时启用的插件，
+  如果某个依赖的版本低于其 `minVersion`，会被拒绝（`plugin.dependency`）。
 
 **在 `Unload` 中清理。** 请在其中撤销插件在上下文之外所做的一切：静态字段、它创建的 GameObject 和组件、它订阅的 Unity
 回调、它启动的线程和计时器、它仍打开的文件、它尚未完成的延迟回复。被停用插件的程序集、静态状态和对象都留在进程中，
 再次启用的插件从这些状态开始。宿主自行移除的内容：命令、事件处理程序、扩展块处理程序、构建挂钩、FK 提供者、着色器供应、
-界面注册和表单、撤销条目、运行时覆盖的槽位、运行时皮肤图层、通过 `ctx.Frames` 安排的帧操作及其帧时钟处理程序、字符串。
+界面注册和表单、撤销条目、运行时覆盖的槽位、运行时皮肤图层、通过 `ctx.Frames` 或命令的 `ICommandContext`（`Frames`、`AfterReply`）安排的帧操作及其帧时钟处理程序、它声明的就绪阶段、字符串。
 保留的内容：插件添加的马赛克成员（没有任何方式移除成员）、通过材质覆盖设置的值（直到该对象再次构建）以及它写入的文件。
 打开的场景中该插件的扩展块保持上次加载或保存时的值：未保存的插件状态会丢失，文件中的数据不会丢失，新实例会在其
 `SceneLoaded` 之前重新读取打开场景的块。
 
 **故障。** 对插件的每次调用都经过保护。异常按挂钩和异常类型各记录一次（附带堆栈），且不会中断调用方。累计 10 次故障后，
 插件进入故障状态：其更新、后置阶段调用和事件停止，其他注册被移除，尝试调用一次 `Unload`，其命令返回 `plugin_fault`。
+在 `Load` 运行期间达到 10 次故障的插件不会加载：它与抛出异常的 `Load` 一样处于失败状态（`plugin.loadFailed`）。
 `plugin.enable` 可以重新加载处于故障状态的插件。
 
 ## 上下文
@@ -157,12 +163,12 @@ public sealed class Plugin : IPlugin, IPluginUpdate, IPluginSceneLoaded
 | 成员 | 内容 |
 | --- | --- |
 | `Guid`、`Name`、`Version`、`Directory` | 来自清单和插件文件夹（请把该文件夹视为只读：更新可能替换它） |
-| `DataDirectory` | `<UserData>/Plugins/<guid>/`，插件自己的数据，首次使用时创建 |
+| `DataDirectory` | `<UserData>/Plugins/<guid>/`，插件自己的数据，首次读取该属性时创建 |
 | `Host` | 程序和 API 的版本、编辑器 / 批处理 / 播放器、界面是否运行、UserData 文件夹 |
 | `Log` | 带前缀 `[plugin <guid>]` 的 Unity 日志；桥接命令 `log.tail` 可以显示它 |
 | `Settings` | 以 JSON 文本表示的 `<UserData>/Plugins/<guid>/settings.json`；结构由插件决定；写入是原子性的 |
 | `Commands` | 桥接的命令注册表，有作用范围：所有者是 GUID，`commandPrefixes` 之外的名称会被拒绝 |
-| `Frames`、`Readiness`、`Output` | 桥接的帧时钟（预定操作和延后操作；插件被移除后，其操作被丢弃而不执行；正在运行的操作算作插件的代码，因此此时停用会返回 `busy`）、就绪阶段（插件可以声明自己的阶段）、截图和转储的输出文件夹 |
+| `Frames`、`Readiness`、`Output` | 桥接的帧时钟（预定操作和延后操作；插件被移除后，其操作被丢弃而不执行；正在运行的操作和帧处理程序算作插件的代码，因此此时停用会返回 `busy`，其异常计为插件的故障；命令处理程序收到的 `ICommandContext.Frames` 是同一个视图，其 `AfterReply` 操作遵循相同规则）、就绪阶段（插件只能声明和设置自己创建的阶段，这些阶段不是应用就绪的必需项，插件卸载时会被移除；宿主或其他插件声明的阶段会抛出 `InvalidOperationException`）、截图和转储的输出文件夹 |
 | `Ext` | 插件命名空间的扩展块处理程序 |
 | `Events` | 主线程上的类型化事件 |
 | `Clock` | 场景时钟（时间、帧间隔、暂停、帧数、步进） |
@@ -326,7 +332,7 @@ null，分节为所检查的节点：分节的值请按节点 ID 保存），返
 - **行。** `UiForm(readCommand, writeCommand)`（`Undo`、`Rows`）；`UiChoice(value, labelKey)`。`UiRow` 为每种类型提供
   工厂方法：`Float`、`Int`（整数）、`Bool`、`Color`（默认带 alpha）、`Vec2`、`Vec3`、`Enum`、`Ref`、`File`、`Text`、`Node`、
   `Button`、`AttachPoint`、`PartList`、`Push`（ColorHdr 行是 `Kind` 为该类型的 `UiRow`）；可设置的成员：`Key`（在表单中
-  唯一：值的名称）、`LabelKey`、`TooltipKey`、`Min` 和 `Max`（滑块范围）、`TypedMin` 和 `TypedMax`（输入的值会被限制在
+  唯一：值的名称）、`LabelKey`、`TooltipKey`、`Min` 和 `Max`（滑块范围）、`TypedMin` 和 `TypedMax`（输入的值和拖动标签的值会被限制在
   此范围内）、`Whole`、`Default`（重置按钮的值；null 表示没有重置按钮）、`Format`、`Scale`（显示比例）、`Grid`、
   `GridTruncate`、`Wrap360`、`Nullable`、`ReadOnly`、`ColorAlpha`、`Choices`（Enum 行）、`ChoicesCommand`（Ref 和 Node
   行：返回 `{"choices": [{"value", "label"}]}` 的命令）、`Command` 和 `CommandArgs`（Button 行）、`CategoryFemale` 和
@@ -359,7 +365,7 @@ File、Text 和 AttachPoint 为字符串或 null；PartList 为部件的 `"guid#
   没有 `ChoicesCommand` 的 Node 行列出场景中的节点）、图像文件选择器、文本框（按 Enter 或失去焦点时发送）、按钮、挂接点
   选择器、该行类别的角色编辑器缩略图列表（按分节所属角色的性别，否则为女性列表）以及角色编辑器的推送网格。
 - **写入和撤销。** 拖动时，每次移动都会发送 `preview` 写入（每帧最多一次），松开时发送 `commit`，按 Esc 发送 `cancel`
-  （带有拖动之前的值）；输入值、切换、选择或拾取会发送一次 `commit`。每个阶段都带有要显示的值。当 `UiForm.Undo` 为 true
+  （带有拖动之前的值）；按下后未移动就松开，或颜色选择器未改动就关闭时，不发送任何内容；输入值、切换、选择或拾取会发送一次 `commit`。每个阶段都带有要显示的值。当 `UiForm.Undo` 为 true
   （默认）时，程序会对每次改变了值的 commit（整个拖动算一次）以插件的名义记录一个撤销条目，以该行的标签命名：其撤销操作
   以 phase `undo` 写入编辑前读取的值，其重做操作以 phase `redo` 写入确定的值；同一行的输入会合并为一个条目。此时，写入命令
   不得为这些写入自行记录撤销条目（信封中写有 `"undo": false`）。当 `Undo` 为 false 时，程序不记录任何内容。
@@ -378,10 +384,10 @@ File、Text 和 AttachPoint 为字符串或 null；PartList 为部件的 `"guid#
 （检查器显示的节点的 `NodeId` 及其 `Kind`）。它的 `Widgets`（`IUiWidgets`；没有界面时为 null）让这类插件也能使用程序自身的控件，并连接到插件的回调（每个回调都在插件的保护中调用，插件卸载后不再调用）：
 `Number`（带拖动阶段的滑块）、`Vector`、`Toggle`、`Choice`、`Color`、`Ref`、`File`、`Text`、`Button`、`AttachPoint`，每个
 都返回一个 `IUiWidget`（`Element`；`SetValue(value, mixed)` 显示一个值而不触发回调；可读写的 `Enabled`）；`Number`、`Vector` 和 `Color` 的回调得到值及其
-`EditPhase`：拖动或颜色选择器移动时为 `Preview`，编辑完成时为 `Commit`，用 Esc 结束拖动或还原颜色选择器时为 `Cancel`；
+`EditPhase`：拖动或颜色选择器移动时为 `Preview`，编辑完成时为 `Commit`，用 Esc 结束拖动或还原颜色选择器时为 `Cancel`（按下后未移动就松开，或颜色选择器未改动就关闭时不调用）；
 此外还有 `Toast(text, level)`（普通文本；`ToastLevel` 为 `Info`、`Success`、`Warning` 或 `Error`）、`Dialog`（回调得到所按按钮的序号，以其他方式关闭时为 -1）、`Confirm` 和 `Prompt`（取消时
 为 null），以及使用 `UiMenuItem(labelKey, run)` 条目（`Enabled` 默认为 true）的 `Menu(items, anchor)`。上文的表单也使用相同
-的控件绘制。元素名称：`plugin-widget-<labelKey>` 加上相同的部分后缀，对话框为 `dialog-plugin-<guid>`，其按钮为
+的控件绘制。元素名称：`plugin-widget-<labelKey>`（没有标签键的控件为 `plugin-widget-<guid>-<n>`：插件加载期间唯一，但重建面板时编号会变；需要定位的控件请设置标签键）加上相同的部分后缀，对话框为 `dialog-plugin-<guid>`，其按钮为
 `dialog-button-<序号>`，菜单为 `plugin-menu-<guid>`，其条目为 `menu-item-plugin-<guid>-<序号>`。
 
 ## 撤销条目（实验性）
@@ -575,6 +581,7 @@ public sealed class Plugin : IPlugin, IPluginScenePost
 - `Map`（`[Experimental]`）：已加载地图的根对象，以及点下方表面的高度（见下文）。
 - `Stages`（`[Experimental]`）：场景角色上的动作阶段，在重新构建后保留（见下文）。
 - `ItemRows`（`[Experimental]`）：由插件生成行的 Studio 物品列表分组（见下文）。
+- `Cloth`（`[Experimental]`）：场景布料的碰撞体，以及角色布料的读取（见下文）。
 
 ### 皮肤图层和身体部件替换（实验性）
 
@@ -758,11 +765,42 @@ group.SetRows(new[]
 - **没有插件时**（未安装、已停用、发生故障），其行的物品会以替代物品加载并带有 `item.missing`，保存的数据保持原样：再次保存
   的场景不变；插件回来后，它又会成为行的对象。
 - **结束。** `Dispose` 移除分组及其行；插件卸载、停用或发生故障时也一样。已构建的物品保留其对象，直到重新构建时才以替代物品
-  加载。
+  加载。`plugin.list` 统计插件的分组数（`itemGroups`）。
 - **故障。** `make` 抛出异常或返回 null 时，会以替代物品加载并给出警告 `item.generatorFailed`，并计为插件的一次故障
   （`plugin.list` 中的名称为 `item rows <分组>`）。仅限主线程。
 
 工具包的示例 `Shapes/` 添加五个在代码中生成的行，其中的圆环有八根骨骼，可以用物品 FK 弯曲。
+
+### 布料物理（实验性）
+
+`ctx.Unity().Cloth`（`ICloth`，不会为 null）让插件可以在场景的布料中放置障碍物，并读取布料的运动。布料本身属于场景：把角色的
+部件变为布料、着装、固定和保存，都通过命令 `cloth.*` 和 `hair.*` 完成，插件与其他命令一样用 `ctx.Request` 调用它们。
+
+```csharp
+var cloth = ctx.Unity().Cloth;
+IDisposable ball = cloth.AddCollider(new ClothCollider
+{
+    Shape = ClothShape.Sphere, Follow = hand, Radius = 0.4f, StaticFriction = 0.7f, KineticFriction = 0.6f,
+});
+cloth.Settled += (nodeId, part, cameToRest) => lastSettled = part;
+```
+
+- **碰撞体。** `AddCollider(ClothCollider)` 添加一个球体、胶囊体或长方体（`ClothShape`），场景中所有布料和链从下一次求解起都会与它
+  碰撞。单向：布料从不移动碰撞体。设置 `Follow` 时，`Center`、`Axis` 和长方体的轴位于该变换的空间中，每次求解时按其当前位置读取；
+  不设置时为世界空间。胶囊体是以 `Center` 为中心、沿 `Axis` 方向、长度为 `Length` 的线段周围 `Radius` 以内的点；长方体的完整边长
+  为 `Size`。`StaticFriction` 使静止的布料保持不动，`KineticFriction` 使滑动的布料减速（身体的值为 0.7 和 0.6；范围 0 到 2，动摩擦
+  不超过静摩擦）。小于 0 的值、不是数的值或超过静摩擦的动摩擦会抛出 `ArgumentException`。单位为场景单位（1 单位 = 10 cm）。
+- **结束。** 对返回值调用 `Dispose` 移除碰撞体；第二次调用不做任何事。碰撞体在被移除前跨场景保留；插件卸载、停用或发生故障时，
+  其所有碰撞体都会移除。`Follow` 已被销毁的碰撞体不再起作用。`plugin.list` 统计插件的碰撞体数（`clothColliders`）。
+- **读取。** `Instances(nodeId)` 列出角色的布料实例（`ClothInstanceInfo`：`Part`、`Renderer`、`Mode`（still 或 live）、
+  `Particles`、`Settled`）；没有布料的节点返回空。`ReadPositions(nodeId, part, renderer, into)` 把实例粒子的世界位置复制到数组中，
+  并返回写入的数量（没有该实例时为 0）：live 实例取最近一次求解的位置，still 实例取按调用时的骨骼对着装形状蒙皮后的位置。两者都不
+  应用任何更改，因此可以在动作阶段中调用。`Chains(nodeId)` 按部位键顺序列出角色中动态骨骼链处于头发物理下的部位（`ChainInfo`：
+  `Part`、`Chains`、`Particles`、`Active`），没有时返回空；`ReadChain(nodeId, part, into)` 将该部位链点最近一次求解的世界坐标复制到
+  数组中（按部位中链的顺序，每条链从根开始，包括末端），并返回写入的数量（不在头发物理下的部位为 0）。上述碰撞体与作用于布料一样也
+  作用于头发物理下的链。
+- **着装结束。** 每次着装结束时，`Settled` 对每个实例触发一次，传入节点、部件键，以及布料是否在最后一步之前静止下来；被取消的
+  着装不会触发。处理程序抛出的异常计为插件的一次故障（`plugin.list` 中的名称为 `cloth settled`）。仅限主线程。
 
 ## 着色器
 
@@ -777,20 +815,21 @@ HS2Next 自身对 mod 和资源包着色器的替换是其兼容着色器，命�
 ## 版本
 
 API 遵循语义化版本；`ApiVersion`（以及两个程序集的信息版本）给出版本号，程序集版本为 `MAJOR.0.0.0`，因此插件可以跨次版本和
-修订版本绑定。本文档介绍 1.3。
+修订版本绑定。本文档介绍 1.4。
 
 - 插件在 `apiVersion` 中声明构建时所用的 `MAJOR.MINOR`。当宿主的主版本相同且次版本不低于它时，插件会被加载：`1.0` 的
-  插件可在任何 1.x 宿主上加载，`1.3` 的插件需要 1.3 或更高版本的宿主。使用 1.1 新增成员的插件请声明 `"1.1"`，使用 1.2
-  新增成员的插件请声明 `"1.2"`，使用 1.3 新增成员的插件请声明 `"1.3"`。
+  插件可在任何 1.x 宿主上加载，`1.4` 的插件需要 1.4 或更高版本的宿主。使用 1.1 新增成员的插件请声明 `"1.1"`，使用 1.2
+  新增成员的插件请声明 `"1.2"`，使用 1.3 新增成员的插件请声明 `"1.3"`，使用 1.4 新增成员的插件请声明 `"1.4"`。
 - 在同一主版本内，不会删除或更改任何公开内容。由宿主实现的接口（上下文、服务、事件、回复）可能在次版本中增加成员；插件
   只调用它们。由插件实现的接口（`IPlugin`、`IPluginUpdate`、`IPluginSceneLoaded`、`IPluginScenePost`、`IExtBlockHandler`、
   `IKkexConsumer`、`IBatchHook`、`IMotionStage`）从不改变：新功能以新的可选接口或委托的形式提供。插件派生的类（`ViewportTool`）
   可能增加虚方法，但绝不增加抽象方法。
-- 标记为 `[Experimental]` 的类型和成员不在承诺范围内，可能在任何次版本中改变。在 1.3 中，这包括表单（`HS2Next.Api.Ui`、
+- 标记为 `[Experimental]` 的类型和成员不在承诺范围内，可能在任何次版本中改变。在 1.4 中，这包括表单（`HS2Next.Api.Ui`、
   `ctx.Forms`）、控件、撤销条目（`ctx.History`）、运行时覆盖（`ctx.Overrides`）、场景后置阶段（`IPluginScenePost`、
   `BoneWritten`）、皮肤图层、身体部件替换和重新构建请求、引擎侧的界面注册、视口工具（`Tools`、`ViewportTool` 及其相关类型）、
-  地图查询（`Map`、`IMapQuery`、`MapSurfaceHit`）、角色动作阶段（`Stages`、`ICharaStages`）以及物品行（`ItemRows`、
-  `IItemRows`、`IItemRowGroup`、`ItemRow`、`ItemRowRequest`）。调用辅助、截图事件及其种类以及命令
+  地图查询（`Map`、`IMapQuery`、`MapSurfaceHit`）、角色动作阶段（`Stages`、`ICharaStages`）、物品行（`ItemRows`、
+  `IItemRows`、`IItemRowGroup`、`ItemRow`、`ItemRowRequest`）以及布料物理（`Cloth`、`ICloth`、`ClothCollider`、`ClothShape`、
+  `ClothInstanceInfo`、`ChainInfo`）。调用辅助、截图事件及其种类以及命令
   `plugin.disable` / `plugin.enable` 是稳定的。
 - 1.1 新增：使用 `CommandRequest` 和 `ICommandReply` 的 `Request` / `RequestAsync`、`IsActive`、截图事件、撤销条目、表单和
   控件、皮肤图层、身体部件替换、重新构建请求、运行时的停用和启用，以及所有公开成员的 XML 文档。
@@ -799,6 +838,8 @@ API 遵循语义化版本；`ApiVersion`（以及两个程序集的信息版本�
 - 1.3 新增：视口工具（`Tools`、`IViewportTools`、`ViewportTool`、`ToolPointer`、`ToolPick`）、地图查询（`Map`、`IMapQuery`、
   `MapSurfaceHit`）、角色动作阶段（`Stages`、`ICharaStages`）和物品行（`ItemRows`、`IItemRows`、`IItemRowGroup`、`ItemRow`、
   `ItemRowRequest`）。
+- 1.4 新增：布料物理（`Cloth`、`ICloth`、`ClothCollider`、`ClothShape`、`ClothInstanceInfo`）以及头发物理下链的读取
+  （`ICloth.Chains`、`ICloth.ReadChain`、`ChainInfo`）。
 
 ## 测试插件
 

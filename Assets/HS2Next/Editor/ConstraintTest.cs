@@ -38,7 +38,7 @@ public static partial class ConstraintTest
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perGroup = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
     static readonly List<string> measurements = new List<string>();
-    static string[] only;
+    static TestOnly only;
 
     /// <summary>Catalog and Studio lists, built once by Run (shared by every host; never disposed by a part).</summary>
     static RuntimeServices services;
@@ -112,12 +112,13 @@ public static partial class ConstraintTest
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perGroup.Clear(); measurements.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
     }
 
     static void End(string path, Stopwatch sw, string title)
     {
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perGroup.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -211,7 +212,7 @@ public static partial class ConstraintTest
             for (int i = 0; i < n; i++) App.Frame(dt);
         }
 
-        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Info("host dispose threw: " + e.Message); } }
+        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Warn("host dispose threw: " + e); } }
     }
 
     static string UserDataDir => Path.Combine(OutDir, "userdata");
@@ -283,11 +284,17 @@ public static partial class ConstraintTest
             IEnumerator body = null;
             try { body = (IEnumerator)p.Invoke(null, null); }
             catch (Exception e) { Check("part " + p.Name + " started", false, (e.InnerException ?? e).ToString()); }
-            while (body != null)
+            if (body == null) continue;
+            // the part's nested enumerators run on this stack (as the harness would run them), so an exception in one of
+            // them is a FAIL of the part: the harness would end the whole row on it and drop the report
+            var stack = new Stack<IEnumerator>();
+            stack.Push(body);
+            while (stack.Count > 0)
             {
                 object cur;
-                try { if (!body.MoveNext()) break; cur = body.Current; }
+                try { if (!stack.Peek().MoveNext()) { stack.Pop(); continue; } cur = stack.Peek().Current; }
                 catch (Exception e) { Check("part " + p.Name + " ran without an exception", false, e.ToString()); break; }
+                if (cur is IEnumerator nested) { stack.Push(nested); continue; }
                 yield return cur;
             }
         }

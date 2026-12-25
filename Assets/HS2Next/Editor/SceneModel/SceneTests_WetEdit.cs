@@ -294,7 +294,7 @@ namespace HS2Next.Scenes.Tests
             var nul = Block();
             nul.Stains[0].Name = null;
             Kit.Fails(t, Run(s, new WetEditCommand(id, nul)), CommandCodes.BadArgs, "WE0: a null name");
-            t.Check(nan.Stains[0].T != 0f, "WE0: (the caller's object is left as it was)");
+            t.Check(float.IsNaN(nan.Stains[0].T), "WE0: (the caller's object is left as it was)");
 
             // A file's excess: the block may stay or shrink, and other values may change.
             var over = CharaWet.FromToken(new JObject { ["stains"] = new JArray(Enumerable.Range(0, WetLimits.MaxStains + 2).Select(i => JObject.Parse("{\"id\": \"s" + i + "\"}"))) });

@@ -6,10 +6,10 @@
 // host commands called through Request, KR3 Busy (a client batch, an event handler, an undo callback), KR4 a throwing
 // callback (a fault, the history kept, the reply's warning), KR5 the entries leave with the plugin, KR6 scene.new clears
 // them, KR7 history labels and dirty; KD1 plugin.disable, KD2 plugin.enable, KD3 the sequencer's ext data across disable /
-// enable and a save, KD4 20 cycles (counts, managed growth, enable time), KD5 the refusals, KD6 persist (a settings file of
-// the check's own), KD8 the rebuild of characters the probe's hook touched; KX4a the 1.0-built 5.1 set as C37 loads it. Then
-// every static KB<n>(Ctx) of this partial class (package B's skin layers and body parts) in number order. -c40 KC1,KD2
-// runs some parts only. Content: the clothed SFW female target only for KD8; numbers and ids only.
+// enable and a save, KD4 disable / enable cycles (counts, the managed growth per cycle as the median of 7 blocks of 20
+// cycles, enable time), KD5 the refusals, KD6 persist (a settings file of the check's own), KD8 the rebuild of characters the
+// probe's hook touched; KX4a the 1.0-built 5.1 set as C37 loads it. Then every static KB<n>(Ctx) of this partial class
+// (package B's skin layers and body parts) in number order. -c40 KC1,KD2 runs some parts only. Content: the clothed SFW female target only for KD8; numbers and ids only.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -40,6 +40,11 @@ public static partial class BridgeCoreTest
     /// after the probe's, so the probe keeps the prefix even when a removal failed).
     /// </summary>
     const string C40PrefixLater = "stp3.test.zprefixlater";
+    /// <summary>
+    /// A manifest-only fixture that needs the loader probe at 9.0.0 or later: on the disabled list, its enable is refused
+    /// (plugin.dependency, older than its minVersion). KD5 writes it and removes it again, with C40PrefixLater.
+    /// </summary>
+    const string C40NeedsNewer = "stp3.test.zneedsnewer";
 
     static string[] C40Parts()
     {
@@ -246,7 +251,7 @@ public static partial class BridgeCoreTest
         c.Check(h.Get<string[]>("undo")?.Length == 1 && h.Get<List<string>>("undo")?.Count == 1, "KC4: arrays as T[] and List<T>", h.Json);
         c.Check(h.Get<bool>("dirty"), "KC4: a bool");
         c.Check(!h.Has("nosuch") && h.Get("nosuch", 17) == 17 && h.GetJson("nosuch") == null, "KC4: an absent member: Has false, the fallback, GetJson null");
-        c.Check(h.GetJson("undo") == "[\"Add item\"]" || h.GetJson("undo")?.StartsWith("[\"") == true, "KC4: GetJson gives the member's text", h.GetJson("undo"));
+        c.Check(h.GetJson("undo")?.StartsWith("[\"") == true, "KC4: GetJson gives the member's text", h.GetJson("undo"));
         bool fe = false;
         try { h.Get<int>("undo"); }
         catch (FormatException e) { fe = e.Message.Contains("undo"); }
@@ -281,7 +286,6 @@ public static partial class BridgeCoreTest
         foreach (var p in pairs)
             c.Check(p.req.IsCompleted && p.call.IsCompleted && p.req.Result.Json == p.call.Result, "KC5: RequestAsync = CallAsync: " + p.what,
                 p.req.IsCompleted && p.call.IsCompleted ? Ctx.Short(p.req.Result.Json) + " | " + Ctx.Short(p.call.Result) : "not completed");
-        int f0 = app.Bridge.Server.Frames.Frame;
         var w = ctx.RequestAsync(new CommandRequest("history") { WaitFrames = 3 });
         int frames = 0;
         while (!w.IsCompleted && frames < 20) { c.Frames(1); frames++; }
@@ -423,6 +427,9 @@ public static partial class BridgeCoreTest
         c.Check((before["commands"] as JArray)?.Count == 5 && (before["extNamespaces"] as JArray)?.Count == 1 && (int)before["events"] >= 5 && (before["hooks"] as JArray)?.Count >= 1,
             "KD1: the probe registered commands, an ext namespace, event handlers and a hook", C40Counts(before));
         c.Ok(new { cmd = "historyprobe.set", value = 4 }, "set 4");
+        c.Ok(new { cmd = "historyprobe.schedule", frames = 20, via = "command" }, "a frame action 20 frames ahead and an AfterReply action, through the command's context");
+        c.Frames(2);
+        c.Check(C40Int(inst, "afterReplyRuns") == 1, "KD1: an AfterReply action of a command runs while the plugin is loaded", "" + C40Int(inst, "afterReplyRuns"));
         c.Ok(new { cmd = "historyprobe.schedule", frames = 5 }, "a frame action 5 frames ahead");
         var ctx = e.Context;
         var d = c.Ok(new { cmd = "plugin.disable", guid = HpGuid }, "KD1: plugin.disable");
@@ -440,6 +447,8 @@ public static partial class BridgeCoreTest
         int runs = C40Int(inst, "frameRuns");
         c.Frames(10);
         c.Check(C40Int(inst, "frameRuns") == runs && runs == 0, "KD1: the frame action scheduled 5 frames ahead never runs", "" + C40Int(inst, "frameRuns"));
+        c.Frames(25);
+        c.Check(C40Int(inst, "cmdFrameRuns") == 0, "KD1: a frame action scheduled through the command context never runs after the disable", "" + C40Int(inst, "cmdFrameRuns"));
         var r = c.Call(new { cmd = "historyprobe.state" });
         c.Check((string)r["code"] == BridgeCodes.UnknownCommand, "KD1: its command is gone (unknown_command)", Ctx.Short(c.LastText));
         var ver = c.Ok(new { cmd = "bridge.version" }, "bridge.version");
@@ -458,6 +467,8 @@ public static partial class BridgeCoreTest
         var e = host.Find(HpGuid);
         var before = C40Plugin(c, HpGuid);
         var old = e.Instance;
+        var oldHist = e.Context.History;
+        var oldCmds = e.Context.Commands;
         c.Ok(new { cmd = "plugin.disable", guid = HpGuid }, "plugin.disable");
         var en = c.Ok(new { cmd = "plugin.enable", guid = HpGuid }, "KD2: plugin.enable");
         c.Check((string)en["state"] == "loaded" && en["ms"] != null && en["extBlocks"] != null && en["rebuilt"] != null, "KD2: reply state loaded, ms, extBlocks, rebuilt", Ctx.Short(c.LastText));
@@ -469,6 +480,12 @@ public static partial class BridgeCoreTest
         c.Check(loads.Count == 1 && loads[0] == "Initial|c40_kd2.hs2nscene|1", "KD2: SceneLoaded once: Initial, the open scene's path and node count", string.Join(" ; ", loads));
         c.Check((int)st["appReady"] == 1 && (int)st["loads"] == 1 && (bool)st["isActive"], "KD2: AppReady once, Load once on the new instance, IsActive", Ctx.Short(c.LastText));
         c.Check((int)st["instance"] == (int)st["instances"] && (int)st["instances"] >= 2, "KD2: the newest instance answers", Ctx.Short(c.LastText));
+        c.Check(!oldHist.CanRecord, "KD2: the old instance's cached History records nothing");
+        bool refused = false;
+        try { oldCmds.Register(new CommandSpec("historyprobe.zzlate", "late"), _ => null); }
+        catch (ObjectDisposedException) { refused = true; }
+        if (!refused) app.Bridge.Services.Commands.Unregister("historyprobe.zzlate");
+        c.Check(refused, "KD2: the old cached Commands refuses registration");
         var en2 = c.Call(new { cmd = "plugin.enable", guid = HpGuid });
         c.Check((string)en2["code"] == BridgeCodes.Unsupported, "KD2: enable of a loaded plugin -> unsupported", Ctx.Short(c.LastText));
     }
@@ -512,34 +529,104 @@ public static partial class BridgeCoreTest
 
     // ---------------------------------------------------------------- KD4 20 cycles
 
+    /// <summary>KD4 reads the managed growth over this many blocks of <see cref="Kd4Cycles"/> cycles and judges their median.</summary>
+    const int Kd4Blocks = 7;
+    const int Kd4Cycles = 20;
+    /// <summary>The most unmeasured cycles KD4 runs to fill the bridge's log ring.</summary>
+    const int Kd4FillMax = 5000;
+
+    /// <summary>
+    /// KD4: disable / enable cycles of the history probe. One cycle is plugin.disable then plugin.enable of the probe (after
+    /// two unmeasured warm-up cycles). The managed heap is read by plugin.list diagnostics (a full collection, then
+    /// GC.GetTotalMemory(true)). A single difference of two heap reads in the shared editor process scatters by several
+    /// hundred KiB (collector timing, other subsystems, the batch's earlier members), so the reads bracket
+    /// <see cref="Kd4Blocks"/> blocks of <see cref="Kd4Cycles"/> cycles, each followed by a control block of the same number of
+    /// refused disable / enable round trips (an unknown GUID: the same commands and bridge path, no plugin state changes).
+    /// The check judges the median of the cycle blocks' growth per cycle; every block's growth and the control blocks' are
+    /// printed. The reads use Call, not Ok, so no report line is appended inside a measured span.
+    /// The bridge's log ring (log.tail) keeps every Unity log line with its stack trace until it holds its capacity of
+    /// entries; a cycle logs its disable, load and enable lines (each stack trace a few thousand characters). So before the
+    /// measured blocks unmeasured cycles fill the ring with lines of the same cycles (their number from the lines the
+    /// warm-up cycles logged); from then on each new line replaces one of the same size, and the growth is the plugin's.
+    /// </summary>
     static void C40Kd4(Ctx c)
     {
         var (app, host) = C40Host(c);
         var before = C40Counts(C40Plugin(c, HpGuid));
+        var ring = app.Bridge.Server.Log;
+        long seqWarm = ring.LastSeq;
         for (int i = 0; i < 2; i++)
         {
             c.Call(new { cmd = "plugin.disable", guid = HpGuid });
             c.Call(new { cmd = "plugin.enable", guid = HpGuid });
         }
-        long m0 = (long)c.Ok(new { cmd = "plugin.list", diagnostics = true }, "diagnostics before")["diagnostics"]["managedBytes"];
-        var ms = new List<double>();
-        int bad = 0;
-        for (int i = 0; i < 20; i++)
+        double linesPerCycle = (ring.LastSeq - seqWarm) / 2.0;
+        int fillCycles = linesPerCycle > 0 ? (int)Math.Min(Kd4FillMax, Math.Ceiling(ring.Capacity / linesPerCycle)) : 0;
+        long seqFill = ring.LastSeq;
+        int badFill = 0;
+        for (int i = 0; i < fillCycles; i++)
         {
             var d = c.Call(new { cmd = "plugin.disable", guid = HpGuid });
             var en = c.Call(new { cmd = "plugin.enable", guid = HpGuid });
-            if ((bool?)d["ok"] != true || (bool?)en["ok"] != true) bad++;
-            else ms.Add((double)en["ms"]);
+            if ((bool?)d["ok"] != true || (bool?)en["ok"] != true) badFill++;
         }
-        long m1 = (long)c.Ok(new { cmd = "plugin.list", diagnostics = true }, "diagnostics after")["diagnostics"]["managedBytes"];
-        c.Check(bad == 0, "KD4: 20 disable / enable cycles answer ok", bad + " failed");
+        long filled = ring.LastSeq - seqFill;
+        bool full = linesPerCycle <= 0 || filled >= ring.Capacity;
+        int badReads = 0;
+        long Read()
+        {
+            var r = c.Call(new { cmd = "plugin.list", diagnostics = true });
+            long? b = (long?)r["diagnostics"]?["managedBytes"];
+            if ((bool?)r["ok"] != true || b == null) { badReads++; return 0; }
+            return b.Value;
+        }
+        var ms = new List<double>();
+        var grow = new List<double>();
+        var control = new List<double>();
+        var lines = new List<double>();
+        int bad = 0, badControl = 0;
+        long prev = Read();
+        for (int k = 0; k < Kd4Blocks; k++)
+        {
+            long seqBlock = ring.LastSeq;
+            for (int i = 0; i < Kd4Cycles; i++)
+            {
+                var d = c.Call(new { cmd = "plugin.disable", guid = HpGuid });
+                var en = c.Call(new { cmd = "plugin.enable", guid = HpGuid });
+                if ((bool?)d["ok"] != true || (bool?)en["ok"] != true) bad++;
+                else ms.Add((double)en["ms"]);
+            }
+            lines.Add((ring.LastSeq - seqBlock) / (double)Kd4Cycles);
+            long afterCycles = Read();
+            for (int i = 0; i < Kd4Cycles; i++)
+            {
+                var d = c.Call(new { cmd = "plugin.disable", guid = "stp3.test.nosuch" });
+                var en = c.Call(new { cmd = "plugin.enable", guid = "stp3.test.nosuch" });
+                if ((string)d["code"] != BridgeCodes.NotFound || (string)en["code"] != BridgeCodes.NotFound) badControl++;
+            }
+            long afterControl = Read();
+            grow.Add((afterCycles - prev) / (double)Kd4Cycles / 1024.0);
+            control.Add((afterControl - afterCycles) / (double)Kd4Cycles / 1024.0);
+            prev = afterControl;
+        }
+        int reads = 1 + 2 * Kd4Blocks, cycles = Kd4Blocks * Kd4Cycles;
+        c.Check(badFill == 0 && full, "KD4: the bridge's log ring (" + ring.Capacity + " entries) holds only lines of these cycles before the measured blocks",
+            fillCycles + " cycles, " + linesPerCycle.ToString("F1") + " lines a cycle, " + filled + " lines, " + badFill + " failed");
+        c.Check(badReads == 0, "KD4: " + reads + " diagnostics reads answer managedBytes", badReads + " failed");
+        c.Check(bad == 0, "KD4: " + cycles + " disable / enable cycles answer ok", bad + " failed");
+        c.Check(badControl == 0, "KD4: " + cycles + " control round trips (unknown GUID) answer not_found", badControl + " failed");
         c.Check(C40Counts(C40Plugin(c, HpGuid)) == before, "KD4: the counts are constant", before);
-        double growth = (m1 - m0) / 20.0 / 1024.0;
-        c.Check(growth <= 16, "KD4: managed growth per cycle <= 16 KiB", growth.ToString("F2") + " KiB");
+        double Median(List<double> l) { var x = l.OrderBy(v => v).ToList(); return x.Count == 0 ? double.NaN : x.Count % 2 == 1 ? x[x.Count / 2] : (x[x.Count / 2 - 1] + x[x.Count / 2]) / 2; }
+        string Samples(List<double> l) => string.Join(", ", l.Select(v => v.ToString("F2")));
+        double growth = Median(grow), controlGrowth = Median(control);
+        c.Check(badReads == 0 && full && growth <= 16, "KD4: managed growth per cycle <= 16 KiB (median of " + Kd4Blocks + " blocks of " + Kd4Cycles + " cycles)",
+            growth.ToString("F2") + " KiB (blocks " + Samples(grow) + "; control " + controlGrowth.ToString("F2") + ")");
         ms.Sort();
         double median = ms.Count > 0 ? ms[ms.Count / 2] : double.NaN, max = ms.Count > 0 ? ms[ms.Count - 1] : double.NaN;
         c.Check(median <= 5, "KD4: enable median <= 5 ms", median.ToString("F3") + " ms (max " + max.ToString("F3") + ")");
-        c.Info($"KD4: plugin.enable median {median:F3} ms, max {max:F3} ms over 20 cycles; managed {growth:F2} KiB per cycle");
+        c.Info($"KD4: plugin.enable median {median:F3} ms, max {max:F3} ms over {ms.Count} cycles; managed per cycle, median {growth:F2} KiB, blocks [{Samples(grow)}] KiB; " +
+            $"control blocks (refused round trips), median {controlGrowth:F2} KiB, [{Samples(control)}] KiB; " +
+            $"log ring {ring.Capacity} entries filled by {fillCycles} cycles, log lines per cycle in the blocks [{Samples(lines)}]");
     }
 
     // ---------------------------------------------------------------- KD5 refusals
@@ -559,6 +646,16 @@ public static partial class BridgeCoreTest
         c.Check(string.Join(",", (wd["disabled"] as JArray)?.Select(x => (string)x) ?? new string[0]) == "stp3.test.dependent,stp3.test.probe", "KD5: dependents first", Ctx.Short(c.LastText));
         var dEn = c.Fails(new { cmd = "plugin.enable", guid = "stp3.test.dependent" }, BridgeCodes.Unavailable, "KD5: enable before its dependency -> unavailable");
         c.Check((string)dEn["detail"]?["code"] == PluginCodes.Dependency, "KD5: detail.code plugin.dependency", Ctx.Short(c.LastText));
+        // a loaded plugin now holds a prefix inside the probe's probe., as a plugin loaded while the probe was disabled would
+        var hp = host.Find(HpGuid).Manifest.CommandPrefixes;
+        hp.Add("probe.kd5.");
+        try
+        {
+            var pt = c.Fails(new { cmd = "plugin.enable", guid = "stp3.test.probe" }, BridgeCodes.Unavailable, "KD5: re-enable while a loaded plugin holds an overlapping prefix -> unavailable");
+            c.Check((string)pt["detail"]?["code"] == PluginCodes.PrefixTaken && ((string)pt["detail"]?["reason"] ?? "").Contains(HpGuid) && host.Find("stp3.test.probe").State == PluginStates.Disabled,
+                "KD5: plugin.prefixTaken naming the holder, stays disabled", Ctx.Short(c.LastText));
+        }
+        finally { hp.Remove("probe.kd5."); }
         c.Ok(new { cmd = "plugin.enable", guid = "stp3.test.probe" }, "enable the probe");
         c.Ok(new { cmd = "plugin.enable", guid = "stp3.test.dependent" }, "enable its dependent");
         // self-disable inside its own command
@@ -580,29 +677,62 @@ public static partial class BridgeCoreTest
         finally { File.SetLastWriteTimeUtc(dll, t0); }
         c.Ok(new { cmd = "plugin.enable", guid = HpGuid }, "KD5: with the old write time back it loads");
         c.Check(C40Plugin(c, HpGuid)?["enableError"] == null, "KD5: enableError cleared");
-        // a probe disabled at start: the skipped checks run, then it loads; a prefix another loaded plugin holds is refused
+        // the fault threshold reached while Load runs (counted from the engine factory, which runs in the same pending
+        // window): a failed Load (plugin.loadFailed), its commands and ext handlers removed; a later enable loads it
+        const string fy = "stp3.test.faulty";
+        c.Ok(new { cmd = "plugin.disable", guid = fy }, "disable the faulty plugin");
+        var keep = PluginHost.EngineFactory;
+        PluginHost.EngineFactory = (h, en) =>
+        {
+            var parts = keep?.Invoke(h, en);
+            if (en.Guid == fy)
+                for (int i = 0; i < en.Guard.Threshold; i++) en.Guard.Count("kd5 load", new InvalidOperationException("kd5 fault " + i));
+            return parts;
+        };
+        try
+        {
+            var lf = c.Fails(new { cmd = "plugin.enable", guid = fy }, BridgeCodes.Unavailable, "KD5: the fault threshold reached during Load -> unavailable");
+            c.Check((string)lf["detail"]?["code"] == PluginCodes.LoadFailed && host.Find(fy)?.State == PluginStates.Failed && ((string)lf["detail"]?["reason"] ?? "").Contains("faulted during Load"),
+                "KD5: plugin.loadFailed (faulted during Load), state failed", Ctx.Short(c.LastText));
+            c.Check(ExtRegistry.Default.NamespacesOf(fy).Count == 0 && !app.Bridge.Services.Commands.Contains("faulty.ok"), "KD5: its ext handlers and commands are removed");
+        }
+        finally { PluginHost.EngineFactory = keep; }
+        var fe = c.Ok(new { cmd = "plugin.enable", guid = fy }, "KD5: after a Load that faulted plugin.enable loads it again");
+        c.Check((string)fe["state"] == PluginStates.Loaded && host.Find(fy)?.IsLoaded == true, "KD5: the faulty plugin is loaded again", Ctx.Short(c.LastText));
+        // a probe disabled at start: the skipped checks run, then it loads; a prefix another loaded plugin holds is refused;
+        // a dependency older than the minVersion is refused
         c.Dispose(app);
         string fx = Path.Combine(C37Dir, C40PrefixLater);
         Directory.CreateDirectory(fx);
         File.WriteAllText(Path.Combine(fx, "manifest.json"), C37Manifest(C40PrefixLater, extra: "\"commandPrefixes\":[\"probe.\"]"), new UTF8Encoding(false));
         File.WriteAllBytes(Path.Combine(fx, "Fixture.dll"), new byte[] { 0 });
+        string nx = Path.Combine(C37Dir, C40NeedsNewer);
+        Directory.CreateDirectory(nx);
+        File.WriteAllText(Path.Combine(nx, "manifest.json"), C37Manifest(C40NeedsNewer, extra: "\"dependencies\":[{\"guid\":\"stp3.test.probe\",\"minVersion\":\"9.0.0\"}]"), new UTF8Encoding(false));
+        File.WriteAllBytes(Path.Combine(nx, "Fixture.dll"), new byte[] { 0 });
         try { C40Kd5StartDisabled(c); }
         finally
         {
-            foreach (var f in new[] { "manifest.json", "Fixture.dll" }) File.Delete(Path.Combine(fx, f));
-            Directory.Delete(fx);
+            foreach (var d in new[] { fx, nx })
+            {
+                foreach (var f in new[] { "manifest.json", "Fixture.dll" }) File.Delete(Path.Combine(d, f));
+                Directory.Delete(d);
+            }
         }
     }
 
     static void C40Kd5StartDisabled(Ctx c)
     {
-        var (app2, host2) = C40Host(c, HpGuid);
+        var (app2, host2) = C40Host(c, HpGuid, C40NeedsNewer);
         var e2 = host2.Find(HpGuid);
         c.Check(e2?.State == PluginStates.Disabled && e2.Assemblies.Count == 0, "KD5: the probe is disabled at start (never loaded)", e2?.State + " " + e2?.Code);
         var ok = c.Ok(new { cmd = "plugin.enable", guid = HpGuid }, "KD5: enable of a start-disabled probe");
         c.Check((string)ok["state"] == "loaded" && c.Ok(new { cmd = "historyprobe.state" }, "state") != null, "KD5: it loads and its commands answer");
         var pt = c.Fails(new { cmd = "plugin.enable", guid = C40PrefixLater }, BridgeCodes.Unavailable, "KD5: a prefix another loaded plugin holds -> unavailable");
         c.Check((string)pt["detail"]?["code"] == PluginCodes.PrefixTaken && host2.Find(C40PrefixLater)?.State == PluginStates.Disabled, "KD5: plugin.prefixTaken, stays disabled", Ctx.Short(c.LastText));
+        var nv = c.Fails(new { cmd = "plugin.enable", guid = C40NeedsNewer }, BridgeCodes.Unavailable, "KD5: a dependency older than minVersion -> unavailable");
+        c.Check((string)nv["detail"]?["code"] == PluginCodes.Dependency && ((string)nv["detail"]?["reason"] ?? "").Contains("older than 9.0.0") && host2.Find(C40NeedsNewer)?.State == PluginStates.Disabled,
+            "KD5: plugin.dependency (older than minVersion), stays disabled", Ctx.Short(c.LastText));
     }
 
     // ---------------------------------------------------------------- KD6 persist
@@ -618,7 +748,7 @@ public static partial class BridgeCoreTest
         var s = c.HostSettings();
         s.SettingsPath = file;
         var app = AppCore.ForTests(c.Services, s, null, o);
-        (typeof(Ctx).GetField("hosts", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(c) as List<AppCore>)?.Add(app);
+        c.Adopt(app);
         C37ClearLog();
         app.LoadPlugins(C37Dir, new[] { C37Disabled, C40PrefixLater });
         c.Check(string.Equals(app.Paths.SettingsFile, file, StringComparison.OrdinalIgnoreCase), "KD6: the host's settings file is the check's own", app.Paths.SettingsFile);
@@ -635,6 +765,20 @@ public static partial class BridgeCoreTest
         c.Check(!Directory.GetFiles(dir).Any(f => f.Contains(".tmp")), "KD6: no temporary file left (atomic replace)");
         r = JObject.Parse(app.Call(Env(new { cmd = "plugin.enable", guid = HpGuid, persist = true })));
         c.Check((bool?)r["ok"] == true && (bool)r["persisted"] && Listed().SequenceEqual(new[] { "stp3.other" }), "KD6: persist removes the GUID", string.Join(",", Listed()));
+        // a settings file that cannot be read: the disable stands, persisted false and a warning (no io_denied)
+        byte[] good = File.ReadAllBytes(file);
+        File.WriteAllText(file, "{ not json", new UTF8Encoding(false));
+        try
+        {
+            r = JObject.Parse(app.Call(Env(new { cmd = "plugin.disable", guid = HpGuid, persist = true })));
+            c.Check((bool?)r["ok"] == true && (bool?)r["persisted"] == false &&
+                    (r["warnings"] as JArray)?.Any(w => ((string)w).StartsWith("plugins.disabled in the settings file was not updated")) == true &&
+                    app.Plugins.Find(HpGuid)?.State == PluginStates.Disabled,
+                "KD6: a settings file that cannot be updated: ok, persisted false, warning, plugin disabled", Ctx.Short(r.ToString(Formatting.None)));
+        }
+        finally { File.WriteAllBytes(file, good); }
+        r = JObject.Parse(app.Call(Env(new { cmd = "plugin.enable", guid = HpGuid })));
+        c.Check((bool?)r["ok"] == true, "KD6: enable again without persist", Ctx.Short(r.ToString(Formatting.None)));
     }
 
     // ---------------------------------------------------------------- KD8 hooks on disable

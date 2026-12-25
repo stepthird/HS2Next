@@ -1,7 +1,8 @@
 // BOM (play mode, headless): a map replaced by another map releases its owner (its scene bundle unloaded, the dependencies it
 // opened waiting in the LRU) and counts as a destroyed realization, so the catalog's next quiet-point UnloadUnusedAssets runs
 // (before 5.2 only a map clear called it: each replaced map's lightmaps and textures stayed until the next scene.new). Texture2D
-// bytes after the replacement and that call come back to the level of the second map alone.
+// bytes after the replacement and that call come back to the level of the second map alone. Two UnloadUnusedAssets calls that
+// overlap (the second started while the first is in flight) are both counted when they end.
 // Run: Tools/unity_batch.ps1 -Method BundleOwnershipTest.RunMaps -NoQuit -NoGraphics [-maps illusion.hs2#0,illusion.hs2#1].
 // Report Spike/out/bundles/bundle_maps_report.txt (numbers only).
 using System;
@@ -40,6 +41,7 @@ public static partial class BundleOwnershipTest
         RuntimeServices sv = null;
         try { sv = SceneRuntimeTest.NewServices(new StringBuilder()); }
         catch (Exception e) { Check("setup", false, e.ToString()); }
+        if (sv != null && maps.Length < 2) Check("BOM: -maps names two maps", false, string.Join(",", maps));
         if (sv == null || maps.Length < 2) { FinishMaps(swAll); yield break; }
         var cat = sv.Catalog;
         cat.UnloadUnusedMinSec = 0;   // the test calls the upkeep itself; no 30-s wait
@@ -91,6 +93,25 @@ public static partial class BundleOwnershipTest
               replacedAfter <= Math.Max(bAlone * 1.05, bAlone + 8L * 1048576), $"{replacedAfter / 1048576.0:F1} vs {bAlone / 1048576.0:F1} MiB");
         map.Clear();
         yield return PlayModeHarness.WaitUntil(() => { map.Apply(); return map.PendingUnloads == 0 && !map.IsBusy; }, 120, ok);
+
+        // two overlapping UnloadUnusedAssets calls: the second starts in the same frame while the first is in flight; both
+        // are counted when they end (no implicit call meanwhile: allowUnloadUnused false)
+        for (int i = 0; i < 300 && cat.UnloadUnusedCalls != cat.UnloadUnusedStarted; i++)
+        {
+            cat.Tick(Time.realtimeSinceStartupAsDouble, true, false);   // lets the clear's own call end first
+            yield return null;
+        }
+        int c0 = cat.UnloadUnusedCalls, s0 = cat.UnloadUnusedStarted;
+        cat.ReleaseUnused();
+        cat.ReleaseUnused();
+        for (int i = 0; i < 300 && cat.UnloadUnusedCalls < c0 + 2; i++)
+        {
+            cat.Tick(Time.realtimeSinceStartupAsDouble, true, false);
+            yield return null;
+        }
+        Check("two overlapping UnloadUnusedAssets calls (ReleaseUnused twice in one frame) are both counted when they end: calls catch up with started",
+              cat.UnloadUnusedStarted - s0 == 2 && cat.UnloadUnusedCalls - c0 == 2,
+              $"started +{cat.UnloadUnusedStarted - s0}, calls +{cat.UnloadUnusedCalls - c0}");
 
         // a zipmod map whose bundle is LZMA (-lzmaMap <ref>): its bundle opens off the main thread, frames go on meanwhile
         string lzma = Arg("-lzmaMap");

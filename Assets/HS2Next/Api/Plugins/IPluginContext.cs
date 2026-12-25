@@ -18,8 +18,9 @@ namespace HS2Next.Api.Plugins
 {
     /// <summary>
     /// The plugin's view of the host. Implemented by the host, one instance per plugin instance. Valid from Load until Unload
-    /// returns; afterwards every member throws ObjectDisposedException except <see cref="Guid"/>, <see cref="Log"/> and
-    /// <see cref="IsActive"/>.
+    /// returns; afterwards every member throws ObjectDisposedException except the manifest values <see cref="Guid"/>,
+    /// <see cref="Name"/>, <see cref="Version"/>, <see cref="Directory"/> and <see cref="DataDirectory"/>, and
+    /// <see cref="Log"/> and <see cref="IsActive"/>.
     /// <see cref="IServiceProvider.GetService"/> returns host services by interface type (null when the host has none of
     /// that type, e.g. the engine-side services in a host without an engine).
     /// </summary>
@@ -33,7 +34,7 @@ namespace HS2Next.Api.Plugins
         string Version { get; }
         /// <summary>The plugin folder (read-only for the plugin by convention: an update may replace it).</summary>
         string Directory { get; }
-        /// <summary>&lt;UserData&gt;/Plugins/&lt;guid&gt;/: the plugin's own data; created on first use.</summary>
+        /// <summary>&lt;UserData&gt;/Plugins/&lt;guid&gt;/: the plugin's own data; the host creates the folder when this property is first read.</summary>
         string DataDirectory { get; }
 
         /// <summary>The host application: versions and where it runs.</summary>
@@ -55,7 +56,9 @@ namespace HS2Next.Api.Plugins
         /// not run, once the plugin is no longer loaded (unloaded, faulted or disabled).
         /// </summary>
         IBridgeFrames Frames { get; }
-        /// <summary>The bridge's readiness stages; a plugin may declare stages of its own that are not required for the app.</summary>
+        /// <summary>The bridge's readiness stages; a plugin may declare stages of its own that are not required for the app
+        /// and are removed when it unloads. Declare, Set and SetDetail of a stage the host or another plugin declared throw
+        /// InvalidOperationException; reads see every stage.</summary>
         IBridgeReadiness Readiness { get; }
         /// <summary>The bridge output root (captures and dumps).</summary>
         IOutputRoot Output { get; }

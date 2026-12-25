@@ -3,7 +3,7 @@
 // "Hanmen/Clothes Cutoff v0.9" model with other colour names (Built-in against Built-in on F2's hcv9 set, renamed:
 // hmi_v09eq.txt), so this shader runs F2's v0.9 surface (HS2NextHanmen.hlsl, HS2_HANMEN_V09) on their property names
 // (HS2_V09_* indirection). Properties: the union of those copies (ShaderMap.CopyRoutes sends them here); the v0.9
-// inputs they lack are compile-time constants (HS2_V09_ALPHAEX, HS2_V09_NO_WETMAP). Cull [_CullMode] (0 = Off for the 52-property copy, which has no _CullMode).
+// inputs they lack are compile-time switches (HS2_V09_NO_TEAR, HS2_V09_NO_WETMAP). Cull [_CullMode] (0 = Off for the 52-property copy, which has no _CullMode).
 Shader "HS2Next/Compatible/Hanmen/Item Cutoff (v0.9 copies)"
 {
     Properties
@@ -80,7 +80,7 @@ Shader "HS2Next/Compatible/Hanmen/Item Cutoff (v0.9 copies)"
         _Noise ("Noise", 2D) = "white" {}
         _DitherBlueNoise ("DitherBlueNoise", Range(0, 1)) = 0
         // the v0.9 inputs these copies do not declare are not properties here (ModShaderTest M2: nothing outside the copies):
-        // HS2_V09_ALPHAEX 1 (no tearing) and HS2_V09_NO_WETMAP (dry) in every pass; the weathering / pattern inputs have no
+        // HS2_V09_NO_TEAR (no tearing) and HS2_V09_NO_WETMAP (dry) in every pass; the weathering / pattern inputs have no
         // effect in the v0.9 surface (their cbuffer values stay 0)
     }
     SubShader
@@ -112,7 +112,7 @@ Shader "HS2Next/Compatible/Hanmen/Item Cutoff (v0.9 copies)"
             #define HS2_V09_C2 _Color2
             #define HS2_V09_C3 _Color3
             #define HS2_V09_C4 _Color4
-            #define HS2_V09_ALPHAEX 1
+            #define HS2_V09_NO_TEAR
             #define HS2_V09_NO_WETMAP
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
@@ -133,7 +133,7 @@ Shader "HS2Next/Compatible/Hanmen/Item Cutoff (v0.9 copies)"
             #define HS2_V09_C2 _Color2
             #define HS2_V09_C3 _Color3
             #define HS2_V09_C4 _Color4
-            #define HS2_V09_ALPHAEX 1
+            #define HS2_V09_NO_TEAR
             #define HS2_V09_NO_WETMAP
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
@@ -153,7 +153,7 @@ Shader "HS2Next/Compatible/Hanmen/Item Cutoff (v0.9 copies)"
             #define HS2_V09_C2 _Color2
             #define HS2_V09_C3 _Color3
             #define HS2_V09_C4 _Color4
-            #define HS2_V09_ALPHAEX 1
+            #define HS2_V09_NO_TEAR
             #define HS2_V09_NO_WETMAP
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
@@ -173,7 +173,7 @@ Shader "HS2Next/Compatible/Hanmen/Item Cutoff (v0.9 copies)"
             #define HS2_V09_C2 _Color2
             #define HS2_V09_C3 _Color3
             #define HS2_V09_C4 _Color4
-            #define HS2_V09_ALPHAEX 1
+            #define HS2_V09_NO_TEAR
             #define HS2_V09_NO_WETMAP
             #include "HS2NextHanmen.hlsl"
             #define HS2_PASS_A HS2HanmenAttributes
@@ -200,7 +200,7 @@ Shader "HS2Next/Compatible/Hanmen/Item Cutoff (v0.9 copies)"
             #define HS2_V09_C2 _Color2
             #define HS2_V09_C3 _Color3
             #define HS2_V09_C4 _Color4
-            #define HS2_V09_ALPHAEX 1
+            #define HS2_V09_NO_TEAR
             #define HS2_V09_NO_WETMAP
             #include "HS2NextHanmen.hlsl"
             #define HS2_PASS_A HS2HanmenAttributes

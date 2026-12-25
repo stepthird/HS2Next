@@ -3,8 +3,7 @@
 // loaded with the pre-4.0 loader (list row, prefab ca_slotNN, anchor, moves
 // ×0.1, colours, alpha renderers); an item, category or parent change reloads the slot (part swap, same slot number and
 // sibling index), a move or colour change is written on the loaded object. Alpha renderers are active exactly when
-// colors[3].color.a != 0 (two-way, G5 fixed). Card builds read their slots from the card (CardDocuments.Accessories and
-// the card's MoreAccessories data).
+// colors[3].color.a != 0 (two-way, G5 fixed).
 // Phase 4.5: hair-type rows get the hair shader of hair.shaderType, the row's
 // TexD / TexC and the hair colours (a change of hair.shaderType marks every accessory unit; a non-hair slot's run only
 // rewrites its values); MoreAccessories' show=false no longer hides the object at the build (the import folds it into
@@ -26,7 +25,7 @@ namespace HS2Next.Chara.Edit.Units
     public static class AccessorySlots
     {
         /// <summary>The build slot of a document accessory as the pre-4.0 adapter + loader read it (VanillaTrees for slots
-        /// 0..19, ExtSections and the MoreAccessories part reading for slots >= 20).</summary>
+        /// 0..19, ExtSections for slots >= 20).</summary>
         public static AccessorySlot FromEntry(AccessoryEntry e, int slot)
         {
             var acc = new AccessorySlot
@@ -35,6 +34,7 @@ namespace HS2Next.Chara.Edit.Units
                 HideCategory = e.HideCategory, HideTiming = e.HideTiming, NoShake = e.NoShake,
                 Property = slot < MoreAccessoriesData.FirstSlot ? $"outfit.accessory{slot}.ChaFileAccessory.PartsInfo.id" : Card.ResolveInfo.AccessoryProperty(slot, true),
                 Extra = slot >= MoreAccessoriesData.FirstSlot,
+                DynamicBonesSig = Signature.Of(e.DynamicBones),
             };
             for (int j = 0; j < 2; j++)
             {
@@ -54,26 +54,20 @@ namespace HS2Next.Chara.Edit.Units
             return acc;
         }
 
-        /// <summary>A MoreAccessories part (slot >= 20) as a build slot.</summary>
-        public static AccessorySlot FromMore(MoreAccessoriesData.AccessoryPart p, bool isCoordinate)
-        {
-            var acc = new AccessorySlot
-            {
-                Slot = p.Slot, Type = p.Type, Id = p.Id, ParentKey = p.ParentKey ?? "",
-                HideCategory = p.HideCategory, HideTiming = p.HideTiming, NoShake = p.NoShake, Show = p.Show ?? true, Extra = true,
-                Property = Card.ResolveInfo.AccessoryProperty(p.Slot, !isCoordinate),
-            };
-            for (int j = 0; j < 2; j++)
-                for (int k = 0; k < 3; k++) acc.AddMove[j, k] = p.AddMove[j, k];
-            for (int l = 0; l < 4; l++) { acc.Color[l] = p.Color[l]; acc.Gloss[l] = p.GlossPower[l]; acc.Metallic[l] = p.MetallicPower[l]; acc.Smoothness[l] = p.SmoothnessPower[l]; }
-            return acc;
-        }
-
-        /// <summary>An empty slot 0..19 (the adapter's type 350 part) or >= 20 (MoreAccessories' empty part).</summary>
+        /// <summary>An empty slot 0..19 (the adapter's type 350 part) or >= 20 (the values of an empty MoreAccessories part).</summary>
         public static AccessorySlot Empty(int slot)
         {
             if (slot >= MoreAccessoriesData.FirstSlot)
-                return FromMore(new MoreAccessoriesData.AccessoryPart { Slot = slot }, false);
+            {
+                var more = new AccessorySlot
+                {
+                    Slot = slot, Type = MoreAccessoriesData.EmptyType, Id = 0, ParentKey = "", HideCategory = 0, HideTiming = 1, NoShake = false,
+                    Extra = true, Property = Card.ResolveInfo.AccessoryProperty(slot, true),
+                };
+                for (int j = 0; j < 2; j++) { more.AddMove[j, 0] = Vector3.zero; more.AddMove[j, 1] = Vector3.zero; more.AddMove[j, 2] = Vector3.one; }
+                for (int l = 0; l < 4; l++) { more.Color[l] = Color.white; more.Gloss[l] = 0f; more.Metallic[l] = 0f; more.Smoothness[l] = 0f; }
+                return more;
+            }
             var acc = new AccessorySlot { Slot = slot, Type = 350, Id = 0, ParentKey = "", HideCategory = 0, HideTiming = 1, NoShake = false, Property = $"outfit.accessory{slot}.ChaFileAccessory.PartsInfo.id" };
             for (int j = 0; j < 2; j++) { acc.AddMove[j, 0] = Vector3.zero; acc.AddMove[j, 1] = Vector3.zero; acc.AddMove[j, 2] = Vector3.one; }
             for (int l = 0; l < 4; l++) { acc.Color[l] = Color.white; acc.Gloss[l] = 0.5f; acc.Metallic[l] = 0.5f; }
@@ -105,7 +99,7 @@ namespace HS2Next.Chara.Edit.Units
     /// <summary>The slot table and, in the build, every slot (step 1, after the clothes).</summary>
     public sealed class AccessoryListUnit : UnitBase
     {
-        public AccessoryListUnit() : base(UnitMap.AccList, EditStep.Parts, 40, "accessories") { }
+        public AccessoryListUnit() : base(UnitMap.AccList, EditStep.Parts, 40) { }
 
         public override void Apply(EditContext x)
         {
@@ -136,10 +130,10 @@ namespace HS2Next.Chara.Edit.Units
                 if (ne == null && oe == null && s < x.Ctx.Accessories.Count && x.Ctx.Accessories[s] is AccessorySlot cur && cur.IsEmpty && !cur.Object) continue;
                 if (ne != null) AccessorySlots.Register(x, ne, s); else x.UnregisterPart(PartKeys.Accessory(s));
                 var view = ne != null ? AccessorySlots.FromEntry(ne, s) : AccessorySlots.Empty(s);
-                x.ReloadAccessory(view, ne?.Id);
+                x.ReloadAccessory(view);
             }
             while (x.Ctx.Accessories.Count > count) x.Ctx.Accessories.RemoveAt(x.Ctx.Accessories.Count - 1);
-            x.Input.Slots = table;
+            SetTable(x, table);
             x.UpdateExtraSlotStats();
             // ids no longer in the list lose their units
             var ids = new HashSet<string>(coord.Accessories.Where(a => a?.Id != null).Select(a => a.Id));
@@ -149,6 +143,17 @@ namespace HS2Next.Chara.Edit.Units
             x.Editor.MarkUnit(UnitMap.ExtFinal);
         }
 
+        /// <summary>The slot table in the edit input and in the character's build input (CharaContext.Input: Slots and
+        /// AccessoryIds), one table object for both, so a reader of either sees the slots the objects are loaded in.</summary>
+        static void SetTable(EditContext x, AccessorySlotTable table)
+        {
+            x.Input.Slots = table;
+            var input = x.Ctx?.Input;
+            if (input == null) return;
+            input.Slots = table;
+            input.AccessoryIds = table.IdBySlot;
+        }
+
         static void Build(EditContext x)
         {
             var ctx = x.Ctx;
@@ -156,7 +161,9 @@ namespace HS2Next.Chara.Edit.Units
             List<AccessorySlot> extra = null;
             bool extOn = ctx.Ext != null && ctx.Options != null && ctx.Options.Enabled && ctx.Options.MoreAccessories;
             var slots = x.Input.Slots ?? AccessorySlotTable.Assign(x.CoordDoc.Accessories, null);
-            x.Input.Slots = slots;
+            SetTable(x, slots);
+            // every slot's reference is registered (also slots >= 20 while MoreAccessories is off) before the loader looks it up
+            foreach (var kv in slots.EntryBySlot) AccessorySlots.Register(x, kv.Value, kv.Key);
             for (int s = 0; s < MoreAccessoriesData.FirstSlot; s++)
                 ctx.Accessories.Add(slots.EntryBySlot.TryGetValue(s, out var e) ? AccessorySlots.FromEntry(e, s) : AccessorySlots.Empty(s));
             if (extOn && slots.MaxSlot >= MoreAccessoriesData.FirstSlot)
@@ -180,11 +187,8 @@ namespace HS2Next.Chara.Edit.Units
                     var go = x.LoadAccessory(acc);
                     if (!go) continue;
                     st.ExtraSlotsLoaded++;
-                    // show=false is read data: the import folds it into the scene's state.accessories, which decides the
-                    // object's visibility (the build does not hide it, so the scene's apply cannot undo a hide)
-                    if (!acc.Show) st.ExtraSlotsHidden++;
                 }
-                ctx.Log.Add($"moreAccessories: {st.ExtraSlotsLoaded} of {st.ExtraSlotsUsed} used extra slots loaded ({extra.Count} elements){(st.ExtraSlotsHidden > 0 ? $", {st.ExtraSlotsHidden} with show=false (scene state)" : "")}");
+                ctx.Log.Add($"moreAccessories: {st.ExtraSlotsLoaded} of {st.ExtraSlotsUsed} used extra slots loaded ({extra.Count} elements)");
             }
             catch (System.Exception e)
             {
@@ -199,9 +203,8 @@ namespace HS2Next.Chara.Edit.Units
     public sealed class AccessoryUnit : UnitBase
     {
         readonly string accId;
-        string appliedReload;
 
-        public AccessoryUnit(string id) : base(UnitMap.Accessory(id), EditStep.Parts, 50, "accessories[\"" + id + "\"]") { accId = id; }
+        public AccessoryUnit(string id) : base(UnitMap.Accessory(id), EditStep.Parts, 50) { accId = id; }
 
         public override void Apply(EditContext x)
         {
@@ -213,16 +216,15 @@ namespace HS2Next.Chara.Edit.Units
             var cur = x.Ctx.Accessories[slot];
             var view = AccessorySlots.FromEntry(e, slot);
             string array = UnitMap.AccessoryArray(accId);
+            // compared with the signature the slot object was loaded with (the unit is created at the first edit, after the build)
             string reload = Signature.Of(e.DynamicBones);
-            if (appliedReload == null) appliedReload = reload;
             bool structure = x.MeStructureChanged(array, e.MaterialOverrides);
             // the row as the loader resolves it (ids of different mods can be equal: compare rows, not raw ids)
             var row = view.IsEmpty ? null : x.Lookup(view.Type, view.Id, view.Property, PartKeys.Accessory(slot));
-            if (x.ForceReload.Remove(slot) || row != cur.Entry || !AccessorySlots.SamePart(cur, view) || reload != appliedReload || structure || !cur.Object && !view.IsEmpty)
+            if (x.ForceReload.Remove(slot) || row != cur.Entry || !AccessorySlots.SamePart(cur, view) || reload != (cur.DynamicBonesSig ?? "") || structure || !cur.Object && !view.IsEmpty)
             {
-                appliedReload = reload;
                 x.MeLoaded(array, e.MaterialOverrides);
-                x.ReloadAccessory(view, accId);
+                x.ReloadAccessory(view);
                 return;
             }
             x.MeCheckValues(array, EditObject.Accessory(slot), e.MaterialOverrides);

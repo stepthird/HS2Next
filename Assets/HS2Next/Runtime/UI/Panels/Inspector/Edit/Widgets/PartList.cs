@@ -8,8 +8,8 @@
 // first cell "not listed: <ref>" (clicking it does nothing); several characters with different values: no mark, the header
 // shows "—". A click or Enter on a cell = StudioOps.ChangeItem (one entry "Change item"); re-picking the current row does
 // nothing; a row whose MainAB bundle is not open is opened asynchronously first (busy mark; a second click replaces the
-// pending row; an open failure is a toast and no edit). Arrows / Home / End / Page Up / Down move the focus
-// cell, typing goes to the search field. MakerThumbList is the part PushGrid shares.
+// pending row, a detach of the list drops it; an open failure is a toast and no edit). Arrows / Home / End /
+// Page Up / Down move the focus cell, typing goes to the search field. MakerThumbList is the part PushGrid shares.
 // 4.4: re-attaching a list (a part or kind group shown again) no longer scrolls it at once: the grid re-binds its visible
 // cells on attach by itself, and the list scrolls to its current cell one frame later only when that cell is not shown then
 // (the list view does not keep its scroll position across a detach) or when the value or the rows changed while it was
@@ -27,6 +27,8 @@
 // 1.3.1: the lists of the Clothes and Accessories pages have favourites: a right click or the menu key on a cell, a star on the
 // cell's text, and `partlist-favorites` shows the favourites only (kept per list path while the app runs). They are rows of the
 // favourites store under FavoriteStore.PartKind(category).
+// 7.4a: the part lists of the Face, Body and Hair pages have them too (HasFavorites); the hair mesh patterns and the body paint
+// regions do not (their rows are not parts).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -104,6 +106,7 @@ namespace HS2Next.UI.Panels
         protected string filter = "all", sort = "list";
         protected bool favoritesOnly;
         bool expanded;
+        int heightCols;   // the column count ApplyHeight last sized the grid for
         protected readonly PartThumbnails thumbs;
 
         public ThumbGrid<PartItem> Grid { get; }
@@ -173,6 +176,8 @@ namespace HS2Next.UI.Panels
             Add(Grid);
             Grid.RegisterCallback<WheelEvent>(OnWheel, TrickleDown.TrickleDown);
             Grid.RegisterCallback<KeyDownEvent>(OnTypeAhead);
+            // after the grid's own handler: the columns changed with the width (first layout, inspector resized)
+            Grid.RegisterCallback<GeometryChangedEvent>(_ => { if (Math.Max(1, Grid.Columns) != heightCols) ApplyHeight(); });
             zoomSlider.style.display = images ? DisplayStyle.Flex : DisplayStyle.None;
             // the kind's size follows the option while the list is shown (a change made on another list, the options panel)
             RegisterCallback<AttachToPanelEvent>(_ => { if (ctx.Options == null) return; ctx.Options.Changed -= OnOption; ctx.Options.Changed += OnOption; ApplyKindSize(); });
@@ -279,7 +284,7 @@ namespace HS2Next.UI.Panels
         void OnTypeAhead(KeyDownEvent e)
         {
             if (e.ctrlKey || e.altKey || e.commandKey || e.character < ' ' || char.IsControl(e.character)) return;
-            if (search.style.display == DisplayStyle.None) return;
+            if (tools.style.display == DisplayStyle.None || search.style.display == DisplayStyle.None) return;   // no search line shown: no type-ahead
             search.Focus();
             if (ImeActive()) { e.StopPropagation(); return; }   // the IME composes in the focused field; its first key is not appended raw
             search.value = (search.value ?? "") + e.character;
@@ -304,6 +309,7 @@ namespace HS2Next.UI.Panels
         {
             int rowsWanted = expanded ? ExpandedRows : InlineRows;
             int cols = Math.Max(1, Grid.Columns);
+            heightCols = cols;
             int needed = Math.Max(1, (shown.Count + cols - 1) / cols);
             Grid.style.height = Math.Min(rowsWanted, needed) * Grid.RowHeight + 4;
         }
@@ -394,7 +400,6 @@ namespace HS2Next.UI.Panels
         bool mixed;
         PartItem pending;
         ContentCatalog.BundleOpen pendingOpen;
-        int pendingCategory;
         bool scrollWanted = true;
         MakerLists listsSeen;
         int tickCount;
@@ -480,18 +485,39 @@ namespace HS2Next.UI.Panels
                 ctx.Bindings.Bind(headHolder, new FieldBinding { Selector = TargetSelector.Primary(NodeKind.Chara), Path = InspectorSchemas.CharaEditPath("face.head"), Apply = (el, hv) => Rebind() });
             Binding = ctx.Bindings.Bind(this, new FieldBinding { Selector = sel, Path = Path, Apply = (el, bv) => Show(bv) });
             RegisterCallback<AttachToPanelEvent>(_ => { Rebind(); UiDefer.Frames(2, KeepCurrentShown); });
+            RegisterCallback<DetachFromPanelEvent>(_ => DropPending());
+        }
+
+        // A list that leaves the panel (a part, kind or page switch) drops its pending pick, as a second click replaces it:
+        // no edit follows when the list is shown again. The bundle open itself goes on.
+        void DropPending()
+        {
+            if (pending == null && pendingOpen == null) return;
+            pending = null;
+            pendingOpen = null;
+            Grid.RefreshMarks();
         }
 
         IReadOnlyList<string> Targets => sel?.Resolve(ctx) ?? new List<string>();
 
         protected override string CellNameOf(PartItem i) => i.NotListed ? "part-notlisted" : "part-" + i.Ref;
 
-        /// <summary>Whether a list of this member path has favourites: the lists of the Clothes and Accessories pages.</summary>
+        /// <summary>Whether a list of this member path has favourites: the part lists of the Face, Body, Hair, Clothes and
+        /// Accessories pages. The face, body and hair lists whose rows are not parts have none: the hair mesh patterns and the
+        /// body paint regions (<see cref="NoFavoriteEndings"/>).</summary>
         public static bool HasFavorites(string path)
         {
             string kind = GridKindOf(path);
-            return kind == "clothes" || kind == "accessories";
+            if (kind == "clothes" || kind == "accessories") return true;
+            if (kind != "face" && kind != "body" && kind != "hair") return false;
+            foreach (var end in NoFavoriteEndings)
+                if (path.EndsWith(end, StringComparison.Ordinal)) return false;
+            return true;
         }
+
+        /// <summary>Member path endings of the face, body and hair lists without favourites (their rows are not parts): the hair
+        /// mesh patterns (`hair.&lt;part&gt;.mesh.item`, list 306) and the body paint regions (`body.paint[k].layoutItem`, list 8).</summary>
+        static readonly string[] NoFavoriteEndings = { ".mesh.item", ".layoutItem" };
 
         public override bool Favoritable => favoritable;
         FavoriteStore Favs => favorites ?? (favorites = Favorites.Of(ctx));
@@ -652,7 +678,6 @@ namespace HS2Next.UI.Panels
         public void SetSort(string s) { sort = s == "name" ? "name" : "list"; ApplySearch(); ViewChanged(); }
         /// <summary>"all", "vanilla" or "mods".</summary>
         public void SetFilter(string f) { filter = f == "vanilla" || f == "mods" ? f : "all"; ApplySearch(); ViewChanged(); }
-        public string SortMode => sort;
         public string FilterMode => filter;
 
         /// <summary>Picks the row of <paramref name="reference"/> as a click on its cell would (tests, keyboard).</summary>
@@ -681,7 +706,6 @@ namespace HS2Next.UI.Panels
                     // a cold (deflated / LZMA) bundle: open it asynchronously, then edit (a second click replaces the pending row)
                     pending = it;
                     pendingOpen = open;
-                    pendingCategory = it.Row.Category;
                     openWatch.Restart();
                     Grid.RefreshMarks();
                     return;

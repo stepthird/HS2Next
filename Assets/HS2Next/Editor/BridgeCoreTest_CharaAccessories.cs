@@ -287,9 +287,8 @@ public static partial class BridgeCoreTest
                 c.Info(s + ": chain collider counts " + C35J(xc.Select(a => a["colliders"])) + " vs HS2's " + C35J(hc.Select(a => a["colliders"])) + " (Z18: HS2Next's build rule, not HS2's snapshot)");
         }
         var me = c.Call(new { cmd = "chara.edit.accessories", key = f, served = false });
-        if (!JToken.DeepEquals(me["hairActive"], info["hairActive"]) || !JToken.DeepEquals(me["hairChildren"], info["hairChildren"]))
-            c.Warn("hairActive / hairChildren " + C35J(me["hairActive"]) + " " + C35J(me["hairChildren"]) + " vs HS2's " + C35J(info["hairActive"]) + " " + C35J(info["hairChildren"]));
-        else c.Check(true, "hairActive / hairChildren = HS2's");
+        c.Check(JToken.DeepEquals(me["hairActive"], info["hairActive"]) && JToken.DeepEquals(me["hairChildren"], info["hairChildren"]), "hairActive / hairChildren = HS2's",
+            C35J(me["hairActive"]) + " " + C35J(me["hairChildren"]) + " vs HS2's " + C35J(info["hairActive"]) + " " + C35J(info["hairChildren"]));
     }
 
     // ---------------------------------------------------------------- chara.edit.accessory to build slots
@@ -509,8 +508,12 @@ public static partial class BridgeCoreTest
         c.Check(C34Near(C34F(C30Value(c, f, C35Acc(id, "moves[0].position"))), new[] { 12.34f, 400f, -0.05f }, 0) && C34Near(C34F(C30Value(c, f, C35Acc(id, "moves[0].rotation"))), new[] { -30f, 359.6f, 720.5f }, 1e-4f)
                 && C34Near(C34F(C30Value(c, f, C35Acc(id, "moves[0].scale"))), new[] { 0f, 0.005f, 150f }, 0),
             "the bridge stores raw values (no grid, no limit, no wrap)", C34S(C34F(C30Value(c, f, C35Acc(id, "moves[0].rotation")))));
-        var mv = C35Slot(c, f, slot)?["moves"]?[0];
-        c.Check(mv == null || mv.Type == JTokenType.Null || C34Near(C34F(mv["position"]), new[] { 1.234f, 40f, -0.005f }, 1e-4f), "the set's local position = stored × 0.1 (applied as stored)", Ctx.Short(C35J(mv)));
+        var sl = C35Slot(c, f, slot);
+        var mvs = sl?["moves"] as JArray;
+        c.Check(mvs != null && mvs.Count == 2, "slot " + slot + " is reported with its two transform sets (moves)", Ctx.Short(C35J(sl)));
+        var mv = mvs != null && mvs.Count > 0 ? mvs[0] : null;
+        if (mv is JObject) c.Check(C34Near(C34F(mv["position"]), new[] { 1.234f, 40f, -0.005f }, 1e-4f), "the set's local position = stored × 0.1 (applied as stored)", Ctx.Short(C35J(mv)));
+        else if (mv != null && mv.Type == JTokenType.Null) c.Warn("slot " + slot + ": the prefab has no transform set 1; the stored × 0.1 position is not checked");
         var r = c.Ok(new { cmd = "chara.edit.reset", key = f, paths = new[] { C35Acc(id, "moves[0].position#1"), C35Acc(id, "moves[0].scale#2"), C35Acc(id, "moves[0].rotation") } },
             "chara.edit.reset position#1, scale#2, rotation (no reference)");
         c.Check(C34Near(C34F(C30Value(c, f, C35Acc(id, "moves[0].position"))), new[] { 12.34f, 0f, -0.05f }, 0) && C34Near(C34F(C30Value(c, f, C35Acc(id, "moves[0].scale"))), new[] { 0f, 0.005f, 1f }, 0)

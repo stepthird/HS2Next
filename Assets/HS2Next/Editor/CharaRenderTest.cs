@@ -78,7 +78,9 @@ public static class CharaRenderTest
         bool anyMale = false;
         foreach (var path in cards)
         {
-            var card = Card.Load(path);
+            Card card;
+            try { card = Card.Load(path); }
+            catch (Exception e) { sb.AppendLine($"== {Path.GetFileName(path)}: BUILD FAILED (card load) {e}"); continue; }
             var sw = Stopwatch.StartNew();
             var asm = new CharaAssembler(gd);
             if (noExt) asm.ExtOptions = null;
@@ -139,40 +141,60 @@ public static class CharaRenderTest
         RenderSettings.ambientProbe = sh;
         RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
         RenderSettings.customReflectionTexture = ShaderProbe.BlackCube; RenderSettings.reflectionIntensity = 0;
-        var key = new GameObject("key").AddComponent<Light>();
-        key.type = LightType.Directional; key.intensity = 1.0f; key.shadows = LightShadows.Soft;
-        key.transform.rotation = Quaternion.Euler(30, 200, 0);
-        HS2Next.RenderingLayers.ApplyToLight(key);   // all layers, also under an asset with rendering layers
-        var b = new Bounds(chara.transform.position, Vector3.zero);
-        foreach (var r in chara.GetComponentsInChildren<Renderer>()) if (r.enabled && r.gameObject.activeInHierarchy) b.Encapsulate(r.bounds);
-        var cam = new GameObject("cam").AddComponent<Camera>();
-        cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.30f, 0.32f, 0.36f);
-        cam.fieldOfView = 24; cam.nearClipPlane = 0.5f; cam.farClipPlane = 1000;
-        float h = Mathf.Max(b.size.y, 1);
-        float d = h / (2 * Mathf.Tan(12 * Mathf.Deg2Rad)) * 1.08f;
-        var views = new (string, float, Vector3, float)[]
+        // The light, the camera and each view's render texture and read-back are destroyed also when a render, the
+        // inMemory callback or a file write throws, so no "key" light or "cam" camera stays in the scene.
+        Light key = null; Camera cam = null;
+        try
         {
-            ("full", 0, b.center, d), ("full34", 35, b.center, d),
-            ("face", 0, FaceTarget(chara), d * 0.16f),
-        };
-        foreach (var (vn, yaw, target, dist) in views)
-        {
-            if (onlyView != null && vn != onlyView) continue;
-            var dir = Quaternion.Euler(0, yaw, 0) * Vector3.forward;   // HS2 faces +Z
-            cam.transform.position = target + dir * dist;
-            cam.transform.LookAt(target);
-            var rt = new RenderTexture(900, 1200, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
-            cam.targetTexture = rt;
-            cam.Render(); cam.Render(); // first frame after a pipeline switch can be empty
-            RenderTexture.active = rt;
-            var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
-            tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0); tex.Apply();
-            RenderTexture.active = null; cam.targetTexture = null;
-            if (inMemory != null) inMemory(vn, tex);
-            else File.WriteAllBytes($"{prefix}_{vn}.png", tex.EncodeToPNG());
-            Object.DestroyImmediate(rt); Object.DestroyImmediate(tex);
+            key = new GameObject("key").AddComponent<Light>();
+            key.type = LightType.Directional; key.intensity = 1.0f; key.shadows = LightShadows.Soft;
+            key.transform.rotation = Quaternion.Euler(30, 200, 0);
+            HS2Next.RenderingLayers.ApplyToLight(key);   // all layers, also under an asset with rendering layers
+            var b = new Bounds(chara.transform.position, Vector3.zero);
+            foreach (var r in chara.GetComponentsInChildren<Renderer>()) if (r.enabled && r.gameObject.activeInHierarchy) b.Encapsulate(r.bounds);
+            cam = new GameObject("cam").AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor; cam.backgroundColor = new Color(0.30f, 0.32f, 0.36f);
+            cam.fieldOfView = 24; cam.nearClipPlane = 0.5f; cam.farClipPlane = 1000;
+            float h = Mathf.Max(b.size.y, 1);
+            float d = h / (2 * Mathf.Tan(12 * Mathf.Deg2Rad)) * 1.08f;
+            var views = new (string, float, Vector3, float)[]
+            {
+                ("full", 0, b.center, d), ("full34", 35, b.center, d),
+                ("face", 0, FaceTarget(chara), d * 0.16f),
+            };
+            foreach (var (vn, yaw, target, dist) in views)
+            {
+                if (onlyView != null && vn != onlyView) continue;
+                var dir = Quaternion.Euler(0, yaw, 0) * Vector3.forward;   // HS2 faces +Z
+                cam.transform.position = target + dir * dist;
+                cam.transform.LookAt(target);
+                RenderTexture rt = null; Texture2D tex = null;
+                try
+                {
+                    rt = new RenderTexture(900, 1200, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
+                    cam.targetTexture = rt;
+                    cam.Render(); cam.Render(); // first frame after a pipeline switch can be empty
+                    RenderTexture.active = rt;
+                    tex = new Texture2D(rt.width, rt.height, TextureFormat.RGB24, false);
+                    tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0); tex.Apply();
+                    RenderTexture.active = null; cam.targetTexture = null;
+                    if (inMemory != null) inMemory(vn, tex);
+                    else File.WriteAllBytes($"{prefix}_{vn}.png", tex.EncodeToPNG());
+                }
+                finally
+                {
+                    if (cam) cam.targetTexture = null;
+                    if (rt != null && RenderTexture.active == rt) RenderTexture.active = null;
+                    if (rt) Object.DestroyImmediate(rt);
+                    if (tex) Object.DestroyImmediate(tex);
+                }
+            }
         }
-        Object.DestroyImmediate(cam.gameObject); Object.DestroyImmediate(key.gameObject);
+        finally
+        {
+            if (cam) Object.DestroyImmediate(cam.gameObject);
+            if (key) Object.DestroyImmediate(key.gameObject);
+        }
     }
 
     // Shaders that ShaderMap.ApplyUrp will send to the URP/Lit fallback, with material counts.

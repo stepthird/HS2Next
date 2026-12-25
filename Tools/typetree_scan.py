@@ -355,17 +355,20 @@ def write_result(out_dir, task, doc):
 # --------------------------------------------------------------------------------------
 
 def pid_alive(pid):
-    """True if a process with this pid is running (Windows-safe: never sends a signal)."""
+    """True if a process with this pid is running (Windows-safe: never sends a signal). An OpenProcess refused with access denied means the
+    process exists (one of another user, or elevated): alive, as hs2n_bridge.pid_alive answers (Phase 7.4a: this copy answered False, and a
+    second scan took the lock of a running elevated one)."""
     if not pid:
         return False
     if os.name == "nt":
-        k32 = ctypes.windll.kernel32
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype = ctypes.c_void_p
         h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
         if not h:
-            return False
+            return ctypes.get_last_error() == 5   # ERROR_ACCESS_DENIED: it exists
         code = ctypes.c_ulong()
-        ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
-        k32.CloseHandle(h)
+        ok = k32.GetExitCodeProcess(ctypes.c_void_p(h), ctypes.byref(code))
+        k32.CloseHandle(ctypes.c_void_p(h))
         return bool(ok) and code.value == 259  # STILL_ACTIVE
     try:
         os.kill(pid, 0)
@@ -397,20 +400,40 @@ def write_json_atomic(path, obj):
     os.replace(tmp, path)
 
 
+def take_scan_lock(lock, out):
+    """Takes scan.lock exclusively (Phase 7.4a: it was check-then-write, so two scans started together both ran): created with O_EXCL; a lock
+    whose pid is not running is removed and the create is tried once more; exits when another scan holds it or took it in between."""
+    for attempt in (1, 2):
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                with open(lock) as f:
+                    other = int(f.read().strip() or 0)
+            except (OSError, ValueError):
+                other = 0
+            if other == os.getpid():
+                return
+            if pid_alive(other):
+                sys.exit(f"another scan (pid {other}) is running on {out}")
+            if attempt == 2:
+                sys.exit(f"another scan took {lock} at the same moment")
+            try:
+                os.remove(lock)   # a lock left by a scan that is gone
+            except OSError:
+                pass
+            continue
+        with os.fdopen(fd, "w") as f:
+            f.write(str(os.getpid()))
+        return
+
+
 def cmd_scan(a):
     game = os.path.abspath(a.game_root)
     out = os.path.abspath(a.out)
     os.makedirs(os.path.join(out, "results"), exist_ok=True)
     lock = os.path.join(out, "scan.lock")
-    if os.path.exists(lock):
-        try:
-            other = int(open(lock).read().strip() or 0)
-        except ValueError:
-            other = 0
-        if other != os.getpid() and pid_alive(other):
-            sys.exit(f"another scan (pid {other}) is running on {out}")
-    with open(lock, "w") as f:
-        f.write(str(os.getpid()))
+    take_scan_lock(lock, out)
     log = Logger(os.path.join(out, "scan.log"))
     try:
         _scan(a, game, out, log)
@@ -554,7 +577,10 @@ def _scan(a, game, out, log):
     report(final=True)
     log(f"END scanned {done_n} sources in {fmt_dur(time.time() - started)}")
     if not a.no_merge:
-        merge(out, a.survey_dir, None, log)
+        sd = census_dir(a, out, bool(a.limit or a.include or a.exclude or a.file_list))
+        if sd is None and a.survey_dir is None:
+            log(SKIPPED_TSVS)
+        merge(out, sd, None, log)
 
 
 # --------------------------------------------------------------------------------------
@@ -596,6 +622,19 @@ def merge_fields(fields, conflicts, variant):
             c = f"{node[1]}: {old[0]} vs {node[0]}"
             if c not in conflicts:
                 conflicts.append(c)
+
+
+SKIPPED_TSVS = "census TSVs not written (a subset or another cache); pass --survey-dir to write them"
+
+
+def census_dir(a, out, subset):
+    """Where merge writes the census TSVs: an explicit --survey-dir ('' = nowhere); by default Tools/survey, but only for
+    the whole default cache (a subset or another --out would replace the recorded full census), else nowhere (None)."""
+    if a.survey_dir is not None:
+        return a.survey_dir or None
+    if os.path.normcase(os.path.abspath(out)) == os.path.normcase(DEFAULT_OUT) and not subset:
+        return DEFAULT_SURVEY
+    return None
 
 
 def merge(out, survey_dir, file_list, log=print):
@@ -783,11 +822,15 @@ def main():
     s.add_argument("--file-list", help="text file of relpaths to scan (instead of discovery)")
     s.add_argument("--limit", type=int, default=0, help="only the first N sources (tests)")
     s.add_argument("--report-every", type=float, default=30.0, help="seconds between progress lines")
-    s.add_argument("--survey-dir", default=DEFAULT_SURVEY, help="where merge writes the census TSVs")
+    s.add_argument("--survey-dir", default=None,
+                   help="where merge writes the census TSVs (default Tools/survey, only for a full scan / merge of the "
+                        "default cache; '' skips them)")
     s.add_argument("--no-merge", action="store_true", help="do not merge at the end")
     m = sub.add_parser("merge", help="merge finished results (works on partial scans)")
     m.add_argument("--out", default=DEFAULT_OUT)
-    m.add_argument("--survey-dir", default=DEFAULT_SURVEY, help="'' to skip the TSVs")
+    m.add_argument("--survey-dir", default=None,
+                   help="where merge writes the census TSVs (default Tools/survey, only for a full scan / merge of the "
+                        "default cache; '' skips them)")
     m.add_argument("--file-list", help="merge only these relpaths, in this order")
     st = sub.add_parser("status", help="print progress of a running or finished scan")
     st.add_argument("--out", default=DEFAULT_OUT)
@@ -802,7 +845,11 @@ def main():
     if a.cmd == "scan":
         cmd_scan(a)
     elif a.cmd == "merge":
-        merge(os.path.abspath(a.out), a.survey_dir or None, a.file_list)
+        out = os.path.abspath(a.out)
+        sd = census_dir(a, out, bool(a.file_list))
+        if sd is None and a.survey_dir is None:
+            print(SKIPPED_TSVS)
+        merge(out, sd, a.file_list)
     else:
         cmd_status(a)
 

@@ -215,15 +215,15 @@ public static partial class ConstraintTest
             var rest = moving.localRotation;
             void Turn(int i) => moving.localRotation = rest * Quaternion.Euler(0f, 0f, 0.01f * (i % 100));
             for (int i = 0; i < 30; i++) { Turn(i); pass.Run(Dt, false); set.Restore(); set.Apply(frame); set.End(); }
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 600; i++) { Turn(i); pass.Run(Dt, false); }
-            long walk = GC.GetAllocatedBytesForCurrentThread() - before;
-            before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 600; i++) { Turn(i); set.Restore(); set.Apply(frame); set.End(); }
-            long stage = GC.GetAllocatedBytesForCurrentThread() - before;
-            Check("600 walks: 0 B", walk == 0, walk + " B");
-            Check("600 runs of the stages: 0 B", stage == 0, stage + " B");
-            Measure($"CW3: walk {walk} B, stages {stage} B over 600");
+            Action<int> walkStep = i => { Turn(i); pass.Run(Dt, false); };
+            Action<int> stageStep = i => { Turn(i); set.Restore(); set.Apply(frame); set.End(); };
+            var walk = AllocMeter.Measure(600, walkStep);
+            var stage = AllocMeter.Measure(600, stageStep);
+            if (walk.Live) Check("600 walks: 0 B", walk.Clean, walk.Detail);
+            else Warn("600 walks: 0 B: not measured, the meter did not count the control: " + walk.Detail);
+            if (stage.Live) Check("600 runs of the stages: 0 B", stage.Clean, stage.Detail);
+            else Warn("600 runs of the stages: 0 B: not measured, the meter did not count the control: " + stage.Detail);
+            Measure($"CW3: walk {walk.Allocations} allocations / {walk.Collections} gc, stages {stage.Allocations} allocations / {stage.Collections} gc over 600 (control {walk.ControlAllocations} allocations)");
         }
         finally { h.Dispose(); }
     }
@@ -547,7 +547,6 @@ public static partial class ConstraintTest
         var ra = PR(app, pA); var rb = PR(app, pB);
         const string source = "cf_J_Hand_R", above = "cf_J_ArmLow01_R", target = "cf_J_Hand_L", other = FreeBone;
         var corr = new BoneCorrection(new Vec3(0f, 0f, 0f), new Vec3(0f, 40f, 0f), new Vec3(1f, 1f, 1f));
-        var bare = B(ra, source).position;
         // the same character: read at 440, under no correction
         var e1 = CEntry(new ConstraintEnd(pA, source), new ConstraintEnd(pA, other), ConstraintComponents.Rotation);
         // another character's bone as the source: read final, the correction is in the value
@@ -562,8 +561,6 @@ public static partial class ConstraintTest
         yield return PFrames(3);
         var after = B(ra, source).rotation;
         Check("the correction above the source turns it", Deg(before, after) > 10f, Deg(before, after).ToString("G3"));
-        var w = B(ra, other).rotation;
-        double own = Deg(Target(ra, other, w), before);
         Check("the same character: the value is the pose without the correction", Deg(B(ra, other).rotation, before) <= 0.05, Deg(B(ra, other).rotation, before).ToString("G3"));
         Check("another character: the correction is in the value", Deg(B(rb, target).rotation, after) <= 0.05, Deg(B(rb, target).rotation, after).ToString("G3"));
         yield return PCall(app, new { cmd = "scene.pause", paused = true });
@@ -571,6 +568,4 @@ public static partial class ConstraintTest
         Check("at rest too", Deg(B(ra, other).rotation, before) <= 0.05 && Deg(B(rb, target).rotation, after) <= 0.05);
         yield return PCall(app, new { cmd = "scene.pause", paused = false });
     }
-
-    static Quaternion Target(CharaRealization r, string bone, Quaternion q) => q;
 }

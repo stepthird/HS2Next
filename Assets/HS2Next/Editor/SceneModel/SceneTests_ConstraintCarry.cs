@@ -142,7 +142,7 @@ namespace HS2Next.Scenes.Tests
                 Offset = new ConstraintOffset(new Vec3(1, 2, 3), new Vec3(10, 20, 30), Vec3.One),
             };
             Put(t, s, e);
-            var r = s.Duplicate(new[] { x.Top });
+            s.Duplicate(new[] { x.Top });
             var c = s.Model.Constraints.Entries[1];
             t.Check(c.Label == "grip" && !c.On && c.Weight == 0.25f && c.Source.Bone == e.Source.Bone && c.Target.Ik == "LeftHand", "CB6: label, switch, weight, address and IK target kept");
             t.Check(c.Components.SequenceEqual(e.Components) && c.Offset.Pos.Equals(e.Offset.Pos) && c.Offset.Rot.Equals(e.Offset.Rot), "CB6: components and offsets kept");
@@ -227,7 +227,7 @@ namespace HS2Next.Scenes.Tests
             Kit.Ok(t, g, "CB6: one place left");
             t.Equal(ConstraintLimits.MaxEntries, z.S.Model.Constraints.Count, "CB6: the first entry fits");
             t.Equal(1, z.S.ConstraintsLeftOut, "CB6: the second is left out");
-            var next = z.S.Duplicate(new[] { z.Beside });
+            z.S.Duplicate(new[] { z.Beside });
             t.Equal(0, z.S.ConstraintsLeftOut, "CB6: the count is of the last duplicate");
         }
 

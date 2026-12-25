@@ -1,6 +1,6 @@
 // History labels of the operations layer: the Unity-free
 // mirror of StudioOps.Labels (package B) used by the inspector schema and checked by the mono SchemaTests. One table:
-// the strings here and in StudioOps.Labels are the same (see the P ↔ B note in the questions file).
+// the strings here and in StudioOps.Labels are the same (SchemaTests.OpsLabelParity checks it).
 using System.Collections.Generic;
 
 namespace HS2Next.UI.Core
@@ -71,6 +71,20 @@ namespace HS2Next.UI.Core
         // Phase 6.9: scene scripts
         public const string ScriptAdd = "Add script", ScriptEdit = "Edit script", ScriptRemove = "Remove script", ScriptCast = "Cast roles", ScriptLoad = "Load script",
             ScriptPrepare = "Prepare script", ScriptCapture = "Save edits into script", ScriptBorrow = "Borrow";
+        // Phase 7.1: cloth and hair physics
+        public const string Cloth = "Cloth", ClothDrape = "Drape", HairPhysics = "Hair physics";
+        // Phase 7.2: the drape tools and the garment operations (a pin stroke takes RagdollPin's «Pin»)
+        public const string ClothDrag = "Drag", ClothFreeze = "Freeze", ClothPush = "Push", ClothSmooth = "Smooth", ClothRestore = "Restore", ClothButton = "Button",
+            ClothFlaps = "Inner flaps", ClothWeights = "Weights", ClothMasks = "Body masks", ClothDoubleSided = "Double-sided";
+        // Phase 7.3: undressing, tearing and grabbing (the cloth cut is «Cut cloth», distinct from 6.8's «Cut»)
+        public const string ClothSlide = "Slide", ClothTakeOff = "Take off", ClothTear = "Tear", ClothCut = "Cut cloth", ClothHole = "Hole", ClothMend = "Mend tears",
+            ClothGrab = "Grab", ClothRelease = "Release grab", ClothFollow = "Grab follows";
+        // 73f: the Drape panel's «Quick tear»
+        public const string ClothQuickTear = "Quick tear";
+        // 7.3a: the look of torn clothes (the «Tear look» section, the «Weak spots» brush)
+        public const string ClothLook = "Tear look", ClothWeakSpots = "Weak spots";
+        // 7.4: hair physics (a paint stroke by its channel, the scene's wind, a neighbours edit)
+        public const string HairPaintShape = "Paint hair stiffness", HairPaintAngle = "Paint movable angle", HairWind = "Wind", HairNeighbours = "Hair neighbours";
 
         /// <summary>Every label (for the schema test and B's parity check).</summary>
         public static readonly IReadOnlyList<string> All = new[]
@@ -95,6 +109,12 @@ namespace HS2Next.UI.Core
             RagdollBuild, RagdollRelease, RagdollPin, RagdollUnpin, RagdollTie, RagdollHold, RagdollSettings, RagdollPusher, RagdollObstacle, RagdollBake, RagdollFollower,
             BakeMake, BakeRename, CutMake, CutEdit, CutMoveMarker,
             ScriptAdd, ScriptEdit, ScriptRemove, ScriptCast, ScriptLoad, ScriptPrepare, ScriptCapture, ScriptBorrow,
+            Cloth, ClothDrape, HairPhysics,
+            ClothDrag, ClothFreeze, ClothPush, ClothSmooth, ClothRestore, ClothButton, ClothFlaps, ClothWeights, ClothMasks, ClothDoubleSided,
+            ClothSlide, ClothTakeOff, ClothTear, ClothCut, ClothHole, ClothMend, ClothGrab, ClothRelease, ClothFollow,
+            ClothQuickTear,
+            ClothLook, ClothWeakSpots,
+            HairPaintShape, HairPaintAngle, HairWind, HairNeighbours,
         };
     }
 }

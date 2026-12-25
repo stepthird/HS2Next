@@ -16,8 +16,7 @@
 //   4 lights: URP light data and the colour × intensity folding (BundleLights); icon: registered, active per the app
 //     option and the visibility
 //   5 attach transform (ItemComponent.childRoot, else the root); ItemMotionHooks.Built (package B: animation, FK base
-//     pose, dynamic bones from the stored state); without a motion handler the 2.2 behaviour: the Animator enabled iff
-//     isAnime with `anime.speed`
+//     pose, dynamic bones from the stored state)
 //   6 pattern textures, panel image, the colour write
 //   7 material edits (ItemMaterialEdits: on top of the colours), options, particle play-on-load (play mode)
 // An exception in one part of 2–7 becomes `item.partFailed` (warning) and the item stays Built. Changes route by path
@@ -55,12 +54,14 @@ namespace HS2Next.Scenes.Runtime
         public Studio.PanelComponent PanelComponent { get; private set; }
         public Studio.IconComponent IconComponent { get; private set; }
         public Studio.Sound.SEComponent SoundComponent { get; private set; }
-        /// <summary>The first Animator of the active hierarchy; enabled by package A only while no motion hook exists.</summary>
+        /// <summary>The first Animator of the active hierarchy; package A never enables it (the motion hook drives it).</summary>
         public Animator Animator { get; private set; }
         /// <summary>Every DynamicBone of the active hierarchy, enabled or not; empty unless built.</summary>
         public IReadOnlyList<DynamicBone> DynamicBones { get; private set; } = Array.Empty<DynamicBone>();
         /// <summary>The particle systems of the active hierarchy playing (or set to play on awake) after instantiation.</summary>
         public IReadOnlyList<ParticleSystem> Particles { get; private set; } = Array.Empty<ParticleSystem>();
+        /// <summary>The VideoPlayers of the instance (any active state), collected at build; their audio is off (Q8).</summary>
+        public IReadOnlyList<UnityEngine.Video.VideoPlayer> Videos { get; private set; } = Array.Empty<UnityEngine.Video.VideoPlayer>();
         /// <summary>Free for the motion package (ItemMotionHooks.Built sets it); cleared when the content is released.</summary>
         public object Motion { get; set; }
         /// <summary>Where children attach: ItemComponent.childRoot, else the instance root.</summary>
@@ -83,8 +84,6 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>Sources of the current pattern textures (0..2) and the panel image, for reports; null = none.</summary>
         public readonly string[] PatternSources = new string[3];
         public string PanelSource { get; private set; }
-        /// <summary>Layer-0 normalized time of the item Animator when the state was applied or captured.</summary>
-        internal float appliedAnimeTime = float.NaN;
 
         readonly ItemTextures.Handle[] patternTex = new ItemTextures.Handle[3];
         ItemTextures.Handle panelTex;
@@ -135,6 +134,8 @@ namespace HS2Next.Scenes.Runtime
 
         void BuildContentCore()
         {
+            // the bundle owner and the source's release are due even when the build fails
+            released = false;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var st = St;
             // 1 the instance: a bake, else a generated row, else the bundle prefab (also the fallback of the two others)
@@ -196,7 +197,6 @@ namespace HS2Next.Scenes.Runtime
             t.localRotation = Quaternion.identity;
             t.localScale = Vector3.one;
             Instance = go;
-            released = false;
             Component = go.GetComponent<Studio.ItemComponent>();
             ParticleComponent = go.GetComponent<Studio.ParticleComponent>();
             PanelComponent = go.GetComponent<Studio.PanelComponent>();
@@ -220,12 +220,6 @@ namespace HS2Next.Scenes.Runtime
                 if (Icon) ItemIcons.Register(Icon, this);
             });
             Attach = Component != null && Component.childRoot ? Component.childRoot : t;
-            if (Animator && ItemMotionHooks.Built == null)
-            {
-                Animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-                Animator.enabled = Component != null && Component.isAnime != 0;
-                Animator.speed = st != null ? st.Anime.Speed : 1f;
-            }
             Part("features", () => Features = ItemFeatures.Compute(this, Writer));
             if (Features != null && Features.FkMissing.Count > 0)
                 ReportOnce(FindingSeverity.Info, "item.fkBoneMissing", Features.FkMissing.Count + " bone(s) of the item's bone list not found: " + string.Join(", ", Features.FkMissing));
@@ -242,7 +236,6 @@ namespace HS2Next.Scenes.Runtime
             Part("materialEdits", MaterialEdits.Apply);
             Part("options", ApplyOptions);
             Part("particles", PlayOnLoad);
-            appliedAnimeTime = CurrentAnimeTime();
             BuildMilliseconds = sw.Elapsed.TotalMilliseconds;
         }
 
@@ -374,8 +367,13 @@ namespace HS2Next.Scenes.Runtime
                 if (a.isPlaying) a.Stop();
                 if (a.enabled) { a.enabled = false; AudioSuppressed++; }
             }
+            var vids = new List<UnityEngine.Video.VideoPlayer>();
             foreach (var v in go.GetComponentsInChildren<UnityEngine.Video.VideoPlayer>(true))
+            {
                 v.audioOutputMode = UnityEngine.Video.VideoAudioOutputMode.None;
+                vids.Add(v);
+            }
+            Videos = vids;
             if (ComponentsDisabled > 0) ReportOnce(FindingSeverity.Info, "item.componentDisabled", ComponentsDisabled + " camera / audio listener component(s) of the prefab disabled");
             if (AudioSuppressed > 0) ReportOnce(FindingSeverity.Info, "item.audioSuppressed", AudioSuppressed + " prefab AudioSource(s) stopped and disabled (item sound is not played)");
         }
@@ -518,6 +516,7 @@ namespace HS2Next.Scenes.Runtime
             ParticleComponent = null; PanelComponent = null; IconComponent = null; SoundComponent = null; Icon = null; Features = null;
             DynamicBones = Array.Empty<DynamicBone>();
             Particles = Array.Empty<ParticleSystem>();
+            Videos = Array.Empty<UnityEngine.Video.VideoPlayer>();
         }
 
         protected internal override Transform ChildAttach(string point, out AttachNote note)
@@ -583,11 +582,7 @@ namespace HS2Next.Scenes.Runtime
             if (edits || colors || panel || patterns[0] || patterns[1] || patterns[2]) Part("materialEdits", MaterialEdits.Apply);
             if (options) Part("options", ApplyOptions);
 
-            if (ItemMotionHooks.Changed == null)
-            {
-                if (Animator && Touches(paths, "item.anime.speed")) Animator.speed = St.Anime.Speed;
-                return;
-            }
+            if (ItemMotionHooks.Changed == null) return;
             List<string> motion = null;
             foreach (var p in paths)
                 foreach (var pre in ItemMotionHooks.MotionPrefixes)
@@ -608,7 +603,7 @@ namespace HS2Next.Scenes.Runtime
         protected internal override void ApplyVisibility(bool visible)
         {
             visibleNow = visible;
-            VisibilityApplier.SetOwn(Holder, visible);
+            VisibilityApplier.SetOwn(Holder, ShownInView(visible));
             if (Application.isPlaying)
                 foreach (var p in Particles)
                 {
@@ -624,13 +619,6 @@ namespace HS2Next.Scenes.Runtime
             if (!Icon) return;
             bool on = ItemIcons.Visible && visibleNow;
             if (Icon.gameObject.activeSelf != on) Icon.gameObject.SetActive(on);
-        }
-
-        /// <summary>Layer-0 normalized time of an enabled item Animator, else NaN.</summary>
-        internal float CurrentAnimeTime()
-        {
-            if (!Animator || !Animator.enabled || !Animator.isActiveAndEnabled || Animator.runtimeAnimatorController == null) return float.NaN;
-            return Animator.GetCurrentAnimatorStateInfo(0).normalizedTime;
         }
     }
 }
@@ -702,13 +690,16 @@ namespace HS2Next.Scenes.Runtime
     /// The items of generated rows built again when their rows come or change: a runtime part made at the first build of an item whose
     /// group is generated or unknown, so a scene without such items has none. A change of a group (rows that are new or changed, a
     /// refreshed row) builds the scene's items of those rows again at the next apply, one build per item; a removed group or row
-    /// builds nothing (its items keep their objects until their next build, which falls back).
+    /// builds nothing (its items keep their objects until their next build, which falls back). An item deleted at the time (held for
+    /// undo) is built again at the first apply after it is back in the scene.
     /// </summary>
     public sealed class GeneratedRowRebuilds : ISceneRuntimePart
     {
         SceneRuntime runtime;
         GeneratedRows registry;
         readonly List<GeneratedChange> pending = new List<GeneratedChange>();
+        // items whose row changed while they were deleted (in the graveyard or out of the model): built again once they are back
+        readonly HashSet<ItemRealization> buried = new HashSet<ItemRealization>();
 
         /// <summary>Items built again since the part was made.</summary>
         public int Rebuilt { get; private set; }
@@ -752,17 +743,37 @@ namespace HS2Next.Scenes.Runtime
         void ISceneRuntimePart.Apply()
         {
             Subscribe();
-            if (pending.Count == 0 || runtime == null || runtime.IsDisposed) return;
-            var changes = pending.ToArray();
-            pending.Clear();
+            if ((pending.Count == 0 && buried.Count == 0) || runtime == null || runtime.IsDisposed) return;
             var again = new List<ItemRealization>();
-            foreach (var r in runtime.Realizations)
+            if (buried.Count > 0)
             {
-                if (!(r is ItemRealization it) || !it.HasHolder || it.InGraveyard || !runtime.IsInModel(it)) continue;
-                if (it.State != RealizationState.Built && it.State != RealizationState.Failed) continue;
-                if (!(it.Node.State is ItemNodeState st) || !ContentId.TryParse(st.Ref, out var key)) continue;
-                foreach (var c in changes)
-                    if (c.Group == st.Group && Contains(c.Keys, key)) { again.Add(it); break; }
+                foreach (var it in new List<ItemRealization>(buried))
+                {
+                    if (runtime.Find(it.NodeId) != it) buried.Remove(it);   // replaced or forgotten: a new realization builds from the row
+                    else if (it.HasHolder && !it.InGraveyard && runtime.IsInModel(it))
+                    {
+                        buried.Remove(it);
+                        if (it.State == RealizationState.Built || it.State == RealizationState.Failed) again.Add(it);
+                    }
+                }
+            }
+            if (pending.Count > 0)
+            {
+                var changes = pending.ToArray();
+                pending.Clear();
+                foreach (var r in runtime.Realizations)
+                {
+                    if (!(r is ItemRealization it) || !it.HasHolder) continue;
+                    if (it.State != RealizationState.Built && it.State != RealizationState.Failed) continue;
+                    if (!(it.Node.State is ItemNodeState st) || !ContentId.TryParse(st.Ref, out var key)) continue;
+                    foreach (var c in changes)
+                        if (c.Group == st.Group && Contains(c.Keys, key))
+                        {
+                            if (it.InGraveyard || !runtime.IsInModel(it)) buried.Add(it);
+                            else if (!again.Contains(it)) again.Add(it);
+                            break;
+                        }
+                }
             }
             foreach (var it in again)
             {
@@ -779,7 +790,11 @@ namespace HS2Next.Scenes.Runtime
 
         void ISceneRuntimePart.LateApply() { }
 
-        void ISceneRuntimePart.Clear() => pending.Clear();
+        void ISceneRuntimePart.Clear()
+        {
+            pending.Clear();
+            buried.Clear();
+        }
 
         void ISceneRuntimePart.OnLoadedRealized() { }
 
@@ -788,6 +803,7 @@ namespace HS2Next.Scenes.Runtime
             if (registry != null) registry.Changed -= OnRows;
             registry = null;
             pending.Clear();
+            buried.Clear();
         }
     }
 }

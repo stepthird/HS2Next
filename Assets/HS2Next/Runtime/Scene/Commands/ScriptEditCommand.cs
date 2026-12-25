@@ -66,12 +66,6 @@ namespace HS2Next.Scenes
         static SceneScriptList Normalize(SceneScriptList l) => l != null && l.Count > 0 ? l : null;
 
         public string Label { get; }
-        /// <summary>True when the command replaces the Timeline as well.</summary>
-        public bool TouchesTimeline => touchesTimeline;
-        /// <summary>The list the command puts in place (null = no scripts).</summary>
-        public SceneScriptList AfterScripts => afterScripts;
-        /// <summary>The Timeline the command puts in place when it touches the Timeline (null = no Timeline).</summary>
-        public TimelineDocument AfterTimeline => afterTimeline;
 
         public void Validate(SceneModel m)
         {

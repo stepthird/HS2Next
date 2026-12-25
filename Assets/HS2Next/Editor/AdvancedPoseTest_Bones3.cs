@@ -48,7 +48,6 @@ public static partial class AdvancedPoseTest
             Check("the reply names the change", (r["changed"] as JToken) != null && r["removed"] != null && r["bones"] != null, Short(h.LastText));
             Check("one entry «Bone correction»", UndoLabels(h).Count == n0 + 1 && UndoLabels(h)[0] == "Bone correction", string.Join(", ", UndoLabels(h).Take(3)));
             string j1 = Block(h, f.A).ToJson();
-            var c1 = Corr(rot: new Vec3(10f, 20f, 30f));
             double d = Angle(Bone(f.RA, bone).localRotation, twin.localRotation * Quaternion.Euler(10f, 20f, 30f));
             Check("it shows at once", d <= 0.01, $"{d:G3} deg");
             var dumped = DumpBone(h, f.A, bone);
@@ -148,12 +147,14 @@ public static partial class AdvancedPoseTest
             string block = Block(h, f.A).ToJson();
             h.Ok(new { cmd = "timeline.play" }, "play");
             var wp = 0d; var wr = 0d; var ws = 0d; string w = "";
+            int cmp = 0;
             for (int k = 0; k < 10; k++)
             {
                 h.Frames(30);
-                foreach (var b in bones) Composed(f.RA, f.RB, b, corr, true, ref wp, ref wr, ref ws, ref w);
+                foreach (var b in bones) if (Composed(f.RA, f.RB, b, corr, true, ref wp, ref wr, ref ws, ref w)) cmp++;
             }
-            Check("FK ∘ correction while it plays", wp <= 1e-5 && wr <= 0.01 && ws <= 1e-5, $"pos {wp:G3} rot {wr:G3} scale {ws:G3} ({w})");
+            Check("FK ∘ correction while it plays", bones.Length > 0 && cmp == 10 * bones.Length && wp <= 1e-5 && wr <= 0.01 && ws <= 1e-5,
+                $"{cmp} of {10 * bones.Length} compared, pos {wp:G3} rot {wr:G3} scale {ws:G3} ({w})");
             var st = h.Ok(new { cmd = "timeline.status" }, "status");
             Check("the tracks hold values, none suspended", (string)st["state"] == "playing" && (int)st["suspended"] == 0 && (int)st["activeTracks"] > 0, Short(h.LastText));
 
@@ -171,20 +172,21 @@ public static partial class AdvancedPoseTest
             st = h.Ok(new { cmd = "timeline.status" }, "status");
             Check("the edit while it is paused suspends nothing", (string)st["state"] == "paused" && (int)st["suspended"] == 0, Short(h.LastText));
             h.Frames(3);
-            wp = wr = ws = 0;
-            foreach (var b in bones) Composed(f.RA, f.RB, b, corr, true, ref wp, ref wr, ref ws, ref w);
-            Check("composed while it is paused", wp <= 1e-5 && wr <= 0.01 && ws <= 1e-5, $"pos {wp:G3} rot {wr:G3} scale {ws:G3} ({w})");
+            wp = wr = ws = 0; cmp = 0;
+            foreach (var b in bones) if (Composed(f.RA, f.RB, b, corr, true, ref wp, ref wr, ref ws, ref w)) cmp++;
+            Check("composed while it is paused", bones.Length > 0 && cmp == bones.Length && wp <= 1e-5 && wr <= 0.01 && ws <= 1e-5,
+                $"{cmp} of {bones.Length} compared, pos {wp:G3} rot {wr:G3} scale {ws:G3} ({w})");
             Check("the block holds what the commands set", Block(h, f.A).ToJson() == block);
 
             // the bake
-            var fk0 = (h.Session.Model.Find(f.A).State as CharaNodeState).Fk.Bones.Count;
             var sp = h.Ok(new { cmd = "timeline.stop", bake = true }, "timeline.stop {bake}");
             Check("the bake wrote FK values", (int)sp["baked"] > 0, Short(h.LastText));
             Check("the bake leaves the block", Block(h, f.A).ToJson() == block);
             h.Frames(3);
-            wp = wr = ws = 0;
-            foreach (var b in bones) Composed(f.RA, f.RB, b, corr, true, ref wp, ref wr, ref ws, ref w);
-            Check("after the bake: FK ∘ correction", wp <= 1e-5 && wr <= 0.01 && ws <= 1e-5, $"pos {wp:G3} rot {wr:G3} scale {ws:G3} ({w})");
+            wp = wr = ws = 0; cmp = 0;
+            foreach (var b in bones) if (Composed(f.RA, f.RB, b, corr, true, ref wp, ref wr, ref ws, ref w)) cmp++;
+            Check("after the bake: FK ∘ correction", bones.Length > 0 && cmp == bones.Length && wp <= 1e-5 && wr <= 0.01 && ws <= 1e-5,
+                $"{cmp} of {bones.Length} compared, pos {wp:G3} rot {wr:G3} scale {ws:G3} ({w})");
         }
         finally { f.Dispose(); }
     }

@@ -67,7 +67,7 @@ namespace HS2Next.Scenes.Runtime
                 for (int g = 0; g < IkGroupInfo.Count; g++) if (IkCharacter.Flag(st.Ik.Groups, (IkGroup)g)) groups.Add((IkGroup)g);
             var sets = new List<(string, object)> { ("chara.ik.enabled", on) };
             if (on && IkOptions.Exclusive && st.Fk.Enabled) sets.Add(("chara.fk.enabled", false));
-            return Run(id, st, sets, Missing(id, st, TargetsOf(groups)), o.Label ?? "IK", o);
+            return Run(id, sets, Missing(id, st, TargetsOf(groups)), o.Label ?? "IK", o);
         }
 
         /// <summary>`chara.ik.groups.&lt;g&gt;` (capturing the group's missing targets when it becomes applied).</summary>
@@ -83,7 +83,7 @@ namespace HS2Next.Scenes.Runtime
             var sets = list.Select(g => (GroupPath(g), (object)on)).ToList();
             var capture = new List<IkGroup>();
             if (on && st.Ik.Enabled) capture.AddRange(list.Where(g => !IkCharacter.Flag(st.Ik.Groups, g)));
-            return Run(id, st, sets, Missing(id, st, TargetsOf(capture)), o.Label ?? "IK", o);
+            return Run(id, sets, Missing(id, st, TargetsOf(capture)), o.Label ?? "IK", o);
         }
 
         /// <summary>
@@ -119,7 +119,7 @@ namespace HS2Next.Scenes.Runtime
                 add.Remove(i);
                 sets.Add((TargetPath(i), ToModel(i, pos, rot)));
             }
-            return Run(id, st, sets, add, o.Label ?? "IK targets", o);
+            return Run(id, sets, add, o.Label ?? "IK targets", o);
         }
 
         static IEnumerable<int> TargetsOf(IEnumerable<IkGroup> groups) => groups.SelectMany(g => IkGroupInfo.TargetsOf(g)).Select(t => (int)t).Distinct();
@@ -144,7 +144,7 @@ namespace HS2Next.Scenes.Runtime
             return add;
         }
 
-        CommandResult Run(string id, CharaNodeState st, List<(string path, object value)> sets, Dictionary<int, IkTarget> add, string label, ExecuteOptions o)
+        CommandResult Run(string id, List<(string path, object value)> sets, Dictionary<int, IkTarget> add, string label, ExecuteOptions o)
         {
             LastCaptured = add.Keys.OrderBy(i => i).Select(i => IkTargets.Names[i]).ToList();
             CommandResult res = null;

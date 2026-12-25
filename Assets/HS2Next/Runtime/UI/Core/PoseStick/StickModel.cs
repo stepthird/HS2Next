@@ -1,7 +1,7 @@
 // Stick-figure thumbnails of pose files: the joints a figure is drawn from, the rest
 // skeleton of one sex as plain data (read from the user's install by the app and cached under its Cache folder; never
-// shipped), and a forward-kinematics evaluation of that skeleton with local-rotation overrides (the fallback where the
-// bones-only rig of the app cannot be built, and the plain-Mono tests). Unity-free (System only).
+// shipped), and a forward-kinematics evaluation of that skeleton with local-rotation overrides (for the plain-Mono tests
+// and as a check of the app's bones-only rig, on which the thumbnails are always posed). Unity-free (System only).
 //
 // Conventions as the engine's: Y up, the character faces +Z (its left side at -X), Euler angles in degrees applied about Z, then X, then Y; a
 // bone's world matrix is its parent's times its local translation · rotation · scale.
@@ -22,8 +22,6 @@ namespace HS2Next.UI.Core
         public static StickVec operator -(StickVec a, StickVec b) => new StickVec(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
         public static StickVec operator *(StickVec a, double s) => new StickVec(a.X * s, a.Y * s, a.Z * s);
         public double Length => Math.Sqrt(X * X + Y * Y + Z * Z);
-        public static double Dot(StickVec a, StickVec b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
-        public static StickVec Lerp(StickVec a, StickVec b, double t) => new StickVec(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t, a.Z + (b.Z - a.Z) * t);
         public override string ToString() => string.Format(CultureInfo.InvariantCulture, "({0:0.####}, {1:0.####}, {2:0.####})", X, Y, Z);
     }
 
@@ -99,13 +97,6 @@ namespace HS2Next.UI.Core
 
         /// <summary>The head circle's radius in units of the neck → head distance at rest.</summary>
         public const double HeadRadius = 1.30;
-
-        public static StickSide SideOf(int joint)
-        {
-            if (joint >= ShoulderL && joint <= HandTipL || joint >= LegUpL && joint <= ToesL) return StickSide.Left;
-            if (joint >= ShoulderR && joint <= HandTipR || joint >= LegUpR && joint <= ToesR) return StickSide.Right;
-            return StickSide.Centre;
-        }
     }
 
     /// <summary>A segment between two joints, in one of the figure's chains (spine, two arms, two legs).</summary>
@@ -425,8 +416,5 @@ namespace HS2Next.UI.Core
             }
             return r;
         }
-
-        /// <summary>The world matrix (row-major 3 × 4) of transform <paramref name="i"/> after the last Evaluate.</summary>
-        public double[] WorldOf(int i) => world[i];
     }
 }

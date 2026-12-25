@@ -100,6 +100,7 @@ Shader "HS2Next/AIT Skin True"
             HLSLPROGRAM
             #pragma vertex HS2SkinShadowVert
             #pragma fragment HS2SkinClipFrag
+            #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #define HS2_SKIN_BODY
             #define HS2_SKIN_SHADOW
             #include "HS2NextSkin.hlsl"

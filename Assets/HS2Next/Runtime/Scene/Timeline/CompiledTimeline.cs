@@ -19,6 +19,10 @@ namespace HS2Next.Scenes.Timeline
         public bool Enabled = true;
         /// <summary>The request object (any JSON as stored; an invalid one never runs).</summary>
         public JToken Do;
+        /// <summary>The UTF-8 bytes of <see cref="Do"/>'s canonical JSON text when the maker of this input measured them
+        /// (TimelineCompiler, through TimelineEvent.Problem); null: the compile measures them itself. The size rule applies to
+        /// this number.</summary>
+        public int? CanonicalBytes;
     }
 
     /// <summary>The rules of a timed command's request.</summary>
@@ -32,14 +36,33 @@ namespace HS2Next.Scenes.Timeline
         /// <c>cmd</c> (a non-empty string), an <c>id</c> member, a command that replaces or edits the Timeline, or more
         /// than 64 KiB of JSON.
         /// </summary>
-        public static string Problem(JToken doToken)
+        public static string Problem(JToken doToken) => Problem(doToken, null);
+
+        /// <summary>
+        /// <see cref="Problem(JToken)"/> with the size rule applied to <paramref name="canonicalBytes"/> when the caller measured
+        /// the request's canonical JSON already (null: measured here).
+        /// </summary>
+        public static string Problem(JToken doToken, int? canonicalBytes)
         {
             if (!(doToken is JObject o)) return "the request is not an object";
             string why = TimelineEvent.CheckDo(o);
             if (why != null) return why;
-            if (new TimelineEvent(null, 0, o).DoBytes > TimelineLimits.MaxDoBytes) return "the request is over " + TimelineLimits.MaxDoBytes + " bytes";
+            int size;
+            if (canonicalBytes.HasValue) size = canonicalBytes.Value;
+            else
+            {
+                System.Threading.Interlocked.Increment(ref sizeMeasures);
+                size = new TimelineEvent(null, 0, o).DoBytes;
+            }
+            if (size > TimelineLimits.MaxDoBytes) return "the request is over " + TimelineLimits.MaxDoBytes + " bytes";
             return null;
         }
+
+        static long sizeMeasures;
+
+        /// <summary>The requests whose canonical size <see cref="Problem(JToken, int?)"/> measured itself since the start
+        /// (diagnostics; read by tests).</summary>
+        public static long SizeMeasures => System.Threading.Interlocked.Read(ref sizeMeasures);
 
         /// <summary>
         /// The bridge request of a run: the members of <paramref name="doObject"/> in order, then <c>undo: false</c> unless it
@@ -76,7 +99,6 @@ namespace HS2Next.Scenes.Timeline
             {
                 var t = this.tracks[i] ?? throw new ArgumentException("track " + i + " is null");
                 t.Index = i;
-                KeyCount += t.KeyCount;
                 if (t.State == TimelineTrackState.UnknownType || t.State == TimelineTrackState.BadTarget) continue;
                 // One track per channel: a later track of a channel (enabled or not) stays inactive.
                 if (!seen.Add(TimelineChannel.KeyOf(t.NodeId, t.ChannelPath))) t.State = TimelineTrackState.DuplicateChannel;
@@ -88,7 +110,7 @@ namespace HS2Next.Scenes.Timeline
                 if (e != null)
                 {
                     EventCount++;
-                    if (e.Enabled && e.Id != null && TimelineEventRules.Problem(e.Do) == null)
+                    if (e.Enabled && e.Id != null && TimelineEventRules.Problem(e.Do, e.CanonicalBytes) == null)
                         runs.Add(new TimelineEventRun(index, e.Id, e.T, TimelineEventRules.Request((JObject)e.Do, e.Id)));
                 }
                 index++;
@@ -103,8 +125,6 @@ namespace HS2Next.Scenes.Timeline
         public bool Loop { get; }
         public bool Autoplay { get; }
         public IReadOnlyList<CompiledTrack> Tracks => tracks;
-        /// <summary>Keys of every track.</summary>
-        public int KeyCount { get; }
         /// <summary>Stored events (every one, also those that never run).</summary>
         public int EventCount { get; }
         /// <summary>The events that can run, in firing order.</summary>

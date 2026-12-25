@@ -1,7 +1,8 @@
 // The shaders a material edit can pick: the replacements of ShaderMap whose name starts with
 // HS2Next/, without the mosaic shaders, the hidden and UI ones, and the ones that need inputs only a hook fills. An item stores the
-// picked name itself. The list is computed once, on first use, from what Shader.Find returns; a graphics device must be able to
-// run the shader, and a run without one takes what it finds.
+// picked name itself. The list is computed on first use, and again after a shader supply or withdrawal that touches an HS2Next/
+// name (ShaderMap calls Reset), from what Shader.Find returns; a graphics device must be able to run the shader, and a run
+// without one takes what it finds.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -54,7 +55,7 @@ namespace HS2Next
         /// <summary>The entry of a name, or null.</summary>
         public static Candidate Find(string name) { Build(); return name != null && byName.TryGetValue(name, out var c) ? c : null; }
 
-        /// <summary>Forgets the list (the shader map's supplies changed; tests).</summary>
+        /// <summary>Forgets the list (ShaderMap: a supply or withdrawal touched an HS2Next/ name; tests).</summary>
         public static void Reset() { all = null; byName = null; LeftOut.Clear(); }
 
         static bool Hooked(string name)
@@ -87,7 +88,8 @@ namespace HS2Next
                 list.Add(new Candidate
                 {
                     Name = name, Label = name.Substring(Prefix.Length), Family = family.Count > 0 ? family[0] : "HS2Next", Queue = sh.renderQueue, Shader = sh,
-                    Keywords = sh.keywordSpace.keywords.Where(k => !k.isOverridable).Select(k => k.name).ToArray(),
+                    // the tear look's mark (Phase 7.3a) is set by the cloth runtime alone: not a keyword an edit picks
+                    Keywords = sh.keywordSpace.keywords.Where(k => !k.isOverridable && !TearLookNames.IsKeyword(k.name)).Select(k => k.name).ToArray(),
                 });
             }
             all = list;

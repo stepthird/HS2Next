@@ -31,7 +31,7 @@ public static partial class BridgeCoreTest
     static readonly string[] C50Reads = { "script.list", "script.get", "script.status", "chara.accessoryAxis" };
     static readonly string[] C50Files = { "script.export" };
     /// <summary>Commands, experimental ones and parity names of the registry with this phase's commands in.</summary>
-    const int C50Total = 265, C50Experimental = 107, C50Parity = 111;
+    const int C50Total = 313, C50Experimental = 155, C50Parity = 111;
 
     /// <summary>The name and the default of each argument, in order, as the spec's table gives them (script.play's strict is the envelope's).</summary>
     static readonly Dictionary<string, (string name, object value)[]> C50Args = new Dictionary<string, (string, object)[]>
@@ -145,7 +145,6 @@ public static partial class BridgeCoreTest
             C50Import(c, x);
         }
         finally { C50Clear(c); }
-        C50Clear(c);
         try { C50Request(c); }
         finally { C50Clear(c); }
     }
@@ -220,8 +219,8 @@ public static partial class BridgeCoreTest
         c.Check(ScriptCommands.Names.SequenceEqual(C50Script), "JS1: ScriptCommands.Names = the spec's 16, in its order", string.Join(", ", ScriptCommands.Names));
         c.Check(names.All(CoreCommands.AllNames.Contains), "JS9: all in CoreCommands.AllNames");
         var groups = CoreCommands.Groups.ToList();
-        c.Check(groups.Last() == "script" && ScriptCommands.GroupName == "script" && ScriptedCommands.GroupName == "script" && CkGroups.Contains("script"),
-            "JS9: the group script is the last of CoreCommands.Groups, a convention group, and both files declare it", string.Join(", ", groups));
+        c.Check(groups.Contains("script") && ScriptCommands.GroupName == "script" && ScriptedCommands.GroupName == "script" && CkGroups.Contains("script"),
+            "JS9: the group script is in CoreCommands.Groups, a convention group, and both files declare it", string.Join(", ", groups));
         c.Check(ScriptCommands.Since == "1.3.0" && ScriptedCommands.Since69 == ScriptCommands.Since, "JS9: one Since for the group: ScriptCommands.Since 1.3.0, ScriptedCommands.Since69 the same", ScriptCommands.Since + " / " + ScriptedCommands.Since69);
         var par = CoreCommands.ParityNames.ToList();
         c.Check(C50Generic.All(par.Contains) && ScriptedCommands.ParityNames.SequenceEqual(C50Generic) && par.Count == C50Parity && C50Script.All(n => !par.Contains(n)),
@@ -448,6 +447,15 @@ public static partial class BridgeCoreTest
         c.Check((string)sw["code"] == BridgeCodes.Unavailable && ((string)sw["error"] ?? "").Contains(ScriptFindings.StoreWrite), "JS2: the store unwritable: unavailable naming script.storeWrite", Ctx.Short(c.LastText));
         File.Delete(C50Store(c));
         c.Info("JS2: busy (a recording of another caller) needs a graphics device: not run here (the player's refusal, P's rows)");
+        // JP10: script.play as a member of a client batch is refused up front (bad_args), nothing loaded
+        c.Ok(new { cmd = "scene.new" }, "(a new scene)");
+        string pb = C50Set(c, C50Doc("in a batch", null, "[]", "[{\"cmd\":\"camera.get\"}]", null, null, null, 2), "JP10: a script with a set-up step camera.get");
+        int nb = W1UndoCount(c);
+        var br = c.Call(new { cmd = "batch", cmds = new object[] { new { cmd = "script.play", script = pb } } });
+        var m0 = (br["results"] as JArray)?.OfType<JObject>().FirstOrDefault();
+        c.Check(m0 != null && m0.Value<bool?>("ok") == false && (string)m0["code"] == BridgeCodes.BadArgs && ((string)m0["error"] ?? "").Contains("inside a batch"),
+            "JP10: script.play inside a batch: bad_args naming the batch", Ctx.Short(c.LastText));
+        c.Check(C50Model(x).Timeline == null && W1UndoCount(c) == nb, "JP10: nothing changed (no Timeline loaded, no history entry)", (C50Model(x).Timeline != null ? "a Timeline, " : "") + (W1UndoCount(c) - nb) + " entries");
         c.Ok(new { cmd = "scene.new" }, "(a new scene)");
     }
 
@@ -553,8 +561,6 @@ public static partial class BridgeCoreTest
     }
 
     // ---------------------------------------------------------------- JS3: borrow
-
-    static double[] C50Times(JObject track) => (track?["keys"] as JArray)?.Select(k => (double)k["t"]).ToArray() ?? new double[0];
 
     static void C50Borrow(Ctx c, C50Fix x)
     {
@@ -731,7 +737,7 @@ public static partial class BridgeCoreTest
         c.Ok(new { cmd = "script.cast", script = f2, roles = new Dictionary<string, object> { ["p"] = i2 } }, "JB4: cast");
         c.Ok(new { cmd = "script.play", script = f2, load = false }, "JB4: the file's Timeline loaded from its second script");
         c.Ok(new { cmd = "script.stop" }, "(stopped)");
-        c.Ok(new { cmd = "scene.save", name = "c50_import", overwrite = true, clock = "2026-11-08T00:00:00Z" }, "JB4: saved");
+        var saved = c.Ok(new { cmd = "scene.save", name = "c50_import", overwrite = true, clock = "2026-11-08T00:00:00Z" }, "JB4: saved");
         // the importing scene: a script with the shared id, loaded
         c.Ok(new { cmd = "scene.new" }, "JB4: the importing scene");
         string mine = W1AddItem(c, "JB4: an item of its own");
@@ -764,10 +770,11 @@ public static partial class BridgeCoreTest
         c.Check(C50Scripts(x) == scriptsBefore && C50Count(x) == before && addedNodes.All(n => s.Model.Find(n) == null), "JB4: undo removes the imported scripts with the nodes");
         c.Ok(new { cmd = "redo" }, "JB4: redo");
         c.Check(C50Count(x) == before + 2, "JB4: redo brings them back", C50Count(x) + "");
-        var r2 = c.Ok(new { cmd = "scene.import", path = "c50_import.hs2nscene" }, "JB4: imported again");
+        c.Ok(new { cmd = "scene.import", path = "c50_import.hs2nscene" }, "JB4: imported again");
         var ids = s.Model.Scripts.Scripts.Select(z => z.Id).ToList();
         c.Check(ids.Count == before + 4 && ids.Distinct().Count() == ids.Count, "JB4: imported twice: every id distinct", string.Join(", ", ids));
         c.Ok(new { cmd = "scene.new" }, "(a new scene)");
+        DropSavedScene(saved);
     }
 
     // ---------------------------------------------------------------- JS7: ctx.Request from a plugin, the bridge off

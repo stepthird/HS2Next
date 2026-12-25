@@ -10,7 +10,8 @@
 //   Pick      while the tab's «Pick in view» is on: small spheres, drawn on top, at the bones of AdvancedPoseTab.PickRows (grey, corrected
 //             yellow, selected the hover colour). A click selects, after every FK, IK and look handle: those keep their priority. While
 //             the pick is off nothing here draws and nothing is hit-tested. The option view.kinematicHandles hides the spheres too.
-//             The popup of a constraint's bone runs the same pick on the node it names, selected or not, and takes the click itself.
+//             The popup of a constraint's bone runs the same pick on the node it names, selected or not, and takes the click itself;
+//             its spheres show and take clicks also while view gizmos are hidden.
 //   State     BoneHandleStates: the spheres' and the shown handle's axis tips' panel positions (ui.state gizmo.handles).
 using System.Collections.Generic;
 using HS2Next.Save;
@@ -148,6 +149,15 @@ namespace HS2Next.UI.Gizmos
 
         string BonePickAddress(string address) => (ConstraintBonePick.Node ?? ctx.Selection.Primary) + "/" + BoneSubKind + "/" + address;
 
+        /// <summary>Whether <paramref name="s"/> equals prefix + address (ordinal), without building that string.</summary>
+        static bool IsPickAddress(string s, string prefix, string address)
+        {
+            address = address ?? "";
+            return s != null && s.Length == prefix.Length + address.Length
+                && string.CompareOrdinal(s, 0, prefix, 0, prefix.Length) == 0
+                && string.CompareOrdinal(s, prefix.Length, address, 0, address.Length) == 0;
+        }
+
         /// <summary>The nearest sphere within 8 logical px, as a Sub handle.</summary>
         bool BonePickHit(Vector2 p, out GizmoHandle h)
         {
@@ -171,21 +181,22 @@ namespace HS2Next.UI.Gizmos
             return true;
         }
 
-        void BoneDraws(GizmoPass pass, Camera cam)
+        void BoneDraws(GizmoPass pass)
         {
             int n = 0;
             var picks = BonePicks();
             if (picks != null)
             {
                 string sub = ctx.SubSelection;
+                string hover = HoverHandle.Kind == HandleKind.Sub ? HoverHandle.Sub : null;
+                string prefix = (ConstraintBonePick.Node ?? ctx.Selection.Primary) + "/" + BoneSubKind + "/";   // BonePickAddress without the address
                 float k = Mathf.Lerp(0.5f, 1.5f, ctx.Options.Float(OptionDefs.GizmoFkSize)) * PickSizeFactor;
                 for (int i = 0; i < picks.Count; i++)
                 {
                     var b = picks[i];
                     if (!b.Bone) continue;
                     var pos = b.Bone.position;
-                    string addr = BonePickAddress(b.Address);
-                    bool on = addr == sub || (HoverHandle.Kind == HandleKind.Sub && HoverHandle.Sub == addr);
+                    bool on = IsPickAddress(sub, prefix, b.Address) || IsPickAddress(hover, prefix, b.Address);
                     pass.Add(new GizmoDraw { Mesh = GizmoMeshes.Sphere, Matrix = Matrix4x4.TRS(pos, Quaternion.identity, Vector3.one * (8 * WorldPerPx(pos) * k)), Color = on ? HoverColor : b.Corrected ? PickCorrected : PickColor });
                     n++;
                 }
@@ -201,8 +212,9 @@ namespace HS2Next.UI.Gizmos
         /// </summary>
         public void BoneHandleStates(List<Dictionary<string, object>> l)
         {
-            if (ctx.Runtime == null || !ctx.Options.Bool(OptionDefs.ViewGizmos)) return;
-            var picks = BonePicks();
+            if (ctx.Runtime == null) return;
+            bool gizmos = ctx.Options.Bool(OptionDefs.ViewGizmos);
+            var picks = gizmos || ConstraintBonePick.On ? BonePicks() : null;   // a constraint's pick shows with gizmos hidden
             if (picks != null)
                 for (int i = 0; i < picks.Count; i++)
                 {
@@ -211,7 +223,7 @@ namespace HS2Next.UI.Gizmos
                     var sp = ToPanel(b.Bone.position);
                     if (sp.z > 0) l.Add(new Dictionary<string, object> { ["sub"] = BonePickAddress(b.Address), ["kind"] = "bone", ["panel"] = P2(sp) });
                 }
-            if (!Cam || !TryTarget(out var t) || t.SubKind != BoneSubKind) return;
+            if (!gizmos || !Cam || !TryTarget(out var t) || t.SubKind != BoneSubKind) return;
             var tool = ToolFor(t);
             if (tool == GizmoTool.Select) return;
             var axes = AxesFor(t, tool);

@@ -1,7 +1,7 @@
 // The part resolver of a document build: every reference was resolved once by the
-// importer, so the build looks the stored `guid#id` up in the catalog by part key and never runs
-// the card path's property matching or (category, slot) scan. Missing content falls back like the card path (the
-// assembler's own fallbacks) and is listed: part.missingMod (GUID not installed), part.missing (installed GUID or the
+// importer, so the build looks the stored `guid#id` up in the catalog by part key and never matches
+// card properties or scans (category, slot) itself. Missing content takes the assembler's own fallbacks
+// and is listed: part.missingMod (GUID not installed), part.missing (installed GUID or the
 // base game without the row), part.unresolved (hs2.unresolved#v). Installing the mod later repairs the build.
 using System;
 using System.Collections.Generic;
@@ -69,8 +69,6 @@ namespace HS2Next.Chara.Documents
         /// <summary>The kinds of missing content this resolver records.</summary>
         public static bool IsResolverKind(string kind) => kind == "part.missing" || kind == "part.missingMod" || kind == "part.unresolved";
 
-        public bool TryGetPart(string key, out Part p) => parts.TryGetValue(key ?? "", out p);
-
         public ListEntry Resolve(int category, int rawId, string property, string part)
         {
             if (part == null) return catalog?.GetEntry(category, ContentId.Vanilla(rawId));
@@ -98,7 +96,7 @@ namespace HS2Next.Chara.Documents
             }
             string guid = id.SourceGuid;
             if (cat == PatternCategory && id.Id == KcoxPatternId && string.Equals(guid, KcoxGuid, StringComparison.OrdinalIgnoreCase))
-                return null;   // the KCOX applier draws Pattern_<k>_<n>, as the card path
+                return null;   // the KCOX applier draws Pattern_<k>_<n>
             if (string.Equals(guid, UnresolvedGuid, StringComparison.OrdinalIgnoreCase))
             {
                 AddMissing("part.unresolved", null, p, "id " + id.Id + " could not be resolved at import");

@@ -1035,8 +1035,8 @@ namespace HS2Next.Save.Tests
 
         static void WF5(TestRunner t)
         {
-            t.Check(SaveFormats.WetVersion == 5 && SaveFormats.SupportedVersion == 5 && CoreMigrationRegistry.Default.Supported == 5 && SaveFormats.MinReaderVersion == 1 && SaveFormats.FormatVersion == 1,
-                "WF5: the block at revision 5, S = 5, minReaderVersion 1, the base revision 1");
+            t.Check(SaveFormats.WetVersion == 5 && SaveFormats.SupportedVersion == 6 && CoreMigrationRegistry.Default.Supported == 6 && SaveFormats.MinReaderVersion == 1 && SaveFormats.FormatVersion == 1,
+                "WF5: the block at revision 5, S = 6 (7.1 added revision 6), minReaderVersion 1, the base revision 1");
             t.Throws<InvalidOperationException>(() => new CoreMigrationRegistry(5, CoreMigrationRegistry.Empty(1), CoreMigrationRegistry.Empty(2), CoreMigrationRegistry.Empty(3)), "WF5: a registry of 5 without the migration 4 → 5 has a gap");
             t.Equal(4, CoreMigrationRegistry.Empty(4).From, "WF5: the step is From 4");
             var manifest = JObject.Parse(InfraFixtures.ManifestJson("hs2next.scene", 4));
@@ -1075,9 +1075,9 @@ namespace HS2Next.Save.Tests
             var v5 = InfraFixtures.Repack(b0, m => InfraFixtures.EditJson(m, "manifest.json", j => j["formatVersion"] = 5), "scene.json");
             var l5 = SceneContainer.Load(v5, LOpts());
             t.Check(l5.Ok && !l5.NewerFormat && l5.Findings.Count == 0, "WF5: revision 5 is this reader's own");
-            var v6 = InfraFixtures.Repack(b0, m => InfraFixtures.EditJson(m, "manifest.json", j => j["formatVersion"] = 6), "scene.json");
-            var l6 = SceneContainer.Load(v6, LOpts());
-            t.Check(l6.Ok && l6.NewerFormat && l6.Findings.Count == 1 && l6.Findings[0].Code == "manifest.newerFormat" && l6.Findings[0].Message.Contains("format 6 is newer than 5"), "WF5: revision 6 is newer (" + l6 + ")");
+            var v7 = InfraFixtures.Repack(b0, m => InfraFixtures.EditJson(m, "manifest.json", j => j["formatVersion"] = 7), "scene.json");
+            var l7 = SceneContainer.Load(v7, LOpts());
+            t.Check(l7.Ok && l7.NewerFormat && l7.Findings.Count == 1 && l7.Findings[0].Code == "manifest.newerFormat" && l7.Findings[0].Message.Contains("format 7 is newer than 6"), "WF5: revision 7 is newer (7.1 added revision 6) (" + l7 + ")");
         }
 
         // ---------------- WF6, as far as this reader can show it ----------------

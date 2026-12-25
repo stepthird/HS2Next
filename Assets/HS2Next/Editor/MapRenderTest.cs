@@ -246,12 +246,13 @@ public static class MapRenderTest
         yield return null;
     }
 
-    /// <summary>Mirrors outside the comparison view: a camera 2.5 m in front of the first mirror (its plane normal), looking at
+    /// <summary>Mirrors outside the comparison view: a camera 2.5 m in front of the first mirror with a _ReflectionTex slot (its plane normal), looking at
     /// it from slightly above; the full view and the mirror-only masks as in the family checks.</summary>
     static void MirrorView(string name, MapRealization map, Camera cam, List<Renderer> mine, int mirrors0)
     {
-        var m = map.Structure.Mirrors.FirstOrDefault(x => x.Stub && x.Renderer && x.Renderer.enabled && x.Renderer.gameObject.activeInHierarchy);
-        if (m.Renderer == null) { Info("mirror: no active mirror"); return; }
+        var m = map.Structure.Mirrors.FirstOrDefault(x => x.Stub && x.Renderer && x.Renderer.enabled && x.Renderer.gameObject.activeInHierarchy
+            && x.Renderer.sharedMaterials.Any(mt => mt && mt.HasProperty("_ReflectionTex")));
+        if (m.Renderer == null) { Info("mirror: no active mirror with a _ReflectionTex slot"); return; }
         var t0 = cam.transform.position; var r0 = cam.transform.rotation;
         try
         {

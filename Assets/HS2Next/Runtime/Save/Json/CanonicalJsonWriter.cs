@@ -29,6 +29,8 @@ namespace HS2Next.Save
         }
 
         static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+        /// <summary>StreamWriter buffer of the byte helpers (chars); the sink is a MemoryStream, so a small one suffices.</summary>
+        const int WriterBuffer = 1024;
 
         readonly TextWriter text;
         readonly JsonTextWriter jw;
@@ -63,7 +65,7 @@ namespace HS2Next.Save
         public static byte[] ToBytes(string entry, Action<CanonicalJsonWriter> body, ISet<string> guids = null)
         {
             var ms = new MemoryStream();
-            using (var sw = new StreamWriter(ms, Utf8, 1 << 16, true) { NewLine = "\n" })
+            using (var sw = new StreamWriter(ms, Utf8, WriterBuffer, true) { NewLine = "\n" })
             using (var w = new CanonicalJsonWriter(sw, entry))
             {
                 body(w);
@@ -82,7 +84,7 @@ namespace HS2Next.Save
         public static byte[] ToDocumentBytes(string entry, Action<CanonicalJsonWriter> body, ISet<string> guids = null)
         {
             var ms = new MemoryStream();
-            using (var sw = new StreamWriter(ms, Utf8, 1 << 16, true) { NewLine = "\n" })
+            using (var sw = new StreamWriter(ms, Utf8, WriterBuffer, true) { NewLine = "\n" })
             using (var w = new CanonicalJsonWriter(sw, entry))
             {
                 try
@@ -451,7 +453,9 @@ namespace HS2Next.Save
         static bool IsLineElement(JToken t) =>
             t.Type == JTokenType.Integer || t.Type == JTokenType.Float || t.Type == JTokenType.Boolean || t.Type == JTokenType.Null;
 
-        string ScalarText(JToken t, string path)
+        /// <summary>Text of a line element; <paramref name="index"/> is its index in a one-line array, or -1 for the value
+        /// itself (used only for the JSON path of a NonFinite error).</summary>
+        string ScalarText(JToken t, int index)
         {
             switch (t.Type)
             {
@@ -462,7 +466,7 @@ namespace HS2Next.Save
                     return v is BigInteger bi ? bi.ToString(CultureInfo.InvariantCulture) : Convert.ToInt64(v, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
                 case JTokenType.Float:
                     double d = Convert.ToDouble(((JValue)t).Value, CultureInfo.InvariantCulture);
-                    if (double.IsNaN(d) || double.IsInfinity(d)) throw Bad(SaveErrorCode.NonFinite, "non-finite number", path);
+                    if (double.IsNaN(d) || double.IsInfinity(d)) throw Bad(SaveErrorCode.NonFinite, "non-finite number", index < 0 ? Path : Path + "[" + index + "]");
                     return JsonText.F64(d);
                 default: throw new InvalidOperationException("not a line element: " + t.Type);
             }
@@ -493,12 +497,11 @@ namespace HS2Next.Save
                     if (line)
                     {
                         BeforeValue();
-                        string basePath = Path;
                         var sb = new StringBuilder("[");
                         for (int i = 0; i < arr.Count; i++)
                         {
                             if (i > 0) sb.Append(", ");
-                            sb.Append(ScalarText(arr[i], basePath + "[" + i + "]"));
+                            sb.Append(ScalarText(arr[i], i));
                         }
                         RawLine(sb.Append(']'));
                         return;
@@ -517,7 +520,7 @@ namespace HS2Next.Save
                 case JTokenType.Integer:
                 case JTokenType.Float:
                     BeforeValue();
-                    jw.WriteRawValue(ScalarText(t, Path));
+                    jw.WriteRawValue(ScalarText(t, -1));
                     return;
                 case JTokenType.String:
                     Str((string)t);

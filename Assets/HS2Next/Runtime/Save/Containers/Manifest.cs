@@ -27,8 +27,8 @@ namespace HS2Next.Save
         /// <c>state.nippleThroughClothes</c>, revision 4 (after 1.2.0) the scene's <c>timeline</c> and <c>constraints</c>, a character
         /// node's <c>advancedPose</c> and the <c>materialOverrides</c> of an item and of the map, revision 5 (after 1.3.x) a character
         /// node's <c>wet</c> and <c>ragdoll</c>, the scene's <c>ragdoll</c>, an item node's <c>bake</c> and <c>cut</c>, the scene's <c>scripts</c> and a Timeline's
-        /// <c>script</c> (optional members; empty migrations).</summary>
-        public const int SupportedVersion = 5;
+        /// <c>script</c>, revision 6 (after 1.4.0, unpublished) a character node's <c>cloth</c> and the scene's <c>cloth</c> (optional members; empty migrations).</summary>
+        public const int SupportedVersion = 6;
         /// <summary>The revision of the clothes parts' inline <c>ext</c>: a file in which any part carries one is written as it.</summary>
         public const int ClothesPartExtVersion = 2;
         /// <summary>The revision of a character node's <c>state.nippleThroughClothes</c> (written only when false): a scene in
@@ -56,6 +56,9 @@ namespace HS2Next.Save
         /// <summary>The revision of a scene's <c>scripts</c> (written only when the scene has a script) and of its Timeline's <c>script</c> (written only
         /// when set): a scene with either is written as it.</summary>
         public const int ScriptVersion = 5;
+        /// <summary>The revision of a character node's <c>cloth</c> and of the scene's <c>cloth</c> (each written only when not empty): a scene with either is written as it.
+        /// Revision 5 is public since 1.4.0, so these members open revision 6.</summary>
+        public const int ClothVersion = 6;
         /// <summary>Written to <c>minReaderVersion</c>.</summary>
         public const int MinReaderVersion = 1;
         /// <summary>Written to <c>prerelease</c>: null since format v1 was frozen. Every later schema change is a new
@@ -247,11 +250,6 @@ namespace HS2Next.Save
             w.Leftovers(Unknown);
             w.EndObject();
         }
-
-        public ManifestExtEntry Clone() => new ManifestExtEntry
-        {
-            Ns = Ns, Scope = Scope, Root = Root, Version = Version, Required = Required, Unknown = Unknown?.Clone(),
-        };
 
         /// <summary>Sort key: (root, scope, ns) ordinal.</summary>
         public static int Compare(ManifestExtEntry a, ManifestExtEntry b)

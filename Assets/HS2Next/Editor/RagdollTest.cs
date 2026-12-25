@@ -40,7 +40,7 @@ public static partial class RagdollTest
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perGroup = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
     static readonly List<string> measurements = new List<string>();
-    static string[] only;
+    static TestOnly only;
 
     /// <summary>Catalog and Studio lists, built once by Run (shared by every host; never disposed by a part).</summary>
     static RuntimeServices services;
@@ -104,12 +104,13 @@ public static partial class RagdollTest
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perGroup.Clear(); measurements.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
     }
 
     static void End(string path, Stopwatch sw, string title)
     {
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perGroup.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -217,7 +218,7 @@ public static partial class RagdollTest
             for (int i = 0; i < n; i++) App.Frame(dt);
         }
 
-        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Info("host dispose threw: " + e.Message); } }
+        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Warn("host dispose threw: " + e); } }
     }
 
     static string UserDataDir => Path.Combine(OutDir, "userdata");

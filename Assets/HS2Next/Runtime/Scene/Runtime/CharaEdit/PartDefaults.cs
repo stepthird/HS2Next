@@ -4,15 +4,20 @@
 //   clothes, per colour group j = 1..3: base = defMainColor0j, pattern = defPtnIndex0j (a vanilla row of category 348;
 //     0 = none), patternColor = defPatternColor0j, gloss = defGloss0j, metallic = defMetallic0j, layout =
 //     (InverseLerp(20, 1, x), InverseLerp(20, 1, y), InverseLerp(−1, 1, z), InverseLerp(−1, 1, w)) of defLayout0j,
-//     rotation = InverseLerp(−1, 1, defRotation0j) (Unity's clamped InverseLerp, as the game)
+//     rotation = InverseLerp(−1, 1, defRotation0j) (Unity's clamped InverseLerp, as the game) (the rule of
+//     ClothesReport.DefaultsOf, shared with the realization)
 //   accessories, slots 1..3 when useColor0j: color = defColor0j, gloss = defGlossPower0j, metallic = defMetallicPower0j;
 //     slot 4 (the alpha renderers) when rendAlpha is not empty: defColor04 / defGlossPower04 / defMetallicPower04. Slots the
 //     prefab does not use, and smoothness (no prefab default; only hair-type accessories show it), take the format
-//     defaults (HS2 leaves them as they were; they have no visible effect on that prefab)
-//   hair decoration colours: acsDefColor[i] for the colours the prefab has, white for the rest (format default)
+//     defaults (HS2 leaves them as they were; they have no visible effect on that prefab) (the rule of
+//     AccessoryReport.DefaultsOf, shared with the realization)
+//   hair decoration colours: acsDefColor[i] for the colours the prefab has, white for the rest (format default) (the male
+//     variant for males)
 //   hair bundles (4.3): boneInfo's limits, base pose and default rates (TryHairBundles; the male variant for males)
-// The prefab is the row's MainAB / MainData (male clothes, categories 1xx: MainData02 when set, as the build). A row
-// without a prefab component (the "none" rows' p_dummy, unknown rows) answers false: the op keeps the colours and warns.
+// The prefab is the row's MainAB / MainData, MainData02 for a male when set in any list (EditContext.DataKey, the rule of
+// the build). The members that take a sex (hair colours, hair bundles, clothes facts) apply it with that sex; the others have
+// no sex and treat the male lists (1xx) as male and every other list as female. A row without a prefab component (the
+// "none" rows' p_dummy, unknown rows) answers false: the op keeps the colours and warns.
 using System;
 using System.Collections.Generic;
 using AIChara;
@@ -62,7 +67,7 @@ namespace HS2Next.Scenes.Runtime
                 try
                 {
                     var e = Catalog.GetEntry(category, key);
-                    var prefab = e != null ? Prefab(category, key) : null;
+                    var prefab = e != null ? Prefab(category, key, SexlessMale(category)) : null;
                     if (prefab) f = ReadAccessoryFacts(prefab, e, category, key.ToString());
                 }
                 catch (Exception ex) { Debug.LogWarning("part defaults: accessory facts " + category + " " + key + ": " + ex.Message); }
@@ -96,10 +101,34 @@ namespace HS2Next.Scenes.Runtime
             return f;
         }
 
-        public bool TryHairAccessoryColors(int category, string itemRef, out Color4[] colors)
+        // ---- hair decoration colours: acsDefColor of the row's prefab, MainData02 for males when set (as TryHairBundles and
+        //      the build). Cached per (category, row, male variant); handed out as copies.
+        readonly Dictionary<(int, ContentId, bool), Color4[]> hairColorCache = new Dictionary<(int, ContentId, bool), Color4[]>();
+
+        public bool TryHairAccessoryColors(int category, string itemRef, int sex, out Color4[] colors)
         {
-            var c = Get(category, itemRef, ReadHair) as Color4[];
-            colors = c != null ? (Color4[])c.Clone() : null;
+            colors = null;
+            if (!ContentId.TryParse(itemRef, out var key)) return false;
+            var e = Catalog.GetEntry(category, key);
+            if (e == null) return false;
+            string dk = HS2Next.Chara.Edit.EditContext.DataKey(e, sex == 0);
+            bool maleVariant = dk == "MainData02";
+            if (!hairColorCache.TryGetValue((category, key, maleVariant), out var v))
+            {
+                v = null;
+                try
+                {
+                    if (!string.IsNullOrEmpty(e[dk]) && e[dk] != "p_dummy")
+                    {
+                        Loads++;
+                        var prefab = Catalog.LoadTransient("maker:facts", () => Catalog.LoadAsset<GameObject>(e, "MainAB", dk));
+                        v = prefab ? ReadHair(prefab) as Color4[] : null;
+                    }
+                }
+                catch (Exception ex) { Debug.LogWarning("part defaults: hair colours " + category + " " + key + ": " + ex.Message); }
+                hairColorCache[(category, key, maleVariant)] = v;
+            }
+            colors = v != null ? (Color4[])v.Clone() : null;
             return colors != null;
         }
 
@@ -115,14 +144,13 @@ namespace HS2Next.Scenes.Runtime
             if (!ContentId.TryParse(itemRef, out var key)) return false;
             var e = Catalog.GetEntry(category, key);
             if (e == null) return false;
-            var d2 = e["MainData02"];
-            bool maleVariant = sex == 0 && !string.IsNullOrEmpty(d2) && d2 != "0";
+            string dk = HS2Next.Chara.Edit.EditContext.DataKey(e, sex == 0);
+            bool maleVariant = dk == "MainData02";
             if (!bundleCache.TryGetValue((category, key, maleVariant), out facts))
             {
                 facts = null;
                 try
                 {
-                    string dk = maleVariant ? "MainData02" : "MainData";
                     if (!string.IsNullOrEmpty(e[dk]) && e[dk] != "p_dummy")
                     {
                         Loads++;
@@ -153,29 +181,30 @@ namespace HS2Next.Scenes.Runtime
 
         static Vec3 V(Vector3 v) => new Vec3(v.x, v.y, v.z);
 
-        // ---- clothes facts (Phase 4.4 package B): the CmpClothes of the row's prefab (MainData02 for the male lists when set, as
+        // ---- clothes facts (Phase 4.4 package B): the CmpClothes of the row's prefab (MainData02 for a male when set, any list, as
         //      the build), its colour-set flags, useBreak, the option part object counts, the groups' renderers and material slots,
         //      the def / half objects, the defaults of the three sets (as TryClothesColors) and the row's Coordinate, NotBra and
-        //      StateType columns. Texture sizes and creators exist on a realization only (ClothesInfo). Cached per row; handed out
-        //      as copies. The sex does not change the prefab of a clothes row (the list decides), so it is not part of the key.
-        readonly Dictionary<(int, ContentId), ClothesKindFacts> clothesFactsCache = new Dictionary<(int, ContentId), ClothesKindFacts>();
+        //      StateType columns. Texture sizes and creators exist on a realization only (ClothesInfo). Cached per (category, row, male
+        //      variant); handed out as copies.
+        readonly Dictionary<(int, ContentId, bool), ClothesKindFacts> clothesFactsCache = new Dictionary<(int, ContentId, bool), ClothesKindFacts>();
 
         public bool TryClothesFacts(int category, string itemRef, int sex, out ClothesKindFacts facts)
         {
             facts = null;
             if (!ContentId.TryParse(itemRef, out var key)) return false;
-            if (!clothesFactsCache.TryGetValue((category, key), out var f))
+            var e = Catalog.GetEntry(category, key);
+            bool maleVariant = HS2Next.Chara.Edit.EditContext.DataKey(e, sex == 0) == "MainData02";
+            if (!clothesFactsCache.TryGetValue((category, key, maleVariant), out var f))
             {
                 f = null;
                 try
                 {
-                    var e = Catalog.GetEntry(category, key);
-                    var prefab = e != null ? Prefab(category, key) : null;
+                    var prefab = e != null ? Prefab(category, key, sex == 0) : null;
                     var c = prefab ? prefab.GetComponentInChildren<CmpClothes>(true) : null;
                     if (c) f = ReadClothesFacts(c, prefab, e, key.ToString());
                 }
                 catch (Exception ex) { Debug.LogWarning("part defaults: clothes facts " + category + " " + key + ": " + ex.Message); }
-                clothesFactsCache[(category, key)] = f;
+                clothesFactsCache[(category, key, maleVariant)] = f;
             }
             if (f == null) return false;
             facts = f.Clone();
@@ -209,7 +238,7 @@ namespace HS2Next.Scenes.Runtime
                 StateType = int.TryParse(st, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int stv) ? stv : -1,
                 HasTopDef = c.objTopDef != null, HasTopHalf = c.objTopHalf != null, HasBotDef = c.objBotDef != null, HasBotHalf = c.objBotHalf != null,
                 Groups = groups.ToArray(),
-                Defaults = (ClothesColor[])ReadClothes(prefab),
+                Defaults = HS2Next.Chara.Edit.ClothesReport.DefaultsOf(c),
             };
         }
 
@@ -220,9 +249,6 @@ namespace HS2Next.Scenes.Runtime
             return n;
         }
 
-        /// <summary>Forgets the cached values (after a catalog reload).</summary>
-        public void Clear() { cache.Clear(); bundleCache.Clear(); clothesFactsCache.Clear(); accessoryFactsCache.Clear(); }
-
         object Get(int category, string itemRef, Func<GameObject, object> read)
         {
             if (!ContentId.TryParse(itemRef, out var key)) return null;
@@ -231,7 +257,7 @@ namespace HS2Next.Scenes.Runtime
                 v = None;
                 try
                 {
-                    var prefab = Prefab(category, key);
+                    var prefab = Prefab(category, key, SexlessMale(category));
                     if (prefab) v = read(prefab) ?? None;
                 }
                 catch (Exception e) { Debug.LogWarning("part defaults: " + category + " " + key + ": " + e.Message); }
@@ -240,16 +266,15 @@ namespace HS2Next.Scenes.Runtime
             return v == None ? null : v;   // callers clone (MakerEdits.CopyArray); the cached objects are never handed out for writing
         }
 
-        GameObject Prefab(int category, ContentId key)
+        // The sex of a member that is not given one (IPartDefaults' colour and accessory members): the male lists (1xx) are
+        // male, every other list female.
+        static bool SexlessMale(int category) => category >= 100 && category < 200;
+
+        GameObject Prefab(int category, ContentId key, bool male)
         {
             var e = Catalog.GetEntry(category, key);
             if (e == null) return null;
-            string dk = "MainData";
-            if (category >= 100 && category < 200)
-            {
-                var d2 = e["MainData02"];
-                if (!string.IsNullOrEmpty(d2) && d2 != "0") dk = "MainData02";
-            }
+            string dk = HS2Next.Chara.Edit.EditContext.DataKey(e, male);
             if (string.IsNullOrEmpty(e[dk]) || e[dk] == "p_dummy") return null;
             Loads++;
             return Catalog.LoadTransient("maker:facts", () => Catalog.LoadAsset<GameObject>(e, "MainAB", dk));
@@ -257,44 +282,16 @@ namespace HS2Next.Scenes.Runtime
 
         static Color4 C(Color c) => new Color4(c.r, c.g, c.b, c.a);
 
-        static string PatternRef(int id) => id == 0 ? DocDefaults.NoneRef : ContentId.Vanilla(id).ToString();
-
         static object ReadClothes(GameObject prefab)
         {
             var c = prefab.GetComponentInChildren<CmpClothes>(true);
-            if (!c) return null;
-            return new[]
-            {
-                Clothes(c.defMainColor01, c.defPtnIndex01, c.defPatternColor01, c.defGloss01, c.defMetallic01, c.defLayout01, c.defRotation01),
-                Clothes(c.defMainColor02, c.defPtnIndex02, c.defPatternColor02, c.defGloss02, c.defMetallic02, c.defLayout02, c.defRotation02),
-                Clothes(c.defMainColor03, c.defPtnIndex03, c.defPatternColor03, c.defGloss03, c.defMetallic03, c.defLayout03, c.defRotation03),
-            };
+            return c ? HS2Next.Chara.Edit.ClothesReport.DefaultsOf(c) : null;
         }
-
-        static ClothesColor Clothes(Color main, int pattern, Color patternColor, float gloss, float metallic, Vector4 layout, float rotation) => new ClothesColor
-        {
-            Base = C(main), Pattern = PatternRef(pattern), PatternColor = C(patternColor), Gloss = gloss, Metallic = metallic,
-            Layout = new Vec4(Mathf.InverseLerp(20f, 1f, layout.x), Mathf.InverseLerp(20f, 1f, layout.y), Mathf.InverseLerp(-1f, 1f, layout.z), Mathf.InverseLerp(-1f, 1f, layout.w)),
-            Rotation = Mathf.InverseLerp(-1f, 1f, rotation),
-        };
 
         static object ReadAccessory(GameObject prefab)
         {
             var a = prefab.GetComponentInChildren<CmpAccessory>(true);
-            if (!a) return null;
-            var r = new[] { new AccessoryColor(), new AccessoryColor(), new AccessoryColor(), new AccessoryColor() };
-            void Set(int i, bool use, Color col, float gloss, float metallic)
-            {
-                if (!use) return;
-                r[i].Color = C(col);
-                r[i].Gloss = gloss;
-                r[i].Metallic = metallic;
-            }
-            Set(0, a.useColor01 != 0, a.defColor01, a.defGlossPower01, a.defMetallicPower01);
-            Set(1, a.useColor02 != 0, a.defColor02, a.defGlossPower02, a.defMetallicPower02);
-            Set(2, a.useColor03 != 0, a.defColor03, a.defGlossPower03, a.defMetallicPower03);
-            Set(3, a.rendAlpha != null && a.rendAlpha.Count > 0, a.defColor04, a.defGlossPower04, a.defMetallicPower04);
-            return r;
+            return a ? HS2Next.Chara.Edit.AccessoryReport.DefaultsOf(a) : null;
         }
 
         static object ReadHair(GameObject prefab)

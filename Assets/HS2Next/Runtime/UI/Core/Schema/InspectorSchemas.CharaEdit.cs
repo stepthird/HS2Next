@@ -211,6 +211,15 @@ namespace HS2Next.UI.Core
             return s == "colour1" ? 1 : s == "colour2" ? 2 : s == "colour3" ? 3 : -1;
         }
 
+        /// <summary>The colour set (1..3) of a clothes member path ("…colors[1].pattern" → 2), or 0.</summary>
+        public static int ClothesSetOfPath(string path)
+        {
+            int i = path.IndexOf(".colors[", System.StringComparison.Ordinal);
+            if (i < 0 || i + 9 >= path.Length) return 0;
+            char d = path[i + 8];
+            return d >= '0' && d <= '2' ? d - '0' + 1 : 0;
+        }
+
         /// <summary>«初期カラー» of a kind: StudioOps.ResetClothesColours(ids, kind) — the kind's three colour sets take the worn
         /// prefab's defaults; the kind is the action's suffix ("ops.ResetClothesColours:gloves").</summary>
         public const string ActionResetClothesColoursPrefix = "ops.ResetClothesColours:";
@@ -227,11 +236,10 @@ namespace HS2Next.UI.Core
 
         /// <summary>The coordinate section's button: opens the coordinate browser of the character's sex, whose three buttons
         /// load with HS2's modes (StudioOps.ApplyCoordinate / ApplyCoordinateFile; «服読込み» clothes, «装飾読込み» accessories,
-        /// «全て読込み» all). The modes' action ids are "ops.ApplyCoordinate:&lt;mode&gt;" and their label keys
-        /// "inspector.charaEdit.clothes.coordinateMode.&lt;mode&gt;".</summary>
+        /// «全て読込み» all). The dialog's button ids are the bare modes (<see cref="CoordinateModes"/>; CoordinateBrowser). The
+        /// modes' label keys are "inspector.charaEdit.clothes.coordinateMode.&lt;mode&gt;".</summary>
         public const string ActionApplyCoordinate = "ops.ApplyCoordinate";
         public static readonly IReadOnlyList<string> CoordinateModes = new[] { "clothes", "accessories", "all" };
-        public static string ActionApplyCoordinateMode(string mode) => ActionApplyCoordinate + ":" + mode;
         public static string CoordinateModeLabelKey(string mode) => ClothesLabels + "coordinateMode." + mode;
 
         /// <summary>The coordinate document's field path of a member path ("clothes.top.item" → "appearance.coord.clothes.top.item").</summary>
@@ -383,11 +391,11 @@ namespace HS2Next.UI.Core
 
         const string FaceLabels = "inspector.charaEdit.face.";
 
-        static SchemaSection FaceSection(List<SchemaSection> list, string id, out B b, string opLabel = OpLabels.EditFace)
+        static SchemaSection FaceSection(List<SchemaSection> list, string id, out B b)
         {
             var sec = new SchemaSection(id, "inspector.charaEdit.page." + id);
             list.Add(sec);
-            b = new B(sec, FaceLabels, opLabel);
+            b = new B(sec, FaceLabels, OpLabels.EditFace);
             return sec;
         }
 
@@ -676,7 +684,7 @@ namespace HS2Next.UI.Core
             auto.Default = true;
             var together = b.Bool(CharaEditPath("hair.editor.ctrlTogether"), "ctrlTogether");
             together.Default = false;
-            var shader = b.Enum(CharaEditPath("hair.shaderType"), "shaderType", new[] { HairShaderTypeChoices[0], HairShaderTypeChoices[1] }, HairLabels + "shaderType.", 0);
+            var shader = b.Enum(CharaEditPath("hair.shaderType"), "shaderType", HairShaderTypeChoices, HairLabels + "shaderType.", 0);
             shader.Whole = true;
             HairSection(list, HairPartSection, "part", out _);
             for (int k = 0; k < HairParts.Count; k++) HairPartGroup(list, k);
@@ -976,7 +984,7 @@ namespace HS2Next.UI.Core
         static SchemaSection AccessorySection(List<SchemaSection> list, string id, string labelSuffix, out B b)
         {
             var sec = new SchemaSection(id, "inspector.charaEdit.page.accessories.accessories." + labelSuffix);
-            list?.Add(sec);
+            list.Add(sec);
             b = new B(sec, AccessoryLabels, OpLabels.EditAccessory);
             return sec;
         }
@@ -1015,7 +1023,7 @@ namespace HS2Next.UI.Core
             // Type: the 14 types (values 350..363) and the item list of the accessory's category
             var sec = AccessorySection(list, AccessorySectionId(slot, "type"), "type", out var b);
             sec.Watch = watch;
-            var type = b.Enum(P("category"), "type", StringArray(AccessoryTypeNames), AccessoryLabels + "type.");
+            var type = b.Enum(P("category"), "type", AccessoryTypeNames, AccessoryLabels + "type.");
             type.ChoiceValues = TypeValues;
             type.Whole = true;
             type.OpLabel = OpLabels.ChangeItem;
@@ -1125,7 +1133,7 @@ namespace HS2Next.UI.Core
 
         /// <summary>The view-state option of the character thumbnail framing (choices <see cref="ThumbnailFramings"/>, default
         /// "view"; not a settings key) and the one of the load dialog's five flags (a list of the flag names, default all).</summary>
-        public const string ThumbnailFramingOption = "maker.thumbnailFraming", LoadFlagsOption = "maker.loadFlags";
+        public const string ThumbnailFramingOption = OptionDefs.MakerThumbnailFraming, LoadFlagsOption = OptionDefs.MakerLoadFlags;
         /// <summary>«正面» front (HS2's coordinate camera, Studio default pose) and «現在の視点» view (the viewport camera, as shown).</summary>
         public static readonly IReadOnlyList<string> ThumbnailFramings = new[] { "front", "view" };
         public const string ThumbnailFramingDefault = "view";
@@ -1199,7 +1207,7 @@ namespace HS2Next.UI.Core
             b.Add(new FieldSpec
             {
                 Path = ThumbnailFramingOption, Kind = FieldKind.Enum, Target = FieldTarget.Option, LabelKey = FileLabels + "thumbnailFraming",
-                Choices = new[] { "front", "view" }, ChoiceLabelPrefix = FileLabels + "framing.", Default = ThumbnailFramingDefault,
+                Choices = ThumbnailFramings, ChoiceLabelPrefix = FileLabels + "framing.", Default = ThumbnailFramingDefault,
             });
             b.Button(ActionRetakeThumbnail, "retakeThumbnail").Applies = Applies.Primary;
             b.Button(ActionLoadCharacter, "loadCharacter", OpLabels.LoadCharacter).Applies = Applies.Primary;
@@ -1211,13 +1219,6 @@ namespace HS2Next.UI.Core
         }
 
         static readonly int[] TypeValues = { 350, 351, 352, 353, 354, 355, 356, 357, 358, 359, 360, 361, 362, 363 };
-
-        static string[] StringArray(IReadOnlyList<string> l)
-        {
-            var a = new string[l.Count];
-            for (int i = 0; i < a.Length; i++) a[i] = l[i];
-            return a;
-        }
 
         static FieldSpec AccessorySlider(B b, string path, string name, double def)
         {

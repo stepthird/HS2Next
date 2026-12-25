@@ -12,7 +12,8 @@
 //   stages         {name: enabled} for any stage except the FK writer's (fk, fkneck, fkhips) and the bridge's own
 //                  bustKinematic (validated by the command); a later physics / look switch replaces the entries of
 //                  its stages, so the newest request wins after a rebuild too
-//   master         the joint-correction stage (`correct`) switch
+//   master         the joint-correction stage (`correct`) switch; it and a `stages` entry `correct` replace each
+//                  other in the record
 // One instance per SceneRuntime (Attach is idempotent; For finds or attaches). Main thread only.
 using System;
 using System.Collections.Generic;
@@ -97,19 +98,7 @@ namespace HS2Next.App.Commands
             rt.Session.Events.NodeForgotten += OnForgotten;
         }
 
-        /// <summary>Unsubscribes and drops every record (the runtime is going away).</summary>
-        public void Detach()
-        {
-            if (!attached) return;
-            attached = false;
-            rt.CharaBuilt -= OnCharaBuilt;
-            rt.Session.Events.Cleared -= OnCleared;
-            rt.Session.Events.NodeForgotten -= OnForgotten;
-            records.Clear();
-        }
-
         public int Count => records.Count;
-        public IEnumerable<string> Nodes => records.Keys;
 
         /// <summary>The record of a node, or null.</summary>
         public Record Get(string nodeId) => nodeId != null && records.TryGetValue(nodeId, out var r) ? r : null;
@@ -119,12 +108,6 @@ namespace HS2Next.App.Commands
             if (!records.TryGetValue(nodeId, out var r)) records[nodeId] = r = new Record();
             return r;
         }
-
-        /// <summary>Drops a node's record (the live switches stay until the node is built again).</summary>
-        public bool Forget(string nodeId) => nodeId != null && records.Remove(nodeId);
-
-        /// <summary>Drops every record.</summary>
-        public void Clear() => records.Clear();
 
         void OnCharaBuilt(CharaRealization r)
         {
@@ -167,6 +150,22 @@ namespace HS2Next.App.Commands
                 if (kin != null) { kin.Enabled = true; kin.Apply(); }
             }
             else if (kin != null) m.Remove(kin);
+        }
+
+        /// <summary>
+        /// The physics switch of one node, as `chara.motion {physics}` and the UI's «Physics on / off» (view.physics) set it: <see cref="SetPhysics"/>
+        /// on its motion now, then the switch in the node's record (re-applied after a rebuild; dropped by scene.new / scene.load, a forgotten node and
+        /// `chara.motion {reset}`), replacing the record's stage switches of the two physics stages. Not saved, not recorded in the history. Returns
+        /// the node's record.
+        /// </summary>
+        public Record SetPhysicsRecorded(string nodeId, CharaMotion m, bool on)
+        {
+            SetPhysics(m, on);
+            var rec = GetOrCreate(nodeId);
+            rec.Physics = on;
+            rec.Stages.Remove(PhysicsStageDynBone);
+            rec.Stages.Remove(PhysicsStageBust);
+            return rec;
         }
 
         /// <summary>HS2's eye / neck look controllers: false disables the eyes and neck stages.</summary>
@@ -213,7 +212,8 @@ namespace HS2Next.App.Commands
         /// <summary>
         /// Puts the members of <paramref name="old"/> that <paramref name="keep"/> does not set back to their defaults on
         /// <paramref name="m"/> (not paused, time scale 1, auto step unless the runtime steps by hand, physics and look on,
-        /// stages on); used by `chara.motion {reset}` so the live state matches the record that remains.
+        /// stages on); used by `chara.motion {reset}`, which then applies <paramref name="keep"/> again so the live state
+        /// matches the record that remains (physics / look and their stages, master and `correct` are separate members here).
         /// </summary>
         public static void RestoreDefaults(CharaMotion m, Record old, Record keep, bool manualStepping)
         {

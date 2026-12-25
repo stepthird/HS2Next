@@ -21,7 +21,7 @@
 //      for ft_skin_f under BR-Chan's head (first call of a fresh MakerLists and warm); a full build (report only).
 // Run: -executeMethod MakerAcceptTest.RunS3 [-pairs N]; MakerAcceptTest.RunT [-reps N]   (graphics device; no -nographics)
 // Reports: Spike/out/maker/maker_s3_report.txt, maker_t_report.txt; first line "SUMMARY: N PASS, M FAIL";
-// EditorApplication.Exit(1) on any FAIL.
+// exit code 1 on any FAIL (TestExit).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -289,6 +289,7 @@ public static class MakerAcceptTest
             GraphicsSettings.defaultRenderPipeline = null; QualitySettings.renderPipeline = null;
         }
         Info($"S3: {pairs} pairs; Built-in renders byte-identical on {builtinEq}, Built-in snapshots with read-backs equal on {snapEq} ({rtCount} RTs hashed); URP renders identical on {urpEq} (max channel difference {maxUrp}/255)");
+        Check("S3: pairs compared", pairs > 0, $"{pairs} pairs over the visual targets on disk");
         Info("renders: Spike/out/maker/s3/");
         Finish("maker_s3_report.txt", "S3 renders of morphs", sw);
     }
@@ -334,7 +335,7 @@ public static class MakerAcceptTest
         Check(name + ": " + val, false, "above 2× the target");
     }
 
-    static double GpuFence(RenderTexture rt) { if (rt) AsyncGPUReadback.Request(rt, 0, 0, 1, 0, 1, 0, 1).WaitForCompletion(); return 0; }
+    static void GpuFence(RenderTexture rt) { if (rt) AsyncGPUReadback.Request(rt, 0, 0, 1, 0, 1, 0, 1).WaitForCompletion(); }
 
     public static void RunT()
     {
@@ -477,9 +478,13 @@ public static class MakerAcceptTest
                 }
         }
         catch (Exception e) { Check("no exception", false, e.GetType().Name + ": " + e.Message + " " + Short(e.StackTrace)); }
-        finally { FaceSetup.Seed = fseed; }
-        Info($"WARN rows: {warns}");
-        Finish("maker_t_report.txt", "T timing of the Maker core", sw);
+        finally
+        {
+            FaceSetup.Seed = fseed;
+            // in the finally so that the early returns above (import or build failed) still write the report
+            Info($"WARN rows: {warns}");
+            Finish("maker_t_report.txt", "T timing of the Maker core", sw);
+        }
     }
 
     static double Op(MakerEditTest.Node n, Func<OpResult> op)
@@ -511,12 +516,12 @@ public static class MakerAcceptTest
         Directory.CreateDirectory(OutDir);
         File.WriteAllText(Path.Combine(OutDir, file), rep.ToString());
         Debug.Log($"MAKER ACCEPT TEST DONE ({file}): {passes} PASS, {fails} FAIL");
-        if (fails > 0) EditorApplication.Exit(1);
+        if (fails > 0) TestExit.Exit(1);
     }
 
     static string Arg(string name, string def = null)
     {
-        var a = Environment.GetCommandLineArgs();
+        var a = TestArgs.Get();
         int i = Array.IndexOf(a, name);
         return i >= 0 && i + 1 < a.Length ? a[i + 1] : def;
     }

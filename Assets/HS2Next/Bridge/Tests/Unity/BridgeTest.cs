@@ -30,7 +30,7 @@ namespace HS2Next.Bridge.Tests
 
         public static void Run()
         {
-            var args = Environment.GetCommandLineArgs();
+            var args = Args();
             string groupsArg = null;
             for (int i = 0; i < args.Length - 1; i++) if (args[i] == "-groups") groupsArg = args[i + 1];
             var filter = groupsArg?.Split(',').Select(g => g.Trim()).Where(g => g.Length > 0).ToList();
@@ -46,15 +46,23 @@ namespace HS2Next.Bridge.Tests
             var total = Stopwatch.StartNew();
             var groups = BridgeTestGroups.All();
             groups.Add(new KeyValuePair<string, Action<BridgeChecks>>("Unity", UnityGroup.Run));
+            int ran = 0;
             foreach (var g in groups)
             {
                 if (filter != null && !filter.Any(f => g.Key.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0)) continue;
+                ran++;
                 t.Group = g.Key;
                 int before = t.Failed, passedBefore = t.Passed;
                 var sw = Stopwatch.StartNew();
                 try { g.Value(t); }
                 catch (Exception e) { t.Check(false, "group threw " + e); }
                 timings.Add(g.Key + ": " + (t.Failed == before ? "ok" : (t.Failed - before) + " failed") + " (" + (t.Passed - passedBefore) + " passed, " + sw.ElapsedMilliseconds + " ms)");
+            }
+            if (filter != null && ran == 0)
+            {
+                t.Group = "(filter)";
+                t.Check(false, "-groups matched no group: " + string.Join(",", filter));
+                timings.Add("FAIL -groups matched no group: " + string.Join(",", filter));
             }
             try { Directory.Delete(t.TempDir, true); } catch (Exception) { }
 
@@ -70,6 +78,15 @@ namespace HS2Next.Bridge.Tests
             File.WriteAllText(report, sb.ToString(), new UTF8Encoding(false));
             Debug.Log("BridgeTest: " + t.Passed + " passed, " + t.Failed + " failed -> " + report);
             if (t.Failed > 0 && Application.isBatchMode) Exit(1);
+        }
+
+        // The arguments of this run (TestArgs of the Editor assembly: inside a HeadlessBatch the member's own arguments, outside it
+        // the process's command line), found by name for the same assembly boundary as Exit below; without it, the command line.
+        static string[] Args()
+        {
+            var get = Type.GetType("TestArgs, Assembly-CSharp-Editor", false)
+                ?.GetMethod("Get", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+            return get?.Invoke(null, null) as string[] ?? Environment.GetCommandLineArgs();
         }
 
         // The test end of the Editor assembly (TestExit: inside a HeadlessBatch it ends the member only, outside it ends Unity),

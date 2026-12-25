@@ -218,7 +218,7 @@ namespace HS2Next.Scenes.Tests
                 bool ok = SubObjectPath.TryParse(s.Model, f[0], out string id, out string path);
                 t.Check(ok && id == f[1] && path == f[2], "address " + f[0] + " → " + f[2] + (ok ? " (got " + path + ")" : ""));
                 t.Equal(f[0], SubObjectPath.Format(s.Model, f[1], f[2]), "field path " + f[2] + " → address");
-                t.Check(FieldAccessor.TryGet(s.Model, id ?? f[1], f[2], out _, out _) || f[0].Contains("/fk/bone_a"), "the field path of " + f[0] + " resolves");
+                t.Check(FieldAccessor.TryGet(s.Model, id ?? f[1], f[2], out _, out _), "the field path of " + f[0] + " resolves");
             }
             t.Check(!SubObjectPath.TryParse(s.Model, c + "/acc/ffffffffffffffffffffffffffffffff", out _, out _), "an accessory outside the known coordinate");
             t.Check(!SubObjectPath.TryParse(s.Model, r + "/points/ffffffffffffffffffffffffffffffff", out _, out _), "a missing route point");
@@ -227,6 +227,9 @@ namespace HS2Next.Scenes.Tests
             t.Check(!SubObjectPath.TryParse(s.Model, "ffffffffffffffffffffffffffffffff/look", out _, out _), "a missing node");
             t.Equal(null, SubObjectPath.Format(s.Model, c, "chara.fk.bones[\"a/b\"]"), "a bone name with '/' has only the field path");
             t.Equal(null, SubObjectPath.Format(s.Model, c, "chara.face.eyes"), "no address for ordinary fields");
+            t.Equal(null, SubObjectPath.Format(s.Model, Kit.GoldenFolder, "chara.look.target"), "no look address on a folder");
+            t.Equal(null, SubObjectPath.Format(s.Model, item, "chara.ik.targets.LeftHand"), "no ik address on an item");
+            t.Equal(null, SubObjectPath.Format(s.Model, c, "chara.state.accessories[\"ffffffffffffffffffffffffffffffff\"]"), "no address for an accessory outside the known coordinate");
         }
     }
 }

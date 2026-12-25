@@ -1,7 +1,8 @@
 // Plain-Mono entry of the headless model tests (Tools/mono_tests.ps1).
 // Runs every static class in the namespace given by --ns that has `public static void Run(TestRunner t)`;
 // the remaining arguments filter groups by name (substring, case-insensitive). --fixtures sets
-// TestRunner.FixturesDir. Exit code = number of failed checks (capped at 100).
+// TestRunner.FixturesDir. Exit code = number of failed checks (capped at 100); 101 when no group ran (no group of --ns,
+// or the filter matched none).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -50,6 +51,11 @@ public static class MonoTestMain
         }
         Console.WriteLine("TOTAL passed " + t.Passed + ", failed " + t.Failed + " (" + run + " groups of " + ns + ", " + total.ElapsedMilliseconds + " ms)");
         try { System.IO.Directory.Delete(t.TempDir, true); } catch { }
+        if (run == 0)
+        {
+            Console.WriteLine("FAIL: no test group of " + ns + " matched" + (filters.Count > 0 ? " the filter " + string.Join(",", filters) : ""));
+            return 101;
+        }
         return Math.Min(t.Failed, 100);
     }
 }

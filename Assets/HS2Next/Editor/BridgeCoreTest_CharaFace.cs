@@ -408,9 +408,12 @@ public static partial class BridgeCoreTest
         c.Fails(new { cmd = "chara.edit.rtstats", key = f, grid = 65 }, "bad_args", "grid 65 → bad_args");
         if (!HS2Next.Chara.Edit.FaceDigest.HasDevice)
         {
+            c.Fails(new { cmd = "chara.edit.rtstats", key = f, grid = (object)null }, "unavailable", "grid null reads as absent (no graphics device → unavailable, not bad_args)");
             c.Fails(new { cmd = "chara.edit.rtstats", key = f }, "unavailable", "no graphics device → unavailable");
             return;
         }
+        var rn = c.Ok(new { cmd = "chara.edit.rtstats", key = f, grid = (object)null }, "grid null reads as absent");
+        c.Check((int?)rn["grid"] == 8, "grid null → the default 8", Ctx.Short(rn.ToString()));
         var r = c.Ok(new { cmd = "chara.edit.rtstats", key = f, part = "face", grid = 4 }, "chara.edit.rtstats face grid 4");
         var cr = (r["creators"] as JArray)?.OfType<JObject>().ToList() ?? new List<JObject>();
         c.Check(cr.Count == 2 && (string)cr[0]["name"] == "colour" && (string)cr[1]["name"] == "detail" && cr.All(x => (x["cells"] as JArray)?.Count == 64 && (x["mean"] as JArray)?.Count == 4

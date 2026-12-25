@@ -1,9 +1,11 @@
 {
   "version": 1,
   "about": "The classification of the distribution package's tree for Tools/leak_check.py --tree (Tools/package_dist.ps1): every file of the staged package is shipped, so every file is scanned. The repository's export is classified by Tools/export_manifest.json instead.",
-  "include": ["**"],
-  "exclude": [],
+  "include": ["**", "HS2Next_Data/Plugins/x86_64/lib_burst_generated.dll"],
+  "exclude": ["*_BackUpThisFolder_ButDontShipItWithYourGame/**"],
   "why": {
-    "**": "the staged package Builds/Dist/HS2Next: the tested app build's allow-listed files, the package texts, the plugin kit PluginKit/ (its sources, guides, command reference and XML documentation) and the XML documentation next to the API assemblies, all shipped"
+    "**": "the staged package Builds/Dist/HS2Next: the tested app build's allow-listed files, the package texts, the plugin kit PluginKit/ (its sources, guides, command reference and XML documentation) and the XML documentation next to the API assemblies, all shipped",
+    "HS2Next_Data/Plugins/x86_64/lib_burst_generated.dll": "the Burst library, shipped: native code the Burst compiler generated at the player build from the C# of HS2Next and of the Unity packages and engine modules the player runs (Collections, the render pipelines, the engine's core module); its terms are those of the code it was generated from (THIRD_PARTY.md, Unity packages: the Unity Companion License; the Burst package's Unity Package Distribution License)",
+    "*_BackUpThisFolder_ButDontShipItWithYourGame/**": "never shipped: the Burst compiler's symbols and command lines (local paths) that Unity writes next to a player; PlayerBuild moves the folder out of the player folder to Builds/<folder>.burst_symbols/, so a staged package that holds it fails the check"
   }
 }

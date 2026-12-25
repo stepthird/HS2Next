@@ -31,8 +31,6 @@ namespace HS2Next.Import.Pose
         public const string MouthOpenField = "MouthOpenData";
         public const string JointCorrectionField = "JointCorrectionData";
         public const string SkirtFkField = "SkirtFKData";
-        public static readonly string[] KnownFields =
-            { EyebrowPatternField, EyesPatternField, MouthPatternField, EyeOpenField, MouthOpenField, JointCorrectionField, SkirtFkField };
 
         /// <summary>PluginData.version of the entry.</summary>
         public int? Version { get; private set; }
@@ -55,7 +53,7 @@ namespace HS2Next.Import.Pose
         public List<string> FieldOrder { get; } = new List<string>();
         /// <summary>MessagePack bytes of each field value (unknown fields included).</summary>
         public Dictionary<string, byte[]> RawFields { get; } = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        /// <summary>Fields not in <see cref="KnownFields"/>.</summary>
+        /// <summary>Fields that DecodeField does not decode.</summary>
         public List<string> UnknownFields { get; } = new List<string>();
         /// <summary>Decode problems (the raw bytes are kept).</summary>
         public List<string> Problems { get; } = new List<string>();

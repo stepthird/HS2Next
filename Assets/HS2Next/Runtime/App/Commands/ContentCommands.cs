@@ -55,8 +55,9 @@ namespace HS2Next.App.Commands
                 .Return("switch", ArgTypes.Object, "{redirect (ContentCatalog.SideloaderAssetRedirect), zipmodSet (ContentCatalog.SideloaderZipmodSet)}")
                 .Return("assets", ArgTypes.ArrayOf(ArgTypes.Object), "without asset: {name, served {kind, guid}} per name of the zipmod copies (abdata-only names are served by the abdata file)", false)
                 .Return("loads", ArgTypes.Int, "loads of the path this session that the redirect served from another source than before", false)
-                .Return("cabClashes", ArgTypes.ArrayOf(ArgTypes.Object), "the catalog's content.cabClash findings naming the path: {key, other, resolution}", false)
+                .Return("cabClashes", ArgTypes.ArrayOf(ArgTypes.Object), "the catalog's content.cabClash findings naming the path: {key, other, resolution}; with neither path nor row: the number of all findings (an int)", false)
                 .Return("paths", ArgTypes.ArrayOf(ArgTypes.String), "with neither path nor row: the redirectable paths (ordinal order)", false)
+                .ReturnsNote("Also: with path or row, asset (the asked name; null = every name), indexed (a zipmod ships the path), hasAbdata (an abdata file of the path exists), row {category, ref, column, ab} (with row); with neither, withAbdata (redirectable paths that also have an abdata file), loadsByPath {path: loads of the path this session that the redirect served from another source}, namesPass (the catalog's asset-name pass of the last scan as text, or null).")
                 .Example("{\"cmd\":\"content.redirect\",\"path\":\"chara/30/fo_top_30.unity3d\",\"asset\":\"p_cf_top_dougi\"}")
                 .WithFlags(CommandFlags.ReadOnly), Redirect);
             CommandKit.Register(r, app, CommandKit.Spec("content.zipmods", "The zipmod set (read-only): per GUID in load order the file the loader keeps, its version and <game> values, whether it loads and why not (the game filter: game; another file of the GUID kept: version), the files of the GUID and the file the earlier set (the last file of the scan per GUID, no game filter) takes.", Group)
@@ -88,7 +89,7 @@ namespace HS2Next.App.Commands
                 .Return("unloadUnused", ArgTypes.Object, "{calls, lastMs, medianMs, maxMs}")
                 .Return("owners", ArgTypes.Int, "live owners (realizations, edit-unit generations, motions)")
                 .Return("unscopedLoads", ArgTypes.Int, "loads outside every owner's scope (pins not counted)")
-                .Return("textureCheck", ArgTypes.Object, "{verified, patched, refused, repairedOpens (opens that read a stored repaired copy: repaired in an earlier session or by the repair tool), cacheHits, pending, prescan {done, total}}")
+                .Return("textureCheck", ArgTypes.Object, "{verified, patched (bundles patched this session, each once), refused (bundles refused, each once), repairedOpens (opens that read a stored repaired copy: repaired in an earlier session or by the repair tool), cacheHits, pending, prescan {done, total}}")
                 .Return("quarantined", ArgTypes.ArrayOf(ArgTypes.Object), "{key, stamp}: bundles refused because a process died loading them")
                 .Return("prefetch", ArgTypes.Object, "the Maker's hover / focus prefetch: {started, assetRequests (asynchronous asset loads started), used (the edit's flush then took the bundle), expired (ended unused), refused (the asset was refused before a request), limited (not started: 4 in flight), inFlight}")
                 .Return("bundles", ArgTypes.ArrayOf(ArgTypes.Object), "with bundles: {key (zipmod file name!path or source:path), owners [labels], residentBytes, objectBytes, state} largest first", false)
@@ -137,7 +138,7 @@ namespace HS2Next.App.Commands
         // A cache key without the folders of its zipmod file ("<file name>!<path>"); abdata keys ("<source>:<path>") as they are.
         static string ShortKey(string key)
         {
-            int bang = key?.IndexOf('!') ?? -1;
+            int bang = CrashQuarantine.ZipSplit(key);
             if (bang < 0) return key;
             string zip = key.Substring(0, bang);
             return System.IO.Path.GetFileName(zip) + key.Substring(bang);
@@ -286,7 +287,7 @@ namespace HS2Next.App.Commands
                 if (loaded.TryGetValue(kv.Key, out var kept) && !ReferenceEquals(kept, kv.Value[kv.Value.Count - 1])) differs++;
             }
             var keys = groups.Keys.ToList();
-            keys.Sort(StudioCsv.LoadOrder);
+            keys.Sort(StudioCsv.GuidOrder);
             var rows = new List<object>();
             int total = 0;
             foreach (var g in keys)

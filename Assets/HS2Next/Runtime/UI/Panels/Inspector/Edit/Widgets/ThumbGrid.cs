@@ -125,7 +125,10 @@ namespace HS2Next.UI.Panels
 
         /// <summary>The selected (focus) position in the index list (-1 = none).</summary>
         public int SelectedPos { get; private set; } = -1;
-        public T Selected => SelectedPos >= 0 && SelectedPos < index.Count ? rows[index[SelectedPos]] : null;
+        // the selected entry itself: callers rebuild their index list in place before SetItems, so it is not read through it
+        T selectedItem;
+        /// <summary>The selected entry (null = none).</summary>
+        public T Selected => SelectedPos >= 0 ? selectedItem : null;
         public event Action<T> SelectionChanged, Activated;
         /// <summary>A single click on a cell (after the selection moved to it).</summary>
         public event Action<T> Clicked;
@@ -167,8 +170,10 @@ namespace HS2Next.UI.Panels
         public IReadOnlyList<int> Index => index;
         /// <summary>Cells bound since the start (tests: the grid really binds thumbnails).</summary>
         public int BindCount { get; private set; }
-        /// <summary>Main-thread time of each row bind (UF3), ms.</summary>
+        /// <summary>Main-thread time of each row bind (UF3), ms, recorded only while <see cref="RecordBindMs"/> is on.</summary>
         public readonly List<double> BindMs = new List<double>();
+        /// <summary>Records BindMs while true (tests; off in the product).</summary>
+        public bool RecordBindMs;
         public IThumbSource<T> Source => source;
 
         /// <param name="aspect">Image height / width; 0 = text-only cells (no image).</param>
@@ -237,16 +242,29 @@ namespace HS2Next.UI.Panels
             set { zoom = Mathf.Clamp(value, MinZoom, MaxZoom); ApplyHeight(); Relayout(true); }
         }
 
-        /// <summary>Shows <paramref name="newIndex"/> (positions into <paramref name="newRows"/>); the selected entry is kept when still shown.</summary>
+        /// <summary>Shows <paramref name="newIndex"/> (positions into <paramref name="newRows"/>); the selected entry is kept when
+        /// still shown (the same object, or else the first entry with the same image key: a rescan that rebuilt the entries);
+        /// otherwise the selection is cleared and SelectionChanged(null) is raised.</summary>
         public void SetItems(IReadOnlyList<T> newRows, IReadOnlyList<int> newIndex)
         {
             T keep = Selected;
             rows = newRows ?? Array.Empty<T>();
             index = newIndex ?? Array.Empty<int>();
             SelectedPos = -1;
+            selectedItem = null;
             if (keep != null)
-                for (int i = 0; i < index.Count; i++) if (ReferenceEquals(rows[index[i]], keep)) { SelectedPos = i; break; }
+            {
+                int at = -1;
+                for (int i = 0; i < index.Count; i++) if (ReferenceEquals(rows[index[i]], keep)) { at = i; break; }
+                string key = at < 0 && source != null ? source.KeyOf(keep) : null;
+                if (key != null)
+                    for (int i = 0; i < index.Count; i++)
+                        if (string.Equals(source.KeyOf(rows[index[i]]), key, StringComparison.OrdinalIgnoreCase)) { at = i; break; }
+                if (at >= 0) { SelectedPos = at; selectedItem = rows[index[at]]; }
+            }
             Relayout(true);
+            // the selected entry is no longer shown: the selection is cleared with an event (load buttons, previews follow)
+            if (keep != null && SelectedPos < 0) SelectionChanged?.Invoke(null);
         }
 
         void Relayout(bool force)
@@ -301,7 +319,7 @@ namespace HS2Next.UI.Panels
                     HoverChanged?.Invoke(cc.Pos >= 0 && cc.Pos < index.Count ? rows[index[cc.Pos]] : null);
                 });
                 cell.Root.RegisterCallback<PointerLeaveEvent>(_ => { cc.Root.RemoveFromClassList(HoverClass); Unpress(cc); HoverChanged?.Invoke(null); });
-                DragController.MakeSource(cell.Root, _ => cc.Pos >= 0 && cc.Pos < index.Count && DragPayloadOf != null ? DragPayloadOf(rows[index[cc.Pos]]) : null);
+                DragController.MakeSource(cell.Root, () => cc.Pos >= 0 && cc.Pos < index.Count && DragPayloadOf != null ? DragPayloadOf(rows[index[cc.Pos]]) : null);
                 row.Add(cell.Root);
                 cells[c] = cell;
             }
@@ -311,7 +329,7 @@ namespace HS2Next.UI.Panels
 
         void BindRow(VisualElement row, int ri)
         {
-            var sw = Stopwatch.StartNew();
+            var sw = RecordBindMs ? Stopwatch.StartNew() : null;
             var cells = cellsOf[row];
             for (int c = 0; c < cells.Length; c++)
             {
@@ -373,7 +391,7 @@ namespace HS2Next.UI.Panels
                 var tex = source.Request(item, cell);
                 SetImage(cell, tex);
             }
-            BindMs.Add(sw.Elapsed.TotalMilliseconds);
+            if (sw != null) BindMs.Add(sw.Elapsed.TotalMilliseconds);
         }
 
         void Mark(Cell cell)
@@ -509,6 +527,7 @@ namespace HS2Next.UI.Panels
         {
             if (pos < -1 || pos >= index.Count) return;
             SelectedPos = pos;
+            selectedItem = pos >= 0 ? rows[index[pos]] : null;
             foreach (var c in AllCells()) c.Root.EnableInClassList(SelectedClass, c.Pos >= 0 && c.Pos == SelectedPos);
             if (pos >= 0) ScrollToPos(pos);
             SelectionChanged?.Invoke(Selected);

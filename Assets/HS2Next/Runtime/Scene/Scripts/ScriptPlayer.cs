@@ -14,9 +14,15 @@
 //   a command that answers later", and is counted. A wait step, a map load and a
 //   step that follows them continue at a later frame through the bridge's frame clock. A failed step (a reply with ok false) is recorded
 //   with its phase, index, command, code and message and the play goes on; strict stops before the timeline is loaded and answers the
-//   step's code with detail {phase, index}. A step or timed command that names an uncast or unknown role is skipped and counted.
+//   step's code with detail {phase, index}. A step or timed command that names an uncast or unknown role is skipped and counted. A step or
+//   timed command a script may never send (kept from a file) is not sent, counted in skipped with a warning; such a preparation
+//   step does not withhold the preparation's mark (it is computed over all steps). The command script.play is refused as a member of a
+//   client batch (bad_args, ScriptCommands).
+//   A scene new or load ends a play still in its waits or loads with unavailable (Gone), nothing of it reaching the new scene; so does a
+//   set-up step that is itself scene.new, right after it.
 //   Stop: the Timeline stopped, the slots of the script commands released; with reset, ragdoll.release for each cast character with a body
-//   and wet.dry {puddles: true} for each cast character with a stain, all undo false.
+//   and wet.dry {puddles: true} for each cast character with a stain, all undo false. A stop also ends a play still in its waits or loads
+//   (its script.play answers unavailable, detail {phase}) and stops a recording a play started.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -91,6 +97,8 @@ namespace HS2Next.Scenes.Scripts
         public readonly List<string> Warnings = new List<string>();
         /// <summary>The refusal or the stop of a strict play; null for a play that ran.</summary>
         public BridgeError Error;
+        /// <summary>True when a stop ended the play before it played (its Error says the phase).</summary>
+        public bool Stopped;
         /// <summary>The phases in the order they ran (for the checks order).</summary>
         public readonly List<string> Order = new List<string>();
         /// <summary>The order of the cast roles' sources: role → "cast", "found", "loaded".</summary>
@@ -133,6 +141,10 @@ namespace HS2Next.Scenes.Scripts
         /// <summary>The result (filled while the play runs; final once <see cref="IsDone"/>).</summary>
         public ScriptPlayResult Result { get; }
         public bool IsDone { get; private set; }
+        /// <summary>A stop asked the play to end at its next step (it is still in its waits or loads).</summary>
+        internal bool CancelRequested { get; private set; }
+
+        internal void RequestCancel() { if (!IsDone) CancelRequested = true; }
 
         /// <summary>Runs <paramref name="a"/> once the play is done (at once when it is done already).</summary>
         public void WhenDone(Action<ScriptPlayRun> a)
@@ -192,6 +204,7 @@ namespace HS2Next.Scenes.Scripts
             if (script.IsOpaque) throw new BridgeException(BridgeError.BadArgs("script", null, "script " + script.Id + " is of a newer format and cannot be played"));
             if (o.Prepare != ScriptPlayOptions.PrepareAuto && o.Prepare != ScriptPlayOptions.PrepareAlways && o.Prepare != ScriptPlayOptions.PrepareNever)
                 throw new BridgeException(BridgeError.BadArgs("prepare", "auto, always or never"));
+            FrameRecorder.ReleaseStale();
             if (FrameRecorder.IsBusy) throw FrameRecorder.BusyError();
             var pb = ctx.Playback;
             if (pb.Running != null && !pb.Running.IsDone) throw new BridgeException(BridgeError.Busy("a scene script is being played (its waits and loads are not over)"));
@@ -202,7 +215,8 @@ namespace HS2Next.Scenes.Scripts
                 throw new BridgeException(BridgeError.BadArgs("discard", null, "the Timeline holds edits of script " + (other?.Name ?? tl.Script.Id) + ": script.capture it, or discard: true"));
             }
             var run = new ScriptPlayRun(new ScriptPlayResult { Script = script.Id, Name = script.Name });
-            pb.Begin(run, script.Id);
+            ctx.Run = run;
+            pb.Begin(run);
             new Driver(ctx, run, Steps(ctx, script.Id, o, run.Result)).Start();
             return run;
         }
@@ -233,7 +247,7 @@ namespace HS2Next.Scenes.Scripts
                     double until = ctx.Realtime + MapWaitSeconds;
                     while (ctx.MapBusy && ctx.Realtime < until) yield return null;
                     if (ctx.MapBusy) res.Warnings.Add("the script's map " + script.Map.Ref + " was still loading after " + MapWaitSeconds + " s");
-                    if (ctx.Disposed) { res.Error = Gone(); yield break; }
+                    if (ctx.Ended) { res.Error = Gone(); yield break; }
                     script = model.Scripts?.Find(scriptId);
                     if (script == null) { res.Error = BridgeError.NotFound("the scene script " + scriptId + " is gone", "script"); yield break; }
                 }
@@ -298,8 +312,16 @@ namespace HS2Next.Scenes.Scripts
                         if (ScriptSteps.IsWait(step))
                         {
                             double until = ctx.Realtime + ScriptSteps.WaitOf(step);
-                            do yield return null; while (ctx.Realtime < until && !ctx.Disposed);
-                            if (ctx.Disposed) { res.Error = Gone(); yield break; }
+                            do yield return null; while (ctx.Realtime < until && !ctx.Ended);
+                            if (ctx.Ended) { res.Error = Gone(); yield break; }
+                            continue;
+                        }
+                        string refused = ScriptSteps.Refusal(step);
+                        if (refused != null)
+                        {
+                            res.Skipped++;
+                            res.Warnings.Add("preparation step " + i + " (" + (ScriptSteps.CommandOf(step) ?? "no cmd") + ") is not sent: " + refused);
+                            // it can never be sent, so it does not withhold the mark (else every play would prepare again)
                             continue;
                         }
                         var sr = new ScriptSubstResult();
@@ -315,6 +337,7 @@ namespace HS2Next.Scenes.Scripts
                             res.Failures.Add(Failure(ScriptPlayResult.PhasePrepare, i, sent, reply));
                             if (o.Strict) stopped = true;
                         }
+                        if (ctx.Ended) { res.Error = Gone(); yield break; }
                     }
                     if (allOk && !stopped)
                     {
@@ -356,8 +379,15 @@ namespace HS2Next.Scenes.Scripts
                 if (ScriptSteps.IsWait(step))
                 {
                     double until = ctx.Realtime + ScriptSteps.WaitOf(step);
-                    do yield return null; while (ctx.Realtime < until && !ctx.Disposed);
-                    if (ctx.Disposed) { res.Error = Gone(); yield break; }
+                    do yield return null; while (ctx.Realtime < until && !ctx.Ended);
+                    if (ctx.Ended) { res.Error = Gone(); yield break; }
+                    continue;
+                }
+                string refused = ScriptSteps.Refusal(step);
+                if (refused != null)
+                {
+                    res.Skipped++;
+                    res.Warnings.Add("set-up step " + i + " (" + (ScriptSteps.CommandOf(step) ?? "no cmd") + ") is not sent: " + refused);
                     continue;
                 }
                 var sr = new ScriptSubstResult();
@@ -377,6 +407,7 @@ namespace HS2Next.Scenes.Scripts
                         yield break;
                     }
                 }
+                if (ctx.Ended) { res.Error = Gone(); yield break; }
             }
 
             // (4) load
@@ -435,20 +466,21 @@ namespace HS2Next.Scenes.Scripts
         /// <summary>Path (3) of the prop roles: item.add, then item.parent onto the parent role's node, then obj.transform (each its own entry, as the commands make them).</summary>
         static void LoadItems(Context ctx, SceneScript script, ScriptCasting casting, ScriptPlayOptions o, ScriptPlayResult res)
         {
+            var failed = new HashSet<string>(StringComparer.Ordinal);   // roles whose item.add failed: not sent again in a later pass
             bool progress = true;
             while (progress)
             {
                 progress = false;
                 foreach (var role in script.Roles)
                 {
-                    if (role == null || !role.IsItem || casting.IsCast(role.Role) || string.IsNullOrEmpty(role.Ref)) continue;
+                    if (role == null || !role.IsItem || casting.IsCast(role.Role) || string.IsNullOrEmpty(role.Ref) || failed.Contains(role.Role)) continue;
                     string parentNode = null;
                     if (role.Parent?.Role != null && !casting.Cast.TryGetValue(role.Parent.Role, out parentNode)) continue;
                     var add = new JObject { ["cmd"] = "item.add", ["ref"] = role.Ref };
                     if (!o.Undo) add[EnvelopeFields.Undo] = false;
                     var reply = ctx.RunNow(add, null);
                     string key = KeyOf(reply);
-                    if (reply.Value<bool?>("ok") != true || key == null) { res.Warnings.Add("role " + role.Role + ": item " + role.Ref + " was not added: " + Describe(reply)); continue; }
+                    if (reply.Value<bool?>("ok") != true || key == null) { failed.Add(role.Role); res.Warnings.Add("role " + role.Role + ": item " + role.Ref + " was not added: " + Describe(reply)); continue; }
                     foreach (var w in reply["warnings"] as JArray ?? new JArray()) res.Warnings.Add("role " + role.Role + ": " + (string)w);
                     casting.Set(role.Role, key, ScriptCastSource.Loaded);
                     progress = true;
@@ -495,16 +527,16 @@ namespace HS2Next.Scenes.Scripts
                 string w = "the timeline names \"$" + u + "\", which is no role of the script: what names it is left out";
                 if (!res.Warnings.Contains(w)) res.Warnings.Add(w);
             }
+            foreach (var w in fresh.Refused) if (!res.Warnings.Contains(w)) res.Warnings.Add(w);
             var tl = model.Timeline;
             TimelineDocument load = null;
             SceneScript keptAsScript = null;
             if (tl == null) load = fresh.Timeline;
             else if (tl.Script == null)
             {
-                // a Timeline that came from no script is kept as a new scene script first
-                var keep = tl.Clone();
-                keep.Script = null;
-                keep.RoleKeys = true;
+                // a Timeline that came from no script is kept as a new scene script first: no roles (its keys stay node ids), every string of
+                // a timed command's request that starts with "$" escaped as "$$", the marker dropped, role keys on
+                var keep = ScriptCompiler.Capture(tl, null, out _);
                 keptAsScript = new SceneScript { Id = session.NewId(), Name = KeptTimelineName, Timeline = keep };
                 load = fresh.Timeline;
                 res.Warnings.Add("the scene's Timeline came from no script: it is kept as the scene script «" + KeptTimelineName + "» (" + keptAsScript.Id + ")");
@@ -599,14 +631,20 @@ namespace HS2Next.Scenes.Scripts
         /// <summary>
         /// Stops: the Timeline stopped (its slots released), the slots of the script commands released (a move cut short writes the
         /// position it shows into the model); with <paramref name="reset"/>, ragdoll.release for each cast character of the script last played
-        /// (else the loaded one) that has a body and wet.dry {puddles: true} for each that has a stain, all undo false.
+        /// (else the loaded one) that has a body and wet.dry {puddles: true} for each that has a stain, all undo false. A play still in its waits
+        /// or loads ends at its next frame with nothing more sent (its run's error: unavailable, detail {phase}); a recording a play started stops
+        /// (stoppedBy stop).
         /// </summary>
         public static ScriptStopResult Stop(AppCore app, bool reset = true)
         {
             var ctx = Context.Of(app);
             var res = new ScriptStopResult();
+            // a play still in its waits or loads ends at its next step; a recording a play started stops
+            var running = ctx.Playback.Running;
+            if (running != null && !running.IsDone) running.RequestCancel();
             var tlp = ctx.Runtime.GetPart<TimelinePlayback>();
-            ctx.Playback.StopWatching();
+            var rec = ctx.Playback.StopWatching();
+            if (rec != null && rec.IsActive) rec.Stop(FrameRecorder.ByStop);
             try { tlp?.Player.Stop(); } catch (Exception e) { res.Warnings.Add("the Timeline did not stop: " + e.Message); }
             res.Released = ctx.Playback.ReleaseCommandSlots(true);
             if (reset)
@@ -705,8 +743,9 @@ namespace HS2Next.Scenes.Scripts
 
         /// <summary>
         /// Writes the loaded Timeline back into its scene script: track keys, focus nodes and request strings equal to a cast node id become
-        /// "$role"; the marker's compiled hash is renewed; one entry «Save edits into script». <paramref name="scriptId"/> null = the script the
-        /// Timeline's marker names. Returns {script, tracks, keys, events}.
+        /// "$role"; the marker's compiled hash is renewed; one entry «Save edits into script». What the compile of a partial play left out (tracks,
+        /// dof keys and timed commands naming an uncast or undeclared role, refused timed commands) stays in the script, matched by id.
+        /// <paramref name="scriptId"/> null = the script the Timeline's marker names. Returns {script, tracks, keys, events}.
         /// </summary>
         public static JObject Capture(AppCore app, string scriptId = null, bool undo = true, CommandSource source = CommandSource.Bridge)
         {
@@ -718,6 +757,10 @@ namespace HS2Next.Scenes.Scripts
             var script = model.Scripts?.Find(id) ?? throw new BridgeException(BridgeError.NotFound("no scene script " + id, "script"));
             if (tl.Script.Id != script.Id) throw new BridgeException(BridgeError.BadArgs("script", null, "the Timeline holds script " + tl.Script.Id + ", not " + script.Id));
             var back = ScriptCompiler.Capture(tl, script.Cast, out _);
+            // the roles a play casts from their cast entry (the node present): what names another role was left out of the load
+            var castNow = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (script.Cast != null) foreach (var kv in script.Cast) if (kv.Value != null && model.Find(kv.Value) != null) castNow[kv.Key] = kv.Value;
+            if (script.Timeline != null) back = ScriptCompiler.KeepLeftOut(back, script.Timeline, ScriptCompiler.Declared(script), castNow, out _);
             var after = WithScript(model, script.Id, s => s.Timeline = back);
             var marked = tl.Clone();
             marked.Script = new TimelineScriptMarker(script.Id, marked.CompiledHash());
@@ -736,7 +779,11 @@ namespace HS2Next.Scenes.Scripts
             public SceneRuntime Runtime => App.Runtime;
             public BridgeServer Server => App.Bridge?.Server;
             public ScriptPlayback Playback;
+            /// <summary>The play this context runs (null for a stop, a status or a capture).</summary>
+            public ScriptPlayRun Run;
             public bool Disposed => App.IsDisposed || Runtime == null || Runtime.IsDisposed;
+            /// <summary>The app or runtime is gone, or the play is no longer the scene's play in progress (a scene new or load cleared it).</summary>
+            public bool Ended => Disposed || !ReferenceEquals(Playback.Running, Run);
             public double Realtime => Server?.Frames.Realtime ?? UnityEngine.Time.realtimeSinceStartup;
             public bool MapBusy => Runtime.GetPart<MapRealization>()?.IsBusy ?? false;
 
@@ -809,10 +856,11 @@ namespace HS2Next.Scenes.Scripts
 
             void Step()
             {
+                if (run.IsDone) return;
                 while (true)
                 {
                     bool more;
-                    try { more = !ctx.Disposed && it.MoveNext(); }
+                    try { more = !ctx.Ended && !run.CancelRequested && it.MoveNext(); }
                     catch (BridgeException e) { run.Result.Error = e.Error; more = false; }
                     catch (Exception e)
                     {
@@ -824,7 +872,16 @@ namespace HS2Next.Scenes.Scripts
                     {
                         try { (it as IDisposable)?.Dispose(); }
                         catch (Exception e) { UnityEngine.Debug.LogWarning("[script] the play's end threw: " + e); }
-                        if (ctx.Disposed && run.Result.Error == null && run.Result.State == null) run.Result.Error = Gone();
+                        if (ctx.Ended && run.Result.Error == null && run.Result.State == null) run.Result.Error = Gone();
+                        if (run.CancelRequested && run.Result.Error == null && run.Result.State == null)
+                        {
+                            // a stop during the waits or loads: the phase the play was in (disposing the sequence closed the preparation's entry)
+                            var order = run.Result.Order;
+                            string phase = order.Count > 0 ? order[order.Count - 1] : ScriptPlayResult.PhaseCast;
+                            run.Result.Error = new BridgeError(BridgeCodes.Unavailable, "the play was stopped during its " + phase + " phase (script.stop)",
+                                new BridgeErrorDetail { Phase = phase, Extra = new Dictionary<string, object> { ["phase"] = phase } });
+                            run.Result.Stopped = true;
+                        }
                         ctx.Playback.End(run);
                         run.Finish();
                         return;

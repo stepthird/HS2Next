@@ -4,8 +4,8 @@
 // prefab's default colour sets — read from the realization (CharaContext.Clothes[k]'s CmpClothes through ClothesReport), so
 // the page shows what is drawn. A node without a built realization (a card-backed node, a failed load, not built yet) has
 // no facts ("no prefab" for the gates). The node is resolved over the scene runtimes this class was shown: Track(rt) (weak,
-// newest first; called by the callers that have a runtime, e.g. StudioOps.MakerGateHolds) or the static TryReport(rt, …),
-// which tracks too. The facts of a character are cached until its editor flushes again (CachedFacts); the reports are not.
+// newest first; called by the callers that have a runtime, e.g. StudioOps.MakerGateHolds) or the static TryKind(rt, …),
+// which tracks too. The facts of a character are cached until its editor flushes again (CachedFacts).
 using System;
 using System.Collections.Generic;
 using HS2Next.Chara;
@@ -177,41 +177,6 @@ namespace HS2Next.Scenes.Runtime
                     if (!runtimes[i].TryGetTarget(out var r) || r == null || r.IsDisposed || ReferenceEquals(r, rt)) runtimes.RemoveAt(i);
                 runtimes.Add(new WeakReference<SceneRuntime>(rt));
             }
-        }
-
-        /// <summary>The report of kind <paramref name="kind"/> (0..7) of node <paramref name="nodeId"/>'s built character in the
-        /// tracked runtimes (newest first); false when no tracked runtime has it built.</summary>
-        public bool TryKindReport(string nodeId, int kind, out ClothesReport.KindReport report)
-        {
-            report = null;
-            if (string.IsNullOrEmpty(nodeId) || kind < 0 || kind > 7) return false;
-            foreach (var rt in Tracked())
-            {
-                var ctx = Built(rt, nodeId);
-                if (ctx != null) { report = ClothesReport.KindOf(ctx, kind); return report != null; }
-            }
-            return false;
-        }
-
-        /// <summary>The report of kind <paramref name="kind"/> of node <paramref name="nodeId"/> in <paramref name="rt"/> (tracks
-        /// the runtime); false when the node is not a built character there.</summary>
-        public static bool TryReport(SceneRuntime rt, string nodeId, int kind, out ClothesReport.KindReport report)
-        {
-            report = null;
-            Track(rt);
-            if (kind < 0 || kind > 7) return false;
-            var ctx = Built(rt, nodeId);
-            if (ctx == null) return false;
-            report = ClothesReport.KindOf(ctx, kind);
-            return report != null;
-        }
-
-        /// <summary>The whole clothes report of node <paramref name="nodeId"/> in <paramref name="rt"/>; null when the node is not
-        /// a built character there.</summary>
-        public static ClothesReport ReportOf(SceneRuntime rt, string nodeId)
-        {
-            var ctx = Built(rt, nodeId);
-            return ctx == null ? null : ClothesReport.Of(ctx);
         }
 
         static SceneRuntime[] Tracked()

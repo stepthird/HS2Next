@@ -234,23 +234,27 @@ function Copy-Staged([string]$src, [string]$dstDir) {
     $script:staged += $dst
 }
 
-foreach ($p in $projects) {
-    if ($only.Count -gt 0 -and -not ($only | Where-Object { $_ -ieq $p.Guid })) { continue }
-    $dir = Join-Path $target $p.Guid
-    foreach ($a in $p.Assemblies) { if (-not (Test-Path -LiteralPath (Join-Path $p.Out $a))) { Fail "$($p.Guid) is not built ($a missing in $($p.Out)); run with -Build" } }
-    Remove-OldCopies $dir
-    Remove-OldCopies (Join-Path $dir 'lib')
-    Copy-Staged (Join-Path $p.Dir 'manifest.json') $dir
-    foreach ($a in $p.Assemblies) { Copy-Staged (Join-Path $p.Out $a) $dir }
-    $libs = @(Get-ChildItem -LiteralPath $p.Out -File -Filter *.dll | Where-Object {
-        $n = [IO.Path]::GetFileNameWithoutExtension($_.Name)
-        ($p.Assemblies -notcontains $_.Name) -and ($HostNames -notcontains $n) -and -not $n.StartsWith('UnityEngine') -and -not $n.StartsWith('Unity.') })
-    $projLib = Join-Path $p.Dir 'lib'
-    if (Test-Path -LiteralPath $projLib) { $libs += @(Get-ChildItem -LiteralPath $projLib -File -Filter *.dll) }
-    foreach ($l in $libs) { Copy-Staged $l.FullName (Join-Path $dir 'lib') }
-    $strings = Join-Path $p.Dir 'strings.tsv'
-    if (Test-Path -LiteralPath $strings) { Copy-Staged $strings $dir }
-    Write-Host "[plugins] staged $($p.Guid) -> $dir ($($p.Assemblies.Count) assemblies, $($libs.Count) in lib)"
+# the report is written also when staging stops part way, so callers can remove what was already copied
+try {
+    foreach ($p in $projects) {
+        if ($only.Count -gt 0 -and -not ($only | Where-Object { $_ -ieq $p.Guid })) { continue }
+        $dir = Join-Path $target $p.Guid
+        foreach ($a in $p.Assemblies) { if (-not (Test-Path -LiteralPath (Join-Path $p.Out $a))) { Fail "$($p.Guid) is not built ($a missing in $($p.Out)); run with -Build" } }
+        Remove-OldCopies $dir
+        Remove-OldCopies (Join-Path $dir 'lib')
+        Copy-Staged (Join-Path $p.Dir 'manifest.json') $dir
+        foreach ($a in $p.Assemblies) { Copy-Staged (Join-Path $p.Out $a) $dir }
+        $libs = @(Get-ChildItem -LiteralPath $p.Out -File -Filter *.dll | Where-Object {
+            $n = [IO.Path]::GetFileNameWithoutExtension($_.Name)
+            ($p.Assemblies -notcontains $_.Name) -and ($HostNames -notcontains $n) -and -not $n.StartsWith('UnityEngine') -and -not $n.StartsWith('Unity.') })
+        $projLib = Join-Path $p.Dir 'lib'
+        if (Test-Path -LiteralPath $projLib) { $libs += @(Get-ChildItem -LiteralPath $projLib -File -Filter *.dll) }
+        foreach ($l in $libs) { Copy-Staged $l.FullName (Join-Path $dir 'lib') }
+        $strings = Join-Path $p.Dir 'strings.tsv'
+        if (Test-Path -LiteralPath $strings) { Copy-Staged $strings $dir }
+        Write-Host "[plugins] staged $($p.Guid) -> $dir ($($p.Assemblies.Count) assemblies, $($libs.Count) in lib)"
+    }
+} finally {
+    if ($Report) { Set-Content -LiteralPath $Report -Value $staged -Encoding utf8 }
 }
-if ($Report) { Set-Content -LiteralPath $Report -Value $staged -Encoding utf8 }
 exit 0

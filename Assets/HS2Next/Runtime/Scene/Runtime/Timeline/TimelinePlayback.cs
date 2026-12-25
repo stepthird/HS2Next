@@ -17,11 +17,11 @@
 //   again at time 0 (the winning time slot's time when one wins), as a switch to another row loads; later switches load only when
 //   the row differs. A seek to 0 restarts nothing.
 //   The same restart resets the dynamic chains (dynamic bones and the bust chains) of every cast character of the loaded scene script
-//   (the Timeline's script marker) and of every character whose anime channel the restart loads, in that tick's motion step: before the
-//   pose sources every active chain's bones go back to their start pose (stage "timeline.chains.restore", phase -1), so the pose sources
-//   write over it; after the pose is written and before the chains run (stage "timeline.chains", phase 740) the chains drop their
-//   history and start from the posed bones. Both stages are taken off again after they ran. A seek, a pause, a resume after time 0 and
-//   a loop pass reset nothing.
+//   (the Timeline's script marker) and of every character whose anime channel the restart loads, in that tick's motion step, by the jump
+//   rule (PhysicsJumps.ArmNextStep): before the pose sources every active chain's bones go back to their start pose (stage
+//   "jumps.restore", phase -1), so the pose sources write over it; after the pose is written and before the chains run (stage
+//   "jumps.reset", phase 740) the chains drop their history and start from the posed bones. Both stages are taken off again after they
+//   ran. A seek, a pause, a resume after time 0 and a loop pass reset nothing.
 // The frame recorder reaches the playback as IRecordedTimeline; the UI and the commands edit through TimelineService (Service).
 using System;
 using System.Collections.Concurrent;
@@ -150,7 +150,6 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>The characters (node ids) whose dynamic chains the last restart reset, in the order they were reset.</summary>
         public IReadOnlyList<string> LastChainResets => lastChainResets;
 
-        readonly List<ChainResetStage> chainStages = new List<ChainResetStage>();
         readonly List<string> lastChainResets = new List<string>();
 
         // ------------------------------------------------------------ ISceneRuntimePart
@@ -172,7 +171,7 @@ namespace HS2Next.Scenes.Runtime
             ev.Cleared -= OnSceneCleared;
             ev.Loaded -= OnSceneLoaded;
             try { player.Reset(null); } catch (Exception e) { Fault("Dispose", e); }
-            DropChainStages(false);
+            PhysicsJumps.DropAll(rt);
             DetachSink();
         }
 
@@ -192,7 +191,7 @@ namespace HS2Next.Scenes.Runtime
         }
 
         /// <summary>After the frame's motion: the chain resets that ran come off their characters' motion (never under a walk of its stages).</summary>
-        public void LateApply() => DropChainStages(true);
+        public void LateApply() => PhysicsJumps.AfterMotion(rt);
 
         /// <summary>The realization was cleared (a rebuild of every node, or before a new or loaded scene): the values are set again.</summary>
         public void Clear() => player.MarkDirty();
@@ -205,7 +204,7 @@ namespace HS2Next.Scenes.Runtime
             compiledFrom = null;
             docDirty = true;
             EventsFired = EventErrors = AnimationRestarts = ChainResets = 0;
-            DropChainStages(false);
+            PhysicsJumps.DropAll(rt);
             lastChainResets.Clear();
             LastEventError = null;
             tickState = TimelinePlayState.None;
@@ -294,9 +293,9 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>
         /// The restart's reset of the dynamic chains: every cast character of the loaded scene script (the Timeline's script marker) and every
-        /// character whose anime channel the restart loads gets two one-shot stages for this tick's motion step: before the pose sources its
-        /// active chains' bones go back to their start pose; after the pose is written and before the chains run its dynamic bones and bust
-        /// chains drop their history, so they start from the posed bones.
+        /// character whose anime channel the restart loads gets the jump rule's two one-shot stages for this tick's motion step
+        /// (PhysicsJumps.ArmNextStep): before the pose sources its active chains' bones go back to their start pose; after the pose is written
+        /// and before the chains run its dynamic bones and bust chains drop their history, so they start from the posed bones.
         /// </summary>
         void ResetChainsAtRestart()
         {
@@ -324,98 +323,16 @@ namespace HS2Next.Scenes.Runtime
             {
                 var c = rt.FindChara(id);
                 if (c == null || c.State != RealizationState.Built || !rt.IsInModel(c) || c.InGraveyard) continue;
-                var m = c.Motion;
-                if (!m || (m.Get<DynamicBoneStage>() == null && m.Get<BustStage>() == null)) continue;
-                Arm(id, m, true);
-                Arm(id, m, false);
+                string node = id;
+                try { PhysicsJumps.ArmNextStep(c, PhysicsJumps.Timeline, () => ChainsReset(node)); }
+                catch (Exception e) { Fault("ChainReset", e); }
             }
-        }
-
-        void Arm(string id, CharaMotion m, bool restore)
-        {
-            ChainResetStage s = null;
-            foreach (var x in chainStages)
-                if (ReferenceEquals(x.Motion, m) && x.Restore == restore) { s = x; break; }
-            if (s == null)
-            {
-                s = new ChainResetStage(this, id, m, restore);
-                try { m.Add(s); }
-                catch (Exception e) { Fault("ChainReset", e); return; }
-                chainStages.Add(s);
-            }
-            s.Armed = true;
         }
 
         void ChainsReset(string nodeId)
         {
             ChainResets++;
             lastChainResets.Add(nodeId);
-        }
-
-        /// <summary>Takes the chain resets off their motion: those that ran (<paramref name="ranOnly"/>) or all; a motion that is gone just drops its own.</summary>
-        void DropChainStages(bool ranOnly)
-        {
-            for (int i = chainStages.Count - 1; i >= 0; i--)
-            {
-                var s = chainStages[i];
-                bool alive = s.Motion;
-                if (ranOnly && alive && !s.Ran) continue;
-                if (alive)
-                {
-                    try { s.Motion.Remove(s); }
-                    catch (Exception e) { Fault("ChainReset", e); }
-                }
-                chainStages.RemoveAt(i);
-            }
-        }
-
-        /// <summary>
-        /// One of a character's two chain-reset stages of a restart, each run in the first step after it was armed, then nothing until the playback
-        /// takes it off after the frame's motion. The restore stage (phase -1: after the restore stages, before the pose sources) puts every active
-        /// chain's bones back to their start pose, so the pose sources write over it and no bone keeps a chain's last write. The reset stage
-        /// (phase 740: after the joint correction, before the bust chains) drops the dynamic bones' and the bust chains' history: particles at
-        /// the posed bones, no velocity.
-        /// </summary>
-        sealed class ChainResetStage : IMotionStage
-        {
-            public const string RestoreName = "timeline.chains.restore", ResetName = "timeline.chains";
-
-            readonly TimelinePlayback owner;
-            public readonly string NodeId;
-            public readonly CharaMotion Motion;
-            public readonly bool Restore;
-            public bool Armed, Ran;
-
-            public ChainResetStage(TimelinePlayback owner, string nodeId, CharaMotion motion, bool restore)
-            {
-                this.owner = owner;
-                NodeId = nodeId;
-                Motion = motion;
-                Restore = restore;
-            }
-
-            public MotionPhase Phase => Restore ? (MotionPhase)(-1) : (MotionPhase)740;
-            public string Name => Restore ? RestoreName : ResetName;
-            public bool Enabled { get; set; } = true;
-
-            public void Step(in MotionFrame frame)
-            {
-                if (!Armed) return;
-                Armed = false;
-                Ran = true;
-                if (Restore)
-                {
-                    foreach (var st in Motion.GetAll<DynamicBoneStage>())
-                        foreach (var c in st.Chains)
-                            if (c.Active) c.RestorePose();
-                    return;
-                }
-                foreach (var st in Motion.GetAll<DynamicBoneStage>()) st.Reset();
-                foreach (var b in Motion.GetAll<BustStage>()) b.Reset();
-                owner.ChainsReset(NodeId);
-            }
-
-            public void Reset() { }
         }
 
         // ------------------------------------------------------------ timed commands

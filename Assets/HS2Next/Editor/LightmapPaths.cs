@@ -5,7 +5,7 @@
 //       lit replacement without a lightmap path gets a URP/Lit copy), and lightmapped legacy probes (Tests/FitCases/
 //       l_legacy_lm_fit.txt on the Editor's Built-in Legacy Shaders/Diffuse and Bumped Specular) match Built-in.
 //       Run: & Tools\unity_batch.ps1 -Method LightmapPaths.Run   -> Spike/out/maps/lightmap_paths_report.txt
-//       (ModShaderTest may call LightmapPaths.M7(check) for its M7 rows.)
+//       (ModShaderTest's M7 calls LightmapPaths.M7(check, info) directly.)
 //   RunProbe (play mode, graphics): originals that exist only in map bundles (ASESampleShaders/Translucency, Bakery/Standard,
 //       Standard glass of bushitsu): the map is loaded through MapRealization, the bundle material taken from MapMaterials'
 //       origins, the map hidden, and SkinFit sweep files run on it (Built-in reference, and the replacement under the Spike
@@ -98,17 +98,21 @@ public static class LightmapPaths
         var lmTex = new Texture2D(4, 4, TextureFormat.RGBAFloat, false, true);
         lmTex.SetPixels(Enumerable.Repeat(new Color(0.5f, 0.4f, 0.3f, 1), 16).ToArray()); lmTex.Apply();
         var lmPrev = LightmapSettings.lightmaps;
+        // every material made here or by RouteLightmapped (its URP/Lit copies), destroyed in the finally block
+        var made = new List<Material>();
         try
         {
             var names = new[] { "HS2Next/Legacy Shaders/Diffuse", "HS2Next/Legacy Shaders/Transparent/Bumped Specular", "HS2Next/Unlit/Transparent",
                                 "HS2Next/Mobile/Particles/Additive", "HS2Next/AIT main standard2 studio", "HS2Next/Standard" };
-            var mats = names.Select(n => new Material(Shader.Find(n))).ToArray();
+            var mats = new Material[names.Length];
+            for (int i = 0; i < names.Length; i++) { mats[i] = new Material(Shader.Find(names[i])); made.Add(mats[i]); }
             var r = go.GetComponent<MeshRenderer>();
             r.sharedMaterials = mats;
             LightmapSettings.lightmaps = new[] { new LightmapData { lightmapColor = lmTex } };
             r.lightmapIndex = 0; r.lightmapScaleOffset = new Vector4(1, 1, 0, 0);
             int moved = ShaderMap.RouteLightmapped(r);
             var after = r.sharedMaterials;
+            foreach (var a in after) if (a && !made.Contains(a)) made.Add(a);
             var kept = Enumerable.Range(0, names.Length).Where(i => after[i] == mats[i]).Select(i => names[i]).ToList();
             bool ok = moved == 1 && after[4] != mats[4] && after[4].shader.name == "Universal Render Pipeline/Lit"
                       && Enumerable.Range(0, names.Length).All(i => i == 4 || after[i] == mats[i]);
@@ -121,19 +125,20 @@ public static class LightmapPaths
             // originals whose bundle copy has no LIGHTMAP_ON variant: the replacement stays (HS2 draws them without the lightmap)
             var ms2 = Shader.Find("HS2Next/AIT main standard2 studio");
             var m1 = new Material(ms2); var m2 = new Material(ms2);
+            made.Add(m1); made.Add(m2);
             r.sharedMaterials = new[] { m1, m2 };
             var noLm = ms2; var withLm = Shader.Find("Universal Render Pipeline/Lit");
             int moved2 = ShaderMap.RouteLightmapped(r, m => m == m1 ? noLm : withLm);
             var after2 = r.sharedMaterials;
+            foreach (var a in after2) if (a && !made.Contains(a)) made.Add(a);
             check("M7.routeOriginal", moved2 == 1 && after2[0] == m1 && after2[1] != m2,
                 $"{moved2} moved; slot whose original compiles no LIGHTMAP_ON kept {after2[0] == m1}, slot whose original has it routed {after2[1] != m2}");
-            Object.DestroyImmediate(m1); Object.DestroyImmediate(m2);
-            foreach (var m in mats) Object.DestroyImmediate(m);
         }
         finally
         {
             LightmapSettings.lightmaps = lmPrev ?? new LightmapData[0];
             Object.DestroyImmediate(go); Object.DestroyImmediate(lmTex);
+            foreach (var m in made) if (m) Object.DestroyImmediate(m);
         }
 
         // probes: the Editor's Built-in legacy shaders on a lightmapped quad vs the generated replacements (measurement URP asset)
@@ -154,7 +159,7 @@ public static class LightmapPaths
                 worst = Math.Max(worst, Math.Max(Math.Abs(a.r - b.r), Math.Max(Math.Abs(a.g - b.g), Math.Abs(a.b - b.b))));
             }
             double rms = Math.Sqrt(e / Math.Max(1, n));
-            check($"M7.probe {s}", rms <= 0.002, $"RMS {rms:F4} over {n} values (max {worst:F4}), l_legacy_lm_fit.txt");
+            check($"M7.probe {s}", n > 0 && rms <= 0.002, $"RMS {rms:F4} over {n} values (max {worst:F4}), l_legacy_lm_fit.txt");
         }
     }
 
@@ -318,7 +323,7 @@ public static class LightmapPaths
         Directory.CreateDirectory(FitDir);
         string file = Path.Combine(FitDir, Safe(jb.shader) + "_" + jb.suffix + ".txt");
         File.WriteAllText(file, sb.ToString().Replace("\r\n", "\n"), new UTF8Encoding(false));
-        if (ur != null) Check($"{jb.shader} vs {jb.repl}: RMS {rms:F4} over {totN} values", true, Path.GetFileName(file));
+        if (ur != null) Info($"{jb.shader} vs {jb.repl}: RMS {rms:F4} over {totN} values ({Path.GetFileName(file)})");
         else Info($"Built-in only: {Path.GetFileName(file)}");
     }
 
@@ -410,10 +415,4 @@ public static class LightmapPaths
         }
         return new BridgeReply().With("matched", n).With("paths", paths);
     }
-}
-
-/// <summary>ModShaderTest's M7 hook (found by reflection, Editor, global namespace): the checks of <see cref="LightmapPaths.M7"/>.</summary>
-public static class ModShaderLightmapChecks
-{
-    public static void Run(Action<string, bool, string> check, Action<string> info) => LightmapPaths.M7(check, info);
 }

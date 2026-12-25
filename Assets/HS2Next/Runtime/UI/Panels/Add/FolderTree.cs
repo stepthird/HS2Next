@@ -13,7 +13,6 @@ namespace HS2Next.UI.Panels
     public sealed class FolderTree : VisualElement
     {
         readonly TreeView tree;
-        readonly Dictionary<int, string> keyOf = new Dictionary<int, string>();
         readonly Dictionary<string, int> idOf = new Dictionary<string, int>(StringComparer.Ordinal);
         readonly Dictionary<string, int> counts = new Dictionary<string, int>(StringComparer.Ordinal);
         readonly Func<string, string> rootLabel;
@@ -126,7 +125,6 @@ namespace HS2Next.UI.Panels
             int Id(string k)
             {
                 if (!idOf.TryGetValue(k, out int id)) { id = idOf.Count + 1; idOf[k] = id; }
-                keyOf[id] = k;
                 return id;
             }
             foreach (var v in views) roots.Add(new TreeViewItemData<string>(Id(v), v));

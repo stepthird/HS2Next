@@ -138,9 +138,6 @@ namespace HS2Next.Content.Studio
         /// <summary>Definitions replaced by a later one with the same key (last wins), in load order.</summary>
         public IReadOnlyList<StudioRecord> Shadowed => shadowed;
 
-        /// <summary>ItemBoneList rows that were attached to an item (later rows of the same item replace earlier ones).</summary>
-        public IReadOnlyList<StudioItemBoneList> ItemBoneLists => boneLists;
-
         /// <summary>ItemData colour records keyed (group, category, id) (vanilla only).</summary>
         public IReadOnlyDictionary<(int group, int category, int id), StudioItemColor> ItemColors => itemColors;
 
@@ -300,9 +297,6 @@ namespace HS2Next.Content.Studio
 
         /// <summary>The accessory row of (accessory category, reference) offered as an item.</summary>
         public bool TryGetAccessoryItem(int category, ContentId id, out StudioItem item) => accessoryByKey.TryGetValue((category, id), out item);
-
-        /// <summary>ItemData colour flags for (group, category, id), vanilla numbering.</summary>
-        public bool TryGetItemColor(int group, int category, int id, out StudioItemColor c) => itemColors.TryGetValue((group, category, id), out c);
 
         // ------------------------------------------------------------ anime
 

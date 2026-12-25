@@ -194,20 +194,14 @@ namespace HS2Next.UI.Panels
             Directory.CreateDirectory(Path.GetDirectoryName(fullPath));
             var res = PoseFragmentOps.Save(ctx.Runtime, id, fullPath, name, null, overwrite);
             if (res.Ok) ctx.Toasts?.Show(L10n.Format("inspector.chara.pose.saved", Path.GetFileName(res.Path ?? fullPath)), ToastKind.Success);
-            else ctx.Toasts?.Show(L10n.Format("msg.opFailed", res.Code ?? "error", res.Error ?? ""), ToastKind.Error);
+            else ctx.Toasts?.Show(UiContext.FailureText(res.Code ?? "error", res.Error ?? ""), ToastKind.Error);
             return res;
         }
 
-        static string Stamp() => DateTime.Now.ToString("yyyy_MMdd_HHmm_ss");
+        static string Stamp() => DateTime.Now.ToString("yyyy_MMdd_HHmm_ss", System.Globalization.CultureInfo.InvariantCulture);
 
-        /// <summary>A file-safe name: every character a file name cannot hold becomes '_'; <paramref name="fallback"/> when nothing
-        /// is left.</summary>
-        public static string Safe(string name, string fallback)
-        {
-            name ??= "";
-            foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
-            name = name.Trim();
-            return name.Length == 0 ? fallback : name;
-        }
+        /// <summary>A file-safe name (<see cref="FileNames.Safe"/>): every character a file name cannot hold becomes '_', a Windows
+        /// device name gets a '_' after it, a too long name is cut; <paramref name="fallback"/> when nothing is left.</summary>
+        public static string Safe(string name, string fallback) => FileNames.Safe(name, fallback);
     }
 }

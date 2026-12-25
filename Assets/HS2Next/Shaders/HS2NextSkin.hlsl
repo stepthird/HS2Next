@@ -224,6 +224,7 @@ half4 HS2SkinFrag(HS2SkinV i, bool front : SV_IsFrontFace) : SV_Target
 #if defined(HS2_SKIN_SHADOW)
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 float3 _LightDirection;
+float3 _LightPosition;
 struct HS2SkinSA { float4 pos : POSITION; float3 n : NORMAL; float2 uv : TEXCOORD0; };
 struct HS2SkinSV { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
 HS2SkinSV HS2SkinShadowVert(HS2SkinSA a)
@@ -231,7 +232,12 @@ HS2SkinSV HS2SkinShadowVert(HS2SkinSA a)
     HS2SkinSV o;
     float3 w = TransformObjectToWorld(a.pos.xyz);
     float3 n = TransformObjectToWorldNormal(a.n);
-    o.pos = TransformWorldToHClip(ApplyShadowBias(w, n, _LightDirection));
+#if _CASTING_PUNCTUAL_LIGHT_SHADOW
+    float3 lightDir = normalize(_LightPosition - w);
+#else
+    float3 lightDir = _LightDirection;
+#endif
+    o.pos = TransformWorldToHClip(ApplyShadowBias(w, n, lightDir));
 #if UNITY_REVERSED_Z
     o.pos.z = min(o.pos.z, o.pos.w * UNITY_NEAR_CLIP_VALUE);
 #else

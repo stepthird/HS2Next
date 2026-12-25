@@ -11,7 +11,10 @@
 //             MIL  lifecycle rows and addressing: item.ref set keeps the array and what no longer matches is materialMissing; a renderer by
 //                  path, "." on the instance, a repeated sibling with [k]; a type that does not act on items reads notImplemented.
 //             MVE  writes Spike/out/maker/material_shaders_editor.json: the candidates and the property lists of five named shaders, what
-//                  Tools/material_edit_player_check.py compares the player with (MV1, MV2, MV4).
+//                  Tools/material_edit_player_check.py compares the player with (MV1, MV2, MV4); the lists leave out the tear look's
+//                  hidden properties (TearLookNames.IsProperty, Phase 7.3a QL9), as every material listing of the product does.
+//             MVS  the shader list follows supplies: a plugin supply mapping to an HS2Next/ name builds it again (the name is seen), its
+//                  withdrawal takes the name out, a supply of a name outside HS2Next/ keeps the list.
 //             MT4  (merge part) an item's texture edit and panel image merged into another scene: both entries come along, the images resolve, a save
 //                  writes them.
 using System;
@@ -48,6 +51,7 @@ public static partial class MaterialEditTest
         if (Want("MIQ")) Guard("MIQ a queue on an item", () => Miq(h));
         if (Want("MT4")) Guard("MT4 scene merge", () => Mt4Merge(h));
         if (Want("MVE")) Guard("MVE the Editor's lists for the player check", MvEditorList);
+        if (Want("MVS")) Guard("MVS the shader list follows supplies", MvSupplies);
     }
 
     // A queue means the same on every target: on an item the shadow switch follows it and a clear gives it back. The fog stamp needs a mapped
@@ -488,6 +492,10 @@ public static partial class MaterialEditTest
             t.SelectRenderers(t.PathOf(r), l);
             Check("MIL a path finds its renderer", l.Count == 1 && l[0] == r, t.PathOf(r));
         }
+        var rs = (JArray)h.Ok(new { cmd = "item.materials", key = id }, "MIL item.materials")["renderers"] ?? new JArray();
+        var keys = rs.Select(x => (string)x["key"]).ToList();
+        Check("MIL item.materials' key of each renderer is its edit address", rs.Count == t.Renderers.Count
+            && keys.OrderBy(s => s, StringComparer.Ordinal).SequenceEqual(paths.OrderBy(s => s, StringComparer.Ordinal)), string.Join(", ", keys));
         var root = new GameObject("mil_root").transform;
         var a = new GameObject("x").transform; a.SetParent(root);
         var b = new GameObject("x").transform; b.SetParent(root);
@@ -532,6 +540,8 @@ public static partial class MaterialEditTest
             for (int i = 0; i < c.Shader.GetPropertyCount(); i++)
             {
                 string n = c.Shader.GetPropertyName(i);
+                // 7.3a: the tear look's hidden properties are the cloth runtime's, left out of the material listings (QL9)
+                if (TearLookNames.IsProperty(n)) continue;
                 if (!names.Any(x => (string)x == n)) names.Add(n);
             }
             shaders[c.Name] = names;
@@ -539,6 +549,36 @@ public static partial class MaterialEditTest
         var doc = new JObject { ["candidates"] = cands, ["shaders"] = shaders };
         File.WriteAllText(Path.Combine(OutDir, "material_shaders_editor.json"), doc.ToString(Newtonsoft.Json.Formatting.Indented), new System.Text.UTF8Encoding(false));
         Check("MVE the lists are written", all.Count > 0 && shaders.Count >= 5, all.Count + " candidates, " + shaders.Count + " named shaders");
+    }
+
+    // ---- MVS
+
+    // A supply that maps to an HS2Next/ name builds the list again, and its withdrawal takes the name out; a supply of another name
+    // keeps the list. The name has no shader, so the list reports it left out as "not found".
+    static void MvSupplies()
+    {
+        const string owner = "test.mvs", missing = "HS2Next/Test/MVS Missing";
+        try
+        {
+            ShaderMap.WithdrawAll(owner);
+            MaterialShaders.Reset();
+            var before = MaterialShaders.All;
+            Check("MVS a supply", ShaderMap.SupplyOwned(owner, "Test/MVS Original", "Universal Render Pipeline/Lit", out var why), why ?? "");
+            Check("MVS a supply of a name outside HS2Next/ keeps the list", ReferenceEquals(before, MaterialShaders.All));
+            Check("MVS a supply under HS2Next/", ShaderMap.SupplyOwned(owner, "Test/MVS Original 2", missing, out why), why ?? "");
+            var after = MaterialShaders.All;
+            Check("MVS a supply under HS2Next/ builds the list again", !ReferenceEquals(before, after)
+                && MaterialShaders.LeftOut.TryGetValue(missing, out var reason) && reason == "not found",
+                MaterialShaders.LeftOut.TryGetValue(missing, out var r) ? r : "not seen");
+            ShaderMap.WithdrawAll(owner);
+            var gone = MaterialShaders.All;
+            Check("MVS the withdrawal takes the name out", !ReferenceEquals(after, gone) && !MaterialShaders.LeftOut.ContainsKey(missing) && gone.All(c => c.Name != missing));
+        }
+        finally
+        {
+            ShaderMap.WithdrawAll(owner);
+            MaterialShaders.Reset();
+        }
     }
 
     // ---- MT4, the merge part

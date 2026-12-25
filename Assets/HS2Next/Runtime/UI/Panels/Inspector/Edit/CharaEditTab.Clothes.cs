@@ -44,17 +44,10 @@ namespace HS2Next.UI.Panels
         public IReadOnlyList<VisualElement> ClothesGroups => clothesGroups;
         /// <summary>Time of the last kind switch of the Clothes page (ms; a first selection includes the group build).</summary>
         public double ClothesKindSwitchMs { get; private set; }
-        /// <summary>The Clothes page's live sections (null until the Clothes node is built).</summary>
-        public LiveSections ClothesLive => clothesLive;
-        /// <summary>Clothes sections still waiting for the flush that realizes a change (tests).</summary>
-        public int ClothesPending => clothesLive?.PendingCount ?? 0;
-        /// <summary>Re-evaluates the Clothes page's marked live sections now (tests).</summary>
-        public void EvaluateClothesNow() => clothesLive?.EvaluateNow();
         /// <summary>The last result of a clothes page button («初期カラー», a coordinate load; tests).</summary>
         public OpResult LastClothesResult { get; private set; }
 
         int LivePageRebuilds() => (clothesLive?.Rebuilds ?? 0) + (accLive?.Rebuilds ?? 0);
-        int LivePageEvaluations() => (clothesLive?.Evaluations ?? 0) + (accLive?.Evaluations ?? 0);
 
         /// <summary>The kind selector, the host of the selected kind's group (built on first selection), the outfit-card section.</summary>
         VisualElement BuildClothesPage(VisualElement c, List<SchemaSection> sections)
@@ -163,22 +156,13 @@ namespace HS2Next.UI.Panels
             if (f.Kind == FieldKind.PartList && path != null && path.StartsWith(ClothesPathHead, StringComparison.Ordinal) && path.EndsWith(".pattern", StringComparison.Ordinal))
             {
                 int k = InspectorSchemas.ClothesKindOf("clothes.clothes." + path.Substring(ClothesPathHead.Length));
-                return new ClothesPatternRow(ctx, f, sel, path, k < 0 ? "?" : InspectorSchemas.ClothesEditKinds[k], ClothesSetOfPath(path));
+                return new ClothesPatternRow(ctx, f, sel, path, k < 0 ? "?" : InspectorSchemas.ClothesEditKinds[k], InspectorSchemas.ClothesSetOfPath(path));
             }
             if (f.Kind != FieldKind.Button) return null;
             if (IsActionOf(f, InspectorSchemas.ActionResetClothesColoursPrefix)) return ClothesDefaultsButton(f) ?? NoRow;
             if (f.Action == InspectorSchemas.ActionApplyCoordinate) return CoordinateLoadButton(f);
             if (f.Action == InspectorSchemas.ActionSaveCoordinate) return CoordinateSaveButton(f);
             return null;
-        }
-
-        /// <summary>The colour set (1..3) of a clothes member path ("…colors[1].pattern" → 2), or 0.</summary>
-        static int ClothesSetOfPath(string path)
-        {
-            int i = path.IndexOf(".colors[", StringComparison.Ordinal);
-            if (i < 0 || i + 9 >= path.Length) return 0;
-            char d = path[i + 8];
-            return d >= '0' && d <= '2' ? d - '0' + 1 : 0;
         }
 
         /// <summary>«初期カラー» (`clothes-default-colours-&lt;kind&gt;`): the kind's three colour sets take the worn prefab's defaults on

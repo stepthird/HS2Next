@@ -72,7 +72,6 @@ public static class BackgroundTest
                 yield return cur;
             }
         }
-        SceneImages.SyncLoads = false;
         g.Stop();
         g.Write(Report, sw.Elapsed.TotalSeconds);
         PlayModeHarness.ExitCode = g.Fail > 0 ? 1 : 0;
@@ -106,8 +105,6 @@ public static class BackgroundTest
 
     static IEnumerator Body()
     {
-        string dir = Path.Combine(CaptureRig.OutDir, "bg_images");
-        Directory.CreateDirectory(dir);
         const int IW = 256, IH = 128;
         string grid = CaptureRig.WritePng(Path.Combine(g.App.Paths.BgDir, "bgtest_grid.png"), IW, IH, (x, y) => Cell(x * GX / IW, y * GY / IH));
         string flat = CaptureRig.WritePng(Path.Combine(g.App.Paths.BgDir, "bgtest_flat.png"), 32, 32, (x, y) => new Color32(90, 140, 60, 255));
@@ -294,9 +291,9 @@ public static class BackgroundTest
                 ? Directory.GetFiles(Path.Combine(paths.Hs2Root, "DefaultData", "bg"), "*.png").OrderBy(f => f, StringComparer.Ordinal).FirstOrDefault() : null;
             if (defBg != null)
             {
-                var f = FileRefs.FromPicked(defBg, "background", ctx);
+                var f = FileRefs.FromPicked(defBg, ctx);
                 g.Check("an HS2 DefaultData/bg file → {hs2: \"DefaultData/bg/<f>\"} (referenced, never embedded)", f.Kind == FileRef.Kinds.Hs2 && f.Value == "DefaultData/bg/" + Path.GetFileName(defBg), FileRefs.Describe(f));
-                var f2 = FileRefs.FromPicked("hs2:DefaultData/bg/" + Path.GetFileName(defBg), "background", ctx);
+                var f2 = FileRefs.FromPicked("hs2:DefaultData/bg/" + Path.GetFileName(defBg), ctx);
                 g.Check("the form hs2:<relative> gives the same reference", f2.Kind == FileRef.Kinds.Hs2 && f2.Value == f.Value, FileRefs.Describe(f2));
                 // resolved and loaded for its size only (an Illusion image; not drawn here)
                 g.Session.Set(null, "background", f);
@@ -308,25 +305,25 @@ public static class BackgroundTest
                 Images.ApplyNow();
             }
             else g.Warn("no HS2 DefaultData/bg: the DefaultData case is skipped");
-            var fe = FileRefs.FromPicked(flat, "background", ctx);
+            var fe = FileRefs.FromPicked(flat, ctx);
             g.Check("a UserData/bg file → embedded {res: res/<sha256>.png}", fe.Kind == FileRef.Kinds.Res && fe.Value.StartsWith("res/") && fe.Value.EndsWith(".png") && g.Session.Model.File.Res.Contains(fe.Value), FileRefs.Describe(fe));
-            var fu = FileRefs.FromPicked(flat, "background", ctxRef);
+            var fu = FileRefs.FromPicked(flat, ctxRef);
             g.Check("embed false: → {user: \"bg/bgtest_flat.png\"}", fu.Kind == FileRef.Kinds.User && fu.Value == "bg/bgtest_flat.png", FileRefs.Describe(fu));
-            var fr = FileRefs.FromPicked("bg/bgtest_flat.png", "background", ctxRef);
+            var fr = FileRefs.FromPicked("bg/bgtest_flat.png", ctxRef);
             g.Check("a path relative to UserData resolves (embed false → the same user reference)", fr.Kind == FileRef.Kinds.User && fr.Value == "bg/bgtest_flat.png", FileRefs.Describe(fr));
             string hs2Frame = paths.Hs2UserData != null && Directory.Exists(Path.Combine(paths.Hs2UserData, "frame"))
                 ? Directory.GetFiles(Path.Combine(paths.Hs2UserData, "frame"), "*.png").OrderBy(f => f, StringComparer.Ordinal).FirstOrDefault() : null;
             if (hs2Frame != null)
             {
-                var fh = FileRefs.FromPicked(hs2Frame, "frame", ctxRef);
+                var fh = FileRefs.FromPicked(hs2Frame, ctxRef);
                 g.Check("embed false: an HS2 UserData/frame file → {hs2: \"UserData/frame/<f>\"} (existence only)", fh.Kind == FileRef.Kinds.Hs2 && fh.Value == "UserData/frame/" + Path.GetFileName(hs2Frame), FileRefs.Describe(fh));
             }
             else g.Info("no HS2 UserData/frame file: that case is skipped");
-            g.Check("a missing file is refused", !FileRefs.TryFromPicked(Path.Combine(paths.BgDir, "nope.png"), "background", ctx, out _, out var why1) && why1.StartsWith("file not found"), why1);
+            g.Check("a missing file is refused", !FileRefs.TryFromPicked(Path.Combine(paths.BgDir, "nope.png"), ctx, out _, out var why1) && why1.StartsWith("file not found"), why1);
             string txt = Path.Combine(paths.BgDir, "notimage.png");
             File.WriteAllText(txt, "not an image");
-            g.Check("a non-image is refused (embedding sniffs the bytes)", !FileRefs.TryFromPicked(txt, "background", ctx, out _, out var why2) && why2.Contains("neither a PNG nor a JPEG"), why2);
-            g.Check("\"..\" in a relative path is refused", !FileRefs.TryFromPicked("../x.png", "background", ctx, out _, out var why3), why3);
+            g.Check("a non-image is refused (embedding sniffs the bytes)", !FileRefs.TryFromPicked(txt, ctx, out _, out var why2) && why2.Contains("neither a PNG nor a JPEG"), why2);
+            g.Check("\"..\" in a relative path is refused", !FileRefs.TryFromPicked("../x.png", ctx, out _, out var why3), why3);
             yield return g.Call(new { cmd = "scene.images", background = Path.Combine(paths.BgDir, "nope.png") });
             g.Check("scene.images with a missing file → not_found", !g.Ok && g.Code == "not_found", g.Short);
             yield return g.Call(new { cmd = "scene.images", background = txt });

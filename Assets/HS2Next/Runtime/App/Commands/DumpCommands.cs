@@ -61,7 +61,7 @@ namespace HS2Next.App.Commands
         }
 
         /// <summary>
-        /// The bones.dump reply of a built item (also used by the tests): every transform under the instance root, depth-first in
+        /// The bones.dump reply of a built item: every transform under the instance root, depth-first in
         /// child order, without child scene objects; HS2's members (root, rootParent, anim null, count, frame, updatePending).
         /// </summary>
         public static BridgeReply BonesDump(ItemRealization r, int frame)
@@ -88,7 +88,7 @@ namespace HS2Next.App.Commands
             };
         }
 
-        /// <summary>The bones.dump reply of a built character (also used by the tests).</summary>
+        /// <summary>The bones.dump reply of a built character.</summary>
         public static BridgeReply BonesDump(CharaRealization r, string which, int frame)
         {
             var cc = r.Context;
@@ -188,7 +188,7 @@ namespace HS2Next.App.Commands
             return FaceDump(c.App, r, c.Args.Get("reflect", true), c.Frames.Frame);
         }
 
-        /// <summary>The face.dump reply of a built character (also used by the tests).</summary>
+        /// <summary>The face.dump reply of a built character.</summary>
         public static BridgeReply FaceDump(AppCore app, CharaRealization r, bool reflect, int frame)
         {
             var cc = r.Context;

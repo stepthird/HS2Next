@@ -5,6 +5,7 @@
 //   FE3  each row kind (UiEscTest_Rows.cs)
 //   FE4  the sites with their own Esc (UiEscTest_Rows.cs)
 //   FE5  Esc with a text field focused and no drag, and in a wheel run (UiEscTest_Rows.cs)
+//   HC2, HC3  the code review's hand checks 2 and 3: the accessory add panel's Esc, a transform field after Enter (UiEscTest_C74a.cs)
 // Moves carry the delta a hand's move has where a widget reads it (a FloatField's label): ui.input's moves have none, so those events
 // are raised here through the panel in the same way, with a delta. Anything else goes through ui.input.
 // Run: & Tools\unity_batch.ps1 -Method UiEscTest.Run -NoQuit [-MethodArgs @('-only','FE1+FE2')]
@@ -82,7 +83,8 @@ public static partial class UiEscTest
         perGroup.Clear();
         var args = TestArgs.Get();
         int oi = Array.IndexOf(args, "-only");
-        HashSet<string> only = oi >= 0 && oi + 1 < args.Length ? new HashSet<string>(args[oi + 1].Split('+', ',')) : null;
+        var only = TestOnly.Of(oi >= 0 && oi + 1 < args.Length ? args[oi + 1].Split('+', ',') : null);
+        only?.Offer("setup");
         var sw = System.Diagnostics.Stopwatch.StartNew();
         rep.AppendLine($"UiEscTest.play (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}, screen {Screen.width}x{Screen.height})");
         var groups = new List<(string id, string title, Func<IEnumerator> run)>
@@ -95,7 +97,8 @@ public static partial class UiEscTest
         bool ready = true;
         foreach (var (id, title, run) in groups)
         {
-            if (id != "setup" && (!ready || (only != null && !only.Contains(id)))) continue;
+            bool wanted = only == null || only.Contains(id);   // asked first: a group left out after a failed setup is still known
+            if (id != "setup" && (!ready || !wanted)) continue;
             current = id;
             rep.AppendLine();
             rep.AppendLine($"== {id} {title}");
@@ -117,6 +120,7 @@ public static partial class UiEscTest
             if (Ui != null && Ui.ActiveEdit != null && Ui.ActiveEdit.IsOpen) { Ui.ActiveEdit.Cancel(); Check("no edit left open after the group", false); }
             if (id == "setup" && fails > before) ready = false;
         }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL, {warns} WARN ({sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perGroup.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -127,7 +131,7 @@ public static partial class UiEscTest
     }
 
     static partial void AddMoreGroups(List<(string id, string title, Func<IEnumerator> run)> groups);
-    static void AddGroups(List<(string id, string title, Func<IEnumerator> run)> groups) => AddMoreGroups(groups);
+    static void AddGroups(List<(string id, string title, Func<IEnumerator> run)> groups) { AddMoreGroups(groups); AddC74aGroups(groups); }
 
     // ---------------------------------------------------------------- the bridge and the events
 
@@ -554,6 +558,16 @@ public static partial class UiEscTest
         yield return OkCall(new { cmd = "fk.enable", key = charaA, on = true }, "FK on");
         yield return OkCall(new { cmd = "fk.enable", key = charaA, groups = new[] { "Body" }, on = true }, "FK group Body");
         yield return Frames(3);
+        if (suffix == "")
+        {
+            // the FK bone lines: drawn while kinematics.fkLines is on (the default), none when it is off
+            BuildGizmo();
+            Check("FK bone lines drawn (kinematics.fkLines on)", Gizmo.FkLinesDrawn > 0, Gizmo.FkLinesDrawn + " lines");
+            Ui.Options.Set(OptionDefs.FkLines, false);
+            BuildGizmo();
+            Check("kinematics.fkLines off: no FK line", Gizmo.FkLinesDrawn == 0, Gizmo.FkLinesDrawn + " lines");
+            Ui.Options.Set(OptionDefs.FkLines, true);
+        }
         yield return OkCall(new { cmd = "select", sub = charaA + "/fk/" + arm }, "select the FK handle");
         yield return SetTool(GizmoTool.Rotate);
         yield return CentreView();

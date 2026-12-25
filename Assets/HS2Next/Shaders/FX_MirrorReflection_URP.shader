@@ -13,6 +13,15 @@ Shader "HS2Next/Compatible/FX/MirrorReflection"
     {
         Tags { "RenderType"="Opaque" "RenderPipeline"="UniversalPipeline" }
         LOD 100
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
+        TEXTURE2D(_ReflectionTex); SAMPLER(sampler_ReflectionTex);
+        CBUFFER_START(UnityPerMaterial)
+            float4 _MainTex_ST;
+        CBUFFER_END
+        ENDHLSL
+
         Pass
         {
             Name "Unlit"
@@ -20,12 +29,6 @@ Shader "HS2Next/Compatible/FX/MirrorReflection"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);
-            TEXTURE2D(_ReflectionTex); SAMPLER(sampler_ReflectionTex);
-            CBUFFER_START(UnityPerMaterial)
-                float4 _MainTex_ST;
-            CBUFFER_END
             struct A { float4 pos : POSITION; float2 uv : TEXCOORD0; };
             struct V { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float4 sp : TEXCOORD1; };
             V Vert(A a) { V o; o.pos = TransformObjectToHClip(a.pos.xyz); o.uv = TRANSFORM_TEX(a.uv, _MainTex); o.sp = ComputeScreenPos(o.pos); return o; }
@@ -45,7 +48,6 @@ Shader "HS2Next/Compatible/FX/MirrorReflection"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             float4 Vert(float4 pos : POSITION) : SV_POSITION { return TransformObjectToHClip(pos.xyz); }
             half4 Frag() : SV_Target { return 0; }
             ENDHLSL
@@ -58,9 +60,6 @@ Shader "HS2Next/Compatible/FX/MirrorReflection"
             HLSLPROGRAM
             #pragma vertex HS2MotionVert
             #pragma fragment HS2MotionFrag
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            float4 Vert(float4 pos : POSITION) : SV_POSITION { return TransformObjectToHClip(pos.xyz); }
-            half4 Frag() : SV_Target { return 0; }
             #define HS2_PASS_SIMPLE
             #include "HS2NextPasses.hlsl"
             ENDHLSL
@@ -73,9 +72,6 @@ Shader "HS2Next/Compatible/FX/MirrorReflection"
             HLSLPROGRAM
             #pragma vertex HS2DepthNormalsVert
             #pragma fragment HS2DepthNormalsFrag
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
-            float4 Vert(float4 pos : POSITION) : SV_POSITION { return TransformObjectToHClip(pos.xyz); }
-            half4 Frag() : SV_Target { return 0; }
             #define HS2_PASS_SIMPLE
             #include "HS2NextPasses.hlsl"
             ENDHLSL

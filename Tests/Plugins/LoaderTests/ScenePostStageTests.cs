@@ -233,8 +233,7 @@ namespace HS2Next.App.Plugins.Tests
             b2 = h.Enable(b2);
 
             // a plugin that loads in a pass: the list changes at the next pass
-            FakePostHost.Plugin e = null;
-            a.Body = () => { a.Body = null; e = h.Add("e"); };
+            a.Body = () => { a.Body = null; h.Add("e"); };
             h.Motion(0.1f);
             t.Equal("charas items a b c late", h.TakeMarks(), "a list replaced during a pass takes effect at the next");
             h.Motion(0.1f);

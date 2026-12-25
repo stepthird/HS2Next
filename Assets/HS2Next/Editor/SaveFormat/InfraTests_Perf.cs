@@ -50,14 +50,6 @@ namespace HS2Next.Save.Tests
             }
         }
 
-        static byte[] RandomPng(int size, int seed)
-        {
-            var b = new byte[size];
-            new Random(seed).NextBytes(b);
-            Array.Copy(PngInfo.Signature, b, 8);
-            return b;
-        }
-
         /// <summary>Median of n timed runs (after one warm-up).</summary>
         static double Median(int n, Action a)
         {
@@ -87,11 +79,11 @@ namespace HS2Next.Save.Tests
             c.Coord.Name = "big";
             var acc = new AccessoryEntry { Id = Id(1), Category = 352, Item = "test.mod#1" };
             c.Coord.Accessories.Add(acc);
-            acc.MaterialOverrides.Add(new MeTexture { Material = "mat", Property = "MainTex", Image = c.Res.Add(RandomPng(40 * 1000 * 1000, 1)) });
+            acc.MaterialOverrides.Add(new MeTexture { Material = "mat", Property = "MainTex", Image = c.Res.Add(FakePng(1, 40 * 1000 * 1000)) });
             for (int i = 0; i < 100; i++)
             {
                 var a = new AccessoryEntry { Id = Id(10 + i), Category = 353, Item = "test.mod#" + (i + 2) };
-                a.MaterialOverrides.Add(new MeTexture { Material = "m" + i, Property = "OverTex", Image = c.Res.Add(RandomPng(55 * 1000, 100 + i)) });
+                a.MaterialOverrides.Add(new MeTexture { Material = "m" + i, Property = "OverTex", Image = c.Res.Add(FakePng(100 + i, 55 * 1000)) });
                 c.Coord.Accessories.Add(a);
             }
             string path = Path.Combine(t.TempDir, "big.hs2ncoord");
@@ -133,7 +125,7 @@ namespace HS2Next.Save.Tests
         static void SmallCharacter(TestRunner t)
         {
             var c = SmallChara(20);
-            c.Chara.Body.SkinOverlays.Add(new SkinOverlay { Target = "BodyOver", Image = c.Res.Add(RandomPng(145 * 1000, 3)) });
+            c.Chara.Body.SkinOverlays.Add(new SkinOverlay { Target = "BodyOver", Image = c.Res.Add(FakePng(3, 145 * 1000)) });
             string path = Path.Combine(t.TempDir, "small.hs2nchara");
             c.Save(path, Opts()).ThrowIfFailed();
             long size = new FileInfo(path).Length;

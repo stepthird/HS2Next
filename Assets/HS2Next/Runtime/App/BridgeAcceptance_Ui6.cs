@@ -72,7 +72,7 @@ namespace HS2Next.App
         {
             public U4State S4;
             public UiContext Ui => S4.Ui;
-            public string F, M;
+            public string F;
             public int U1;
             public string Docs1, DocsEnd;
             public JObject Dig1, DigEnd;
@@ -111,7 +111,7 @@ namespace HS2Next.App
                 Application.logMessageReceived -= onLog;
                 s.Ui.SubSelection = null;
                 s.Ui.Tool = tool0;
-                PartSelector.Part = 0;
+                PartSelectorState.Hair.Part = 0;
             }
             c.Id = "UI6";
             c.Check(s.EditFailed == 0, $"no chara.editFailed logged during UI6 ({s.EditFailed})");
@@ -135,7 +135,7 @@ namespace HS2Next.App
             yield return U5WaitBuilt(c, ui, id);
             if (!c.Check(ui.Runtime.FindChara(id)?.State == RealizationState.Built, "the character is built")) yield break;
             if (!c.Check(U6Doc(ui, id) != null, "the character has stored documents (imported on add)")) yield break;
-            if (PartSelector.Part != 0) { c.Info($"UI6: the part selector's view state was {PartSelector.Part}; Back is selected by a click"); }
+            if (PartSelectorState.Hair.Part != 0) { c.Info($"UI6: the part selector's view state was {PartSelectorState.Hair.Part}; Back is selected by a click"); }
             var tab = new CharaEditTab[1];
             yield return U6OpenHair(c, s, id, 0, tab);
             if (tab[0] == null) yield break;
@@ -594,14 +594,14 @@ namespace HS2Next.App
                     c.Check(U6Doc(ui, id).ShaderType == 1, "hair.shaderType = 1");
                     yield return U6FlushInfo(c, id, "the draw type");
                     yield return U6HairReply(c, id, hr);
-                    yield return U6DrawTypeCheck(c, hr[0], q0, "HS2Next/Shader Forge/hair_08", "texC", "«タイプ02»");
+                    U6DrawTypeCheck(c, hr[0], q0, "HS2Next/Shader Forge/hair_08", "texC", "«タイプ02»");
                     u = U4Undo(ui);
                     yield return U4Click(c, s4, choice.Q<Button>(choice.name + "-0"), "«タイプ01» (" + choice.name + "-0)");
                     yield return c.Frames(3);
                     U4Entry(c, ui, u, U6EditHair, "«タイプ01»");
                     yield return U6FlushInfo(c, id, "the draw type back to «タイプ01»");
                     yield return U6HairReply(c, id, hr);
-                    yield return U6DrawTypeCheck(c, hr[0], q0, "HS2Next/Shader Forge/hair_07", "texD", "«タイプ01»");
+                    U6DrawTypeCheck(c, hr[0], q0, "HS2Next/Shader Forge/hair_07", "texD", "«タイプ01»");
                 }
             }
 
@@ -757,7 +757,6 @@ namespace HS2Next.App
             if (!c.Check(c.Last != null && c.Last.Ok && !string.IsNullOrEmpty(id), "ui.action add.male {path} → a new character (HERO107)", AcceptanceCtx.Short(c.Last?.ToString()))) yield break;
             yield return U5WaitBuilt(c, ui, id);
             if (!c.Check(ui.Runtime.FindChara(id)?.State == RealizationState.Built, "the male character is built")) yield break;
-            s.M = id;
             var tab = new CharaEditTab[1];
             yield return U6OpenHair(c, s, id, 1, tab);
             if (tab[0] == null) yield break;
@@ -869,7 +868,7 @@ namespace HS2Next.App
             return d;
         }
 
-        static IEnumerator U6DrawTypeCheck(AcceptanceCtx c, JObject reply, Dictionary<string, int> q0, string shader, string texColumn, string what)
+        static void U6DrawTypeCheck(AcceptanceCtx c, JObject reply, Dictionary<string, int> q0, string shader, string texColumn, string what)
         {
             var bad = new List<string>();
             int n = 0;
@@ -886,7 +885,6 @@ namespace HS2Next.App
                 }
             }
             c.Check(n > 0 && bad.Count == 0, $"{what}: {shader} on every hair material ({n} slots), _MainTex = the rows' {(texColumn == "texC" ? "TexC" : "TexD")}, render queues kept", string.Join("; ", bad.Take(8)));
-            yield break;
         }
 
         static IEnumerator U6Digest(AcceptanceCtx c, string id, JObject[] into)
@@ -990,8 +988,9 @@ namespace HS2Next.App
             tab[0] = et;
         }
 
-        /// <summary>Picks <paramref name="reference"/> in part <paramref name="k"/>'s style list → one entry "Change item"; waits for
-        /// the realization (the facts name the new item) and the page's live gates; gives the new facts.</summary>
+        /// <summary>Picks <paramref name="reference"/> in part <paramref name="k"/>'s style list → one entry "Change item" (none when it is
+        /// already current); waits for the realization (the facts name the new item) and the page's live gates; gives the new
+        /// facts.</summary>
         static IEnumerator U6PickItem(AcceptanceCtx c, U6State s, CharaEditTab tab, string id, int k, string reference, string what, HairPartFacts[] facts)
         {
             var ui = s.Ui;
@@ -1008,7 +1007,8 @@ namespace HS2Next.App
             // the live gates: the next frames re-evaluate the marked sections after the realizing flush
             for (int i = 0; i < 120 && tab.HairPending > 0; i++) yield return c.Frames(1);
             yield return c.Frames(3);
-            U4Entry(c, ui, u, HS2Next.UI.Core.OpLabels.ChangeItem, what + " pick");
+            if (cur == reference) U4NoEntry(c, ui, u, what + " pick");
+            else U4Entry(c, ui, u, HS2Next.UI.Core.OpLabels.ChangeItem, what + " pick");
             c.Check(U5Ref(ui, id, U6Hair + U6PartName(k) + ".item") == reference && f != null && f.Item == reference,
                 $"hair.{U6PartName(k)}.item = {U5Ref(ui, id, U6Hair + U6PartName(k) + ".item")} ({reference}; was {cur}), realized: prefab {f?.PrefabName}");
             facts[0] = f;

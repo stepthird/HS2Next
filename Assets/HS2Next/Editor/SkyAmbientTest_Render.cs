@@ -35,7 +35,7 @@ public static partial class SkyAmbientTest
 
     public static void RunRender()
     {
-        only = ArgList("-only");
+        only = TestOnly.Of(ArgList("-only"));
         Begin();
         var sw = Stopwatch.StartNew();
         rep.AppendLine($"SkyAmbientTest.render (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType})");
@@ -254,6 +254,9 @@ public static partial class SkyAmbientTest
         Section("R3 point / spot falloff: URP fitted Lambert vs Built-in (U10, E5)");
         var created = new List<Object>();
         var prevMode = RenderSettings.ambientMode;
+        var prevLight = RenderSettings.ambientLight;
+        var prevReflMode = RenderSettings.defaultReflectionMode;
+        var prevReflTex = RenderSettings.customReflectionTexture;
         try
         {
             var floor = GameObject.CreatePrimitive(PrimitiveType.Quad); created.Add(floor);
@@ -334,7 +337,7 @@ public static partial class SkyAmbientTest
                     Info($"{c.name}, lightFalloff {mode}: mean |URP - Built-in| {mean:F5}, max {mx:F5} over {lit} lit px (linear)");
                     if (mode == "hs2")
                         Check($"{c.name}: Built-in-compatible falloff = Built-in within 0.005 mean (approximate class for spots: max ≤ 0.02)",
-                            lit > 100 && mean <= 0.005 && (c.type == LightType.Point ? mx <= 0.01 : mx <= 0.03), $"mean {mean:F5} max {mx:F5}");
+                            lit > 100 && mean <= 0.005 && (c.type == LightType.Point ? mx <= 0.01 : mx <= 0.02), $"mean {mean:F5} max {mx:F5}");
                 }
             }
             RenderOptions.ResetToDefaults();
@@ -345,6 +348,9 @@ public static partial class SkyAmbientTest
         {
             foreach (var o in created) if (o) Object.DestroyImmediate(o);
             RenderSettings.ambientMode = prevMode;
+            RenderSettings.ambientLight = prevLight;
+            RenderSettings.defaultReflectionMode = prevReflMode;
+            RenderSettings.customReflectionTexture = prevReflTex;
             UseUrp(urp);
         }
     }

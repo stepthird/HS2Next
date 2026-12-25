@@ -67,10 +67,11 @@ namespace HS2Next.Content.Maker
         IReadOnlyList<ZipMakerInfo> InfosInLoadOrder { get; }
     }
 
-    /// <summary>Sideloader's zipmod load order: GUIDs compared as lower-case ordinal strings (as `StudioCsv.LoadOrder`).</summary>
+    /// <summary>Sideloader's zipmod load order: the invariant culture's GUID order (`MakerLists.CompareGuids`;
+    /// `StudioCsv.GuidOrder` outside the Maker lists).</summary>
     public sealed class GuidLoadOrder : IComparer<string>
     {
         public static readonly GuidLoadOrder Instance = new GuidLoadOrder();
-        public int Compare(string x, string y) => string.CompareOrdinal(x?.ToLowerInvariant(), y?.ToLowerInvariant());
+        public int Compare(string x, string y) => MakerLists.CompareGuids(x, y);
     }
 }

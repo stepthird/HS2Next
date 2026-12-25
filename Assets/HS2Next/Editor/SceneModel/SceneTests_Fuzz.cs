@@ -147,9 +147,9 @@ namespace HS2Next.Scenes.Tests
                 else Fail("history depth " + depth + " → " + nd);
             }
 
-            void Undo()
+            void Undo(string label = "undo")
             {
-                lastOp = "undo";
+                lastOp = label;
                 int depth = s.Commands.UndoList.Count;
                 var r = s.Commands.Undo();
                 if (depth == 0) { if (r.Status != CommandStatus.NoOp) Fail("undo of nothing: " + r); return; }
@@ -157,9 +157,9 @@ namespace HS2Next.Scenes.Tests
                 Check(depth - 1);
             }
 
-            void Redo()
+            void Redo(string label = "redo")
             {
-                lastOp = "redo";
+                lastOp = label;
                 int depth = s.Commands.UndoList.Count;
                 bool can = s.Commands.CanRedo;
                 var r = s.Commands.Redo();
@@ -178,7 +178,7 @@ namespace HS2Next.Scenes.Tests
 
             void Finish()
             {
-                // undo all and redo all check their end points (and Validate on the way); the random walk checks every position it meets
+                // undo all and redo all check their end points (and Validate on the way); each step of the random walk must succeed, move the history by one and meet the recorded state
                 lastOp = "undo all";
                 int top = states.Count - 1;
                 while (s.Commands.CanUndo && !failed)
@@ -205,8 +205,8 @@ namespace HS2Next.Scenes.Tests
                 lastOp = "random walk";
                 for (int i = 0; i < 60 && !failed; i++)
                 {
-                    if (g.Bool() && s.Commands.CanUndo) { s.Commands.Undo(); Check(s.Commands.UndoList.Count); }
-                    else if (s.Commands.CanRedo) { s.Commands.Redo(); Check(s.Commands.UndoList.Count); }
+                    if (g.Bool() && s.Commands.CanUndo) Undo("random walk undo");
+                    else if (s.Commands.CanRedo) Redo("random walk redo");
                 }
             }
 

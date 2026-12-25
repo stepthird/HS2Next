@@ -4,7 +4,8 @@
 //       the canonical snapshot equals a fresh build of the edited documents; then the member is set back, flushed, and the
 //       snapshot equals the character's original snapshot. Head swaps get the scene's step-10 work of the realization
 //       (the expression stage re-attached), as package C does it in the scene. Accessory list edits (insert, remove,
-//       move) and the profile name are families too. A family whose change is rebuild-only is counted apart.
+//       move) and the profile name are families too. A family whose change is rebuild-only is counted apart. Also the
+//       build log's cap (EditContext.TrimEditLog, Unity-free) and that each build records its log lines.
 //   U1  (RunU1; graphics): GPU time of the skin.body / skin.face rebuilds (incl. mip generation) with 0, 1 and 2 KSOX-type
 //       layers (synthetic noise images), and the decode time of a 4096² layer PNG.
 //   U2  (RunU2; headless): ShapeEngine.Apply time face / body, the shape-bone guard and rest recapture, and the flush time
@@ -12,6 +13,10 @@
 //   U3  (RunU3; graphics): clothes colour pass per group size 512² … 4096² (create_clothes + detail, synthetic main texture).
 //   U4  (RunU4; headless): memory per character: render textures (count, bytes), owned materials, live Material objects
 //       after the build with the URP mapping in place (C2) and with the pre-4.0 copies (CharaBuilders.UrpInPlace = false).
+//   Diagnostics without a row (run by hand, headless): RunFuzzProbe -seed N [-ops 40] [-from K] (Editor.Any on the node and
+//       editor seed of MakerEditTest.RunFuzz's seed N, not a replay of that seed; report maker_fuzz_probe.txt) and
+//       RunAccProbe -card <file under UserData> -cat <category, 351> -item <id> -item2 <id> (an accessory added, its item
+//       changed, snapshot vs a fresh build; report maker_acc_probe.txt).
 // Reports: Spike/out/maker/maker_u_report.txt, maker_u1_report.txt … maker_u4_report.txt; first line "SUMMARY: N PASS, M FAIL".
 // Nothing is rendered or shown (numbers only); the targets are the SFW visual targets of Tools/targets.json.
 using System;
@@ -333,6 +338,25 @@ public static class MakerUnitTest
         return t.VisualCards;
     }
 
+    // the build log's cap (Unity-free): the build's lines stay, an edit tail longer than EditLogMax drops its oldest lines
+    // down to half of it
+    static void ULogCap()
+    {
+        const int max = EditContext.EditLogMax;
+        List<string> Lines(int build, int edit) => Enumerable.Repeat("b", build).Concat(Enumerable.Range(0, edit).Select(i => "e" + i)).ToList();
+        var l = Lines(50, max + 44);
+        EditContext.TrimEditLog(l, 50, max);
+        int keep = max / 2, first = max + 44 - keep;
+        Check("U log cap: build lines kept, an edit tail over the cap cut to its newest half",
+              l.Count == 50 + keep && l[49] == "b" && l[50] == "e" + first && l[l.Count - 1] == "e" + (max + 43),
+              $"{l.Count} lines, [50] {(l.Count > 50 ? l[50] : "-")}, last {l[l.Count - 1]}");
+        var at = Lines(50, max);
+        EditContext.TrimEditLog(at, 50, max);
+        var before = Lines(50, max + 44);
+        EditContext.TrimEditLog(before, -1, max);
+        Check("U log cap: a tail at the cap, or a log before the build (-1), is left as it is", at.Count == 50 + max && before.Count == 50 + max + 44, $"{at.Count}, {before.Count}");
+    }
+
     public static void RunU()
     {
         Reset();
@@ -341,6 +365,7 @@ public static class MakerUnitTest
         rep.AppendLine($"maker core U (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}): every unit alone, both ways, on the visual targets");
         int fam = 0, famPass = 0, rebuilds = 0, skipped = 0;
         var flushMs = new List<double>();
+        ULogCap();
         using (var h = MakerCoreTest.Harness.Open())
             foreach (var file in VisualTargets().Where(File.Exists))
             {
@@ -351,13 +376,16 @@ public static class MakerUnitTest
                     live = h.Build(file);
                     if (!live.Ok) { Check(Rel(file) + ": built", false, live.Error); continue; }
                     var ctx = live.Context;
+                    Check(Rel(file) + ": U log cap: the build records its log lines (EditContext.BuildLogLines)", ctx.Edit.BuildLogLines > 0 && ctx.Edit.BuildLogLines <= ctx.Log.Count,
+                          $"{ctx.Edit.BuildLogLines} build lines, log {ctx.Log.Count}");
                     ctx.Editor.SceneHooks = new TestHooks();
                     var s0 = live.Snapshot();
                     var env = new Env { Chara = ctx.Chara, Coord = ctx.Coord, Catalog = h.Catalog, Male = ctx.IsMale };
                     var fams = Families(env);
                     Info($"{Rel(file)}: {fams.Count} families, original snapshot {s0.Sha256.Substring(0, 16)} ({s0.Lines.Count} lines)");
-                    foreach (var f in fams)
+                    for (int fi = 0; fi < fams.Count; fi++)
                     {
+                        var f = fams[fi];
                         if (only != null && f.Name != only) continue;
                         string label = Rel(file) + " " + f.Name;
                         if (f.Skip != null) { skipped++; Info(label + ": skipped (" + f.Skip + ")"); continue; }
@@ -417,7 +445,7 @@ public static class MakerUnitTest
                             ctx.Editor.SceneHooks = new TestHooks();
                             env = new Env { Chara = ctx.Chara, Coord = ctx.Coord, Catalog = h.Catalog, Male = ctx.IsMale };
                             var rest = Families(env);
-                            int idx = fams.IndexOf(f);
+                            int idx = fi;
                             fams = fams.Take(idx + 1).Concat(rest.Skip(idx + 1)).ToList();
                             s0 = live.Snapshot();
                         }
@@ -516,12 +544,17 @@ public static class MakerUnitTest
         Finish("maker_morph_probe.txt", "morph probe", sw);
     }
 
-    // ================================================================ fuzz probe (diagnostics of package C's F seeds, headless)
+    // ================================================================ fuzz probe (Editor.Any on an F node, headless)
 
     /// <summary>
-    /// One seed of package C's realization fuzz (MakerEditTest.RunFuzz, its editor driven by reflection, run only): the same
-    /// node, operations and checks every 10 operations; with -from K also a check after every operation from K on (the
-    /// extra snapshots step the motion at dt 0 too). Each differing check prints the operations and the full differing lines.
+    /// One seed on the node and editor seed of MakerEditTest.RunFuzz (target seed % count, Editor seed 1000 + seed; the
+    /// editor driven by reflection): every operation is Editor.Any in one transaction. It does NOT replay RunFuzz's
+    /// sequence: RunFuzz first calls FaceFuzzLists and draws one of 18 operation kinds per operation (drags, face / body /
+    /// hair / clothes / accessory operations), so its random stream differs from the first operation; and only the snapshot
+    /// is compared (not RunFuzz's body-normal, hair-chain, clothes and accessory digests). A check every 10 operations; with
+    /// -from K also after every operation from K on (the extra snapshots step the motion at dt 0 too). Each differing check
+    /// prints the operations and the full differing lines. To replay a failing F seed, RunFuzz's per-operation dispatch must
+    /// first move into an Editor method shared by both (keeping RunFuzz's random sequence identical).
     /// </summary>
     public static void RunFuzzProbe()
     {
@@ -552,34 +585,37 @@ public static class MakerUnitTest
                 var n = MakerEditTest.NewNode(h, c, Path.GetFileName(file));
                 try
                 {
-                    if (!n.Ok) { Check("built", false, n.Error); return; }
-                    var ed = Activator.CreateInstance(tEd, Any, null, new object[] { n, 1000 + seed, pools }, null);
-                    var step = (Func<OpResult>)Delegate.CreateDelegate(typeof(Func<OpResult>), ed, tEd.GetMethod("Any", Any));
-                    var tx = tEd.GetMethod("Transaction", Any);
-                    var log = (List<string>)tEd.GetField("Log", Any).GetValue(ed);
-                    int shown = 0, diffs = 0;
-                    for (int done = 1; done <= ops; done++)
+                    if (!n.Ok) Check("built", false, n.Error);
+                    else
                     {
-                        tx.Invoke(ed, new object[] { step });
-                        if (done % 10 != 0 && done < from) continue;
-                        var sm = n.Snapshot();
-                        using (var fresh = MakerEditTest.NewNode(h, n.Session.Model.File.ExtractCharacter(n.Id), "fresh"))
+                        var ed = Activator.CreateInstance(tEd, Any, null, new object[] { n, 1000 + seed, pools }, null);
+                        var step = (Func<OpResult>)Delegate.CreateDelegate(typeof(Func<OpResult>), ed, tEd.GetMethod("Any", Any));
+                        var tx = tEd.GetMethod("Transaction", Any);
+                        var log = (List<string>)tEd.GetField("Log", Any).GetValue(ed);
+                        int shown = 0, diffs = 0;
+                        for (int done = 1; done <= ops; done++)
                         {
-                            if (!fresh.Ok) { Check($"after {done}: fresh built", false, fresh.Error); continue; }
-                            var sf = fresh.Snapshot();
-                            if (sf.Sha256 == sm.Sha256) { Info($"after {done}: equal"); continue; }
-                            diffs++;
-                            var lm = new HashSet<string>(sm.Lines); var lf = new HashSet<string>(sf.Lines);
-                            var sbx = new StringBuilder();
-                            sbx.Append("operations ").Append(shown).Append("..").Append(log.Count - 1).Append(':');
-                            for (int i = shown; i < log.Count; i++) sbx.Append(Environment.NewLine + "      op " + i.ToString(CultureInfo.InvariantCulture) + ": ").Append(log[i]);
-                            shown = log.Count;
-                            foreach (var l in sf.Lines.Where(l => !lm.Contains(l)).Take(16)) sbx.Append(Environment.NewLine + "      fresh: ").Append(l.Length > 1500 ? l.Substring(0, 1500) : l);
-                            foreach (var l in sm.Lines.Where(l => !lf.Contains(l)).Take(16)) sbx.Append(Environment.NewLine + "      edit:  ").Append(l.Length > 1500 ? l.Substring(0, 1500) : l);
-                            Check($"after {done}: realized = fresh", false, sbx.ToString());
+                            tx.Invoke(ed, new object[] { step });
+                            if (done % 10 != 0 && done < from) continue;
+                            var sm = n.Snapshot();
+                            using (var fresh = MakerEditTest.NewNode(h, n.Session.Model.File.ExtractCharacter(n.Id), "fresh"))
+                            {
+                                if (!fresh.Ok) { Check($"after {done}: fresh built", false, fresh.Error); continue; }
+                                var sf = fresh.Snapshot();
+                                if (sf.Sha256 == sm.Sha256) { Info($"after {done}: equal"); continue; }
+                                diffs++;
+                                var lm = new HashSet<string>(sm.Lines); var lf = new HashSet<string>(sf.Lines);
+                                var sbx = new StringBuilder();
+                                sbx.Append("operations ").Append(shown).Append("..").Append(log.Count - 1).Append(':');
+                                for (int i = shown; i < log.Count; i++) sbx.Append(Environment.NewLine + "      op " + i.ToString(CultureInfo.InvariantCulture) + ": ").Append(log[i]);
+                                shown = log.Count;
+                                foreach (var l in sf.Lines.Where(l => !lm.Contains(l)).Take(16)) sbx.Append(Environment.NewLine + "      fresh: ").Append(l.Length > 1500 ? l.Substring(0, 1500) : l);
+                                foreach (var l in sm.Lines.Where(l => !lf.Contains(l)).Take(16)) sbx.Append(Environment.NewLine + "      edit:  ").Append(l.Length > 1500 ? l.Substring(0, 1500) : l);
+                                Check($"after {done}: realized = fresh", false, sbx.ToString());
+                            }
                         }
+                        if (diffs == 0) Check("every check equal", true, string.Join(" | ", log));
                     }
-                    if (diffs == 0) Check("every check equal", true, string.Join(" | ", log));
                 }
                 finally { n.Dispose(); }
             }
@@ -716,6 +752,9 @@ public static class MakerUnitTest
 
     // ================================================================ U1 + U3 (graphics)
 
+    // The fence is a region read-back of rt (a full-size staging buffer per request; it inflates the time, see
+    // MakerTestKit.Fence). Next time U1 / U3 are measured, use MakerTestKit.Fence(rt) here and in RunU3's clothes loop, and
+    // re-record their times.
     static double GpuMs(Action draw, RenderTexture rt, int reps, List<double> cpu = null)
     {
         var l = new List<double>();
@@ -756,10 +795,11 @@ public static class MakerUnitTest
             {
                 var file = TestTargets.Load().VisualCards.FirstOrDefault(File.Exists);
                 var b = h.Build(file);
+                Texture2D layer = null;
                 try
                 {
                     var x = b.Context.Edit;
-                    var layer = Noise(4096, 4096, 7, true);
+                    layer = Noise(4096, 4096, 7, true);
                     foreach (var (name, c) in new[] { ("skin.body colour", x.BodySkin), ("skin.body detail", x.BodyDetail), ("skin.face colour", x.FaceSkin), ("skin.face detail", x.FaceDetail) })
                     {
                         if (c == null) continue;
@@ -775,7 +815,10 @@ public static class MakerUnitTest
                         c.Creator.Under.Clear(); c.Creator.Under.AddRange(keepU); c.Creator.Over.Clear(); c.Creator.Over.AddRange(keepO);
                         c.Creator.Rebuild();
                     }
-                    var png = ImageConversion.EncodeToPNG(Noise(4096, 4096, 11, true));
+                    var noise = Noise(4096, 4096, 11, true);
+                    byte[] png;
+                    try { png = ImageConversion.EncodeToPNG(noise); }
+                    finally { Object.DestroyImmediate(noise); }
                     var dec = new List<double>();
                     for (int i = 0; i < 5; i++)
                     {
@@ -787,20 +830,32 @@ public static class MakerUnitTest
                     }
                     Info($"decode of a 4096² layer PNG ({png.Length / (1024.0 * 1024.0):F1} MiB, noise): {F(Median(dec))} ms (median of 5)");
                     Object.DestroyImmediate(layer);
+                    layer = null;
                     Check("U1 measured", true);
 
                     // U3: clothes colour passes per group size
                     foreach (int size in new[] { 512, 1024, 2048, 4096 })
                     {
                         var main = Noise(size, size, size, false);
-                        var col = new TexCreator(h.Catalog, "create_clothes", size, size) { Main = main };
-                        var gls = new TexCreator(h.Catalog, "create_clothes detail", size, size) { Main = main };
-                        col.Mat.SetTexture("_ColorMask", main); gls.Mat.SetTexture("_ColorMask", main);
-                        double ms = GpuMs(() => { col.Rebuild(); gls.Rebuild(); }, gls.Target, reps);
-                        Info($"clothes colour pass, one group {size}x{size} (create_clothes + detail): {F(ms)} ms");
-                        col.Target.Release(); gls.Target.Release();
-                        Object.DestroyImmediate(col.Target); Object.DestroyImmediate(gls.Target);
-                        Object.DestroyImmediate(col.Mat); Object.DestroyImmediate(gls.Mat); Object.DestroyImmediate(main);
+                        TexCreator col = null, gls = null;
+                        try
+                        {
+                            col = new TexCreator(h.Catalog, "create_clothes", size, size) { Main = main };
+                            gls = new TexCreator(h.Catalog, "create_clothes detail", size, size) { Main = main };
+                            col.Mat.SetTexture("_ColorMask", main); gls.Mat.SetTexture("_ColorMask", main);
+                            double ms = GpuMs(() => { col.Rebuild(); gls.Rebuild(); }, gls.Target, reps);
+                            Info($"clothes colour pass, one group {size}x{size} (create_clothes + detail): {F(ms)} ms");
+                        }
+                        finally
+                        {
+                            foreach (var tc in new[] { col, gls })
+                            {
+                                if (tc == null) continue;
+                                if (tc.Target) { tc.Target.Release(); Object.DestroyImmediate(tc.Target); }
+                                if (tc.Mat) Object.DestroyImmediate(tc.Mat);
+                            }
+                            Object.DestroyImmediate(main);
+                        }
                     }
                     var cl = new List<double>();
                     for (int k = 0; k < 8; k++)
@@ -821,7 +876,7 @@ public static class MakerUnitTest
                     Check("U3 measured", true);
                 }
                 catch (Exception e) { Check("no exception", false, e.GetType().Name + ": " + e.Message + " " + e.StackTrace); }
-                finally { b.Dispose(); }
+                finally { if (layer) Object.DestroyImmediate(layer); b.Dispose(); }
             }
         Finish("maker_u1_report.txt", "U1 / U3 compositing GPU time", sw);
     }

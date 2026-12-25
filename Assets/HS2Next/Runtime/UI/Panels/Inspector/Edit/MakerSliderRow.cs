@@ -83,6 +83,15 @@ namespace HS2Next.UI.Panels
 
         void OnEdited(EditPhase phase, double shown)
         {
+            // the drag's end closes its edit even when the row has no targets any more (the selection changed during the drag)
+            if (phase == EditPhase.End)
+            {
+                var e = edit;
+                edit = null;
+                LastResult = ctx.ShowResult(e != null ? e.Commit() : OpResult.NothingToDo());
+                Binding.MarkDirty();
+                return;
+            }
             var targets = Targets;
             if (targets.Count == 0) return;
             switch (phase)
@@ -94,14 +103,6 @@ namespace HS2Next.UI.Panels
                     var mine = edit;
                     mine.Ended += committed => { if (edit == mine) edit = null; if (!committed) { dropped = true; Binding.MarkDirty(); } };
                     return;
-                case EditPhase.End:
-                {
-                    var e = edit;
-                    edit = null;
-                    LastResult = ctx.ShowResult(e != null ? e.Commit() : OpResult.NothingToDo());
-                    Binding.MarkDirty();
-                    return;
-                }
                 case EditPhase.Preview:
                     if (dropped) return;
                     Write(targets, Spec.ClampSlider(Spec.FromDisplay(shown)), null);
@@ -165,8 +166,6 @@ namespace HS2Next.UI.Panels
     /// <summary>The per-row reset of the Maker rows (F1).</summary>
     public static class MakerRowKit
     {
-        public const string ResetLabel = OpLabels.ResetValue;
-
         /// <summary>
         /// The selected characters a Maker row writes: every one of <paramref name="sel"/> that passes the row's gate (the
         /// inspector's rule, InspectorWrites.TargetsOf; a gated row is shown when the primary

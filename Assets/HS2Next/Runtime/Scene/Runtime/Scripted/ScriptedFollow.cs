@@ -66,12 +66,6 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>True while a follow holds the camera.</summary>
         public bool Active => slot != null && !slot.IsReleased;
-        /// <summary>The scene clock's seconds since the follow started.</summary>
-        public float Elapsed => elapsed;
-        /// <summary>The follow running now, or null.</summary>
-        public FollowSpec Spec => Active ? spec : null;
-        /// <summary>The smoothed followed point of the last late apply.</summary>
-        public Vector3 Point => s;
 
         /// <summary>u^2 (3 - 2u) of u clamped to [0, 1].</summary>
         public static double Smoothstep(double u)

@@ -141,28 +141,35 @@ public sealed class Plugin : IPlugin, IPluginUpdate, IPluginSceneLoaded
 - `IPluginScenePost.ScenePost`（`[Experimental]`）は、すべての動きの後に、毎フレーム 1 回、コマ送りごとに 1 回呼ばれます
   （「シーンの後段」を見てください）。
 - すべての呼び出しはメインスレッドで来ます。`Unload` が戻ると、ホストはプラグインがコンテキストを通して登録したものを
-  すべて外します。それ以降、コンテキストは `Guid`、`Log`、`IsActive` 以外で `ObjectDisposedException` を投げます。
-  障害状態になった後も `IsActive` は false です。
+  すべて外します。それ以降、コンテキストは `Guid`、`Name`、`Version`、`Directory`、`DataDirectory`、`Log`、`IsActive` 以外で `ObjectDisposedException` を投げます。
+  障害状態になったときも同じです（そのときもホストは `Unload` を試みます）。前にコンテキストから受け取った部品も
+  一緒に使えなくなります。`Ext` と `Commands` での登録は例外を投げ、`History` は何も記録せず（`CanRecord` は false、
+  `Record` は `ObjectDisposedException` を投げます）、`Frames` で予約した処理は捨てられ、`Overrides` は例外を投げます。
+  もう一度動かしたプラグインは、新しいコンテキストから新しい部品を受け取ります。障害状態になった後も `IsActive` は false です。
 - アプリの実行中にプラグインを止め、また動かすことができます（`plugin.disable`、`plugin.enable`、オプションの切り替え）。
   動かすときは、読み込み済みのアセンブリから入口の型の**新しいインスタンス**を作ってもう一度 `Load` を呼び、開いている
   シーンについての `Initial` の `SceneLoaded` と `AppReady` を送ります。つまり `Load` は一つのプロセスで何度も、そのたびに
   新しいインスタンスで走ることがあります。
 - Mono はアセンブリを解放しません。止めたプラグインのアセンブリはアプリを起動し直すまでメモリに残り、プラグインの
   フォルダーで差し替えた DLL は起動し直した後に読み込まれます（`plugin.enable` は `plugin.staleAssembly` を返します）。
+- 障害状態のプラグインを動かすと、それに依存するプラグインは読み込まれたまま、新しいインスタンスが読み込まれます。依存する
+  側は、依存先が読み込み直されることに備えてください。実行中に動かすプラグインは、依存先が `minVersion` より古いと拒否されます
+  （`plugin.dependency`）。
 
 **後片付けは `Unload` で。** コンテキストの外でプラグインがしたことは、すべてそこで元に戻してください: static フィールド、
 作った GameObject とコンポーネント、登録した Unity のコールバック、始めたスレッドとタイマー、開いたままのファイル、
 まだ返していない遅延の返答。止めたプラグインのアセンブリ、static な状態、オブジェクトはプロセスに残り、もう一度動かした
 プラグインはそこから始まります。ホストが自分で外すもの: コマンド、イベントのハンドラー、拡張ブロックのハンドラー、
 組み立てのフック、FK の提供元、シェーダーの供給、UI の登録とフォーム、元に戻す履歴の項目、実行時の上書きのスロット、
-実行時の肌のレイヤー、`ctx.Frames` で予約したフレームの処理とフレームの時計のハンドラー、文字列。残るもの: プラグインが加えたモザイクの対象（対象を外す手段はありません）、
+実行時の肌のレイヤー、`ctx.Frames` またはコマンドの `ICommandContext`（`Frames`、`AfterReply`）で予約したフレームの処理とフレームの時計のハンドラー、宣言した準備の段階、文字列。残るもの: プラグインが加えたモザイクの対象（対象を外す手段はありません）、
 マテリアルの上書きで設定した値（そのオブジェクトが組み立て直されるまで）、書いたファイル。開いているシーンの
 プラグインの拡張ブロックは、最後に読み込むか保存したときの値のままです。保存していないプラグインの状態は失われますが、
 ファイルのデータは失われず、新しいインスタンスは `SceneLoaded` の前に開いているシーンのブロックを読み直します。
 
 **障害。** プラグインへの呼び出しはすべてガードを通ります。例外はフックと例外の型ごとに 1 回、スタックとともにログに
 出し、呼び出し元を止めません。数えた障害が 10 回になるとプラグインは障害状態になり、更新、後段の呼び出し、イベントが
-止まり、ほかの登録が外され、`Unload` が 1 回試され、コマンドは `plugin_fault` を返します。障害状態のプラグインは
+止まり、ほかの登録が外され、`Unload` が 1 回試され、コマンドは `plugin_fault` を返します。
+`Load` の実行中に障害が 10 回になったプラグインは読み込まれず、例外を投げた `Load` と同じく失敗（`plugin.loadFailed`）になります。障害状態のプラグインは
 `plugin.enable` で読み込み直せます。
 
 ## コンテキスト
@@ -172,12 +179,12 @@ public sealed class Plugin : IPlugin, IPluginUpdate, IPluginSceneLoaded
 | メンバー | 中身 |
 | --- | --- |
 | `Guid`、`Name`、`Version`、`Directory` | マニフェストとプラグインのフォルダーから（フォルダーは読み取り専用として扱ってください。更新で置き換わることがあります） |
-| `DataDirectory` | `<UserData>/Plugins/<guid>/`。プラグイン自身のデータの置き場で、初めて使うときに作られます |
+| `DataDirectory` | `<UserData>/Plugins/<guid>/`。プラグイン自身のデータの置き場で、このプロパティを初めて読んだときに作られます |
 | `Host` | アプリと API のバージョン、エディター・バッチ・プレイヤーの別、UI が動いているか、UserData のフォルダー |
 | `Log` | 接頭辞 `[plugin <guid>]` 付きの Unity のログ。ブリッジの `log.tail` で見られます |
 | `Settings` | `<UserData>/Plugins/<guid>/settings.json` を JSON の文字列で。形式はプラグインが決め、書き込みは原子的です |
 | `Commands` | ブリッジのコマンドの登録先で、範囲が限られています。持ち主は GUID で、`commandPrefixes` の外の名前は拒否されます |
-| `Frames`、`Readiness`、`Output` | ブリッジのフレームの時計（予約した処理と遅い時点の処理。外されたプラグインのものは実行されずに捨てられます。走っている処理はプラグインのコードとして数えるので、その間の停止は `busy` を返します）、準備の段階（プラグインが自分の段階を宣言できます）、撮影やダンプの出力先 |
+| `Frames`、`Readiness`、`Output` | ブリッジのフレームの時計（予約した処理と遅い時点の処理。外されたプラグインのものは実行されずに捨てられます。走っている処理とフレームのハンドラーはプラグインのコードとして数えるので、その間の停止は `busy` を返し、その例外はプラグインの障害として数えます。コマンドのハンドラーが受け取る `ICommandContext.Frames` も同じもので、その `AfterReply` の処理も同じ決まりに従います）、準備の段階（プラグインが宣言して設定できるのは自分が作った段階だけです。その段階はアプリの準備に必須とはならず、プラグインを外すと消えます。ホストや別のプラグインが宣言した段階を変えようとすると `InvalidOperationException` を投げます）、撮影やダンプの出力先 |
 | `Ext` | プラグインの名前空間の拡張ブロックのハンドラー |
 | `Events` | メインスレッドの型付きイベント |
 | `Clock` | シーンの時計（時刻、フレームの間隔、一時停止、フレーム数、コマ送り） |
@@ -363,7 +370,7 @@ ctx.Forms.Section("item", "tag", "plugin.stp3.sample.helloui.section", tag);   /
   ファクトリーがあります: `Float`、`Int`（整数）、`Bool`、`Color`（既定でアルファあり）、`Vec2`、`Vec3`、`Enum`、`Ref`、
   `File`、`Text`、`Node`、`Button`、`AttachPoint`、`PartList`、`Push`（ColorHdr の行は、その `Kind` を持つ `UiRow` です）。
   設定できるメンバー: `Key`（フォームの中で一意。値の名前）、`LabelKey`、`TooltipKey`、`Min` と `Max`（スライダーの範囲）、
-  `TypedMin` と `TypedMax`（入力した値はこの範囲に収めます）、`Whole`、`Default`（戻すボタンの値。null なら戻すボタン
+  `TypedMin` と `TypedMax`（入力した値とラベルのドラッグはこの範囲に収めます）、`Whole`、`Default`（戻すボタンの値。null なら戻すボタン
   なし）、`Format`、`Scale`（表示の倍率）、`Grid`、`GridTruncate`、`Wrap360`、`Nullable`、`ReadOnly`、`ColorAlpha`、
   `Choices`（Enum の行）、`ChoicesCommand`（Ref と Node の行。`{"choices": [{"value", "label"}]}` を返すコマンド）、
   `Command` と `CommandArgs`（Button の行）、`CategoryFemale` と `CategoryMale`（PartList の行。キャラクターの編集の一覧の
@@ -400,7 +407,7 @@ Node・File・Text・AttachPoint は文字列か null、PartList はパーツの
   のピッカー、行のカテゴリーのキャラクター編集のサムネイル一覧（節のキャラクターの性別で。それ以外は女性の一覧）、
   キャラクター編集のプッシュのグリッド。
 - **書き込みと元に戻す履歴。** ドラッグ中は動くたびに `preview` の書き込みを送り（1 フレームに 1 回まで）、離したときに
-  `commit`、Esc で `cancel`（ドラッグの前の値）を送ります。値の入力、切り替え、選択、ピックは `commit` を 1 回送ります。
+  `commit`、Esc で `cancel`（ドラッグの前の値）を送ります。動かさずに押して離したときと、色ピッカーを変えずに閉じたときは何も送りません。値の入力、切り替え、選択、ピックは `commit` を 1 回送ります。
   どの段階でも、表示すべき値が付いてきます。`UiForm.Undo` が true（既定値）なら、アプリは値が変わった commit ごとに
   （ドラッグ全体で一つ）、プラグインの名前で、行のラベルを名前にした元に戻す項目を記録します。その元に戻す操作は編集前に
   読んだ値を phase `undo` で、やり直す操作は確定した値を phase `redo` で書きます。同じ行への入力は一つの項目にまとめられ
@@ -427,10 +434,10 @@ Node・File・Text・AttachPoint は文字列か null、PartList はパーツの
 `AttachPoint`。どれも `IUiWidget`（`Element`、コールバックなしで値を表示する `SetValue(value, mixed)`、読み書きできる
 `Enabled`）を返します。`Number`、`Vector`、`Color` のコールバックは値とその `EditPhase` を受け取ります。ドラッグや色の
 選択が動いている間は `Preview`、編集を終えたときは `Commit`、Esc でドラッグを終えたときや色の選択を元に戻したときは
-`Cancel` です。ほかに `Toast(text, level)`（そのままの文字。`ToastLevel` は `Info`、`Success`、`Warning`、`Error`）、`Dialog`（コールバックは押したボタンの番号、ほかの
+`Cancel` です。動かさずに押して離したときと、色の選択を変えずに閉じたときは呼ばれません。ほかに `Toast(text, level)`（そのままの文字。`ToastLevel` は `Info`、`Success`、`Warning`、`Error`）、`Dialog`（コールバックは押したボタンの番号、ほかの
 方法で閉じたときは -1）、`Confirm`、`Prompt`（取り消したときは null）、`UiMenuItem(labelKey, run)` の項目（`Enabled` の
 既定値は true）を並べる `Menu(items, anchor)` があります。上のフォームも同じウィジェットで描かれます。要素の名前は、
-`plugin-widget-<labelKey>` と同じ部分の接尾辞、ダイアログは `dialog-plugin-<guid>` とボタン `dialog-button-<番号>`、
+`plugin-widget-<labelKey>`（ラベルキーのない部品は `plugin-widget-<guid>-<n>`。読み込み中は一意ですが、パネルを作り直すと番号が変わります。指したい部品にはラベルキーを付けます）と同じ部分の接尾辞、ダイアログは `dialog-plugin-<guid>` とボタン `dialog-button-<番号>`、
 メニューは `plugin-menu-<guid>` と項目 `menu-item-plugin-<guid>-<番号>` です。
 
 ## 元に戻す履歴の項目（試験的）
@@ -656,6 +663,7 @@ public sealed class Plugin : IPlugin, IPluginScenePost
 - `Map`（`[Experimental]`）: 読み込まれたマップのルートと、点の下の面の高さ（後述）。
 - `Stages`（`[Experimental]`）: シーンのキャラクターに付けるモーションのステージ。組み立て直しを越えて保たれます（後述）。
 - `ItemRows`（`[Experimental]`）: プラグインが行を作る Studio のアイテムの一覧のグループ（後述）。
+- `Cloth`（`[Experimental]`）: シーンの布のためのコライダーと、キャラクターの布の読み取り（後述）。
 
 ### 肌のレイヤーと体のパーツの差し替え（試験的）
 
@@ -873,11 +881,48 @@ group.SetRows(new[]
   アイテムとして読み込まれ、保存されたデータはそのまま保たれます。もう一度保存したシーンは変わらず、プラグインが戻れば
   ふたたび行のオブジェクトになります。
 - **終わり。** `Dispose` でグループとその行が消えます。プラグインのアンロード、停止、障害でも同じです。組み立て済みの
-  アイテムは、組み立て直されるまで今のオブジェクトを保ち、そのとき代わりのアイテムとして読み込まれます。
+  アイテムは、組み立て直されるまで今のオブジェクトを保ち、そのとき代わりのアイテムとして読み込まれます。`plugin.list` は
+  プラグインのグループの数を数えます（`itemGroups`）。
 - **障害。** `make` が例外を投げるか null を返すと、警告 `item.generatorFailed` 付きで代わりのアイテムが読み込まれ、
   プラグインの障害に数えられます（`plugin.list` の名前は `item rows <グループ>`）。メインスレッド専用です。
 
 キットのサンプル `Shapes/` は、コードで作る行を五つ足します。その一つのトーラスは、八つの骨をアイテムの FK で曲げられます。
+
+### 布の物理（試験的）
+
+`ctx.Unity().Cloth`（`ICloth`、null になりません）で、プラグインはシーンの布に障害物を置き、布の動きを読めます。布そのものは
+シーンのものです。キャラクターのパーツを布にする、着付ける、留める、保存するのはコマンド `cloth.*` と `hair.*` で、プラグインは
+ほかのコマンドと同じく `ctx.Request` で呼びます。
+
+```csharp
+var cloth = ctx.Unity().Cloth;
+IDisposable ball = cloth.AddCollider(new ClothCollider
+{
+    Shape = ClothShape.Sphere, Follow = hand, Radius = 0.4f, StaticFriction = 0.7f, KineticFriction = 0.6f,
+});
+cloth.Settled += (nodeId, part, cameToRest) => lastSettled = part;
+```
+
+- **コライダー。** `AddCollider(ClothCollider)` は球、カプセル、箱（`ClothShape`）を足します。シーンのすべての布と鎖は、次に解く
+  ときからこれに当たります。一方向で、布はコライダーを動かしません。`Follow` を指定すると、`Center`、`Axis` と箱の軸はそのトランス
+  フォームの空間で表し、解くたびにその時の位置で読みます。指定しなければワールドの空間です。カプセルは、`Center` を中心に
+  `Axis` の向きに置いた長さ `Length` の線分から `Radius` 以内の点で、箱は辺の長さ全体が `Size` です。`StaticFriction` は止まった布を
+  保つ摩擦、`KineticFriction` は滑る布を遅くする摩擦です（体のものは 0.7 と 0.6。0 から 2 で、動摩擦は静止摩擦を超えません）。
+  0 未満の値、数でない値、静止摩擦を超える動摩擦は `ArgumentException` になります。単位はシーンのもの（1 単位 = 10 cm）です。
+- **終わり。** 戻り値の `Dispose` でコライダーを外します。二回目の呼び出しは何もしません。コライダーは外すまでシーンをまたいで
+  残り、プラグインのアンロード、停止、障害で、そのプラグインのコライダーはすべて外れます。`Follow` が壊されたコライダーは働かなくなります。
+  `plugin.list` はプラグインのコライダーの数を数えます（`clothColliders`）。
+- **読み取り。** `Instances(nodeId)` はキャラクターの布のインスタンスを並べます（`ClothInstanceInfo`: `Part`、`Renderer`、
+  `Mode`（still か live）、`Particles`、`Settled`）。布のないノードでは空です。`ReadPositions(nodeId, part, renderer, into)` は、
+  粒子のワールドの位置を配列に写し、書いた数を返します（そのインスタンスがなければ 0）。位置は、live のインスタンスでは最後に解いた
+  位置、still のインスタンスでは着付けた形を呼んだ時の骨でスキニングした位置です。どちらも何も反映しないので、ステージから呼んで
+  かまいません。`Chains(nodeId)` は、動的ボーンの鎖を髪の物理で動かしているキャラクターの部分を、部分のキーの順に並べます
+  （`ChainInfo`: `Part`、`Chains`、`Particles`、`Active`）。そうした部分がなければ空です。`ReadChain(nodeId, part, into)` は、
+  その部分の鎖の点の、最後に解いたワールドの位置を配列に写し、書いた数を返します（鎖は部分の順、各鎖は根元から、先端も含みます。
+  髪の物理でない部分では 0）。上の当たりは、布と同じく髪の物理の鎖にも効きます。
+- **着付けの終わり。** `Settled` は、着付けが終わるたびにインスタンスごとに一回、ノード、パーツのキー、最後の一歩より前に布が
+  静まったかを渡して呼ばれます。取り消された着付けでは呼ばれません。ハンドラーの例外はプラグインの障害に数えられます
+  （`plugin.list` の名前は `cloth settled`）。メインスレッド専用です。
 
 ## シェーダー
 
@@ -894,24 +939,25 @@ mod やアセットパックのシェーダーに対する HS2Next 自身の置�
 
 API はセマンティック バージョニングに従います。`ApiVersion`（と両方のアセンブリの情報バージョン）がそれを示し、
 アセンブリのバージョンは `MAJOR.0.0.0` なので、プラグインはマイナーとパッチのリリースをまたいで結び付きます。この文書は
-1.3 を説明します。
+1.4 を説明します。
 
 - プラグインは、ビルドに使った `MAJOR.MINOR` を `apiVersion` に書きます。ホストのメジャーが同じで、マイナーが同じか
-  それ以上なら読み込まれます。`1.0` のプラグインはどの 1.x のホストでも、`1.3` のプラグインは 1.3 以降のホストで読み込
+  それ以上なら読み込まれます。`1.0` のプラグインはどの 1.x のホストでも、`1.4` のプラグインは 1.4 以降のホストで読み込
   まれます。1.1 で加わったメンバーを使うプラグインは `"1.1"`、1.2 で加わったメンバーを使うプラグインは `"1.2"`、1.3 で
-  加わったメンバーを使うプラグインは `"1.3"` と書きます。
+  加わったメンバーを使うプラグインは `"1.3"`、1.4 で加わったメンバーを使うプラグインは `"1.4"` と書きます。
 - 同じメジャーの中では、公開されたものを消したり変えたりしません。ホストが実装するインターフェース（コンテキスト、
   サービス、イベント、返答）は、マイナーのバージョンでメンバーが増えることがあり、プラグインはそれを呼ぶだけです。
   プラグインが実装するインターフェース（`IPlugin`、`IPluginUpdate`、`IPluginSceneLoaded`、`IPluginScenePost`、
   `IExtBlockHandler`、`IKkexConsumer`、`IBatchHook`、`IMotionStage`）は変わりません。新しい機能は、任意の新しいインターフェースか
   デリゲートとして加わります。プラグインが継承するクラス（`ViewportTool`）は、仮想メソッドが増えることはありますが、抽象
   メソッドは増えません。
-- `[Experimental]` の付いた型とメンバーは約束の外で、どのマイナーのバージョンでも変わることがあります。1.3 では、
+- `[Experimental]` の付いた型とメンバーは約束の外で、どのマイナーのバージョンでも変わることがあります。1.4 では、
   フォーム（`HS2Next.Api.Ui`、`ctx.Forms`）、ウィジェット、元に戻す履歴の項目（`ctx.History`）、実行時の上書き
   （`ctx.Overrides`）、シーンの後段（`IPluginScenePost`、`BoneWritten`）、肌のレイヤー、体のパーツの差し替え、組み立て
   直しの要求、エンジン側の UI の登録、ビューポートのツール（`Tools`、`ViewportTool` とその周りの型）、マップの問い合わせ
   （`Map`、`IMapQuery`、`MapSurfaceHit`）、キャラクターのステージ（`Stages`、`ICharaStages`）、アイテムの行
-  （`ItemRows`、`IItemRows`、`IItemRowGroup`、`ItemRow`、`ItemRowRequest`）がそれに当たります。
+  （`ItemRows`、`IItemRows`、`IItemRowGroup`、`ItemRow`、`ItemRowRequest`）、布の物理（`Cloth`、`ICloth`、`ClothCollider`、
+  `ClothShape`、`ClothInstanceInfo`、`ChainInfo`）がそれに当たります。
   呼び出しの補助、撮影のイベントとその種類、コマンド `plugin.disable` / `plugin.enable` は安定です。
 - 1.1 で加わったもの: `CommandRequest` と `ICommandReply` を使う `Request` / `RequestAsync`、`IsActive`、撮影の
   イベント、元に戻す履歴の項目、フォームとウィジェット、肌のレイヤー、体のパーツの差し替え、組み立て直しの要求、実行中の
@@ -922,6 +968,8 @@ API はセマンティック バージョニングに従います。`ApiVersion`
 - 1.3 で加わったもの: ビューポートのツール（`Tools`、`IViewportTools`、`ViewportTool`、`ToolPointer`、`ToolPick`）、
   マップの問い合わせ（`Map`、`IMapQuery`、`MapSurfaceHit`）、キャラクターのステージ（`Stages`、`ICharaStages`）、
   アイテムの行（`ItemRows`、`IItemRows`、`IItemRowGroup`、`ItemRow`、`ItemRowRequest`）。
+- 1.4 で加わったもの: 布の物理（`Cloth`、`ICloth`、`ClothCollider`、`ClothShape`、`ClothInstanceInfo`）と、髪の物理の鎖の読み取り
+  （`ICloth.Chains`、`ICloth.ReadChain`、`ChainInfo`）。
 
 ## プラグインの確かめ方
 

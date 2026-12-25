@@ -40,7 +40,7 @@ namespace HS2Next.App.Setup
             try
             {
                 if (!File.Exists(f)) return new SetupState();
-                var o = JObject.Parse(File.ReadAllText(f, Encoding.UTF8));
+                var o = SettingsFile.ParseObject(File.ReadAllText(f, Encoding.UTF8));
                 var s = new SetupState
                 {
                     Version = (int?)o["version"] ?? 1,
@@ -130,7 +130,8 @@ namespace HS2Next.App.Setup
             return i >= 1 && i <= 4 ? Pages[i] : Pages[0];
         }
 
-        /// <summary>The number of bytes of the expected cache use shown on the cache page (about 0.3 GB at once, up to about 10 GB).</summary>
+        /// <summary>The expected cache use shown on the cache page, in GB (about 0.3 at once, up to about 10), and the free space
+        /// in GB below which the page warns.</summary>
         public const double CacheAtOnceGB = 0.3, CacheUpToGB = 10, CacheWarnFreeGB = 15;
     }
 }

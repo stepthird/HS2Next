@@ -8,7 +8,6 @@
 // What operations call is at the end of this file.
 using System;
 using System.Collections.Generic;
-using HS2Next.Chara.Edit;
 using HS2Next.Save;
 using UnityEngine;
 
@@ -26,7 +25,9 @@ namespace HS2Next.Scenes.Runtime
         readonly HashSet<string> blendNext = new HashSet<string>(StringComparer.Ordinal);
         readonly Dictionary<string, bool> blockLimp = new Dictionary<string, bool>(StringComparer.Ordinal);
         readonly List<string> scratch = new List<string>();
-        bool worldDirty, treeDirty;
+        bool worldDirty, treeDirty, pushersDirty;
+        // the measured height of a feet floor without the block's offset, kept across edits of the world's block; NaN when none was measured
+        float feetFloor = float.NaN;
 
         /// <summary>The world, null while there is none.</summary>
         public RagdollWorld World => world;
@@ -68,11 +69,23 @@ namespace HS2Next.Scenes.Runtime
 
         public void Apply()
         {
-            if (!worldDirty && !treeDirty && dirty.Count == 0) return;
+            if (!worldDirty && !treeDirty && !pushersDirty && dirty.Count == 0) return;
             if (worldDirty)
             {
                 worldDirty = false;
                 SyncWorld();
+            }
+            if (pushersDirty)
+            {
+                // a character that pusher rows name was built: they go live from the block
+                pushersDirty = false;
+                var block = rt.Model.Ragdoll;
+                if (block != null && block.Pushers.Count > 0)
+                {
+                    EnsureWorld();
+                    SyncPushers(block);
+                }
+                CloseIfEmpty();
             }
             if (treeDirty)
             {
@@ -106,7 +119,7 @@ namespace HS2Next.Scenes.Runtime
             dirty.Clear();
             blendNext.Clear();
             blockLimp.Clear();
-            worldDirty = treeDirty = false;
+            worldDirty = treeDirty = pushersDirty = false;
             CloseWorld();
         }
 
@@ -136,6 +149,7 @@ namespace HS2Next.Scenes.Runtime
             var w = world;
             if (w == null) return;
             world = null;
+            feetFloor = float.NaN;
             var l = w.Bodies;
             for (int i = l.Count - 1; i >= 0; i--) l[i].Destroy();
             w.Close();
@@ -184,17 +198,25 @@ namespace HS2Next.Scenes.Runtime
                 for (int i = 0; i < live.Count; i++) have |= live[i].Doc.Id == d.Id;
                 if (have) continue;
                 var p = new RagdollLivePusher(w, new RagdollPusher { Id = d.Id, Key = d.Key, A = d.A, B = d.B, Radius = d.Radius });
-                if (p.Alive) w.Add(p);
+                if (p.Alive)
+                {
+                    w.Add(p);
+                    p.SyncBurial();
+                }
                 else p.Destroy();
             }
         }
 
-        /// <summary>The room's floor for <paramref name="body"/> by the block's mode, with its offset.</summary>
-        float FloorFor(RagdollBody body, out string source)
+        /// <summary>
+        /// The room's floor for <paramref name="body"/> by the block's mode, with its offset; <paramref name="feet"/> is the feet height without the offset, NaN for the other sources.
+        /// A feet floor is measured when the room is first placed and on a switch to feet (then from the lowest of the bodies), and kept across other edits of the block.
+        /// </summary>
+        float FloorFor(RagdollBody body, bool fromBlock, out string source, out float feet)
         {
             var f = rt.Model.Ragdoll?.Floor;
             string mode = f?.AppliedMode ?? RagdollFloorValues.ModeMap;
             float y;
+            feet = float.NaN;
             if (mode == RagdollFloorValues.ModeFixed)
             {
                 y = f.Height;
@@ -202,10 +224,22 @@ namespace HS2Next.Scenes.Runtime
             }
             else if (mode != RagdollFloorValues.ModeMap || world.Ground == null || !world.Ground.FloorFor(body, out y, out source))
             {
-                y = body.Lowest() - 0.1f;
+                if (fromBlock && world.HasRoom && world.FloorSource == RagdollFloorSources.Feet && !float.IsNaN(feetFloor)) y = feetFloor;
+                else if (fromBlock) y = LowestFeet(body);
+                else y = body.Lowest() - RagdollFloor.FeetMargin;
                 source = RagdollFloorSources.Feet;
+                feet = y;
             }
             return y + (f?.Offset ?? 0f);
+        }
+
+        // the feet floor of the lowest body that is not buried, or of body when there is none
+        float LowestFeet(RagdollBody body)
+        {
+            float y = float.PositiveInfinity;
+            var l = world.Bodies;
+            for (int i = 0; i < l.Count; i++) if (!l[i].Buried) y = Mathf.Min(y, l[i].Lowest() - RagdollFloor.FeetMargin);
+            return float.IsInfinity(y) ? body.Lowest() - RagdollFloor.FeetMargin : y;
         }
 
         /// <summary>The room's floor read again by the block's mode, from the first body (a map that changed).</summary>
@@ -228,9 +262,12 @@ namespace HS2Next.Scenes.Runtime
                 var hips = body.Parts[0].Tr.position;
                 center = new Vector2(hips.x, hips.z);
             }
-            float y = FloorFor(body, out string source);
+            float y = FloorFor(body, fromBlock, out string source, out float feet);
             if (!w.HasRoom || (fromBlock ? y != w.FloorY : y < w.FloorY) || center != w.RoomCenter || size != w.RoomSize || (fromBlock && source != w.FloorSource))
+            {
                 w.SetRoom(center, size, y, source);
+                if (source == RagdollFloorSources.Feet) feetFloor = feet;
+            }
         }
 
         // ------------------------------------------------------------ bodies
@@ -328,9 +365,25 @@ namespace HS2Next.Scenes.Runtime
 
         void OnCharaBuilt(CharaRealization c)
         {
+            // a pusher row of this character that is not live (a load, a rebuild, a build that failed at first) goes live in the next Apply
+            var wb = rt.Model.Ragdoll;
+            if (wb != null && !pushersDirty)
+                foreach (var d in wb.AppliedPushers())
+                    if (d.Key == c.NodeId && (world == null || !HasLivePusher(d.Id)))
+                    {
+                        pushersDirty = true;
+                        break;
+                    }
             var block = BlockOf(c.Node);
             if (block == null || !block.On) return;
             if (world?.BodyOf(c.NodeId) == null) dirty.Add(c.NodeId);
+        }
+
+        bool HasLivePusher(string id)
+        {
+            var l = world.Pushers;
+            for (int i = 0; i < l.Count; i++) if (l[i].Doc.Id == id) return true;
+            return false;
         }
 
         void OnForgotten(string id)
@@ -351,10 +404,13 @@ namespace HS2Next.Scenes.Runtime
                 if (r.InGraveyard) b.Bury();
                 else if (b.Buried && r.State == RealizationState.Built) b.Revive();
             }
+            // a pusher of a character in the graveyard collides with nothing until an undo brings the character back
+            var ps = world.Pushers;
+            for (int i = ps.Count - 1; i >= 0; i--) ps[i].SyncBurial();
         }
 
         /// <summary>A flush of the character ran: one line in its realization. A body whose sizes went stale is built anew at its pose.</summary>
-        internal void AfterFlush(CharaRealization c, FlushReport r)
+        internal void AfterFlush(CharaRealization c)
         {
             var b = world?.BodyOf(c.NodeId);
             if (b != null && !b.Buried && b.SizesStale()) b.Rebuild(c, b.CurrentPose());
@@ -511,7 +567,11 @@ namespace HS2Next.Scenes.Runtime
                 {
                     if (p.Parent == null) continue;
                     bool match = false;
-                    foreach (var x in names) match |= x.Length > 0 && p.Key.StartsWith(x.Trim(), StringComparison.Ordinal);
+                    foreach (var x in names)
+                    {
+                        var k = x.Trim();
+                        match |= k.Length > 0 && p.Key.StartsWith(k, StringComparison.Ordinal);
+                    }
                     if (!match) continue;
                     block.Holds.RemoveAll(h => h.Part == p.Key);
                     block.Holds.Add(new RagdollHold { Part = p.Key, Rot = UnityObjects.Q(p.LocalRotation) });

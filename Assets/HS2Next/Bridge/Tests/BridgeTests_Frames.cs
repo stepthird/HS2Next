@@ -181,6 +181,19 @@ namespace HS2Next.Bridge.Tests
                     string.Join(",", order), "frame order: FrameStarted, due updates, requests, AtUpdate(0) at the end of the pass, late actions, LateFrame");
                 t.Check(w1.IsCompleted && wl.IsCompleted, "WaitFrames / WaitLate tasks completed");
                 t.Throws<ArgumentOutOfRangeException>(() => s.Frames.AtLate(-1, () => { }), "negative afterFrames rejected");
+                // scheduled from inside a late action: the count starts at the next frame, as between frames
+                var nested = new List<string>();
+                int nb = s.Frames.Frame;
+                s.Frames.AtLate(0, () =>
+                {
+                    nested.Add("outer@" + s.Frames.Frame);
+                    s.Frames.AtLate(0, () => nested.Add("n0@" + s.Frames.Frame));
+                    s.Frames.AtLate(1, () => nested.Add("n1@" + s.Frames.Frame));
+                });
+                s.ManualFrame();
+                s.ManualFrame();
+                s.ManualFrame();
+                t.Equal("outer@" + (nb + 1) + ",n0@" + (nb + 2) + ",n1@" + (nb + 3), string.Join(",", nested), "from a late action AtLate(0) / AtLate(1) count from the next frame (f+1 / f+2)");
                 t.Check(s.Frames.Realtime > 0, "Realtime advances");
             }
 
@@ -257,9 +270,8 @@ namespace HS2Next.Bridge.Tests
             t.Equal(BridgeCodes.BadArgs, t.Throws<BridgeException>(() => o.Resolve(""), "empty name")?.Code, "empty name = bad_args");
             t.Equal(BridgeCodes.IoDenied, t.Throws<BridgeException>(() => new OutputRoot(null).Resolve("a.png"), "no root")?.Code, "no root = io_denied");
             t.Check(o.Resolve("a.b.c.png").EndsWith("a.b.c.png") && o.Resolve("日本語.png").EndsWith("日本語.png") && o.Resolve("con-x.png").EndsWith("con-x.png"), "ordinary names pass");
-            var sibling = new OutputRoot(root + "x");
-            t.Throws<BridgeException>(() => new OutputRoot(root).Check("..\\" + Path.GetFileName(root) + "x\\a"), "a sibling with the root as prefix is outside");
-            t.Check(sibling.Root != o.Root, "sibling root distinct");
+            string siblingFile = Path.Combine(Path.GetFullPath(root) + "x", "a");
+            t.Equal(siblingFile, o.Relative(siblingFile), "Relative: a path in a sibling folder whose name has the root as prefix is not stripped");
 
             // log ring
             var ring = new LogRing(16);
@@ -280,6 +292,7 @@ namespace HS2Next.Bridge.Tests
             t.Check(!gap, "no gap at the newest");
             ring.Add(LogEntryType.Log, new string('x', LogRing.MaxText + 10));
             t.Equal(LogRing.MaxText + 1, ring.Tail(1, LogEntryType.Log, 0, out _)[0].Message.Length, "long messages cut");
+            LogRingSharing.Run(t);
 
             using (var s = Kit.NewServer(o2 => o2.LogCapacity = 50, start: false))
             {

@@ -66,7 +66,7 @@ public static partial class MosaicTest
             var r = Call(q);
             return Check("AM " + what + " -> " + code, r.Value<bool?>("ok") == false && r.Value<string>("code") == code, Short(r.ToString()));
         }
-        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Info("host dispose threw: " + e.Message); } }
+        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Warn("host dispose threw", e.ToString()); } }
     }
 
     static RuntimeServices amServices;
@@ -225,13 +225,13 @@ public static partial class MosaicTest
 
             // a synthetic part: am_part/o_gomu (a member by name), am_part/am_shader (a member by its material), am_arm a bone of a skinned member, am_side nothing of the kind
             var part = AmChild(top, "am_part");
-            var member = AmChild(part, "o_gomu", renderer: true);
+            AmChild(part, "o_gomu", renderer: true);
             var viaShader = AmChild(part, "am_shader", renderer: true);
             var mat = new Material(Shader.Find(MosaicSet.ShaderName));
             trash.Add(mat);
             viaShader.GetComponent<MeshRenderer>().sharedMaterial = mat;
             var arm = AmChild(top, "am_arm");
-            var skinned = AmSkinned(top, "o_dan_f", arm, trash);
+            AmSkinned(top, "o_dan_f", arm, trash);
             var side = AmChild(top, "am_side");
             string A(string n) => "acc:" + id + "/" + n;
             string json0 = AmBlock(h, key).ToJson();
@@ -281,7 +281,6 @@ public static partial class MosaicTest
 
     static void Am2()
     {
-        var trash = new List<Object>();
         using (var h = NewAmHost())
         {
             string key = AmLoad(h, male: false);
@@ -307,7 +306,7 @@ public static partial class MosaicTest
             string path = (string)save["path"];
             h.Ok(new { cmd = "scene.new" }, "scene.new");
             h.Rt.ApplyNow();
-            var load = h.Ok(new { cmd = "scene.load", path }, "scene.load");
+            h.Ok(new { cmd = "scene.load", path }, "scene.load");
             h.Rt.ApplyNow();
             r = h.Rt.FindChara(key);
             if (!Check("AM2 the character after the load", r != null && r.Context != null)) return;
@@ -318,19 +317,22 @@ public static partial class MosaicTest
                 st == null ? "no state" : string.Join(",", st.ProtectedRenderers));
             int Protected() { int n = 0; foreach (var x in h.Rt.Findings) if (x.Code == AdvancedPoseFindings.MosaicProtected && x.NodeId == key) n++; return n; }
             Check("AM2 advancedPose.mosaicProtected once", Protected() == 1, "" + Protected());
-            var loadText = load.ToString();
             Check("AM2 the entry whose part is not there is stale, the other acts", st.StaleBones.Contains(guarded) && st.Set.Of(plain) != null, string.Join(",", st.StaleBones));
 
             // the part comes back with a member: the entry stays kept and not applied
             slot = r.Context.Accessories.FirstOrDefault(x => x != null && x.Object && r.AccessoryIdOf(x) == id);
             var part = AmChild(slot.Object.transform, "am_part");
-            var member = AmChild(part, "o_gomu", renderer: true);
+            AmChild(part, "o_gomu", renderer: true);
             var local0 = part.localRotation;
             AdvancedPoseDriver.Reresolve(r);
             st = AdvancedPoseDriver.Of(r);
             r.Motion.Step(1f / 60f);
             Check("AM2 a transform that holds a member: kept, not applied", st.ProtectedBones.Contains(guarded) && st.Set.Of(guarded) == null && RotationCompare.Deg(part.localRotation, local0) == 0, string.Join(",", st.ProtectedBones));
             Check("AM2 still one finding", Protected() == 1, "" + Protected());
+            var f = h.Rt.Findings.FirstOrDefault(x => x.Code == AdvancedPoseFindings.MosaicProtected && x.NodeId == key);
+            Check("AM2 the finding names the bone corrections and the blend overrides, its count is their sum",
+                f != null && f.Message.Contains("bone correction") && f.Message.Contains("blend override") && f.Count == st.ProtectedBones.Count + st.ProtectedRenderers.Count,
+                f == null ? "none" : f.Count + " " + f.Message);
 
             // written back
             var save2 = h.Ok(new { cmd = "scene.doc", capture = false }, "scene.doc");

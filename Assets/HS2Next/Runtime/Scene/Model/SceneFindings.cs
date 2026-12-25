@@ -35,9 +35,16 @@ namespace HS2Next.Scenes
         public IEnumerator<SceneFinding> GetEnumerator() => items.GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => items.GetEnumerator();
 
+        /// <summary>
+        /// The key of (code, node): U+0001 between them, not NUL - Unity's Mono stops a string's hash at a NUL, so every key of
+        /// one code fell into one bucket (n findings of one code on n nodes took n^2 time in the Editor and the player). A code
+        /// never holds U+0001, so the first one ends the code and two keys are equal exactly when code and node are.
+        /// </summary>
+        static string KeyOf(string code, string nodeId) => code + "\u0001" + (nodeId ?? "");
+
         public SceneFinding Add(FindingSeverity severity, string code, string nodeId, string message)
         {
-            string key = code + "\u0000" + (nodeId ?? "");
+            string key = KeyOf(code, nodeId);
             if (byKey.TryGetValue(key, out var f))
             {
                 f.Count++;
@@ -74,7 +81,7 @@ namespace HS2Next.Scenes
         /// </summary>
         public bool Remove(string code, string nodeId)
         {
-            string key = code + "\u0000" + (nodeId ?? "");
+            string key = KeyOf(code, nodeId);
             if (!byKey.TryGetValue(key, out var f)) return false;
             byKey.Remove(key);
             items.Remove(f);
@@ -84,7 +91,7 @@ namespace HS2Next.Scenes
 
         public bool Has(string code) => items.Exists(f => f.Code == code);
 
-        public bool Has(string code, string nodeId) => byKey.ContainsKey(code + "\u0000" + (nodeId ?? ""));
+        public bool Has(string code, string nodeId) => byKey.ContainsKey(KeyOf(code, nodeId));
 
         /// <summary>Sum of the counts of every finding with this code.</summary>
         public int CountOf(string code)

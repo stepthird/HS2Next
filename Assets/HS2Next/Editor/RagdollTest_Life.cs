@@ -1,4 +1,5 @@
-// RagdollTest, the life of a body beside its character (Phase 6.7 package P): rebuilds, the graveyard, save and load, duplicate and import. RB1, RB3 to RB7, RB9 to RB11, RF8, RF10, RE6, RE7.
+// RagdollTest, the life of a body beside its character (Phase 6.7 package P): rebuilds, the graveyard, save and load, duplicate and import. RB1, RB3 to RB7, RB9 to RB11, RF8, RF10, RE6, RE7, RB15.
+// RF11 (7.4a): a limp from a kill shot through a file (the capture writes the block's limp).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -24,10 +25,12 @@ public static partial class RagdollTest
         Group("RB7", "a hidden character", RB7);
         Group("RF8", "a pose through a file", RF8RB9);
         Group("RF10", "a save during a fall", RF10);
+        Group("RF11", "a limp from a shot through a file", RF11);
         Group("RB10", "a new scene", RB10);
         Group("RB11", "a thumbnail shows no body", RB11);
         Group("RE6", "a duplicate", RE6);
         Group("RE7", "an import", RE7);
+        Group("RB15", "a pusher in the graveyard and after a load", RB15);
     }
 
     static List<Quaternion> Rotations(RagdollBody b) => b.Parts.Select(p => p.Tr.rotation).ToList();
@@ -134,14 +137,12 @@ public static partial class RagdollTest
             h.Frames(2);
             Check("the proxies are off", b.Buried && !b.Container.activeSelf);
             Check("the world stays", h.Part.World != null);
-            long steps = h.Part.World.Steps;
             h.Frames(10);
             h.Ok(new { cmd = "undo" }, "undo");
             h.Frames(2);
             Check("undo: the body is back", h.Part.BodyOf(k) == b && !b.Buried && b.Container.activeSelf);
             double worst = WorstRotation(keep, b);
             Check("at the kept pose", worst <= 1e-3, worst.ToString("G4") + " degrees");
-            var rr = h.Rt.FindChara(k);
             double written = b.Parts.Max(p => Deg(p.Bone.rotation, p.Tr.rotation * p.Offset));
             Check("the bones are written", written <= 0.05, written.ToString("G4") + " degrees");
         }
@@ -295,6 +296,46 @@ public static partial class RagdollTest
         }
     }
 
+    // RF11: fx.shoot {kill} leaves the body limp; the capture before the save writes the block's limp (the document holds false until then),
+    // the file holds true, a load starts the body limp, and a second save keeps every ragdoll line. Control: the same body saved before the shot holds false.
+    static void RF11()
+    {
+        var h = Standing(femaleRel, "female", "RF11", out string k);
+        try
+        {
+            var b = Body(h, k, "RF11");
+            h.Frames(2);
+            bool? LimpIn(string file)
+            {
+                var t = JObject.Parse(System.Text.Encoding.UTF8.GetString(Entry(file, "scene.json"))).SelectTokens("$..ragdoll.limp").ToList();
+                return t.Count == 1 ? (bool?)t[0] : null;
+            }
+            string before = (string)h.Ok(new { cmd = "scene.save", name = "rf11a", overwrite = true, thumb = "placeholder", clock = SaveClock }, "save before the shot")["path"];
+            Check("RF11 control: a body standing, saved: the file's limp is false", LimpIn(before) == false && b.State == RagdollState.Up, "limp " + (LimpIn(before)?.ToString() ?? "absent") + ", state " + b.State);
+            var chest = b.Part(RagdollParts.Chest).Tr.position;
+            var shot = h.Ok(new { cmd = "fx.shoot", from = new[] { chest.x, chest.y, chest.z + 12f }, target = new[] { chest.x, chest.y, chest.z }, kill = true, momentum = 181 }, "a shot that kills");
+            var st = (CharaNodeState)h.Rt.Model.Find(k).State;
+            Check("RF11: the body hit goes limp; the document's limp is still false", (int?)shot["hits"] == 1 && b.State == RagdollState.Limp && !st.Ragdoll.Limp, shot["hits"] + " hits, state " + b.State + ", block limp " + st.Ragdoll.Limp);
+            h.Frames(420);
+            Check("RF11: the body came to rest, limp", b.SettledParts != null && b.State == RagdollState.Limp, "state " + b.State);
+            string path = (string)h.Ok(new { cmd = "scene.save", name = "rf11b", overwrite = true, thumb = "placeholder", clock = SaveClock }, "save")["path"];
+            st = (CharaNodeState)h.Rt.Model.Find(k).State;
+            Check("RF11: the capture wrote limp into the block; the file holds true", st.Ragdoll.Limp && LimpIn(path) == true, "block " + st.Ragdoll.Limp + ", file " + (LimpIn(path)?.ToString() ?? "absent"));
+            h.Ok(new { cmd = "scene.new" }, "new");
+            h.Ok(new { cmd = "scene.load", path }, "load");
+            h.Rt.ApplyNow();
+            var c = h.Part.BodyOf(k);
+            var st2 = (CharaNodeState)h.Rt.Model.Find(k).State;
+            Check("RF11: after the load the body is limp and the block holds limp", c != null && c.State == RagdollState.Limp && st2.Ragdoll.Limp, (c == null ? "no body" : "state " + c.State) + ", block limp " + st2.Ragdoll.Limp);
+            string again = (string)h.Ok(new { cmd = "scene.save", name = "rf11c", overwrite = true, thumb = "placeholder", clock = SaveClock }, "save again, with no step between")["path"];
+            byte[] first = Entry(path, "scene.json"), second = Entry(again, "scene.json");
+            var apart = LinesApart(first, second);
+            Check("RF11: save, load, save: the ragdoll lines keep their bytes, limp true in both", LimpIn(again) == true && !apart.Any(x => x.Split('/').Contains("ragdoll")),
+                first.Length + " bytes, lines apart: " + (apart.Count == 0 ? "none" : string.Join(", ", apart)));
+        }
+        finally { h.Dispose(); }
+    }
+
     static void RF10()
     {
         var h = Standing(femaleRel, "female", "RF10", out string k);
@@ -377,7 +418,7 @@ public static partial class RagdollTest
         {
             var b = Body(h, k, "RE6");
             h.Frames(5);
-            var p = h.Part.PinPart(k, "hand_R", null, null, null, false, ExecuteOptions.NotRecorded);
+            h.Part.PinPart(k, "hand_R", null, null, null, false, ExecuteOptions.NotRecorded);
             var r = h.Session.Duplicate(new[] { k });
             Check("the duplicate", r.Ok, r.Message);
             string copy = r.NewIds.FirstOrDefault();
@@ -407,7 +448,7 @@ public static partial class RagdollTest
             h.Frames(2);
             string path = (string)h.Ok(new { cmd = "scene.save", name = "re7", overwrite = true, thumb = "placeholder", clock = SaveClock }, "save")["path"];
             h.Ok(new { cmd = "scene.new" }, "new");
-            var r = h.Ok(new { cmd = "scene.import", path }, "import");
+            h.Ok(new { cmd = "scene.import", path }, "import");
             h.Frames(2);
             var charas = h.Rt.Model.PreOrder().Where(n => n.State is CharaNodeState).ToList();
             if (!Check("the character came", charas.Count == 1, charas.Count.ToString())) return;
@@ -420,6 +461,47 @@ public static partial class RagdollTest
             Check("a follow on a node not copied is dropped", c != null && !c.IsFollowing, c?.Follow);
             var w = h.Rt.Model.Ragdoll;
             Check("the pusher came under the new id", w != null && w.Pushers.Count == 1 && w.Pushers[0].Key == charas[0].Id, w?.Pushers.Count.ToString());
+        }
+        finally { h.Dispose(); }
+    }
+
+    static void RB15()
+    {
+        var h = Standing(femaleRel, "female", "RB15", out string k);
+        try
+        {
+            const string BoneA = "cf_J_LegLow01_R", BoneB = "cf_J_Toes01_R";
+            h.Part.AddPusher(k, BoneA, BoneB, 0.45f, out _, ExecuteOptions.NotRecorded);
+            h.Frames(2);
+            var w = h.Part.World;
+            if (!Check("a pusher", w != null && w.Pushers.Count == 1, w == null ? "no world" : w.Pushers.Count + " pushers")) return;
+            var p = w.Pushers[0];
+            Check("Present: the pusher collides", p.Collider.gameObject.activeInHierarchy && p.Collider.enabled && !p.Parked);
+            h.Ok(new { cmd = "scene.pause", paused = true }, "pause");
+            h.Frames(2);
+            var r = h.Session.Delete(new[] { k });
+            Check("the node goes", r.Ok, r.Message);
+            h.Frames(2);
+            Check("a deleted character's pusher collides with nothing, kept listed", h.Part.World == w && w.Pushers.Count == 1 && w.Pushers[0] == p && !p.Collider.gameObject.activeInHierarchy && p.Parked,
+                $"{w.Pushers.Count} pushers, active {p.Collider.gameObject.activeInHierarchy}, parked {p.Parked}");
+            h.Ok(new { cmd = "undo" }, "undo");
+            h.Frames(2);
+            var c = h.Rt.FindChara(k);
+            var a = c == null ? null : AdvancedPoseResolver.Resolve(c, BoneA);
+            var b = c == null ? null : AdvancedPoseResolver.Resolve(c, BoneB);
+            float off = a && b ? (p.Rb.position - (a.position + b.position) * 0.5f).magnitude : float.PositiveInfinity;
+            Check("undo: the pusher collides again, seated on its bones", w.Pushers.Count == 1 && p.Collider.gameObject.activeInHierarchy && !p.Parked && off <= 1e-3f, $"active {p.Collider.gameObject.activeInHierarchy}, {off:G4} from the bones' middle");
+
+            string path = (string)h.Ok(new { cmd = "scene.save", name = "rb15", overwrite = true, thumb = "placeholder", clock = SaveClock }, "save")["path"];
+            h.Ok(new { cmd = "scene.load", path }, "load");
+            h.Frames(3);
+            var charas = h.Rt.Model.PreOrder().Where(n => n.State is CharaNodeState).ToList();
+            if (!Check("the character came", charas.Count == 1, charas.Count.ToString())) return;
+            string k2 = charas[0].Id;
+            var lw = h.Part.World;
+            var lp = lw != null && lw.Pushers.Count == 1 ? lw.Pushers[0] : null;
+            Check("after a load the pusher is live on the loaded character", lp != null && lp.Doc.Key == k2 && lp.Alive && !lp.Parked && lp.Collider.gameObject.activeInHierarchy,
+                lw == null ? "no world" : $"{lw.Pushers.Count} pushers" + (lp == null ? "" : $", on {lp.Doc.Key} (the character {k2}), alive {lp.Alive}, parked {lp.Parked}"));
         }
         finally { h.Dispose(); }
     }

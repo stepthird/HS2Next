@@ -129,7 +129,9 @@ def props(keys):
 # Phase 3.3 package S: the MotionVectors and DepthNormals passes of the opaque /
 # cutout shaders (TAA, the depth-normals prepass), made from the shader's DepthOnly pass: the family's depth vertex /
 # fragment functions, the same defines and render state, then Shaders/HS2NextPasses.hlsl with the family's macros.
-# Also used for the hand-written fitted shaders (Tools/add_taa_passes.py; their DepthOnly passes name the functions below).
+# Also the record of the hand-written fitted shaders: their TAA passes were inserted once with taa_passes() and this
+# table by a one-off script that was not kept (Shaders/README.md); their DepthOnly passes name the functions below, and
+# a new fitted shader can reuse the entries.
 TAA_FAMILY = {
     # (depth vertex, depth fragment): (attributes struct, varyings struct, position of an attribute, its normal or None)
     ('LegVert', 'LegDepthFrag'): ('LegAttributes', 'LegVaryings', '(a).pos.xyz', '(a).n'),
@@ -185,7 +187,7 @@ def legacy(name, defs, keys, kind):
     tags = {'opaque': '"RenderType"="Opaque" "Queue"="Geometry"', 'cutout': '"RenderType"="TransparentCutout" "Queue"="AlphaTest"',
             'fade': '"RenderType"="Transparent" "Queue"="Transparent" "IgnoreProjector"="True"'}[kind]
     state = '            Blend SrcAlpha OneMinusSrcAlpha\n            ZWrite Off\n' if kind == 'fade' else ''
-    cull = '            Cull Off\n' if 'CULLOFF' in defs or 'FLIPBACK' in defs else ''
+    cull = '            Cull Off\n' if 'CULLOFF' in defs else ''
     state += cull
     passes = f'''        Pass
         {{

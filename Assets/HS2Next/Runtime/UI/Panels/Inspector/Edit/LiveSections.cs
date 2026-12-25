@@ -58,9 +58,8 @@ namespace HS2Next.UI.Panels
         /// <summary>The realization signal: a counter that moves with every flush of the primary (default: its edit flushes).</summary>
         public Func<int> Flushes;
 
-        /// <summary>Re-evaluations that refilled a section / evaluations of marked entries (tests).</summary>
+        /// <summary>Re-evaluations that refilled a section (tests).</summary>
         public int Rebuilds { get; private set; }
-        public int Evaluations { get; private set; }
         /// <summary>Entries waiting for the flush that realizes a change (tests).</summary>
         public int PendingCount => pending.Count;
         /// <summary>The live sections by section id.</summary>
@@ -157,12 +156,8 @@ namespace HS2Next.UI.Panels
             });
         }
 
-        /// <summary>Re-evaluates the marked entries now (tests; the tick does the same at the next frame).</summary>
-        public void EvaluateNow() => WithMemo(() => { foreach (var key in pending.Keys.ToList()) Evaluate(key); });
-
         void Evaluate(string key)
         {
-            Evaluations++;
             foreach (var s in signals) if (s.Key == key) { s.Evaluate?.Invoke(); return; }
             if (!live.TryGetValue(key, out var e)) return;
             if (SignatureOf(e) != e.Signature)

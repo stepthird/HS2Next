@@ -119,10 +119,10 @@ namespace HS2Next.Api.Ui
         /// <summary>The slider's upper end (Float, Int); null = no slider, the field only.</summary>
         public double? Max { get; set; }
 
-        /// <summary>The lowest value a typed number is clamped to; null = no clamp.</summary>
+        /// <summary>The lowest value a typed number or a label drag is clamped to; null = no clamp.</summary>
         public double? TypedMin { get; set; }
 
-        /// <summary>The highest value a typed number is clamped to; null = no clamp.</summary>
+        /// <summary>The highest value a typed number or a label drag is clamped to; null = no clamp.</summary>
         public double? TypedMax { get; set; }
 
         /// <summary>Whole-number steps (true for Int rows).</summary>

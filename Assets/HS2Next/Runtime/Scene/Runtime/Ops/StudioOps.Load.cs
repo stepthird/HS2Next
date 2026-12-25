@@ -156,6 +156,7 @@ namespace HS2Next.Scenes.Runtime
                 catch (Exception e) { why = "the importer threw " + e.GetType().Name + ": " + e.Message; }
                 if (cc?.Subtree == null && why == null) why = "the importer returned nothing";
             }
+            Services.Cards.ReleaseIfUnreferenced(card.Sha256);   // the character stores the imported subtree, not the card
             if (why != null)
             {
                 found.Error("chara.importFailed", "", why);

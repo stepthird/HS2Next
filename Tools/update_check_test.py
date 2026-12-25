@@ -9,16 +9,16 @@ through the bridge (ui.state, ui.query, ui.input, ui.action):
   3  by hand, the server answers 403 (GitHub's rate limit): dialog "update" saying the check failed (HTTP 403)
   4  by hand, the server stopped: dialog "update" saying the check failed
   5  every request carried User-Agent HS2Next/<version>, the GitHub Accept header and the API version header
-The state file of the developer's UserData is put back (or removed) afterwards; nothing reaches GitHub.
+The developer's state file is moved aside before the start (a stale copy of an interrupted run is recovered) and put
+back afterwards; the app's bridge listens on its own port (default 17642), refused when busy; nothing reaches GitHub.
 
-Usage: py -3.14 -I Tools/update_check_test.py [--port 17641] [--serve-minutes 20]
+Usage: py -3.14 -I Tools/update_check_test.py [--port 17641] [--bridge-port 17642] [--serve-minutes 20]
 Exit 0 pass, 1 fail. Report: Spike/out/update_check/report.txt
 """
 import argparse
 import http.server
 import json
-import os
-import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -61,6 +61,7 @@ def serve(port, rel):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=17641)
+    ap.add_argument("--bridge-port", type=int, default=17642)
     ap.add_argument("--serve-minutes", type=int, default=20)
     a = ap.parse_args()
     REPORT.parent.mkdir(parents=True, exist_ok=True)
@@ -78,16 +79,38 @@ def main():
     rel = Release()
     rel.body = {"tag_name": "v9.9.9", "name": "HS2Next 9.9.9", "html_url": "https://github.com/stepthird/HS2Next/releases/tag/v9.9.9",
                 "published_at": "2026-11-02T00:00:00Z"}
-    # the Editor's UserData is the project's (the start check writes the state file before the bridge can say where): kept
-    # aside before the start, put back afterwards
-    state_file = ROOT / "UserData" / "config" / "update_check.json"
-    backup = state_file.read_bytes() if state_file.exists() else None
+    # another app on the bridge port would be driven by the checks: refuse (nothing was started or moved)
+    try:
+        socket.create_connection(("127.0.0.1", a.bridge_port), 1).close()
+        busy = True
+    except OSError:
+        busy = False
+    if busy:
+        check(False, "port %d is already in use: not started" % a.bridge_port)
+        say("RESULT: FAIL (%d failed)" % len(fails))
+        REPORT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        sys.exit(1)
     srv = serve(a.port, rel)
     url = "http://127.0.0.1:%d/releases/latest" % a.port
-    margs = ",".join(["-serveMinutes", str(a.serve_minutes), "-ui", "-updateCheck", "-updateCheckUrl", url])
+    # the Editor's UserData is the project's (the start check writes the state file before the bridge can say where): kept
+    # aside before the start, put back afterwards. A backup or a no-file marker left by an interrupted run holds the
+    # developer's state: that run's state file is removed and the backup kept for the end of this run.
+    state_file = ROOT / "UserData" / "config" / "update_check.json"
+    bak = state_file.with_name("update_check.json.uc7bak")
+    none = state_file.with_name("update_check.json.uc7none")
+    if bak.exists() or none.exists():
+        say("a stale backup of an interrupted run found: the state file of that run removed, the backup kept")
+        state_file.unlink(missing_ok=True)
+    elif state_file.exists():
+        state_file.rename(bak)
+    else:
+        none.parent.mkdir(parents=True, exist_ok=True)
+        none.touch()
+    margs = ",".join(["-serveMinutes", str(a.serve_minutes), "-ui", "-updateCheck", "-updateCheckUrl", url,
+                      "-bridgePort", str(a.bridge_port)])
     unity = subprocess.Popen(["pwsh", "-NoProfile", "-File", str(HERE / "unity_batch.ps1"), "-Method", "BridgeServe.Run", "-NoQuit",
                               "-MethodArgs:" + margs, "-LogName", "update_check_test"], cwd=str(ROOT))
-    b = hs2n_bridge.Bridge(url="http://127.0.0.1:17322/", timeout=30, retries=0)
+    b = hs2n_bridge.Bridge(url="http://127.0.0.1:%d/" % a.bridge_port, timeout=30, retries=0)
     try:
         t0 = time.time()
         while True:
@@ -103,7 +126,7 @@ def main():
         version = b.call({"cmd": "bridge.version"}).get("app")
         user_data = b.call({"cmd": "app.paths"}).get("userData")
         check(Path(user_data).resolve() == (ROOT / "UserData").resolve(), "0 the app's UserData is the project's (%s)" % user_data)
-        say("app %s, state file %s (kept aside: %s)" % (version, state_file, backup is not None))
+        say("app %s, state file %s (kept aside: %s)" % (version, state_file, bak.exists()))
 
         def modal(wait=30):
             t1 = time.time()
@@ -172,6 +195,8 @@ def main():
         acc_ok = all(h.get("Accept") == "application/vnd.github+json" and h.get("X-GitHub-Api-Version") == "2022-11-28" for h in rel.seen)
         check(len(rel.seen) == 3 and ua_ok and acc_ok, "5 %d requests, User-Agent HS2Next/%s, Accept and API version headers (%s)" % (
             len(rel.seen), version, rel.seen[:1]))
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - recorded as a failure so the report is still written
+        check(False, "the run stopped: %s" % e)
     finally:
         try:
             b.call({"cmd": "app.quit", "code": 0})
@@ -180,18 +205,20 @@ def main():
         try:
             unity.wait(timeout=300)
         except subprocess.TimeoutExpired:
-            say("Unity did not end within 5 minutes")
+            subprocess.run(["taskkill", "/PID", str(unity.pid), "/T", "/F"], capture_output=True)
+            say("Unity did not end within 5 minutes: its process tree was stopped by PID %d" % unity.pid)
         try:
             srv.shutdown()
         except Exception:  # noqa: BLE001
             pass
         try:
-            if backup is not None:
-                state_file.write_bytes(backup)
+            state_file.unlink(missing_ok=True)
+            if bak.exists():
+                bak.rename(state_file)
                 say("the state file put back")
-            elif state_file.exists():
-                state_file.unlink()
+            else:
                 say("the state file of this run removed")
+            none.unlink(missing_ok=True)
         except OSError as e:
             say("state file not restored: %s" % e)
     say("RESULT: %s (%d failed)" % ("PASS" if not fails else "FAIL", len(fails)))

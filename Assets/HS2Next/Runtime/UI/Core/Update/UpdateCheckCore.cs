@@ -167,7 +167,23 @@ namespace HS2Next.UI.Core
                 ["lastTag"] = LastTag,
             };
             Directory.CreateDirectory(Path.GetDirectoryName(path));
-            File.WriteAllText(path, o.ToString(Formatting.Indented) + "\n", new UTF8Encoding(false));
+            // a temporary file, then a replace (a move when the file is new): a crash during the write leaves the old file whole
+            string tmp = path + ".tmp-" + System.Diagnostics.Process.GetCurrentProcess().Id;
+            File.WriteAllText(tmp, o.ToString(Formatting.Indented) + "\n", new UTF8Encoding(false));
+            try
+            {
+                if (File.Exists(path)) File.Replace(tmp, path, null);
+                else File.Move(tmp, path);
+            }
+            catch (PlatformNotSupportedException)
+            {
+                File.Copy(tmp, path, true);
+                File.Delete(tmp);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { }
+            }
         }
 
         /// <summary>The name a result is stored under (newer, latest, failed).</summary>

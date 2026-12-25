@@ -12,7 +12,9 @@
 // it at the grown size (a re-application finds the size already reached and only counts it). An RT no creator owns
 // (no edit context) is grown by scaling its content into the larger RT, as before 4.4.
 // Studio switch: EnableInStudio = false shows no clothes overlay. Colormask_/Pattern_/Override_ ids (none on this
-// install) are counted as skipped. The composite is not repeated when the clothes are rebuilt (no such rebuild here).
+// install) are ignored: the per-kind pass takes only the eight main ids, so they are not counted (not in KcoxEntries /
+// KcoxSkipped) and not logged. A kind without an entry writes no log line. The composite is not repeated when the
+// clothes are rebuilt (no such rebuild here).
 using System.Collections.Generic;
 using System.Linq;
 using AIChara;
@@ -23,23 +25,22 @@ namespace HS2Next.Chara.Ext
 {
     public static class ClothesOverlayApplier
     {
-        public static void Apply(CharaContext ctx, ClothesOverlayData data, CharaExtOptions o) => Apply(ctx, data, o, -1);
-
         /// <summary>The overlays of one clothes kind (0..7) only: after an edit's colour pass of that kind.</summary>
         public static void ApplyKind(CharaContext ctx, ClothesOverlayData data, CharaExtOptions o, int kind) => Apply(ctx, data, o, kind);
 
         static void Apply(CharaContext ctx, ClothesOverlayData data, CharaExtOptions o, int onlyKind)
         {
-            if (data == null || data.Overlays.Count == 0) return;
+            if (data == null || data.Overlays.Count == 0 || onlyKind < 0) return;
             var st = ctx.Stats;
             var log = new List<string>();
             foreach (var kv in data.Overlays.OrderBy(k => k.Key, System.StringComparer.Ordinal))
             {
-                if (onlyKind >= 0 && ClothesOverlayData.KindOf(kv.Key) != onlyKind) continue;
+                if (ClothesOverlayData.KindOf(kv.Key) != onlyKind) continue;
                 st.KcoxEntries++;
                 string why = One(ctx, data, o, kv.Key, kv.Value, log);
                 if (why != null) { ExtStats.Inc(st.KcoxSkipped, why); log.Add($"{kv.Key} skipped ({why})"); }
             }
+            if (log.Count == 0) return;
             ctx.Log.Add("kcox: " + string.Join("; ", log) + (OverlayCompositor.HasGpu ? "" : " (no graphics device: decoded, not drawn)"));
         }
 
@@ -58,7 +59,6 @@ namespace HS2Next.Chara.Ext
             var st = ctx.Stats;
             if (o.OverlaysStudio && !data.EnableInStudio) return "Studio switch off";
             int kind = ClothesOverlayData.KindOf(id);
-            if (kind < 0) return "id not supported (colour mask / pattern / override source)";
             var go = ctx.Clothes[kind];
             if (!go) return "no clothes in the slot";
             var cmp = go.GetComponent<CmpClothes>();
@@ -75,7 +75,7 @@ namespace HS2Next.Chara.Ext
             try
             {
                 int n = 0;
-                var done = new HashSet<RenderTexture>();
+                var done = new HashSet<RenderTexture>();   // one composite per colour RT, also after Grow replaced it
                 foreach (var r in targets)
                 {
                     var m = r.sharedMaterial;
@@ -83,6 +83,7 @@ namespace HS2Next.Chara.Ext
                     if (!rt) { if (n == 0) return "_MainTex is not a colour RenderTexture"; break; }
                     if (!done.Add(rt)) continue;
                     rt = Grow(ctx, o, go, rt, e, tex, data.TextureSizeOverride.TryGetValue(id, out int so) ? so : 0, log, id);
+                    done.Add(rt);
                     if (e.Override) OverlayCompositor.Clear(rt, new Color(0, 0, 0, 0));
                     if (tex) OverlayCompositor.ApplyOverlay(rt, tex, e.Override, e.BlendingMode == 1 ? OverlayCompositor.ModeLinearAlpha : OverlayCompositor.ModeDefault);
                     n++;

@@ -38,8 +38,6 @@ namespace HS2Next.Scenes.Runtime
         public int Pattern { get; private set; }
         /// <summary>The layer-0 time moved since the model's anime.time was applied or captured.</summary>
         public bool Advanced { get; private set; }
-        /// <summary>Evaluations with dt &gt; 0 so far (diagnostics).</summary>
-        public int Evaluations { get; private set; }
 
         int pendingState;   // state hash queued by a pattern change and not yet evaluated
 
@@ -162,7 +160,7 @@ namespace HS2Next.Scenes.Runtime
             float dt = frame.Dt * Mathf.Max(Speed, 0f);
             Driver.Evaluate(dt);
             pendingState = 0;
-            if (dt > 0f) { Advanced = true; Evaluations++; }
+            if (dt > 0f) Advanced = true;
         }
 
         /// <summary>Animation has no inertia.</summary>

@@ -11,7 +11,8 @@
 //   first UI frame, item filter (when C's browser reports one), pick.
 // The geometry (handle and field positions) is read in-process from the UI host (the case runs inside the app's process
 // in both hosts); every change is made through the bridge. The v0.3 trial checks (BridgeAcceptance_UiV03.cs) run first;
-// the final pick also checks that a viewport click shows the inspector tab.
+// the final pick (the light moved out of the framed view first by obj.transform) checks that the click on the character
+// picks the character and shows the inspector tab.
 using System;
 using System.Collections;
 using System.IO;
@@ -89,12 +90,14 @@ namespace HS2Next.App
 
             // a light: intensity typed into the inspector's numeric field
             var lightRow = ui.App.Db?.Lights.Enumerate().FirstOrDefault();
+            string lightId = null;
             if (lightRow != null)
             {
                 yield return c.Call(new { cmd = "ui.action", action = "add.light", args = new { @ref = lightRow.Key.ToString() } });
                 c.CheckOk("ui.action add.light {ref}");
                 yield return c.Call(new { cmd = "ui.panel", panel = "inspector", op = "focus" });
                 yield return c.Frames(6);
+                if (ui.Model.Find(ui.Selection.Primary)?.Kind == HS2Next.Scenes.NodeKind.Light) lightId = ui.Selection.Primary;
                 var row = host.Root.Q("field-light.intensity");
                 var field = row?.Q<FloatField>("field") ?? row?.Q<FloatField>();
                 if (c.Check(field != null && field.worldBound.width > 0, "the inspector shows the light's intensity field"))
@@ -178,6 +181,13 @@ namespace HS2Next.App
 
             // pick timing (a click into the viewport on the character); with the workspace shown and nothing selected the
             // click shows the inspector tab (they share the left region)
+            // the light was added at the camera pivot, the character's framed centre where the click below aims: its helper
+            // would be the nearest surface there, so the light moves out of the framed view first
+            if (lightId != null)
+            {
+                yield return c.Call(new { cmd = "obj.transform", key = lightId, pos = new[] { 40f, 20f, 0f } });
+                c.CheckOk("obj.transform moves the light out of the character's framed view");
+            }
             yield return c.Call(new { cmd = "ui.panel", panel = "workspace", op = "show" });
             yield return c.Call(new { cmd = "ui.action", action = "edit.deselect" });
             ui.Viewport.Camera.Frame(new[] { id });
@@ -186,7 +196,7 @@ namespace HS2Next.App
             yield return c.Call(new { cmd = "ui.input", frames = 2, events = new object[] { new { type = "pointer", phase = "click", x = cp.x, y = cp.y, button = 0 } } });
             yield return c.Call(new { cmd = "ui.state" });
             c.Info($"UI1 timing: pick {(double?)c.J["viewport"]?["pickMs"]:0.00} ms (hit {(string)c.J["viewport"]?["pick"]}), language switch {host.LastLanguageSwitchMs:0.0} ms");
-            yield return UiV03PickShowsInspector(c);
+            yield return UiV03PickShowsInspector(c, id);
             yield return UiR2Silhouette(c, id);   // v0.3 trial 2 package R: the silhouette draws (BridgeAcceptance_UiR2.cs)
         }
 
@@ -233,19 +243,10 @@ namespace HS2Next.App
 
         /// <summary>
         /// Brings an element into view before a click (the inspector's ScrollView: at the player's panel scale the clothes rows
-        /// are below the visible part, so a click on their world bound hit another element), waits for the layout, and gives
-        /// its centre; the element under that point is reported when it is not the element (or inside it).
+        /// are below the visible part, so a click on their world bound hit another element): scrolls every scroll view around
+        /// it to it, waits for a toast over it and gives its centre (RevealPastToasts).
         /// </summary>
-        static IEnumerator Reveal(AcceptanceCtx c, UiHost host, VisualElement e, string what, Vector2[] point)
-        {
-            for (var x = e.hierarchy.parent; x != null; x = x.hierarchy.parent)
-                if (x is ScrollView sv) { sv.ScrollTo(e); break; }
-            yield return c.Frames(3);
-            point[0] = e.worldBound.center;
-            var picked = host.Root?.panel?.Pick(point[0]);
-            bool hit = picked != null && (picked == e || e.Contains(picked));
-            if (!hit) c.Info($"UI1: {what} at {point[0]} is covered by {(picked == null ? "nothing" : (picked.name ?? "") + " (" + picked.GetType().Name + ")")}");
-        }
+        static IEnumerator Reveal(AcceptanceCtx c, UiHost host, VisualElement e, string what, Vector2[] point) => RevealPastToasts(c, host, e, what, point);
 
         static float AxisParam(Ray r, Vector3 p0, Vector3 a)
         {
@@ -259,10 +260,8 @@ namespace HS2Next.App
         /// while the character plays; save captures it).</summary>
         static string Digest(JObject reply)
         {
-            var doc = DocOf(reply);
+            var doc = Strip(DocOf(reply));
             if (doc == null) return null;
-            doc = doc.DeepClone();
-            foreach (var t in Captured(doc)) t.Parent?.Remove();
             using (var sha = System.Security.Cryptography.SHA256.Create())
                 return BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(doc.ToString(Newtonsoft.Json.Formatting.None)))).Replace("-", "");
         }

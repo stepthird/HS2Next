@@ -8,10 +8,14 @@
 // census row (Tools/survey/map_census.tsv); probes tetrahedralized; the block objects in the expected state for both flags;
 // audio sources stopped and disabled; cameras and listeners disabled; MainLight per the rule; FMOD "file not found" lines
 // during the load (0 expected with the abdata junction, M9); unload: material and texture counts back, the app scene active.
+// Once per run: on the first map with probes, a sphere below the hull is counted by the probe fallback and uncounted when
+// destroyed; on the first map with terrain prototypes, V5 (requested again before its unload completed: the prototype
+// prefabs carry the new load's live copies; after the unload no prototype slot holds a destroyed material).
 // Run: & Tools\unity_batch.ps1 -Method MapTest.RunPlay -NoQuit [-MethodArgs '-maps','10,32'] (no graphics needed).
 // Report: Spike/out/maps/map_play_report.txt ("SUMMARY: N PASS, M FAIL").
-// MapTest.RunAudioProbe: the M9 measurement (map 10 without and with the junction <dataPath>/../abdata; the junction is
-// removed again only when this run created it) → Spike/out/maps/map_audio_probe.txt.
+// MapTest.RunAudioProbe: the M9 measurement (map 10 without and with the junction <CWD>/../abdata; a junction that existed
+// there is removed for the measurement and left in place after the CWD pass recreates it (toward
+// CardResolveTest.GameRoot/abdata); every other junction this run creates is removed again) → Spike/out/maps/map_audio_probe.txt.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -235,6 +239,21 @@ public static partial class MapTest
         return wrong == 0 ? null : $"{wrong} of {want.Count} block objects not in the state of option {option} / light {light}";
     }
 
+    /// <summary>The renderers of the terrains' tree prototypes and detail-mesh prototypes (bundle prefabs; V5).</summary>
+    static List<Renderer> TerrainPrototypeRenderers(MapStructure s)
+    {
+        var l = new List<Renderer>();
+        if (s == null) return l;
+        foreach (var t in s.Terrains)
+        {
+            var data = t ? t.terrainData : null;
+            if (!data) continue;
+            foreach (var tp in data.treePrototypes) if (tp != null && tp.prefab) l.AddRange(tp.prefab.GetComponentsInChildren<Renderer>(true));
+            foreach (var dp in data.detailPrototypes) if (dp != null && dp.usePrototypeMesh && dp.prototype) l.AddRange(dp.prototype.GetComponentsInChildren<Renderer>(true));
+        }
+        return l.Distinct().ToList();
+    }
+
     static int fmodLines;
     static void CountFmod(string condition, string stack, LogType type)
     {
@@ -285,6 +304,7 @@ public static partial class MapTest
         try
         {
             string prevRef = null;
+            bool probeCountDone = false, terrainReloadDone = false;
             for (int k = 0; k < maps.Length; k++)
             {
                 string mref = maps[k];
@@ -299,7 +319,7 @@ public static partial class MapTest
                     mats0 = CountOf<Material>(); tex0 = TextureCount();
                     texBefore = TextureNames();
                 }
-                int f0 = findings.Count, fm0 = fmodLines;
+                int fm0 = fmodLines;
                 var sw = Stopwatch.StartNew();
                 map.SetFlags(true, true);
                 map.SetTarget(mref, Vec3.Zero, Vec3.Zero);
@@ -313,6 +333,21 @@ public static partial class MapTest
                 var probs = MapCheck(map, crow, info);
                 Info(info.ToString());
                 Check("map checks (lights folded with layers, renderer layers, no Built-in shader, lightmaps / probes = census, audio / cameras off, main light, blocks)", probs.Count == 0, string.Join("; ", probs));
+                // the probe fallback's count follows its renderers (map.state probes.outsideHull): once, on the first map with probes
+                if (!probeCountDone && map.ProbeFallback.Active)
+                {
+                    probeCountDone = true;
+                    int o0 = map.ProbeFallback.Overridden;
+                    var go = GameObject.CreatePrimitive(PrimitiveType.Sphere);   // BlendProbes, not lightmapped: eligible
+                    go.name = "MapTest probe-count sphere";
+                    go.transform.position = new Vector3(0, -1000, 0);             // far below any probe hull
+                    yield return PlayModeHarness.WaitUntil(() => { map.Apply(); return map.ProbeFallback.Overridden == o0 + 1; }, 10, ok);   // rescans every ScanFrames
+                    Check("probe fallback: a renderer below the hull is counted (outsideHull)", ok[0], $"{o0} -> {map.ProbeFallback.Overridden}");
+                    Object.Destroy(go);
+                    int pf0 = Time.frameCount;
+                    yield return PlayModeHarness.WaitUntil(() => { map.Apply(); return Time.frameCount > pf0 + 2; }, 10, ok);
+                    Check("probe fallback: the count drops when that renderer is destroyed (outsideHull does not drift)", map.ProbeFallback.Overridden == o0, $"{o0} -> {map.ProbeFallback.Overridden}");
+                }
                 Check("no map.stepFailed", !map.MapFindingsOfLoad.Any(x => x.Code == "map.stepFailed"), string.Join("; ", map.MapFindingsOfLoad.Where(x => x.Code == "map.stepFailed").Select(x => x.Message)));
                 int fm = fmodLines - fm0;
                 bool linked = MapAudio.LinkState == "created" || MapAudio.LinkState == "exists";
@@ -372,6 +407,35 @@ public static partial class MapTest
                 bool chainNext = k + 1 < maps.Length && mref == "2155x.map.phsubway#0" && maps[k + 1] == "2155x.map.interrogationroom#0";
                 if (chainNext) { prevRef = mref; continue; }
                 prevRef = null;
+
+                // V5: the terrain map requested again right after its unload was requested (before the unload completed): the
+                // tree / detail prototype prefabs outlive the first load and must carry the new load's live copies
+                List<Renderer> protoRends = null;
+                if (!terrainReloadDone && TerrainPrototypeRenderers(s).Count > 0)
+                {
+                    terrainReloadDone = true;
+                    map.SetTarget(null, Vec3.Zero, Vec3.Zero);
+                    map.Apply();   // the unload starts
+                    map.SetTarget(mref, Vec3.Zero, Vec3.Zero);
+                    yield return PlayModeHarness.WaitUntil(() => { map.Apply(); return !map.IsBusy && map.PendingUnloads == 0; }, 600, ok);
+                    yield return PlayModeHarness.WaitFrames(3);
+                    map.Apply();
+                    protoRends = TerrainPrototypeRenderers(map.Structure);
+                    int slots = 0, dead = 0, foreign = 0;
+                    foreach (var r in protoRends)
+                        foreach (var m in r.sharedMaterials)
+                        {
+                            if ((object)m == null) continue;
+                            slots++;
+                            if (!m) dead++;
+                            else if (map.Materials == null || !map.Materials.IsOwned(m)) foreign++;
+                        }
+                    Info($"V5: reloaded {map.State}; prototype renderers {protoRends.Count}, slots {slots}, prototypes mapped {TerrainMap.LastPrototypes}");
+                    Check("V5: terrain map re-requested before its unload completed: prototype materials alive and owned by the new load",
+                          ok[0] && map.State == MapState.Loaded && protoRends.Count > 0 && dead == 0 && foreign == 0,
+                          $"{map.State}; {protoRends.Count} renderers, {slots} slots, {dead} destroyed, {foreign} not owned by the new load");
+                }
+
                 var scene = map.Scene;
                 map.SetTarget(null, Vec3.Zero, Vec3.Zero);
                 yield return PlayModeHarness.WaitUntil(() => { map.Apply(); return !map.IsBusy && map.PendingUnloads == 0; }, 120, ok);
@@ -381,7 +445,20 @@ public static partial class MapTest
                 if (!chained)
                     Check("unload: material and texture counts back to the baseline (no leak)", mats1 == mats0 && tex1 == tex0, $"materials {mats0} -> {mats1}, textures {tex0} -> {tex1} {TextureDiff(texBefore, TextureNames())}");
                 else Info($"after the chained pair: materials {mats1}, textures {tex1}");
+                if (protoRends != null)
+                {
+                    int alive = 0, dead = 0;
+                    foreach (var r in protoRends)
+                    {
+                        if (!r) continue;
+                        alive++;
+                        foreach (var m in r.sharedMaterials) if ((object)m != null && !m) dead++;
+                    }
+                    Check("V5: no prototype slot holds a destroyed material after the unload", dead == 0, $"{alive} prototype renderers still alive, {dead} destroyed slots");
+                }
             }
+            if (!probeCountDone) Info("probe fallback count checks not run: no map of this run has light probes");
+            if (!terrainReloadDone) Info("V5 not run: no map of this run has terrain tree / detail-mesh prototypes");
         }
         finally
         {
@@ -415,10 +492,15 @@ public static partial class MapTest
         Info($"Application.dataPath {Application.dataPath}; link path {link} (existed before: {existed}); CWD {Environment.CurrentDirectory}");
         bool[] ok = { false };
         string removedNote = "";
+        bool removedExisting = false;
         if (existed)
         {
             var di = new DirectoryInfo(link);
-            if ((di.Attributes & FileAttributes.ReparsePoint) != 0) { removedNote = MapAudio.RemoveJunction(link) ? "an existing junction removed for the measurement" : "could not remove the existing junction"; }
+            if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                removedExisting = MapAudio.RemoveJunction(link);
+                removedNote = removedExisting ? "an existing junction removed for the measurement (kept again after the CWD pass)" : "could not remove the existing junction";
+            }
             else removedNote = "a real folder exists there: the first measurement runs with it";
         }
         Info(removedNote);
@@ -426,13 +508,13 @@ public static partial class MapTest
         var map = new MapRealization(sv.Catalog, sv.Db, findings, null);   // no hs2Root: EnsureLink does nothing
         Application.logMessageReceived += CountFmod;
         // candidates for the base of the relative path "../abdata/...": none, the data folder (Application.dataPath/..), the
-        // working directory's parent (Environment.CurrentDirectory/..); each junction is removed again unless it is the one
-        // the app uses (dataPath) and it worked
+        // working directory's parent (Environment.CurrentDirectory/..); each junction this run creates is removed again,
+        // except the CWD one when a junction existed at that path before the run
         string target = Path.Combine(CardResolveTest.GameRoot, "abdata");
         var cands = new List<(string name, string link)> { ("no junction", null), ("dataPath/../abdata", Path.GetFullPath(Path.Combine(Application.dataPath, "..", "abdata"))),
             ("CWD/../abdata", Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "..", "abdata"))) };
         var lines = new List<int>();
-        bool dataPathWorks = false;
+        bool cwdRuleHolds = false;
         for (int pass = 0; pass < cands.Count; pass++)
         {
             var (cname, clink) = cands[pass];
@@ -463,13 +545,18 @@ public static partial class MapTest
             yield return PlayModeHarness.WaitUntil(() => { map.Apply(); return !map.IsBusy && map.PendingUnloads == 0; }, 60, ok);
             sv.Catalog.UnloadAll();
             yield return Resources.UnloadUnusedAssets();
-            if (pass == 2 && n == 0 && lines[0] > 0) dataPathWorks = true;   // the Editor's rule: the working directory's parent
-            if (made) Info($"   junction removed again: {MapAudio.RemoveJunction(clink)}");
+            if (pass == 2 && n == 0 && lines[0] > 0) cwdRuleHolds = true;   // the Editor's rule: the working directory's parent
+            bool keep = made && removedExisting && pass == cands.Count - 1 &&
+                        string.Equals(Path.GetFullPath(clink).TrimEnd('\\', '/'), Path.GetFullPath(link).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+            if (keep) Info("   junction kept: it existed before this run");
+            else if (made) Info($"   junction removed again: {MapAudio.RemoveJunction(clink)}");
         }
+        if (removedExisting && !Directory.Exists(link))
+            Info("NOTE: the junction removed for the measurement was not recreated (" + link + "); EnsureLink (maps.audioLinkEditor) or a manual mklink restores it");
         Application.logMessageReceived -= CountFmod;
         Info("lines per pass: " + string.Join(", ", lines));
-        Info(dataPathWorks ? "the Editor resolves the relative path against the working directory (CWD/../abdata), not Application.dataPath/.." : "the CWD rule did not hold either");
-        Check("M9 (Editor): the FMOD lines appear without a junction and vanish with the CWD/../abdata junction", dataPathWorks && lines[1] == lines[0], string.Join(" / ", lines));
+        Info(cwdRuleHolds ? "the Editor resolves the relative path against the working directory (CWD/../abdata), not Application.dataPath/.." : "the CWD rule did not hold either");
+        Check("M9 (Editor): the FMOD lines appear without a junction and vanish with the CWD/../abdata junction", cwdRuleHolds && lines[1] == lines[0], string.Join(" / ", lines));
         End("map_audio_probe.txt", "MAP AUDIO PROBE", sw);
         PlayModeHarness.ExitCode = fails > 0 ? 1 : 0;
     }

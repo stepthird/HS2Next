@@ -1,6 +1,6 @@
 // The realized sky / ambient / quality state of Phase 3.3 package S: effects.state's
-// realized.ambient and realized.sky (through EffectCommands.RealizedExtensions; Hook is called once by
-// CoreCommands.RegisterAll) and scene.lights' studio.ambient / studio.sky.
+// realized.ambient and realized.sky (through EffectCommands.RealizedExtensions; Hook is called by
+// CoreCommands.Register; idempotent) and scene.lights' studio.ambient / studio.sky.
 //   ambient  mode (the active scene's own ambient mode: Trilight without a map), realizedMode (RenderSettings.ambientMode:
 //            Custom while the rule hs2 holds the probe), sky / equator / ground / intensity (RenderSettings), probe (the 27
 //            coefficients of RenderSettings.ambientProbe, c × 9 + k), rule, source (colours / flat / saved / unity), holds,

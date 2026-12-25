@@ -86,8 +86,6 @@ namespace HS2Next.UI.Panels
                 case SchemaGates.CharaNeckEditable: return !(st.Fk != null && st.Fk.Enabled && st.Fk.Groups != null && st.Fk.Groups.Neck);
                 case SchemaGates.CharaLookTarget: return st.Look != null && st.Look.Eyes == 4;
                 case SchemaGates.CharaIkImport: return PoseProvenanceExt.Of(n)?.Ik != null;
-                case SchemaGates.CharaFkOn: return st.Fk != null && st.Fk.Enabled;
-                case SchemaGates.CharaIkOn: return st.Ik != null && st.Ik.Enabled;
             }
             return true;
         }
@@ -122,14 +120,12 @@ namespace HS2Next.UI.Panels
             {
                 case SchemaGates.ItemGlass: return f.Glass;
                 case SchemaGates.ItemAlpha: return f.Alpha;
-                case SchemaGates.ItemEmission: return f.Emission;
                 case SchemaGates.ItemEmissionColor: return f.EmissionColor;
                 case SchemaGates.ItemEmissionPower: return f.EmissionPower;
                 case SchemaGates.ItemLightCancel: return f.LightCancel;
                 case SchemaGates.ItemPanel: return f.Panel;
                 case SchemaGates.ItemFk: return f.Fk;
                 case SchemaGates.ItemDynamicBones: return f.DynamicBones > 0;
-                case SchemaGates.ItemFkOrDynamicBones: return f.Fk || f.DynamicBones > 0;
                 case SchemaGates.ItemOptions: return f.Options > 0;
                 case SchemaGates.ItemAnimePatterns: return f.AnimePatternsShown;
                 case SchemaGates.ItemAnimated: return f.Animated;
@@ -152,8 +148,6 @@ namespace HS2Next.UI.Panels
             {
                 case SchemaGates.LightPoint: return t == LightType.Point;
                 case SchemaGates.LightSpot: return t == LightType.Spot;
-                case SchemaGates.LightDirectional: return t == LightType.Directional;
-                case SchemaGates.LightHasRange: return t == LightType.Point || t == LightType.Spot;
             }
             return true;
         }

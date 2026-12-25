@@ -6,6 +6,8 @@
 // in the view while the panel is shown and a body exists, with or without the tool, never in a capture), ragdoll-hint, ragdoll-pins, ragdoll-pin-<i> (-follow, -stay,
 // -unpin), ragdoll-tie-<i>-remove, ragdoll-hold-<i>-remove, ragdoll-unpin-all, ragdoll-part-a, ragdoll-part-b, ragdoll-add-pin, ragdoll-add-tie, ragdoll-add-hold, section-<title key>,
 // ragdoll-field-<name>[-<component>], ragdoll-knock, ragdoll-reseat, ragdoll-clear-props, ragdoll-last-hit, ragdoll-stain, ragdoll-blood, ragdoll-room-at-selection, ragdoll-obstacle.
+// (7.3a) The «Shots» section mirrors the options «Shots make holes in clothes» (studio.shotHoles, ragdoll-shot-holes) and «Shot hole size (mm)»
+// (studio.shotHoleSize, ragdoll-shot-hole-size: slider, field, ↺), as the Options page shows them, and counts the character's shot holes (ragdoll-shot-holes-count).
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -48,6 +50,11 @@ namespace HS2Next.UI.Panels
         static readonly string[] modeNames = { "ragdoll-mode-off", "ragdoll-grab", "ragdoll-shoot" };
         readonly SegmentedButtons modeButtons;
         readonly Toggle collidersToggle, roomToggle, stainToggle, bloodToggle, obstacleToggle;
+        // (7.3a) the shots' holes in clothes: the two options and the character's count
+        Toggle shotHolesToggle;
+        NumberSlider shotHoleSize;
+        Label shotHolesLine;
+        string shotHolesShown;
         readonly DropdownField partA, partB;
         readonly List<VisualElement> characterOnly = new List<VisualElement>();
         readonly List<RagdollRow> rows = new List<RagdollRow>();
@@ -273,6 +280,7 @@ namespace HS2Next.UI.Panels
             foreach (string v in new[] { "momentum", "transfer", "maxPartDv", "hitWeaken", "weakenRegain", "weakMuscle", "staggerAt", "fireRate" }) Num(shots, v);
             stain = Switch(shots, "ragdoll-stain", "ragdoll.stainOnHit", on => RagdollTool.StainOnHit = on);
             blood = Switch(shots, "ragdoll-blood", "options.blood", on => ctx.Options.Set(OptionDefs.StudioBlood, on));
+            ShotHoleRows(shots);
 
             var world = Section("ragdoll.section.world");
             foreach (string v in new[] { "timeScale", "gravity", "pushSpeed", "grabStiffness", "grabMax", "followStiffness", "followMax", "angularDrag", "friction", "hz", "mass" }) Num(world, v);
@@ -290,6 +298,55 @@ namespace HS2Next.UI.Panels
             room.Add(roomBar);
             obstacle = Switch(room, "ragdoll-obstacle", "ragdoll.obstacle", ObstacleChanged);
         }
+
+        // (7.3a) «Shots make holes in clothes» and «Shot hole size (mm)», the options as the Options page shows them (not recorded: view state), and the line
+        // «Shot holes: n» of the character's garments
+        void ShotHoleRows(Foldout shots)
+        {
+            shotHolesToggle = Switch(shots, "ragdoll-shot-holes", "ragdoll.shots.holes", on => ctx.Options.Set(OptionDefs.StudioShotHoles, on));
+            bool whole = OptionDefs.TryGet(OptionDefs.StudioShotHoleSize, out var def) && def.Kind == OptionKind.Int;
+            double min = def?.Min ?? 1, max = def?.Max ?? 20;
+            shotHoleSize = new NumberSlider(L10n.Get("ragdoll.shots.holeSize"), min, max) { name = "ragdoll-shot-hole-size", TypedMin = min, TypedMax = max, Whole = whole, Format = whole ? "0" : "0.#" };
+            Loc.Bind(shotHoleSize.LabelElement, "ragdoll.shots.holeSize");
+            shotHoleSize.DefaultValue = () => def?.Default != null ? Convert.ToDouble(def.Default, System.Globalization.CultureInfo.InvariantCulture) : (double?)null;
+            shotHoleSize.Edited += (phase, v) =>
+            {
+                if (phase == EditPhase.Begin) return;
+                ctx.Options.Set(OptionDefs.StudioShotHoleSize, whole ? (object)(int)Math.Round(v, MidpointRounding.AwayFromZero) : v);
+                if (phase != EditPhase.Preview) shotHoleSize.SetDisplay(ctx.Options.Float(OptionDefs.StudioShotHoleSize), false);
+            };
+            shots.Add(shotHoleSize);
+            shotHolesLine = new Label { name = "ragdoll-shot-holes-count" };
+            shotHolesLine.AddToClassList("hs-ragdoll__status");
+            shotHolesLine.style.display = DisplayStyle.None;
+            shots.Add(shotHolesLine);
+        }
+
+        void ShowShotOptions()
+        {
+            shotHolesToggle.SetValueWithoutNotify(ctx.Options.Bool(OptionDefs.StudioShotHoles));
+            if (!shotHoleSize.Dragging) shotHoleSize.SetDisplay(ctx.Options.Float(OptionDefs.StudioShotHoleSize), false);
+        }
+
+        // the shot holes of the character's garments (the block's small holes made by a shot), read with the panel's state
+        void ReadShotHoles()
+        {
+            int n = 0;
+            var block = Node != null ? ctx.Ops.ClothBlock(Node) : null;
+            if (block?.Looks != null)
+                foreach (var e in block.Looks)
+                    if (e?.Holes != null)
+                        foreach (var h in e.Holes)
+                            if (h != null && h.From == ClothSmallHole.FromShot) n++;
+            string t = n > 0 ? ctx.L10n.Format("ragdoll.status.holes", n.ToString(System.Globalization.CultureInfo.InvariantCulture)) : "";
+            if (t == shotHolesShown) return;
+            shotHolesShown = t;
+            shotHolesLine.text = t;
+            shotHolesLine.style.display = t.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+        }
+
+        /// <summary>(7.3a) The «Shot holes: n» line now ("" when hidden; tests).</summary>
+        public string ShotHolesText => shotHolesShown ?? "";
 
         // ------------------------------------------------------------ the room and the floor
 
@@ -452,7 +509,9 @@ namespace HS2Next.UI.Panels
             ctx.Options.Changed -= OnOption;
             ctx.Tools.ViewDraw -= DrawOutlines;
             Flush();
-            if (tool != null) ctx.Tools.End(tool);
+            // a layout rebuild detaches and re-attaches the panel at once: the tool keeps running (as with the panel hidden)
+            bool relayout = ctx.Shell != null && ctx.Shell.Rebuilding;
+            if (tool != null && !relayout) ctx.Tools.End(tool);
         }
 
         void OnLoaded(SceneLoadedArgs a) => dirty = true;
@@ -462,6 +521,7 @@ namespace HS2Next.UI.Panels
         void OnOption(string key)
         {
             if (key == OptionDefs.StudioBlood) bloodToggle.SetValueWithoutNotify(ctx.Options.Bool(key));
+            if (key == OptionDefs.StudioShotHoles || key == OptionDefs.StudioShotHoleSize) ShowShotOptions();   // (7.3a) set elsewhere (the Options page)
         }
 
         bool ShownNow()
@@ -522,6 +582,7 @@ namespace HS2Next.UI.Panels
             heightRow.style.display = (world?.Floor.AppliedMode ?? RagdollFloorValues.ModeMap) == RagdollFloorValues.ModeFixed ? DisplayStyle.Flex : DisplayStyle.None;
             stainToggle.SetValueWithoutNotify(RagdollTool.StainOnHit);
             bloodToggle.SetValueWithoutNotify(ctx.Options.Bool(OptionDefs.StudioBlood));
+            ShowShotOptions();
             collidersToggle.SetValueWithoutNotify(RagdollTool.ShowColliders);
             roomToggle.SetValueWithoutNotify(RagdollTool.ShowRoom);
             ReadOutlines();
@@ -553,6 +614,7 @@ namespace HS2Next.UI.Panels
             var w = ctx.Ops.RagdollWorldStatus();
             lastHit.text = w.LastHit.HasValue ? ctx.L10n.Format("ragdoll.lastHit", NumberText.Of(w.LastHit.Value, "0.##")) : "";
             lastHit.style.display = w.LastHit.HasValue ? DisplayStyle.Flex : DisplayStyle.None;
+            ReadShotHoles();
             if (Node == null)
             {
                 ReadBar(null);
@@ -578,6 +640,8 @@ namespace HS2Next.UI.Panels
             var block = ctx.Ops.RagdollBlock(Node);
             if (block == null) return;
             var sb = new StringBuilder();
+            // the shown character first: the pin lines keep its id, so another character's equal list builds them again
+            sb.Append(Node).Append('|');
             foreach (var p in row.Pins) sb.Append(p.Pin).Append('/').Append(p.Part).Append('/').Append(p.Follow).Append('/').Append(p.State).Append(';');
             foreach (var t in block.Ties) sb.Append(t.A).Append('+').Append(t.B).Append(';');
             foreach (var h in block.Holds) sb.Append(h.Part).Append(';');

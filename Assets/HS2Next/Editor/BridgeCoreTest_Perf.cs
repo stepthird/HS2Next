@@ -38,13 +38,19 @@ public static partial class BridgeCoreTest
         c.Check(p0["frames"] != null && p0["frameMs"]?["p95"] != null && (long?)p0["memory"]?["managedBytes"] > 0 && p0["memory"]?["graphicsDriverBytes"] != null
             && p0["unloadUnused"]?["calls"] != null && p0["motion"] == null && p0["objects"] == null,
             "app.perf: frames, frameMs, memory, unloadUnused; motion and objects only when asked");
-        var p1 = c.Ok(new { cmd = "app.perf", motion = true, objects = true }, "app.perf {motion, objects}");
-        c.Check(p1["motion"]?["stages"] is JObject && p1["motion"]?["dynamicBone"]?["particles"] != null && (int?)p1["objects"]?["meshes"] > 0,
-            "app.perf: the motion section (stages, dynamicBone) and the object counts", Cut(p1.ToString(Newtonsoft.Json.Formatting.None)));
-        c.Frames(3);
-        var p2 = c.Ok(new { cmd = "app.perf", motion = true, reset = true }, "app.perf {motion, reset}");
-        c.Check((bool?)p2["motion"]?["timed"] == true, "app.perf: the motion stages are timed once asked", "" + p2["motion"]?["timed"]);
-        HS2Next.Motion.CharaMotion.TimingSink = null;   // back to the default (no timing) for the later checks
+        try
+        {
+            var p1 = c.Ok(new { cmd = "app.perf", motion = true, objects = true }, "app.perf {motion, objects}");
+            c.Check(p1["motion"]?["stages"] is JObject && p1["motion"]?["dynamicBone"]?["particles"] != null && (int?)p1["objects"]?["meshes"] > 0,
+                "app.perf: the motion section (stages, dynamicBone) and the object counts", Cut(p1.ToString(Newtonsoft.Json.Formatting.None)));
+            c.Frames(3);
+            var p2 = c.Ok(new { cmd = "app.perf", motion = true, reset = true }, "app.perf {motion, reset}");
+            c.Check((bool?)p2["motion"]?["timed"] == true, "app.perf: the motion stages are timed once asked", "" + p2["motion"]?["timed"]);
+        }
+        finally
+        {
+            HS2Next.Motion.CharaMotion.TimingSink = null;   // back to the default (no timing) for the later checks
+        }
         // camera.get twice in a row: the second skips the settle and answers the same
         var g1 = c.Ok(new { cmd = "camera.get" }, "camera.get");
         var g2 = c.Ok(new { cmd = "camera.get" }, "camera.get again (settled)");

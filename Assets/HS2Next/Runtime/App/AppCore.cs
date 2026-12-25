@@ -65,10 +65,6 @@ namespace HS2Next.App
         public SetupHost SetupScreen => setupHost != null && !setupHost.Closed ? setupHost : null;
         /// <summary>The guide was skipped in this start (the app runs without HS2 content).</summary>
         public bool SetupSkipped { get; private set; }
-        /// <summary>The settings keys the guide wrote in this start (empty when it did not run or wrote nothing).</summary>
-        public IReadOnlyList<string> SetupWritten => setupWritten;
-        /// <summary>An extra source of the setup stage's -setup: the Editor launch override's "setup": true (a play test).</summary>
-        public bool SetupForced { get; private set; }
         /// <summary>The current (or failed) startup stage.</summary>
         public string StageName { get; private set; } = "settings";
         /// <summary>"&lt;stage&gt;: &lt;type&gt;: &lt;message&gt;" after a failed stage, else null.</summary>
@@ -180,6 +176,7 @@ namespace HS2Next.App
             StageName = "done";
             Stage = AppStage.Ready;
             Debug.Log($"[app] ready in {total.ElapsedMilliseconds} ms");
+            Debug.Log("burst: " + (HS2Next.Scenes.Runtime.ClothPart.BurstEnabled ? "enabled" : "managed"));   // once at start: compiled jobs or managed code (cloth.status.burst)
             Plugins?.RaiseAppReady();
         }
 
@@ -210,17 +207,20 @@ namespace HS2Next.App
             }
             string ud = Settings?.UserData;
             double waitedPid = sw.Elapsed.TotalSeconds;
+            bool lockFree = true;
             if (!string.IsNullOrEmpty(ud) && System.IO.Directory.Exists(ud))
             {
+                lockFree = false;
                 var lw = Stopwatch.StartNew();
                 while (lw.Elapsed.TotalSeconds < RestartLockSeconds)
                 {
                     var probe = InstanceLock.TryAcquire(ud, out _);
-                    if (probe != null) { probe.Dispose(); break; }
+                    if (probe != null) { probe.Dispose(); lockFree = true; break; }
                     yield return null;
                 }
             }
-            Debug.Log("[app] restart: the previous HS2Next (PID " + pid + ") ended after " + waitedPid.ToString("0.0") + " s; the UserData lock is free after " + sw.Elapsed.TotalSeconds.ToString("0.0") + " s");
+            if (lockFree) Debug.Log("[app] restart: the previous HS2Next (PID " + pid + ") ended after " + waitedPid.ToString("0.0") + " s; the UserData lock is free after " + sw.Elapsed.TotalSeconds.ToString("0.0") + " s");
+            else Debug.LogWarning("[app] restart: the previous HS2Next (PID " + pid + ") ended after " + waitedPid.ToString("0.0") + " s; the UserData lock is still held after " + sw.Elapsed.TotalSeconds.ToString("0.0") + " s");
         }
 
         static bool ProcessAlive(int pid)
@@ -288,8 +288,7 @@ namespace HS2Next.App
                 Debug.LogWarning("[app] folders: the data root " + roots.DataRoot + " is " + roots.DataRoot.Length + " characters long; cache paths may pass the 260-character limit (portable mode in a shorter folder, or HS2NEXT_DATA_ROOT)");
             if (settingsError != null)
             {
-                // Bring the bridge up with the defaults so that clients see the failed stage, then fail.
-                if (Settings.Bridge.Enabled && folderError == null && !lockRefused) StartBridgeOfApp();
+                // Fail brings the bridge up with the defaults (when bridge.enabled) so that clients see the failed stage.
                 throw new InvalidOperationException("settings not readable: " + settingsError);
             }
             if (folderError != null) throw folderError;
@@ -399,10 +398,10 @@ namespace HS2Next.App
         {
             var ready = Bridge?.Services.Readiness;
             var args = Environment.GetCommandLineArgs();
-            SetupForced = LaunchAsksSetup();
+            bool setupForced = LaunchAsksSetup();   // an extra source of -setup: the Editor launch override's "setup": true (a play test)
             var state = SetupState.Load(Paths.UserData);
             UnknownKeysNotice(state);
-            var d = SetupStage.Decide(Paths.Hs2Root, SetupForced ? AppendArg(args, SetupStage.Flag) : args, state);
+            var d = SetupStage.Decide(Paths.Hs2Root, setupForced ? AppendArg(args, SetupStage.Flag) : args, state);
             SetupDecision = d;
             if (!d.Needed)
             {
@@ -484,12 +483,13 @@ namespace HS2Next.App
             var roots = Paths.Roots ?? Settings.Roots ?? ContentSettings.Roots;
             var c = new SetupContext
             {
-                Mode = roots?.ModeName ?? "editor", DataRoot = roots?.DataRoot, ExeDir = roots?.ExeDir, UserData = Paths.UserData,
+                Mode = roots?.ModeName ?? "editor", DataRoot = roots?.DataRoot, UserData = Paths.UserData,
                 SettingsFile = Paths.SettingsFile, DefaultCacheDir = roots?.DefaultCacheDir, CurrentHs2Root = Paths.Hs2Root,
                 CurrentCacheDir = Paths.CacheDir, CurrentModsFolders = Settings.Content?.modsFolders ?? Array.Empty<string>(),
                 Version = Application.version, Args = Environment.GetCommandLineArgs(), UiBlock = Settings.Ui?.Block, Decision = d,
                 ProgressOnly = progressOnly, TokenFile = Settings.Bridge.Token ? System.IO.Path.Combine(Paths.BridgeDir, "token") : null,
             };
+            c.QuitRequested = QuitAfterGuide;
             if (SetupMigrate != null) c.RunMigration = (source, progress) => SetupMigrate(this, source, progress);
             SetupMigration?.Invoke(this, c);
             return c;
@@ -532,7 +532,7 @@ namespace HS2Next.App
                 string src = UserDataMigration.NormaliseSource(source);
                 string settings = app.Settings.SettingsSource == "default" ? app.Settings.SettingsPath : null;
                 var run = UserDataMigration.Run(src, app.Paths.UserData, settings, progress);
-                return new MigrationResultInfo { Copied = run.Copied, Same = run.Same, Conflicts = run.Conflicts.Count, Refused = run.Refused.Count + run.Failed.Count, Bytes = run.Bytes };
+                return new MigrationResultInfo { Copied = run.Copied, Same = run.Same, Conflicts = run.Conflicts.Count, Refused = run.Refused.Count, Failed = run.Failed.Count, Bytes = run.Bytes };
             }
             catch (MigrationException e) { return new MigrationResultInfo { Error = e.Message }; }
         }
@@ -542,6 +542,7 @@ namespace HS2Next.App
         void ApplyGuideSettings()
         {
             Settings.Content = ContentSettings.LoadDefault(Environment.GetCommandLineArgs());
+            Settings.ResetCacheDirSource(Environment.GetCommandLineArgs());
             var roots = Paths.Roots ?? ContentSettings.Roots;
             var fallbacks = new List<FolderFallback>(Paths.Fallbacks ?? Array.Empty<FolderFallback>());
             int before = fallbacks.Count;
@@ -576,6 +577,21 @@ namespace HS2Next.App
 #else
             Application.Quit();
 #endif
+        }
+
+        /// <summary>
+        /// The guide's Quit once the boot no longer waits for its outcome (the index page, the progress-only page, after a failed
+        /// start): the boot stops at the next stage boundary (a running zipmod scan is abandoned), no progress page opens again,
+        /// the setup screen closes and the app ends; the index continues on the next start.
+        /// </summary>
+        void QuitAfterGuide()
+        {
+            stopBoot = true;
+            progressShown = true;
+            Bridge?.Services.Readiness?.SetDetail("setup", "quit on page " + (setupHost?.Page ?? "?"));
+            Debug.Log("[app] setup: quit during the boot (the index continues on the next start)");
+            CloseSetupScreen();
+            QuitFromSetup();
         }
 
         /// <summary>The Editor launch override asks for the guide ({"setup": true}; a play test's -setup).</summary>
@@ -654,6 +670,7 @@ namespace HS2Next.App
             {
                 while (catalog.PrescanRunning) yield return null;
                 Debug.Log("[app] texture prescan done; quitting (-texturePrescanQuit)");
+                stopBoot = true;   // the boot stops after this stage, as for the guide's Quit
                 Application.Quit();
                 yield break;
             }
@@ -691,9 +708,7 @@ namespace HS2Next.App
         IEnumerator StageScene()
         {
             Session = new SceneSession(Services.NewSessionOptions());
-            // SceneRuntime.CreateDefault, keeping the importer handle for Dispose.
-            importer = ImportSetup.Register(Services);
-            Runtime = new SceneRuntime(Session, Services, host).AddStandardParts();
+            Runtime = SceneRuntime.CreateDefault(Session, Services, out importer, host);   // the importer handle is disposed in Dispose
             CoreCommands.RuntimeCreated(this);
             Bridge?.Services.Readiness.Set("scene", true);
             HS2Next.UI.UiHost.Start(this, host);   // Phase 3.5 package A: the Studio UI (off with -noUi; never throws)
@@ -801,8 +816,7 @@ namespace HS2Next.App
             services.UserData = app.Paths.UserData;
             services.Settings.ManualStepping = false;
             app.Session = new SceneSession(options ?? services.NewSessionOptions());
-            app.importer = ImportSetup.Register(services);
-            app.Runtime = new SceneRuntime(app.Session, services, parent, addDrivers: false).AddStandardParts();
+            app.Runtime = SceneRuntime.CreateDefault(app.Session, services, out app.importer, parent, addDrivers: false);
             CoreCommands.RuntimeCreated(app);
             if (bridgeAsApp)
             {
@@ -898,6 +912,7 @@ namespace HS2Next.App
             UnityEditor.EditorApplication.playModeStateChanged -= OnPlayModeChanged;
 #endif
             if (Current == this) Current = null;
+            CaptureCommands.Unregister(this);
         }
 
         // The app's quit and the end of an Editor play session: the part thumbnails stop scheduling and finish or drop their

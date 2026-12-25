@@ -1,6 +1,6 @@
 // Plain-Mono entry of the bridge tests (Tools/mono_tests.ps1 -Suite bridge): runs the
 // groups of HS2Next.Bridge.Tests.BridgeTestGroups; the arguments filter groups by name (substring, case-insensitive).
-// Exit code = number of failed checks (capped at 100).
+// Exit code = number of failed checks (capped at 100); 101 when no group ran (the filter matched none).
 // `--serve <seconds> <userDataDir> [--token]` instead runs a bridge with fake commands (test.echo, test.slow, test.fail)
 // and a 16 ms pump thread until the time is up or <userDataDir>/stop exists, for client tests (Tools/hs2n_bridge.py).
 using System;
@@ -34,6 +34,11 @@ public static class BridgeTestMain
         }
         Console.WriteLine("TOTAL passed " + t.Passed + ", failed " + t.Failed + " (" + run + " groups, " + total.ElapsedMilliseconds + " ms)");
         try { Directory.Delete(t.TempDir, true); } catch (Exception) { }
+        if (run == 0)
+        {
+            Console.WriteLine("FAIL: no bridge test group matched" + (args.Length > 0 ? " the filter " + string.Join(",", args) : ""));
+            return 101;
+        }
         return Math.Min(t.Failed, 100);
     }
 }

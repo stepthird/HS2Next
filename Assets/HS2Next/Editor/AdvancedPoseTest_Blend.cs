@@ -151,6 +151,7 @@ public static partial class AdvancedPoseTest
             sink.Ticks.Sort();
             double ms = sink.Ticks.Count > 0 ? sink.Ticks[sink.Ticks.Count / 2] * 1000.0 / System.Diagnostics.Stopwatch.Frequency : double.NaN;
             Measure($"AT3 pose.blend (16 overrides, 600 frames, editor, no graphics): median {ms:F4} ms, bar 0.1 ms");
+            if (!(ms <= 0.1)) Warn($"AT3 pose.blend of 16 overrides over the bar of 0.1 ms (the lead decides): median {ms:F4} ms");
             SetBlend(f.H, f.A);
         }
         finally { f.Dispose(); }
@@ -161,6 +162,7 @@ public static partial class AdvancedPoseTest
     static void AL2()
     {
         var f = NewTwins(femaleRel, "female", "AL2");
+        var trash = new List<Object>();
         try
         {
             f.Step(2);
@@ -204,7 +206,6 @@ public static partial class AdvancedPoseTest
             Measure("AL2 indices the face stage does not write: " + string.Join(", ", freeCount));
             foreach (var row in rows)
                 for (int i = 0; i < row.Renderer.sharedMesh.blendShapeCount; i++) row.Renderer.SetBlendShapeWeight(i, 0f);
-            var trash = new List<Object>();
             if (free < 0)
             {
                 // none on this head: a renderer of the fixture
@@ -233,9 +234,8 @@ public static partial class AdvancedPoseTest
             Check("a non-face index: removal gives the value before", ta.GetBlendShapeWeight(free) == 12f, "" + ta.GetBlendShapeWeight(free));
             f.Step(5);
             Check("a non-face index: and it stays", ta.GetBlendShapeWeight(free) == 12f);
-            Destroy(trash);
         }
-        finally { f.Dispose(); }
+        finally { Destroy(trash); f.Dispose(); }
     }
 
     // ------------------------------------------------------------ AL3

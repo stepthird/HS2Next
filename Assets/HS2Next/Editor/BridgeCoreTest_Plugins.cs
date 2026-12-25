@@ -30,6 +30,8 @@ public static partial class BridgeCoreTest
     static readonly string[] C37Plugins = { "stp3.sample.sequencer", "stp3.test.probe", "stp3.test.probecore", "stp3.test.faulty", "stp3.test.dependent" };
     /// <summary>Staged test plugins with real assemblies that must not load: Load throws, no IPlugin type, a missing dependency.</summary>
     static readonly string[] C37Refusing = { "stp3.test.loadthrows", "stp3.test.noentry", "stp3.test.typeload" };
+    /// <summary>The test probes of 6.2 (C41), 6.6 (C46) and 6.7 (C48) C37Stage requires in the staged folder.</summary>
+    static readonly string[] C37Probes = { OpGuid, ToolProbeGuid, StageProbeGuid };
     const string C37Disabled = "stp3.test.disabled";
 
     /// <summary>The refusal fixtures: folder, manifest text (null = no manifest), the code the loader must give.</summary>
@@ -82,7 +84,7 @@ public static partial class BridgeCoreTest
     static bool C37Stage(Ctx c)
     {
         string dir = C37Dir;
-        bool complete = C37Plugins.Concat(C37Refusing).Concat(C40Plugins).All(g => File.Exists(Path.Combine(dir, g, "manifest.json")));
+        bool complete = C37Plugins.Concat(C37Refusing).Concat(C40Plugins).Concat(C37Probes).All(g => File.Exists(Path.Combine(dir, g, "manifest.json")));
         // -c37Stage forces one staging per process: C40 shares the folder, and a re-staged DLL would be stale for the images
         // C37 loaded (plugin.staleAssembly)
         if (!complete || (Array.IndexOf(TestArgs.Get(), "-c37Stage") >= 0 && !c37StagedInProcess))
@@ -95,14 +97,10 @@ public static partial class BridgeCoreTest
                 {
                     UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = ContentSettings.ProjectRoot,
                 };
-                using (var p = Process.Start(psi))
-                {
-                    string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-                    bool exited = p.WaitForExit(300000);
-                    c.Info("staged by the check: plugins.ps1 -Build all" + (extra.Length > 0 ? " -ApiDir fixtures/api10" : "") + " exit " + (exited ? p.ExitCode.ToString() : "timeout") +
-                           " in " + sw.Elapsed.TotalSeconds.ToString("F1") + " s");
-                    if (!exited || p.ExitCode != 0) { c.Check(false, "plugins.ps1 -Build all" + extra + " -Stage " + dir, Ctx.Short(o)); return false; }
-                }
+                bool exited = RunTool(psi, 300000, out int code, out string o);
+                c.Info("staged by the check: plugins.ps1 -Build all" + (extra.Length > 0 ? " -ApiDir fixtures/api10" : "") + " exit " + (exited ? code.ToString() : "timeout") +
+                       " in " + sw.Elapsed.TotalSeconds.ToString("F1") + " s");
+                if (!exited || code != 0) { c.Check(false, "plugins.ps1 -Build all" + extra + " -Stage " + dir, Ctx.Short(o)); return false; }
             }
             c37StagedInProcess = true;
         }
@@ -170,9 +168,8 @@ public static partial class BridgeCoreTest
         c.Id = "C37";
     }
 
-    /// <summary>The hosts the running check created (the context's private list; disposed after each part).</summary>
-    static List<AppCore> C37Hosts(Ctx c) =>
-        new List<AppCore>(typeof(Ctx).GetField("hosts", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(c) as List<AppCore> ?? new List<AppCore>());
+    /// <summary>The hosts the running check created (a copy of the context's list; disposed after each part).</summary>
+    static List<AppCore> C37Hosts(Ctx c) => c.HostsSnapshot();
 
     static JObject C37Plugin(JObject list, string guid) => (list["plugins"] as JArray)?.OfType<JObject>().FirstOrDefault(p => (string)p["guid"] == guid);
 
@@ -250,6 +247,12 @@ public static partial class BridgeCoreTest
         var list = c.Ok(new { cmd = "plugin.list" }, "plugin.list");
         var listed = (list["plugins"] as JArray).OfType<JObject>().Where(p => (string)p["state"] == "loaded").Select(p => (string)p["guid"]).Where(g => want.Contains(g)).ToList();
         c.Check(listed.SequenceEqual(want), "plugin.list lists the loaded plugins in load order", string.Join(" ", listed));
+        // the dependent test plugin writes no settings: its data folder exists only once DataDirectory is read
+        var dep = host.Find("stp3.test.dependent");
+        string dd = Path.Combine(host.UserData, "Plugins", "stp3.test.dependent");
+        if (Directory.Exists(dd)) Directory.Delete(dd);
+        string got = dep.Context.DataDirectory;
+        c.Check(Path.GetFullPath(got) == Path.GetFullPath(dd) && Directory.Exists(dd), "DataDirectory: the folder exists once the property is read", got);
     }
 
     // ---------------------------------------------------------------- PL7 lifecycle
@@ -383,7 +386,7 @@ public static partial class BridgeCoreTest
         }
         var queued = c.Call(new { cmd = "camera.get" });
         c.Check((bool?)ar?["done"] == true && JToken.DeepEquals(ar["reply"], queued), "CallAsync completes with the queued reply", Ctx.Short(ar?.ToString(Formatting.None)));
-        var defers = c.Ok(new { cmd = "probe.callAsync", request = new { cmd = "scene.load", name = "c37_none" } }, "probe.callAsync scene.load (allowed queued)");
+        c.Ok(new { cmd = "probe.callAsync", request = new { cmd = "scene.load", name = "c37_none" } }, "probe.callAsync scene.load (allowed queued)");
         for (int k = 0; k < 10; k++) { ar = c.Call(new { cmd = "probe.asyncResult" }); if ((bool?)ar["done"] == true) break; }
         c.Check((string)ar?["reply"]?["code"] == "not_found", "a Defers command runs through CallAsync (not_found for a missing name)", Ctx.Short(ar?.ToString(Formatting.None)));
     }
@@ -417,18 +420,29 @@ public static partial class BridgeCoreTest
         var s1 = c.Ok(new { cmd = "scene.save", name = "c37_faulty_a" }, "scene.save a");
         string ext1 = C37ExtOf((string)s1["path"], "stp3.test.faulty", out string man1);
         c.Check(ext1 == "{\"v\":7}", "the plugin's scene ext block is written", ext1 + " | " + man1);
+        var fctx = host.Find("stp3.test.faulty").Context;
+        var fext = fctx.Ext;
         c.Ok(new { cmd = "faulty.start" }, "faulty.start (Update throws from now on)");
         c.Frames(12);
         var list = c.Ok(new { cmd = "plugin.list" }, "plugin.list");
         var p = C37Plugin(list, "stp3.test.faulty");
         c.Check((string)p?["state"] == PluginStates.Faulted && (int?)p?["faults"]?["update"] == 10 && ((string)p?["lastError"])?.Contains("faulty update") == true,
             "10 faults of Update -> faulted", Ctx.Short(p?.ToString(Formatting.None)));
+        bool closed = false;
+        try { var _ = fctx.Ext; }
+        catch (ObjectDisposedException) { closed = true; }
+        c.Check(closed, "PL10: the faulted plugin's context is closed");
+        bool refused = false;
+        try { fext.Register(new C37LateBlock()); }
+        catch (ObjectDisposedException) { refused = true; }
+        if (!refused) ExtRegistry.Default.Unregister(C37LateBlock.Ns);
+        c.Check(refused, "PL10: a cached ext view registers nothing after the fault");
         var r = c.Fails(new { cmd = "faulty.ok" }, "plugin_fault", "a faulted plugin's command answers plugin_fault without running");
         c.Check((string)r["detail"]?["owner"] == "stp3.test.faulty" && (string)r["detail"]?["state"] == "faulted", "detail {owner, state: faulted}", Ctx.Short(c.LastText));
         c.Check(ExtRegistry.Default.NamespacesOf("stp3.test.faulty").Count == 0, "its ext handler is removed");
         c.Check(C37Log().Contains("unload stp3.test.faulty"), "its Unload was tried once");
         c.Ok(new { cmd = "probe.ping" }, "the other plugins keep running");
-        var ld = c.Ok(new { cmd = "scene.load", name = "c37_faulty_a" }, "scene.load a (no handler for the block now)");
+        c.Ok(new { cmd = "scene.load", name = "c37_faulty_a" }, "scene.load a (no handler for the block now)");
         var s2 = c.Ok(new { cmd = "scene.save", name = "c37_faulty_b" }, "scene.save b");
         string ext2 = C37ExtOf((string)s2["path"], "stp3.test.faulty", out string man2);
         c.Check(ext2 == ext1 && man2 == man1, "the block is kept as unknown and written back unchanged", ext2 + " | " + man2);
@@ -437,6 +451,36 @@ public static partial class BridgeCoreTest
         c.Check((string)t["detail"]?["owner"] == "stp3.test.probe", "detail.owner = the probe", Ctx.Short(c.LastText));
         var pl = C37Plugin(c.Ok(new { cmd = "plugin.list" }, "plugin.list"), "stp3.test.probe");
         c.Check((int?)pl?["faults"]?["command probe.throw"] == 1 && (string)pl?["state"] == "loaded", "counted for the probe, which stays loaded", Ctx.Short(pl?["faults"]?.ToString(Formatting.None)));
+        // a scheduled action and a FrameStarted handler that throw count as faults of the plugin (2 more, below the threshold)
+        var pe = host.Find("stp3.test.probe");
+        var pf = pe.Context.Frames;
+        pf.AtUpdate(1, () => throw new InvalidOperationException("c37 frame action"));
+        int depthSeen = -1;
+        Action<int> fh = null;
+        fh = f =>
+        {
+            depthSeen = pe.Guard.Depth;
+            pf.FrameStarted -= fh;
+            throw new InvalidOperationException("c37 frameStarted");
+        };
+        pf.FrameStarted += fh;
+        c.Frames(3);
+        var pl2 = C37Plugin(c.Ok(new { cmd = "plugin.list" }, "plugin.list"), "stp3.test.probe");
+        c.Check((int?)pl2?["faults"]?["frame action"] == 1 && (int?)pl2?["faults"]?["frameStarted"] == 1 && (string)pl2?["state"] == "loaded",
+            "PL10: a throwing frame action and frame handler count as faults of the plugin", Ctx.Short(pl2?["faults"]?.ToString(Formatting.None)));
+        c.Check(depthSeen > 0, "PL10: a frame handler runs with the plugin's code on the stack", depthSeen.ToString());
+    }
+
+    /// <summary>An ext handler of the faulty plugin's namespace that a cached ext view tries to register after the fault.</summary>
+    sealed class C37LateBlock : HS2Next.Api.Save.IExtBlockHandler
+    {
+        public const string Ns = "stp3.test.faulty.late";
+        public string Namespace => Ns;
+        public int Version => 1;
+        public HS2Next.Api.Save.ExtScope Scopes => HS2Next.Api.Save.ExtScope.Scene;
+        public bool RequiredByDefault => false;
+        public void Read(HS2Next.Api.Save.IExtReadContext ctx) { }
+        public void Write(HS2Next.Api.Save.IExtWriteContext ctx) { }
     }
 
     // ---------------------------------------------------------------- PL11 logical unload
@@ -454,6 +498,25 @@ public static partial class BridgeCoreTest
         int handlers = probe.Events.HandlerCount;
         c.Check(nsBefore == 2 && handlers >= 13, "ext handlers and event handlers registered", nsBefore + " ns, " + handlers + " handlers");
         var ctx = probe.Context;
+        // a plugin's readiness view: its own stage is never required; the host's stages are refused
+        var appReady = app.Bridge.Services.Readiness;
+        var rd = ctx.Readiness;
+        const string ownStage = "stp3.test.probe.warm";
+        bool readyBefore = appReady.AppReady;
+        rd.Declare(ownStage, true);
+        rd.Set(ownStage, true);
+        c.Check(appReady.Snapshot().Any(kv => kv.Key == ownStage && kv.Value) && appReady.AppReady == readyBefore,
+            "PL11: a plugin declares and sets its own stage (not required)");
+        bool pluginsReady = appReady.IsReady(PluginHost.ReadinessStage);
+        bool sceneRefused = false, pluginsRefused = false;
+        try { rd.Declare("scene", true); }
+        catch (InvalidOperationException) { sceneRefused = true; }
+        try { rd.Set(PluginHost.ReadinessStage, false); }
+        catch (InvalidOperationException) { pluginsRefused = true; }
+        if (!pluginsRefused) appReady.Set(PluginHost.ReadinessStage, pluginsReady);
+        if (!sceneRefused) appReady.Declare("scene", true);
+        c.Check(sceneRefused && pluginsRefused && appReady.IsReady(PluginHost.ReadinessStage) == pluginsReady,
+            "PL11: a plugin cannot declare or set the host's stages", "scene refused " + sceneRefused + ", plugins refused " + pluginsRefused);
         host.Shutdown();
         c.Check(C37Plugins.All(g => reg.Specs.Count(s => s.Owner == g) == 0), "every plugin command is removed");
         c.Check(reg.Specs.Count(s => s.Owner == "core" || s.Owner == "bridge") == coreCount, "the Core and bridge commands stay", coreCount.ToString());
@@ -462,7 +525,8 @@ public static partial class BridgeCoreTest
         bool threw = false;
         try { var _ = ctx.Settings; }
         catch (ObjectDisposedException) { threw = true; }
-        c.Check(threw && ctx.Guid == "stp3.test.probe", "the context throws after the unload (Guid and Log keep working)");
+        c.Check(threw && ctx.Guid == "stp3.test.probe" && ctx.Name == probe.Manifest.Name, "the context throws after the unload (Guid, Name and Log keep working)");
+        c.Check(!appReady.Snapshot().Any(kv => kv.Key == ownStage), "PL11: the plugin's readiness stage is removed at the unload");
         ctx.Log.Info("log after unload works");
         int u0 = probe.UpdateTime.Count;
         c.Frames(3);

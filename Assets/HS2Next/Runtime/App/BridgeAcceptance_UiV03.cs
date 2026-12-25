@@ -26,6 +26,9 @@ namespace HS2Next.App
 {
     public static partial class BridgeAcceptance
     {
+        /// <summary>The first element of a ui.query reply, or null when it matched nothing.</summary>
+        static JToken FirstElement(AcceptanceCtx c) => (c.J?["elements"] as JArray)?.FirstOrDefault();
+
         static Rect JRect(JToken t) => t is JArray a && a.Count == 4 ? new Rect((float)a[0], (float)a[1], (float)a[2], (float)a[3]) : Rect.zero;
 
         static bool RectInside(Rect inner, Rect outer, float tol = 0.5f) =>
@@ -107,9 +110,9 @@ namespace HS2Next.App
             var left = JRect(regs?["left"]?["worldBound"]);
             var right = JRect(regs?["right"]?["worldBound"]);
             yield return c.Call(new { cmd = "ui.query", name = "#statusbar" });
-            var status = JRect(c.J["elements"]?[0]?["worldBound"]);
+            var status = JRect(FirstElement(c)?["worldBound"]);
             yield return c.Call(new { cmd = "ui.query", name = "#toolbar" });
-            var toolbar = JRect(c.J["elements"]?[0]?["worldBound"]);
+            var toolbar = JRect(FirstElement(c)?["worldBound"]);
             yield return c.Call(new { cmd = "ui.query", name = ".hs-tab", all = true });
             int tabsOut = 0, tabs = 0;
             foreach (var e in (c.J["elements"] as JArray) ?? new JArray())
@@ -133,7 +136,6 @@ namespace HS2Next.App
             yield return c.Call(new { cmd = "ui.state" });
             int migrated = (int?)c.J["layout"]?["migratedFrom"] ?? -2;
             int version = (int?)c.J["layout"]?["version"] ?? -1;
-            var toasts = (c.J["toasts"] as JArray)?.Select(t => (string)t).ToList() ?? new List<string>();
             c.Info($"UI1 v0.3: layout version {version}; an older layout.json replaced at the start: {(migrated >= 0 ? "version " + migrated : "no")}");
             if (migrated >= 0)
                 c.Check(ui.Toasts.History.Count(t => t.Contains(L10n.Get("msg.layoutUpdated").Substring(0, 12))) == 1,
@@ -159,14 +161,12 @@ namespace HS2Next.App
             yield return LayoutFits(c, "UI1 v0.3 the regions fill the window");
 
             // the language button
-            var labels = new List<string>();
             foreach (var lang in new[] { "en", "ja", "zh-Hans" })
             {
                 yield return c.Call(new { cmd = "ui.action", action = "ui.language", args = new { language = lang } });
                 yield return c.Frames(2);
                 yield return c.Call(new { cmd = "ui.query", name = "#tb-language" });
-                labels.Add(lang + " '" + (string)c.J["elements"]?[0]?["text"] + "'");
-                c.Check((string)c.J["elements"]?[0]?["text"] == "Language", "UI1 v0.3 the language button reads \"Language\" in " + lang);
+                c.Check((string)FirstElement(c)?["text"] == "Language", "UI1 v0.3 the language button reads \"Language\" in " + lang);
             }
             yield return c.Call(new { cmd = "ui.action", action = "ui.language", args = new { language = "en" } });
             yield return c.Frames(2);
@@ -178,9 +178,9 @@ namespace HS2Next.App
             string modal = (string)c.J["modal"];
             var rootNow = JRect(c.J["root"]);
             yield return c.Call(new { cmd = "ui.query", name = ".hs-dialog-layer" });
-            var layer = JRect(c.J["elements"]?[0]?["worldBound"]);
+            var layer = JRect(FirstElement(c)?["worldBound"]);
             yield return c.Call(new { cmd = "ui.query", name = ".hs-dialog" });
-            var box = JRect(c.J["elements"]?[0]?["worldBound"]);
+            var box = JRect(FirstElement(c)?["worldBound"]);
             var boxEl = ui.Shell.DialogLayer.Q(className: Dialogs.DialogClass);
             var ex = new List<string>();
             int outside = boxEl != null ? OutsideBox(boxEl, ex) : -1;
@@ -235,18 +235,21 @@ namespace HS2Next.App
             }
         }
 
-        /// <summary>The end of UI1: a viewport click on the character showed the inspector tab (workspace and inspector share
-        /// the left region).</summary>
-        static IEnumerator UiV03PickShowsInspector(AcceptanceCtx c)
+        /// <summary>The end of UI1: a viewport click on the character <paramref name="chara"/> picked it and showed the inspector
+        /// tab (workspace and inspector share the left region).</summary>
+        static IEnumerator UiV03PickShowsInspector(AcceptanceCtx c, string chara)
         {
             yield return c.Call(new { cmd = "ui.state" });
             var left = c.J["layout"]?["regions"]?["left"];
             string pick = (string)c.J["viewport"]?["pick"];
-            c.Check(pick != null && (string)left?["active"] == "inspector",
-                $"UI1 v0.3 a viewport click on the character (pick {pick}) shows the inspector tab (left active {(string)left?["active"]})");
+            c.Check(pick == chara && (string)left?["active"] == "inspector",
+                $"UI1 v0.3 a viewport click on the character (pick {pick}, the character {chara}) shows the inspector tab (left active {(string)left?["active"]})");
             // v0.3 trial 2: the Transform fields have room for an 8-character value (-123.456)
             yield return c.Frames(3);
-            var insp = UiHost.Current?.Context?.Shell?.PanelRoot("inspector");
+            var uiCtx = UiHost.Current?.Context;
+            var insp = uiCtx?.Shell?.PanelRoot("inspector");
+            string primary = uiCtx?.Selection.Primary;
+            string shown = (primary ?? "nothing") + " (" + (uiCtx?.Model.Find(primary)?.Kind.ToString() ?? "-") + ")";
             var parts = new List<string>();
             int fit = 0, inputs = 0;
             foreach (var path in new[] { "transform.pos", "transform.rot", "transform.scale" })
@@ -261,7 +264,7 @@ namespace HS2Next.App
                     if (room + 0.5f >= need) fit++;
                     parts.Add($"{room:0}/{need:0}");
                 }
-            c.Check(inputs == 9 && fit == 9, $"UI1 v0.3 trial 2 the character's Transform fields have room for -123.456 ({fit} of {inputs}; room / text px {string.Join(", ", parts)})");
+            c.Check(primary == chara && inputs == 9 && fit == 9, $"UI1 v0.3 trial 2 the character's Transform fields have room for -123.456 ({fit} of {inputs} in the inspector of {shown}; room / text px {string.Join(", ", parts)})");
         }
     }
 }

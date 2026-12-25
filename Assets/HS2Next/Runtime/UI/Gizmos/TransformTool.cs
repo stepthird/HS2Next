@@ -4,18 +4,22 @@
 // Space: Auto (move world, rotate / scale local; IK targets in the character root's space), World, Local, Parent; pivot
 // Individual / Selection centre. Hit testing analytic in panel px on this frame's projected handles: arrows ≤ 8 px (cone
 // ≤ 10), plane squares point-in-quad, rings ≤ 6 px (front half preferred), centre ≤ 10 px; ties centre > axis > plane >
-// ring; then sub-object handles (FK octahedra, IK spheres, look disc ≤ 8 px).
+// ring; then sub-object handles (FK octahedra, IK spheres, look disc ≤ 8 px). With no target (nothing selected) the route
+// markers are still hit-tested while gizmos show. Every handle and marker takes the hover colour; leaving the view clears it.
 // Drag math (U6): move axis = closest point between the pick ray and the axis line through the drag start (|dot| > 0.98:
 // screen delta on the projected axis); plane / free = ray–plane hits; ring = signed angle in the ring plane (edge-on
 // |dot| < 0.1: 0.5 °/px along the tangent), view ring about the view axis, trackball 0.5 °/px about camera up / right;
 // scale factor = 1 + screen distance along the projected axis / its screen length (multiplicative, clamped to
-// [0.01, 9,999,999]). Ctrl inverts the snap toggle (move 0.1, rotate 15°, scale 0.1, relative to the drag start), Shift ×0.1;
-// hs2studio: V held = vanilla V-snap (absolute rounding of the moved coordinate, step gizmo.hs2SnapStep).
+// [0.01, 9,999,999]). gizmo.snapHold (Ctrl; in hs2studio, where that action is the V-snap, always Ctrl) inverts the snap toggle
+// (move 0.1, rotate 15°, scale 0.1, relative to the drag start), gizmo.precisionHold (Shift) ×0.1; both follow a rebinding.
+// hs2studio: gizmo.snapHold held (V unless rebound) = vanilla V-snap (axis drags of nodes: absolute rounding of the dragged
+// component of the stored position - world when free, the parent's local when attached - step gizmo.hs2SnapStep).
 // Multi-selection (U10): the same world delta for each top-most node (descendants of selected nodes skipped), the same
 // rotation about each origin (Individual) or about the selection centre, the same factor; kinds without the channel skipped.
 // Writes: pointer down → StudioOps.BeginTransformDrag (one bus transaction "Transform"); FK: "FK bones" (Ops.SetFkBones),
 // IK: "IK targets" (Ops.SetIkTargets, world space), look: "Look target" (Ops.SetLookTarget), each inside one UiEdit; each move
-// sets the new values (previews: the inspector follows); pointer up → commit (one entry); Esc / lost capture → cancel.
+// sets the new values (previews: the inspector follows); a press without a move writes nothing; pointer up → commit (one
+// entry); Esc / lost capture → cancel.
 // Route points and aids (Phase 3.6 package R): RouteHandles.cs (this partial class) — one-line hooks below.
 // Hair bundle handles (Phase 4.3 package W): HairBundleHandles.cs (this partial class) — hooks marked.
 // Accessory transform-set handles (Phase 4.5 package W): AccessoryHandles.cs — hooks marked.
@@ -236,6 +240,25 @@ namespace HS2Next.UI.Gizmos
             return PanelScale / Mathf.Max(1e-4f, pxPerUnit);
         }
 
+        /// <summary>The view camera values WorldPerPx reads, taken once for many points of one frame.</summary>
+        struct PxScale { public bool ok; public Vector3 pos, fwd; public int ph; public float tanHalf, ps; }
+
+        PxScale PxScaleNow()
+        {
+            var cam = Cam;
+            if (!cam) return default;
+            return new PxScale { ok = true, pos = cam.transform.position, fwd = cam.transform.forward, ph = cam.pixelHeight, tanHalf = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad), ps = PanelScale };
+        }
+
+        /// <summary>WorldPerPx with camera values taken by PxScaleNow (the same expression, the same result).</summary>
+        static float WorldPerPx(in PxScale s, Vector3 at)
+        {
+            if (!s.ok) return 0.01f;
+            float d = Mathf.Max(0.01f, Vector3.Dot(at - s.pos, s.fwd));
+            float pxPerUnit = s.ph / (2f * d * s.tanHalf);
+            return s.ps / Mathf.Max(1e-4f, pxPerUnit);
+        }
+
         /// <summary>Panel point of a world point (z = depth; negative = behind the camera).</summary>
         public Vector3 ToPanel(Vector3 w)
         {
@@ -254,9 +277,11 @@ namespace HS2Next.UI.Gizmos
         {
             var best = new GizmoHandle { Kind = HandleKind.None, Axis = -1 };
             if (HS2Next.UI.Panels.ConstraintBonePick.On && BonePickHit(p, out var cp)) return cp;   // Phase 6.5: on a node that need not be selected
-            if (!TryTarget(out var t) || !Cam) return best;
+            if (!Cam) return best;
+            // no gizmo target (nothing selected): the route markers, drawn without a selection, still take the click
+            if (!TryTarget(out var t)) return ctx.Options.Bool(OptionDefs.ViewGizmos) && RouteHit(p, out var rh) ? rh : best;
             var tool = ToolFor(t);
-            if (tool == GizmoTool.Select) return SubHit(p, t.NodeId);
+            if (tool == GizmoTool.Select) return SubHit(p);
             var axes = AxesFor(t, tool);
             float L = ctx.Options.Int(OptionDefs.GizmoSize) * WorldPerPx(t.Pos);
             var c = ToPanel(t.Pos);
@@ -310,11 +335,11 @@ namespace HS2Next.UI.Gizmos
                     Offer(new GizmoHandle { Kind = HandleKind.ScaleAxis, Axis = i }, (p - tip).magnitude, ConePx, 1);
                 }
             }
-            if (best.Kind == HandleKind.None) return SubHit(p, t.NodeId);
+            if (best.Kind == HandleKind.None) return SubHit(p);
             return best;
         }
 
-        GizmoHandle SubHit(Vector2 p, string charaId)
+        GizmoHandle SubHit(Vector2 p)
         {
             var none = new GizmoHandle { Kind = HandleKind.None, Axis = -1 };
             if (RouteHit(p, out var rh)) return rh;   // Phase 3.6 package R: route point / aid markers
@@ -371,6 +396,9 @@ namespace HS2Next.UI.Gizmos
 
         public void Hover(Vector2 p) { if (!Dragging) HoverHandle = HitTest(p); }
 
+        /// <summary>The pointer left the view: no handle is hovered (a drag keeps its handle).</summary>
+        public void ClearHover() { if (!Dragging) HoverHandle = new GizmoHandle { Kind = HandleKind.None, Axis = -1 }; }
+
         // drag state
         Vector2 startPanel;
         Ray startRay;
@@ -387,6 +415,7 @@ namespace HS2Next.UI.Gizmos
         Vector3 subStartPos;
         Quaternion subStartRot;
         Quaternion subParentRot;
+        bool dragMoved;
 
         /// <summary>Pointer down: starts a handle drag (true) when a handle is hit; a sub-object handle is selected (true, no drag).</summary>
         public bool TryBegin(Vector2 p, EventModifiers mods)
@@ -413,8 +442,7 @@ namespace HS2Next.UI.Gizmos
             startRay = RayAt(p);
             ActiveHandle = h;
             Begin(h, t);
-            if (!Dragging) return false;
-            Drag(p, mods);
+            if (!Dragging) { ActiveHandle = default; return false; }
             return true;
         }
 
@@ -463,6 +491,7 @@ namespace HS2Next.UI.Gizmos
                 case HandleKind.RotateRing: startHitOk = PlaneHit(startRay, t.Pos, a, out startHit); break;
                 case HandleKind.RotateView: startHitOk = PlaneHit(startRay, t.Pos, Cam.transform.forward, out startHit); break;
             }
+            dragMoved = false;
             Dragging = true;
         }
 
@@ -483,20 +512,61 @@ namespace HS2Next.UI.Gizmos
             return false;
         }
 
-        bool SnapOn(EventModifiers mods) => ctx.Snap ^ ((mods & EventModifiers.Control) != 0);
-        static bool Precise(EventModifiers mods) => (mods & EventModifiers.Shift) != 0;
+        // gizmo.snapHold inverts the toolbar snap state; in hs2studio that action is the V-snap (VSnap), so Ctrl stays the toggle
+        bool SnapOn(EventModifiers mods)
+        {
+            var res = ctx.Keys.Resolver;
+            bool inv = res == null || ctx.Keys.PresetName == Keymap.Hs2StudioPreset
+                ? (mods & EventModifiers.Control) != 0
+                : res.IsModifierHeld(ActionIds.GizmoSnapHold, HeldKeysOf(ActionIds.GizmoSnapHold), HS2Next.UI.Input.ShortcutRouter.Mods(mods));
+            return ctx.Snap ^ inv;
+        }
+
+        // gizmo.precisionHold (Shift unless rebound) scales the drag by 0.1
+        bool Precise(EventModifiers mods)
+        {
+            var res = ctx.Keys.Resolver;
+            return res == null
+                ? (mods & EventModifiers.Shift) != 0
+                : res.IsModifierHeld(ActionIds.GizmoPrecisionHold, HeldKeysOf(ActionIds.GizmoPrecisionHold), HS2Next.UI.Input.ShortcutRouter.Mods(mods));
+        }
+
+        /// <summary>Whether the Modifier action <paramref name="actionId"/> is held with the modifier state <paramref name="mods"/>
+        /// (its chords' keys polled now; false without a key map).</summary>
+        internal bool Held(string actionId, EventModifiers mods)
+        {
+            var res = ctx.Keys.Resolver;
+            return res != null && res.IsModifierHeld(actionId, HeldKeysOf(actionId), HS2Next.UI.Input.ShortcutRouter.Mods(mods));
+        }
+
+        // the keys of an action's single-stroke key chords that are down now (polled like the router's held keys)
+        string[] HeldKeysOf(string actionId)
+        {
+            var router = ctx.Host?.Router;
+            var map = ctx.Keys.Map;
+            if (router == null || map == null) return Array.Empty<string>();
+            List<string> down = null;
+            foreach (var c in map.ChordsOf(actionId))
+            {
+                if (c.HasSecond || c.First.IsModifierOnly || !KeyNames.IsPollable(c.First.Key)) continue;
+                if (Enum.TryParse(c.First.Key, out KeyCode kc) && router.Source.GetKey(kc)) (down ??= new List<string>()).Add(c.First.Key);
+            }
+            return down == null ? Array.Empty<string>() : down.ToArray();
+        }
+
         static float Round(float v, float step) => step <= 0 ? v : Mathf.Round(v / step) * step;
 
         bool VSnap()
         {
-            var router = ctx.Host?.Router;
-            return router != null && ctx.Keys.Resolver != null && ctx.Keys.Resolver.IsModifierHeld(ActionIds.GizmoSnapHold, router.Source.GetKey(KeyCode.V) ? new[] { "V" } : Array.Empty<string>(), KeyMods.None)
+            return ctx.Keys.Resolver != null && ctx.Keys.Resolver.IsModifierHeld(ActionIds.GizmoSnapHold, HeldKeysOf(ActionIds.GizmoSnapHold), KeyMods.None)
                    && ctx.Keys.PresetName == Keymap.Hs2StudioPreset;
         }
 
         public void Drag(Vector2 p, EventModifiers mods)
         {
             if (!Dragging) return;
+            // nothing is written until the pointer first leaves the press point; once it has, a return to it writes the start
+            if (!dragMoved) { if (p == startPanel) return; dragMoved = true; }
             var ray = RayAt(p);
             var h = ActiveHandle;
             var t = dragTarget;
@@ -601,27 +671,33 @@ namespace HS2Next.UI.Gizmos
             var t = dragTarget;
             if (t.Sub != null)
             {
-                var w = subStartPos + delta;
-                if (VSnap()) w = VSnapped(w);
-                ApplySub(w, null);
+                ApplySub(subStartPos + delta, null);
                 return;
             }
-            bool vs = VSnap();
+            // V-snap (hs2studio): axis drags only; rounds the dragged axis's component of the stored position (world for a
+            // free node, the parent's local space when attached; for a rotated parent the component the axis maps to most)
+            bool vs = ActiveHandle.Kind == HandleKind.MoveAxis && VSnap();
+            float st = vs ? VSnapStep() : 0;
+            Vector3 axisW = dragAxes * AxisVec(Math.Max(0, ActiveHandle.Axis));
             foreach (var s in starts)
             {
                 var w = s.pos + delta;
-                if (vs) w = VSnapped(w);
                 var parent = s.h.parent;
                 var local = parent ? parent.InverseTransformPoint(w) : w;
+                if (vs)
+                {
+                    var d = parent ? parent.InverseTransformDirection(axisW) : axisW;
+                    int i = Mathf.Abs(d.x) >= Mathf.Abs(d.y) && Mathf.Abs(d.x) >= Mathf.Abs(d.z) ? 0 : Mathf.Abs(d.y) >= Mathf.Abs(d.z) ? 1 : 2;
+                    local[i] = Round(local[i], st);
+                }
                 ctx.ShowResult(drag.Set(s.id, local, null, null));
             }
         }
 
-        Vector3 VSnapped(Vector3 w)
+        float VSnapStep()
         {
-            float st = 0.1f;
-            float.TryParse(ctx.Options.String(OptionDefs.GizmoHs2SnapStep), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out st);
-            return new Vector3(Round(w.x, st), Round(w.y, st), Round(w.z, st));
+            if (!float.TryParse(ctx.Options.String(OptionDefs.GizmoHs2SnapStep), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float st) || st <= 0) st = 0.1f;
+            return st;
         }
 
         void ApplyRotate(Quaternion q)
@@ -708,17 +784,37 @@ namespace HS2Next.UI.Gizmos
 
         // ================================================================ drawing
 
-        Mesh lineMesh, helperMesh;
+        Mesh lineMesh, fkLineMesh;
         readonly List<Vector3> pairs = new List<Vector3>();
+        readonly List<Vector3> fkPairs = new List<Vector3>();
+        readonly HashSet<Transform> fkApplied = new HashSet<Transform>();
+        /// <summary>The FK bone lines drawn this frame (option kinematics.fkLines; tests).</summary>
+        public int FkLinesDrawn { get; private set; }
+
+        /// <summary>Destroys the line meshes and the route meshes (ViewportHost.Dispose); Build makes them again when needed.</summary>
+        public void Dispose()
+        {
+            if (lineMesh) UnityEngine.Object.DestroyImmediate(lineMesh);
+            lineMesh = null;
+            if (fkLineMesh) UnityEngine.Object.DestroyImmediate(fkLineMesh);
+            fkLineMesh = null;
+            foreach (var m in routeMeshes.Values) if (m) UnityEngine.Object.DestroyImmediate(m);
+            routeMeshes.Clear();
+        }
 
         /// <summary>Fills the pass for this frame (UiHost's beginCameraRendering for the view camera).</summary>
         public void Build(GizmoPass pass, Camera cam)
         {
             pass.Clear();
             Visible = false;
+            HairMarkersDrawn = 0; AccessoryMarkersDrawn = 0; BonePicksDrawn = 0; FkLinesDrawn = 0;   // the Draws below set them when they run
             RouteDraws(pass, cam);   // Phase 3.6 package R: route lines and markers (also with gizmos hidden, as HS2's route layer)
             ctx.Tools.Draw(pass, cam);   // Phase 6.6: what a viewport tool shows (also with gizmos hidden)
-            if (!ctx.Options.Bool(OptionDefs.ViewGizmos)) return;
+            if (!ctx.Options.Bool(OptionDefs.ViewGizmos))
+            {
+                if (HS2Next.UI.Panels.ConstraintBonePick.On) BoneDraws(pass);   // Phase 6.5: the pick the user turned on shows with gizmos hidden
+                return;
+            }
             pairs.Clear();
             Helpers(pass, cam);
             bool rest = ctx.Tools.Blocks;   // Phase 6.6: a viewport tool in its default mode: no handle shows
@@ -779,11 +875,12 @@ namespace HS2Next.UI.Gizmos
             }
             if (!rest)
             {
+                FkBoneLines(pass);
                 SubHandleDraws(pass, cam);
-                HairDraws(pass, cam);   // Phase 4.3 package W: hair bundle markers
-                AccessoryDraws(pass, cam);   // Phase 4.5 package W: accessory set markers
+                HairDraws(pass);   // Phase 4.3 package W: hair bundle markers
+                AccessoryDraws(pass);   // Phase 4.5 package W: accessory set markers
             }
-            BoneDraws(pass, cam);   // Phase 6.3 package U: the pick's spheres
+            BoneDraws(pass);   // Phase 6.3 package U: the pick's spheres
             if (pairs.Count > 0)
             {
                 lineMesh = GizmoMeshes.Lines(lineMesh, pairs);
@@ -823,14 +920,46 @@ namespace HS2Next.UI.Gizmos
             }
         }
 
+        /// <summary>FK bone lines (option kinematics.fkLines): each applied FK bone to its nearest applied FK ancestor, for
+        /// the characters whose FK handles show; drawn over the body like the handles.</summary>
+        void FkBoneLines(GizmoPass pass)
+        {
+            if (!ctx.Options.Bool(OptionDefs.FkLines) || !ctx.Options.Bool(OptionDefs.ViewKinematicHandles) || ctx.Runtime == null) return;
+            fkPairs.Clear();
+            foreach (var id in ctx.Selection.Ids.Take(4))
+            {
+                var r = ctx.Runtime.FindChara(id);
+                if (r == null || r.State != RealizationState.Built || !r.Root) continue;
+                var fk = FkDriver.Of(r);
+                if (fk == null || !fk.Enabled) continue;
+                fkApplied.Clear();
+                foreach (var b in fk.Table.Bones)
+                    if (b.Bone && fk.Stage.IsApplied(b.Group)) fkApplied.Add(b.Bone);
+                var root = r.Root.transform;
+                foreach (var bone in fkApplied)
+                    for (var p = bone.parent; p != null && p != root; p = p.parent)
+                        if (fkApplied.Contains(p)) { fkPairs.Add(p.position); fkPairs.Add(bone.position); break; }
+            }
+            if (fkPairs.Count == 0) return;
+            fkLineMesh = GizmoMeshes.Lines(fkLineMesh, fkPairs);
+            pass.Add(new GizmoDraw { Mesh = fkLineMesh, Matrix = Matrix4x4.identity, Color = new Color(1, 1, 1, 0.7f) });
+            FkLinesDrawn = fkPairs.Count / 2;
+        }
+
         void SubHandleDraws(GizmoPass pass, Camera cam)
         {
             string sub = ctx.SubSelection;
+            // each kind has its own size option (FK octahedra, IK spheres, the look disc); the hit radius SubPx stays fixed
+            float fkScale = Mathf.Lerp(0.5f, 1.5f, ctx.Options.Float(OptionDefs.GizmoFkSize)),
+                ikScale = Mathf.Lerp(0.5f, 1.5f, ctx.Options.Float(OptionDefs.GizmoIkSize)),
+                lookScale = Mathf.Lerp(0.5f, 1.5f, ctx.Options.Float(OptionDefs.GizmoLookSize));
             foreach (var (addr, pos, color, mesh) in SubHandles())
             {
                 float wpp = WorldPerPx(pos);
-                float size = 8 * wpp * Mathf.Lerp(0.5f, 1.5f, ctx.Options.Float(OptionDefs.GizmoFkSize));
-                var c = addr == sub ? HoverColor : color;
+                float k = mesh == GizmoMeshes.Disc ? lookScale : mesh == GizmoMeshes.Sphere ? ikScale : fkScale;
+                float size = 8 * wpp * k;
+                bool hov = HoverHandle.Kind == HandleKind.Sub && HoverHandle.Sub == addr;
+                var c = addr == sub || hov ? HoverColor : color;
                 var rot = mesh == GizmoMeshes.Disc ? cam.transform.rotation : Quaternion.identity;
                 pass.Add(new GizmoDraw { Mesh = mesh, Matrix = Matrix4x4.TRS(pos, rot, Vector3.one * size), Color = c });
             }
@@ -843,8 +972,10 @@ namespace HS2Next.UI.Gizmos
             string lightMode = ctx.Options.String(OptionDefs.ViewLightHelpers);
             bool icons = ctx.Options.Bool(OptionDefs.ViewCameraIcons);
             string active = ctx.Runtime.GetPart<SceneViewCamera>()?.ActiveCameraId;
+            bool lights = lightMode != "none";
             foreach (var n in ctx.Model.PreOrder())
             {
+                if (!(n.Kind == NodeKind.Camera && icons) && !(n.Kind == NodeKind.Light && lights)) continue;   // nothing to draw for this node
                 if (!n.EffectiveVisible) continue;
                 var h = ctx.Runtime.HolderOf(n.Id);
                 if (!h) continue;
@@ -867,7 +998,10 @@ namespace HS2Next.UI.Gizmos
                         Circle(endC, f, r);
                         var u = Vector3.Cross(f, Vector3.up).sqrMagnitude < 1e-4f ? Vector3.right : Vector3.Cross(f, Vector3.up).normalized;
                         var v = Vector3.Cross(f, u);
-                        foreach (var d in new[] { u, -u, v, -v }) { pairs.Add(p); pairs.Add(endC + d * r); }
+                        pairs.Add(p); pairs.Add(endC + u * r);
+                        pairs.Add(p); pairs.Add(endC - u * r);
+                        pairs.Add(p); pairs.Add(endC + v * r);
+                        pairs.Add(p); pairs.Add(endC - v * r);
                     }
                     else { float s = 40 * WorldPerPx(p); pairs.Add(p); pairs.Add(p + f * s); }
                 }

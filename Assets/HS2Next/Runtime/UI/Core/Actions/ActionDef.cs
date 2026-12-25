@@ -30,8 +30,6 @@ namespace HS2Next.UI.Core
         public readonly string LabelKey;
         public readonly ActionScope Scope;
         public readonly ActionKind Kind;
-        public readonly bool TextAllowed;
-        public readonly bool Repeatable;
         public Func<ActionInvocation, object> Execute;
         /// <summary>Null = always available.</summary>
         public Func<bool> CanExecute;
@@ -45,8 +43,6 @@ namespace HS2Next.UI.Core
             LabelKey = info.LabelKey;
             Scope = info.Scope;
             Kind = info.Kind;
-            TextAllowed = info.TextAllowed;
-            Repeatable = info.Repeatable;
             Execute = execute;
             CanExecute = canExecute;
         }
@@ -73,17 +69,15 @@ namespace HS2Next.UI.Core
         public override string ToString() => Id;
     }
 
-    /// <summary>Outcome of <see cref="ActionRegistry.Run"/>.</summary>
-    public enum ActionRunStatus { Ran, Unknown, Unavailable, NoBehaviour }
+    /// <summary>Outcome of <see cref="ActionRegistry.Run"/>. Failed: the behaviour threw (reported by UiRegistry.RunWith, which
+    /// logs the exception; ActionRegistry.Run itself does not catch).</summary>
+    public enum ActionRunStatus { Ran, Unknown, Unavailable, NoBehaviour, Failed }
 
-    /// <summary>The registry of runtime actions (ids must be manifest ids unless <see cref="AllowUnlisted"/>).</summary>
+    /// <summary>The registry of runtime actions (ids must be manifest ids; plugin ids "&lt;guid&gt;/&lt;id&gt;" go through <see cref="RegisterPlugin"/>).</summary>
     public sealed class ActionRegistry
     {
         readonly Dictionary<string, ActionDef> defs = new Dictionary<string, ActionDef>(StringComparer.Ordinal);
         readonly List<string> order = new List<string>();
-
-        /// <summary>Accept ids outside the manifest (plugins in 5.1); false in 3.5.</summary>
-        public bool AllowUnlisted;
 
         public event Action<ActionDef> Registered;
         /// <summary>An action was removed (a plugin's unload).</summary>
@@ -120,7 +114,7 @@ namespace HS2Next.UI.Core
         public void Register(ActionDef def)
         {
             if (def == null) throw new ArgumentNullException(nameof(def));
-            if (!AllowUnlisted && !ActionManifest.Contains(def.Id)) throw new ArgumentException("not a manifest action: " + def.Id);
+            if (!ActionManifest.Contains(def.Id)) throw new ArgumentException("not a manifest action: " + def.Id);
             if (!defs.ContainsKey(def.Id)) order.Add(def.Id);
             defs[def.Id] = def;
             Registered?.Invoke(def);

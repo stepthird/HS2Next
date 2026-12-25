@@ -14,7 +14,7 @@ namespace HS2Next.Chara.Edit
     public static class UnitMap
     {
         public const string Head = "head", SkinFace = "skin.face", SkinBody = "skin.body", DrawFace = "draw.face", DrawBody = "draw.body";
-        public const string Eyes = "eyes", ShapeFace = "shape.face", ShapeBody = "shape.body", Bust = "bust", HairShader = "hair.shader";
+        public const string Eyes = "eyes", ShapeFace = "shape.face", ShapeBody = "shape.body", Bust = "bust";
         public const string Masks = "masks", AccList = "acc.list", Profile = "profile", DynBone = "dynbone", ExtFinal = "ext.final";
         public const string ExtTextures = "ext.textures", Ownership = "ownership", AnimRefresh = "anim.refresh";
         /// <summary>The breast normals of the female body (Phase 4.2): step 6 after shape.body,
@@ -102,7 +102,8 @@ namespace HS2Next.Chara.Edit
                 l.Add((p + ".materialOverrides", new[] { u }));
                 // the colour pass rebuilds only the creators the changed members feed (ClothesCreators)
                 l.Add((p + ".colors", new[] { u + "#colors" }));
-                l.Add((p + ".breakRate", new[] { u + "#break", Masks }));
+                // the masks read the break rates of kinds 0, 1 only
+                l.Add((p + ".breakRate", k <= 1 ? new[] { u + "#break", Masks } : new[] { u + "#break" }));
             }
             return l.ToArray();
         }

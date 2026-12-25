@@ -1,4 +1,4 @@
-# HS2Next 1.4.0
+# HS2Next 1.5.0
 
 HS2Next は、Honey Select 2 の内容を使うシーンとキャラクターのエディターです。Unity 6 で新しく作りました。HS2 の
 Studio の作業と、ゲーム本体のキャラクターメイクの作業を一つのウィンドウで行います。キャラクター、アイテム、マップ、
@@ -47,7 +47,7 @@ English: [README.md](README.md)　简体中文: [README_zh-Hans.md](README_zh-Ha
 
 ## 配布物の使い方
 
-配布の zip（`HS2Next-1.4.0-win64.zip`。隣に SHA-256 のファイルがあります）がプログラムです。好きな場所に展開して
+配布の zip（`HS2Next-1.5.0-win64.zip`。隣に SHA-256 のファイルがあります）がプログラムです。好きな場所に展開して
 `HS2Next.exe` を起動します。インストーラーはありません。コード署名をしていないので、Windows SmartScreen が一度だけ
 確認を求めることがあります（「詳細情報」を押してから「実行」）。初回の案内が、表示言語、Honey Select 2 のフォルダー、
 追加の mod のフォルダー、キャッシュのフォルダーを順に尋ね、内容の索引を作ります（mod の数とディスクによって数秒から
@@ -86,7 +86,7 @@ English: [README.md](README.md)　简体中文: [README_zh-Hans.md](README_zh-Ha
 
 ## 試験
 
-`Tools/run_tests.ps1 -Quick` が普段の試験の一式（約 65 行。大半は headless の Unity の処理で、一部は素の Mono の試験）を
+`Tools/run_tests.ps1 -Quick` が普段の試験の一式（大半は headless の Unity の処理で、一部は素の Mono の試験。行の数は `-Quick -List` が数えます）を
 回します。`-Full` で長い行が加わり、`-Only <id>` で行を選び、`-List` で行を一覧します。大半の行はゲームのインストールを
 使います。開発の機械にしか無い記録と比べる行もあり、その記録が無いと FAIL ではなく WARN を報告します。行ごとの中身、
 必要なもの、報告の置き場は [Tools/README_tests.md](Tools/README_tests.md)（英語）にあります。

@@ -64,9 +64,6 @@ namespace HS2Next.UI.Core
             return table.Cell(key, L10nTable.En) ?? key;
         }
 
-        /// <summary>The text for a specific language (no reporting); en, then the key, as fallbacks.</summary>
-        public string GetIn(string key, string lang) => table.Cell(key, Normalize(lang)) ?? table.Cell(key, L10nTable.En) ?? key;
-
         public bool TryGet(string key, out string text)
         {
             text = key == null ? null : table.Cell(key, language) ?? table.Cell(key, L10nTable.En);

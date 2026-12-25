@@ -287,7 +287,7 @@ public static partial class ApiSurfaceTest
 
         // the services
         {
-            var s = new PluginEngineServices("probe.tools", null, null, null, null, null);
+            var s = new PluginEngineServices("probe.tools", null, null, null, null);
             Check("AZ6", "Tools is null when the UI does not run", s.Tools == null);
             s.Unload();
             bool threw = false;

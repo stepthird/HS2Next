@@ -10,7 +10,9 @@
 //   O6 ImportScene remaps ids (nodes, parents, route points) and selects the imported top nodes
 //   O7 transform drag: one entry per drag, Cancel reverts; read-only ops record nothing (RestartAnimation, LoadCameraSlot)
 //   O12 delete a moving character, undo, step: no exception, the dynamic-bone particles were reset (every
-//      particle equal to a fresh build of the same pose within 1e-4; Phase 3.6 K's investigation variants measured first)
+//      particle equal to a fresh build of the same pose within 1e-4)
+//   O13 a held neck FIX (pattern 4) and eye NO_LOOK (pattern 3) survive a StudioDefaultPoseScope (the Front character
+//      thumbnail) and delete + undo (deviation < 0.01 deg after 1 s)
 // Run: -executeMethod UiOpsTest.Run [-only O2+O4]; report Spike/out/ui_ops/ui_ops_report.txt.
 using System;
 using System.Collections.Generic;
@@ -40,7 +42,7 @@ public static class UiOpsTest
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perTest = new Dictionary<string, (int, int)>();
     static readonly List<string> measurements = new List<string>();
-    static string[] only;
+    static TestOnly only;
     static RuntimeServices services;
     static string femaleCard, maleCard;
     static readonly ExecuteOptions User = new ExecuteOptions { Source = CommandSource.User };
@@ -81,7 +83,7 @@ public static class UiOpsTest
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perTest.Clear(); measurements.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
         var sw = Stopwatch.StartNew();
         var head = new StringBuilder();
@@ -100,8 +102,10 @@ public static class UiOpsTest
             Guard("O6", "ImportScene remaps ids", O6);
             Guard("O7", "transform drag, unrecorded ops", O7);
             Guard("O12", "graveyard restore resets dynamic bones", O12);
+            Guard("O13", "a held neck FIX and eye NO_LOOK survive a thumbnail scope and delete + undo", O13);
         }
         catch (Exception e) { current = "run"; Check("run (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key.Length).ThenBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -244,8 +248,8 @@ public static class UiOpsTest
             ("SetIkEnabled", "IK", () => ops.SetIkEnabled(f.F, true, User)),
             ("IkFromAnimation", "IK from animation", () => ops.IkFromAnimation(f.F, null, false, User)),
             ("BakeIk", "Bake IK", () => ops.BakeIk(f.F, User)),
-            ("ChangeCharacter", "Change character", () => ops.ChangeCharacter(new[] { f.F }, maleCard, null, User)),
-            ("ChangeCharacter back", "Change character", () => ops.ChangeCharacter(new[] { f.F }, femaleCard, null, User)),
+            ("ChangeCharacter", "Change character", () => ops.ChangeCharacter(new[] { f.F }, maleCard, User)),
+            ("ChangeCharacter back", "Change character", () => ops.ChangeCharacter(new[] { f.F }, femaleCard, User)),
             ("SetFkHips", "FK bones", () => ops.SetFkHips(new[] { f.F }, 0.25f, true, new Vec3(0.1f, 0.9f, 0f), User)),
             ("SetFkHips clear position", "FK bones", () => ops.SetFkHips(new[] { f.F }, null, true, null, User)),
             ("SetLookTargetLocal", "Look target", () => ops.SetLookTargetLocal(new[] { f.F }, new Vec3(0.5f, 1.5f, 3f), User)),
@@ -338,7 +342,7 @@ public static class UiOpsTest
     {
         var a = Make();
         string startDoc = Doc(a.App);
-        var b = new Fixture { F = a.F, I = a.I, I2 = a.I2, L = a.L, Cam = a.Cam, D = a.D };   // the op side's ids (same seed)
+        Fixture b = null;   // the op host, made after the bridge side has run; the row lambdas capture it
         var idle = services.Db.FindAnime(19, 0, 0);
         var rows = new List<(string name, object req, Func<StudioOps, OpResult> op)>
         {
@@ -423,7 +427,7 @@ public static class UiOpsTest
         app.Runtime.ApplyNow();
         string json0 = app.Session.NodeJson(f.F);
         var app0 = app.Session.Model.Find(f.F).Appearance;
-        var r = ops.ChangeCharacter(new[] { f.F }, maleCard, null, User);
+        var r = ops.ChangeCharacter(new[] { f.F }, maleCard, User);
         app.Runtime.ApplyNow();
         var n = app.Session.Model.Find(f.F);
         var real = app.Runtime.FindChara(f.F);
@@ -438,9 +442,9 @@ public static class UiOpsTest
         app.Session.Commands.Undo();
         app.Runtime.ApplyNow();
         Check("undo swaps the appearance back (the same object) and rebuilds the female", ReferenceEquals(app.Session.Model.Find(f.F).Appearance, app0) && app.Runtime.FindChara(f.F)?.Sex == 1);
-        var bad = ops.ChangeCharacter(new[] { f.I }, maleCard, null, User);
+        var bad = ops.ChangeCharacter(new[] { f.I }, maleCard, User);
         Check("ChangeCharacter on an item → wrong_kind", bad.Code == CommandCodes.WrongKind, bad.ToString());
-        var missing = ops.ChangeCharacter(new[] { f.F }, Path.Combine(OutDir, "nosuch.png"), null, User);
+        var missing = ops.ChangeCharacter(new[] { f.F }, Path.Combine(OutDir, "nosuch.png"), User);
         Check("ChangeCharacter with an unreadable card → bad_args", missing.Code == CommandCodes.BadArgs, missing.ToString());
         app.Dispose();
     }
@@ -568,98 +572,13 @@ public static class UiOpsTest
     {
         // first without the reset (the comparison number), then with it (the gate)
         CharaRealization.PhysicsResetOnReparent = false;
-        try { Measure("O12 without the physics reset: " + O12Revive(out _, out _)); }
+        try { Measure("O12 without the physics reset: " + O12Revive()); }
         finally { CharaRealization.PhysicsResetOnReparent = true; }
-        O12Investigation();
         O12Body();
     }
 
-    // ---------------------------------------------------------------- O12 investigation (Phase 3.6 package K)
-
-    /// <summary>Chain cf_J_Legsk_05_00 of a character: particles (x, p), bone locals, root pose, colliders, as text.</summary>
-    static string DumpSkirt05(CharaRealization r, string label)
-    {
-        var st = r?.Motion?.Get<DynamicBoneStage>();
-        var ch = st?.Chains.FirstOrDefault(c => c.Root && c.Root.name == "cf_J_Legsk_05_00");
-        if (ch == null) return label + ": no chain cf_J_Legsk_05_00";
-        var sb = new StringBuilder();
-        sb.Append(label).Append(": active ").Append(ch.Active).Append(", root ").Append(ch.Root.position.ToString("F5")).Append(" ").Append(ch.Root.rotation.eulerAngles.ToString("F3"))
-          .Append(", owner ").Append(ch.Owner ? ch.Owner.position.ToString("F5") : "-").Append(", colliders ").Append(ch.ColliderCount);
-        for (int k = 0; k < ch.ColliderCount; k++)
-        {
-            int ci = ch.ColliderIndex(k);
-            var col = ci >= 0 && ci < st.Colliders.Count ? st.Colliders.Source(ci) : null;
-            sb.Append(k == 0 ? " [" : ", ").Append(col ? col.name + " " + col.transform.position.ToString("F4") : "?");
-            if (k == ch.ColliderCount - 1) sb.Append("]");
-        }
-        for (int i = 0; i < ch.ParticleCount; i++)
-        {
-            var t = ch.ParticleTransform(i);
-            sb.Append("\n      p").Append(i).Append(' ').Append(t ? t.name : "(end)").Append(" x ").Append(ch.Position(i).ToString("F5")).Append(" prev ").Append(ch.PrevPosition(i).ToString("F5"));
-            if (t) sb.Append(" localRot ").Append(t.localRotation.ToString("F6")).Append(" localPos ").Append(t.localPosition.ToString("F5"));
-        }
-        return sb.ToString();
-    }
-
-    /// <summary>
-    /// The O12 history with a hook between the delete and the undo (the character buried): the max particle distance after one
-    /// step to a fresh build of the same pose, and the dumps of cf_J_Legsk_05 before the step.
-    /// </summary>
-    static string O12Variant(string name, Action<CharaRealization> buried, bool dump)
-    {
-        var idle = services.Db.FindAnime(19, 0, 0);
-        var a = Make(Seed + 20);
-        a.App.Runtime.SetManualStepping(true);
-        a.Ops.SetAnimation(new[] { a.F }, idle, 0f, 0f, null, null, User);
-        a.Ops.SetLook(new[] { a.F }, 0, 4, User);
-        var r = a.App.Runtime.FindChara(a.F);
-        for (int i = 0; i < 10; i++) r.Motion.Step(1f / 60f);
-        a.Ops.SetTransform(new[] { a.F }, new Vector3(3, 0, 0), null, null, User);
-        for (int i = 0; i < 2; i++) r.Motion.Step(1f / 60f);
-        a.Ops.Delete(new[] { a.F }, User);
-        a.App.Runtime.ApplyNow();
-        buried?.Invoke(a.App.Runtime.FindChara(a.F));
-        a.App.Session.Commands.Undo();
-        a.App.Runtime.ApplyNow();
-        r = a.App.Runtime.FindChara(a.F);
-        if (dump) Info("O12 dump " + DumpSkirt05(r, name + ", revived, before the step"));
-        r.Motion.Step(1f / 60f);
-        var revived = Particles(r);
-        var b = Make(Seed + 21);
-        b.App.Runtime.SetManualStepping(true);
-        b.Ops.SetAnimation(new[] { b.F }, idle, 0f, 0f, null, null, User);
-        b.Ops.SetLook(new[] { b.F }, 0, 4, User);
-        b.Ops.SetTransform(new[] { b.F }, new Vector3(3, 0, 0), null, null, User);
-        var rb = b.App.Runtime.FindChara(b.F);
-        if (dump) Info("O12 dump " + DumpSkirt05(rb, "fresh build, before the step"));
-        rb.Motion.Step(1f / 60f);
-        var fresh = Particles(rb);
-        int within = revived.Count == fresh.Count ? revived.Zip(fresh, (x, y) => Vector3.Distance(x, y) <= 1e-4f ? 1 : 0).Sum() : 0;
-        float max = revived.Count == fresh.Count ? revived.Zip(fresh, (x, y) => Vector3.Distance(x, y)).DefaultIfEmpty(0).Max() : float.PositiveInfinity;
-        a.App.Dispose();
-        b.App.Dispose();
-        return $"{name}: {within} / {revived.Count} particles within 1e-4 of a fresh build, max {max:G4}";
-    }
-
-    static void O12Investigation()
-    {
-        // the 3.5 behaviour (physics reset after the revive only): the skirt chain cf_J_Legsk_05 differs
-        CharaRealization.RestPoseBeforeRevive = false;
-        try
-        {
-            Measure("O12 investigation: " + O12Variant("3.5 revive (reset after the revive only)", null, true));
-            // hypothesis (a): the revive re-enables the Animator, which binds the chain bones' physics-displaced pose as its
-            // defaults; the game's bone reset before that bind (DynamicBoneChain.ResetBeforeUpdate) while buried avoids it
-            Measure("O12 investigation: " + O12Variant("chain bones reset while buried by hand (a)", c => c?.Motion?.Get<DynamicBoneStage>()?.ResetBeforeUpdate(), false));
-            // hypothesis (c): stale collider positions: a collider table update while buried
-            Measure("O12 investigation: " + O12Variant("collider table updated while buried (c)", c => c?.Motion?.Get<DynamicBoneStage>()?.Colliders.Update(), false));
-        }
-        finally { CharaRealization.RestPoseBeforeRevive = true; }
-        Measure("O12 investigation: " + O12Variant("3.6 revive (SceneRuntime.BeforeRevive: rest pose before the re-enable)", null, false));
-    }
-
     /// <summary>Delete a moving character, undo, one step; the max particle distance to a fresh build of the same pose.</summary>
-    static string O12Revive(out List<Vector3> revived, out List<Vector3> fresh)
+    static string O12Revive()
     {
         var idle = services.Db.FindAnime(19, 0, 0);
         var a = Make(Seed + 10);
@@ -675,7 +594,7 @@ public static class UiOpsTest
         a.App.Runtime.ApplyNow();
         r = a.App.Runtime.FindChara(a.F);
         r.Motion.Step(1f / 60f);
-        revived = Particles(r);
+        var revived = Particles(r);
         var b = Make(Seed + 11);
         b.App.Runtime.SetManualStepping(true);
         b.Ops.SetAnimation(new[] { b.F }, idle, 0f, 0f, null, null, User);
@@ -683,13 +602,12 @@ public static class UiOpsTest
         b.Ops.SetTransform(new[] { b.F }, new Vector3(3, 0, 0), null, null, User);
         var rb = b.App.Runtime.FindChara(b.F);
         rb.Motion.Step(1f / 60f);
-        fresh = Particles(rb);
-        var rv = revived; var fr = fresh;
-        int within = rv.Count == fr.Count ? rv.Zip(fr, (x, y) => Vector3.Distance(x, y) <= 1e-4f ? 1 : 0).Sum() : 0;
-        float max = rv.Count == fr.Count ? rv.Zip(fr, (x, y) => Vector3.Distance(x, y)).DefaultIfEmpty(0).Max() : float.PositiveInfinity;
+        var fresh = Particles(rb);
+        int within = revived.Count == fresh.Count ? revived.Zip(fresh, (x, y) => Vector3.Distance(x, y) <= 1e-4f ? 1 : 0).Sum() : 0;
+        float max = revived.Count == fresh.Count ? revived.Zip(fresh, (x, y) => Vector3.Distance(x, y)).DefaultIfEmpty(0).Max() : float.PositiveInfinity;
         a.App.Dispose();
         b.App.Dispose();
-        return $"{within} / {rv.Count} particles within 1e-4 of a fresh build, max {max:G4}";
+        return $"{within} / {revived.Count} particles within 1e-4 of a fresh build, max {max:G4}";
     }
 
     static void O12Body()
@@ -769,7 +687,6 @@ public static class UiOpsTest
             for (int i = 0; i < revived.Count; i++)
                 if (Vector3.Distance(revivedRoots[i], handRoots[i]) <= 1e-5f) max2 = Mathf.Max(max2, Vector3.Distance(revived[i], byHand[i]));
         Measure($"O12: max distance revived vs the same history reset by hand {max2:G4}");
-        Measure("O12: the revive vs a hand reset of the same history: max " + max2.ToString("G4") + " (the same skirt chain)");
         var ra = app.Runtime.FindChara(a.F);
         var diffs = new List<(float d, string n)>();
         foreach (var kv in ra.Context.BodyBones)
@@ -779,5 +696,62 @@ public static class UiOpsTest
         a.App.Dispose();
         b.App.Dispose();
         c3.App.Dispose();
+    }
+
+    // ================================================================ O13
+
+    /// <summary>A held neck FIX (pattern 4) and eye NO_LOOK (pattern 3) survive a Studio default pose scope (the Front character
+    /// thumbnail) and a delete + undo: both reset every motion stage, and the look is loaded back afterwards.</summary>
+    static void O13()
+    {
+        var a = Make(Seed + 30);
+        try
+        {
+            a.App.Runtime.SetManualStepping(true);
+            a.Ops.SetLook(new[] { a.F }, 3, 4, User);
+            a.App.Runtime.ApplyNow();
+            var r = a.App.Runtime.FindChara(a.F);
+            if (r?.Look?.Neck?.Bones == null || r.Look.Eyes?.Eyes == null) { Check("the character has neck and eye look stages", false); return; }
+            for (int i = 0; i < 30; i++) r.Motion.Step(1f / 60f);
+            var nq = new Quaternion[r.Look.Neck.Bones.Length];
+            r.Look.SaveNeck(nq);
+            for (int i = 0; i < nq.Length; i++) nq[i] *= Quaternion.Euler(0, 15, 0);
+            var eq = new Quaternion[2];
+            r.Look.SaveEyes(eq);
+            for (int i = 0; i < eq.Length; i++) eq[i] *= Quaternion.Euler(0, 10, 0);
+            r.Look.LoadNeck(4, nq);
+            r.Look.LoadEyes(eq);
+            for (int i = 0; i < 60; i++) r.Motion.Step(1f / 60f);
+            Func<CharaRealization, double> dev = x =>
+            {
+                double d = 0;
+                var nb = x.Look.Neck.Bones;
+                for (int i = 0; i < nb.Length && i < nq.Length; i++) d = Math.Max(d, RotationCompare.Deg(nb[i].NeckBone.localRotation, nq[i]));
+                var es = x.Look.Eyes.Eyes;
+                for (int i = 0; i < es.Length && i < eq.Length; i++) d = Math.Max(d, RotationCompare.Deg(es[i].Transform.localRotation, eq[i]));
+                return d;
+            };
+            double d0 = dev(r);
+            Check("O13 baseline: the loaded neck FIX and eye NO_LOOK rotations hold after 1 s", d0 < 0.01, $"max deviation {d0:F5} deg");
+
+            using (StudioDefaultPoseScope.Enter(r)) { }
+            for (int i = 0; i < 60; i++) r.Motion.Step(1f / 60f);
+            double d1 = dev(r);
+            Check("O13 a Front thumbnail scope keeps neck FIX and eye NO_LOOK", d1 < 0.01 && r.Look.NeckPattern == 4 && r.Look.EyePattern == 3,
+                $"max deviation {d1:F5} deg after 1 s, neck {r.Look.NeckPattern}, eyes {r.Look.EyePattern}");
+
+            a.Ops.Delete(new[] { a.F }, User);
+            a.App.Runtime.ApplyNow();
+            a.App.Session.Commands.Undo();
+            a.App.Runtime.ApplyNow();
+            r = a.App.Runtime.FindChara(a.F);
+            bool revived = r != null && r.State == RealizationState.Built && a.App.Runtime.LastRevived > 0 && r.Look?.Neck?.Bones != null;
+            if (!revived) { Check("O13 delete + undo revives the character from the graveyard", false, "revived " + a.App.Runtime.LastRevived); return; }
+            for (int i = 0; i < 60; i++) r.Motion.Step(1f / 60f);
+            double d2 = dev(r);
+            Check("O13 delete + undo keeps neck FIX and eye NO_LOOK", d2 < 0.01 && r.Look.NeckPattern == 4 && r.Look.EyePattern == 3,
+                $"max deviation {d2:F5} deg after 1 s, neck {r.Look.NeckPattern}, eyes {r.Look.EyePattern}");
+        }
+        finally { a.App.Dispose(); }
     }
 }

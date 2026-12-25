@@ -18,7 +18,8 @@
 // The neutral profile (no base grade) skips the curves entirely (linear), so a neutral grade is the identity.
 // The strip is a linear (non-sRGB) RGBAHalf Texture2D, bilinear, clamped (HS2's internal strip is ARGBHalf too).
 // Strips of the Filter rows are read back from the GPU once per texture (bundle textures are not CPU-readable):
-// Blit into a linear ARGB32 render texture, ReadPixels; raw texel / 255, no flip (Unity row order on both sides).
+// Blit into a linear ARGBFloat render texture, ReadPixels into RGBAFloat; 8-bit sources rounded to n / 255, others as read;
+// no flip (Unity row order on both sides).
 using System;
 using System.Collections.Generic;
 using UnityEngine;

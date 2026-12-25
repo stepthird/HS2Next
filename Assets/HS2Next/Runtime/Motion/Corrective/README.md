@@ -7,12 +7,12 @@ pose by the game's correction table. The behaviour was measured in the running g
 
 - `JointCorrectionTable.cs`: parser of the `cf_expression` TextAsset into rows in file order (LookAt part, Correct part,
   display name), the fixed row → category list (it overwrites the file's column 0, which only has an older 4-category
-  layout), the category names, and the vanilla table embedded as `VanillaText` (test fixture and fallback). `Diff` compares
+  layout), and the vanilla table embedded as `VanillaText` (test fixture and fallback). `Diff` compares
   two tables field by field.
 - `JointCorrectionMath.cs`: the Euler conversion `Decompose` / `Compose` for the six rotation orders, the alternate Euler
   solution (for the wrap fix), the trace-only and the robust matrix → quaternion conversions. Allocation-free.
 - `JointCorrectionStage.cs`: `IMotionStage` at `MotionPhase.Correct` (after FK / IK / neck / eye look, before the bust and
-  hip chains and dynamic bones). Binding, category and row switches, the per-frame algorithm, flags.
+  hip chains and dynamic bones). Binding, category switches (row state set by category), the per-frame algorithm, flags.
 - `CharaJointCorrection.cs`: facade for the Studio layer (category toggles, master switch, scene flags 8 / pose flags 4,
   `Refresh()`).
 - `CorrectSetup.cs`: attaches the stage to every built character (called by `MotionSetup.Attach`).
@@ -42,9 +42,8 @@ pose by the game's correction table. The behaviour was measured in the running g
   (the game runs the correction every frame regardless of time). `Reset()` does nothing (no history). `Refresh()` (stage or
   facade) evaluates once now, for pose edits outside the step loop.
 - Persistence (facade): `SceneFlags()` / `ApplySceneFlags()` = the 8 flags a scene stores; `PoseFlags()` /
-  `ApplyPoseFlags()` = categories 0..3 only (pose files leave 4..7 untouched); `NewPoseDefault()` = all true (a fresh pose
-  object before it is filled from the character).
-- `EnableCategory` sets every row of the category and remembers the category state; `EnableIndex` sets one row only.
+  `ApplyPoseFlags()` = categories 0..3 only (pose files leave 4..7 untouched).
+- `EnableCategory` sets every row of the category and remembers the category state.
   `Enabled` (stage) = the master switch.
 
 ## Flags (on `JointCorrectionStage`)
@@ -82,7 +81,7 @@ disable, `Step(0)`, `ResetAll`, the facade, and zero allocation per step. Report
 
 - In-game confirmation of cases E1 / E7 is still to do; the examples are checked against reference numbers computed from
   the table.
-- The in-game captions of the 8 toggles are not known; `JointCorrectionTable.CategoryNames` are descriptive.
+- The in-game captions of the 8 toggles are not known.
 - Unity 6 `Quaternion.Slerp` is used for the sign test; the Unity 2018.4 behaviour for references with negative w is not
   verified.
 - LookAt limit axes `RevX` / `RevY` / `RevZ` (not in the data) are treated as "decompose / compose without a clamp"; the

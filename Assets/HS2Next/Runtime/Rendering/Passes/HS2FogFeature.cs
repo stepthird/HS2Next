@@ -53,9 +53,6 @@ namespace HS2Next
         /// <summary>Frames in which the opaque fog pass was enqueued (tests).</summary>
         public static int EnqueuedCount { get; private set; }
 
-        /// <summary>The fog globals of the last camera that drew the fog (tests): on, mode bit, near, far.</summary>
-        public static Vector4 LastGlobals { get; private set; }
-
         public const string ShaderName = "HS2Next/Hidden/HS2Fog";
 
         [SerializeField] Shader shader;
@@ -66,7 +63,6 @@ namespace HS2Next
         static int noFogArg = -1;
 
         public Shader Shader { get => shader; set => shader = value; }
-        public HS2FogPass Pass => pass;
 
         /// <summary>The command line asks for no fog pass (-noFogPass).</summary>
         public static bool NoFogArgument
@@ -147,7 +143,6 @@ namespace HS2Next
             var on = new Vector4(bit != 0 ? 1f : 0f, bit, near, far);
             var p = new Vector4(i.Density * 1.2011224087f, i.Density * 1.4426950408f, i.Mode == 1 ? -inv : 0f, i.Mode == 1 ? i.End * inv : 0f);
             var c = new Vector4(i.ColorLinear.r, i.ColorLinear.g, i.ColorLinear.b, 1f);
-            LastGlobals = on;
             return (on, p, c);
         }
 

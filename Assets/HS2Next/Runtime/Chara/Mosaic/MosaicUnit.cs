@@ -82,8 +82,9 @@ namespace HS2Next.Chara.Mosaic
             st.RestoredRenderers.RemoveWhere(r => !r);
             st.Restored = x.Male ? 0 : RestorePatches(x, st);
             var found = new List<Renderer>();
+            // a renderer under an attached scene node's holder belongs to that node (a standalone member), not to the character
             foreach (var r in ctx.Root.GetComponentsInChildren<Renderer>(true))
-                if (MosaicSet.IsMember(r)) found.Add(r);
+                if (MosaicSet.IsMember(r) && !MosaicSet.UnderHolder(r.transform, ctx.Root.transform)) found.Add(r);
             var old = st.Members.Where(m => m.Renderer).ToDictionary(m => m.Renderer);
             st.Members.Clear();
             int tex = 0, proc = 0;
@@ -112,7 +113,8 @@ namespace HS2Next.Chara.Mosaic
         /// <summary>
         /// The re-assert after a plugin's final-stage hook (<paramref name="hookId"/>): every member slot whose material is not
         /// the mosaic material the stage gave it gets that material back (the member keeps its other state: mesh, bones,
-        /// visibility), and a renderer that became a member after the stage ran joins the record with its mosaic material.
+        /// visibility), and a renderer that became a member after the stage ran joins the record with its mosaic material (not
+        /// one under an attached scene node's holder: it belongs to that node).
         /// Each one is a warning api.mosaicProtected (the hook id and the member path) in the character's mosaic findings and a
         /// line in its build log. Returns the member paths restored (empty when nothing changed or the stage never ran here).
         /// Only plugin hooks call it: the official build is unchanged.
@@ -138,7 +140,7 @@ namespace HS2Next.Chara.Mosaic
             }
             foreach (var r in ctx.Root.GetComponentsInChildren<Renderer>(true))
             {
-                if (!MosaicSet.IsMember(r) || st.Members.Exists(a => a.Renderer == r)) continue;
+                if (!MosaicSet.IsMember(r) || MosaicSet.UnderHolder(r.transform, ctx.Root.transform) || st.Members.Exists(a => a.Renderer == r)) continue;
                 int n = st.Members.Count;
                 Adopt(st, r);
                 if (st.Members.Count > n) restored.Add(st.Members[st.Members.Count - 1].Path);

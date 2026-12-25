@@ -14,7 +14,6 @@
 // The 32 rendering-layer names (ProjectSettings/TagManager.asset) are HS2 Studio's GameObject layer names; URP masks a
 // light's layers with the defined names, so all 32 must stay defined.
 using UnityEngine;
-using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
 namespace HS2Next
@@ -77,17 +76,5 @@ namespace HS2Next
             // The engine-side mask filters shadow casters; URP syncs it only when the value above changes.
             if (light.renderingLayerMask != unchecked((int)m)) light.renderingLayerMask = unchecked((int)m);
         }
-
-        /// <summary><see cref="ApplyToLight"/> on every Light under <paramref name="root"/> (inactive included); returns the count.</summary>
-        public static int ApplyToLights(GameObject root)
-        {
-            if (!root) return 0;
-            int n = 0;
-            foreach (var l in root.GetComponentsInChildren<Light>(true)) { ApplyToLight(l); n++; }
-            return n;
-        }
-
-        /// <summary>True when the current pipeline asset filters lights by rendering layers.</summary>
-        public static bool Active => GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset u && u.useRenderingLayers;
     }
 }

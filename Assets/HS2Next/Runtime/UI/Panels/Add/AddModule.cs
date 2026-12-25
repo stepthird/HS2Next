@@ -38,8 +38,16 @@ namespace HS2Next.UI.Panels
             p.Register("add.map", "panel.add.map", LayoutRegions.Right, c =>
             {
                 var b = MapBrowser = new ListBrowser<ListBrowsers.MapRow>(c, ListBrowsers.Maps(c));
-                c.SceneChanged += batch => { if (batch.Touches(null, "map")) b.List.RefreshItems(); };
-                c.SceneLoaded += _ => b.List.RefreshItems();
+                // the map list redraws on a map change and a scene load while it is on a panel, and once when it comes back on one
+                Action<SceneChangeBatch> onChanged = batch => { if (batch.Touches(null, "map")) b.List.RefreshItems(); };
+                Action<SceneLoadedArgs> onLoaded = _ => b.List.RefreshItems();
+                b.RegisterCallback<AttachToPanelEvent>(_ =>
+                {
+                    c.SceneChanged -= onChanged; c.SceneChanged += onChanged;
+                    c.SceneLoaded -= onLoaded; c.SceneLoaded += onLoaded;
+                    b.List.RefreshItems();
+                });
+                b.RegisterCallback<DetachFromPanelEvent>(_ => { c.SceneChanged -= onChanged; c.SceneLoaded -= onLoaded; });
                 return b;
             }, ActionScope.Browser, 40);
             p.Register("add.light", "panel.add.light", LayoutRegions.Right, c => LightBrowser = new ListBrowser<StudioLight>(c, ListBrowsers.Lights(c)), ActionScope.Browser, 50);
@@ -95,7 +103,14 @@ namespace HS2Next.UI.Panels
         public ViewportDrop(UiContext ctx)
         {
             this.ctx = ctx;
-            DragController.Register(this);
+            // a drop target while the viewport is on a panel, below the panels; an off-panel context never enters the list
+            var el = ctx.Viewport?.Element;
+            if (el != null)
+            {
+                el.RegisterCallback<AttachToPanelEvent>(_ => DragController.RegisterBehind(this));
+                el.RegisterCallback<DetachFromPanelEvent>(_ => DragController.Unregister(this));
+                if (el.panel != null) DragController.RegisterBehind(this);
+            }
         }
 
         public VisualElement DropElement => ctx.Viewport?.Element;

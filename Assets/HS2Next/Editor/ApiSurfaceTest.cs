@@ -19,7 +19,9 @@
 // handlers are not run), so the row needs neither the game install nor a test host. YE2 (Phase 6.10): each of the three
 // plugin guides (Reference/PLUGINS*.md) names every experimental type and every experimental member of another type, each
 // at least once under a heading that says "experimental" in the guide's language; two controls per guide show that the
-// check sees a missing word and a missing name.
+// check sees a missing word and a missing name. AZ9 (Phase 7.1): the cloth services in the contract (Api 1.4 or later): ICloth and its three types and
+// IUnityPluginServices.Cloth on the listing, all experimental, the interface implemented by the host, and the host's check of a plugin's collider. (IY1, Phase 7.4)
+// The read of chains: ICloth.Chains, ICloth.ReadChain and the type ChainInfo, in the same contract (Api 1.4.0 unpublished).
 // Run: -executeMethod ApiSurfaceTest.Run [-write] (headless, -nographics, edit mode). -write rewrites the listing from the
 // code before the comparison: at a release whose version changes, never to hide a difference. Report
 // Spike/out/api/api_surface_report.txt, first line "SUMMARY: N PASS, M FAIL"; exit 1 on a FAIL.
@@ -56,13 +58,6 @@ public static partial class ApiSurfaceTest
         "HS2Next.Api.Bridge.IBatchHook", "HS2Next.Api.Plugins.IPlugin", "HS2Next.Api.Plugins.IPluginSceneLoaded",
         "HS2Next.Api.Plugins.IPluginScenePost", "HS2Next.Api.Plugins.IPluginUpdate", "HS2Next.Api.Save.IExtBlockHandler",
         "HS2Next.Api.Save.IKkexConsumer", "HS2Next.Api.Unity.ViewportTool", "HS2Next.Motion.IMotionStage",
-    };
-
-    /// <summary>The commands flagged experimental at the freeze (Api 1.0.0): UI introspection, dumps, diagnostics.</summary>
-    public static readonly string[] Experimental100 =
-    {
-        "app.perf", "bones.dump", "chara.bones", "chara.clothesDump", "content.stats", "face.dump",
-        "ui.action", "ui.input", "ui.panel", "ui.query", "ui.screenshot", "ui.state",
     };
 
     /// <summary>Constants whose value is the Api version itself (listed without the value: they change with every release).</summary>
@@ -202,6 +197,10 @@ public static partial class ApiSurfaceTest
             // AZ8 the generated item rows in the contract
             rep.AppendLine("AZ8 the generated item rows in the contract");
             Az8();
+
+            // AZ9 the cloth services in the contract
+            rep.AppendLine("AZ9 the cloth services in the contract");
+            Az9();
 
             // YE2 the experimental set in the three plugin guides
             rep.AppendLine("YE2 the experimental types and members named in the three plugin guides");
@@ -500,12 +499,8 @@ public static partial class ApiSurfaceTest
         if (!File.Exists(path)) { Check("AZ4", "the command listing exists", false); return; }
         var listing = ParseJson(File.ReadAllText(path, Encoding.UTF8));
         var lf = new HashSet<string>(((JArray)listing["commands"]).Select(c => (string)c["name"]), StringComparer.Ordinal);
-        var le = ((JArray)listing["experimental"]).Select(x => (string)x).OrderBy(x => x, StringComparer.Ordinal).ToList();
         var missing = frozen.Where(n => !lf.Contains(n)).ToList();
         Check("AZ4", "the listing names every frozen core and bridge command of the code", missing.Count == 0, string.Join(", ", missing));
-        if ((string)listing["api"] == "1.0.0")
-            Check("AZ4", "the listing of 1.0.0 marks exactly the agreed experimental set (" + Experimental100.Length + ")",
-                le.SequenceEqual(Experimental100.OrderBy(x => x, StringComparer.Ordinal)), string.Join(", ", le));
         rep.AppendLine("  experimental: " + string.Join(", ", exp));
     }
 
@@ -537,6 +532,50 @@ public static partial class ApiSurfaceTest
         string old = "{\"manifestVersion\":1,\"guid\":\"a.b\",\"name\":\"n\",\"version\":\"1.0.0\",\"apiVersion\":\"0.3\",\"assemblies\":[\"P.dll\"]}";
         var om = PluginManifest.Parse(old, out _, out _, out _);
         Check("AZ5", "a 0.3 manifest parses and the host refuses its Api", om != null && !SemVer.ApiCompatible(om.ApiVersion, cur.Major, cur.Minor));
+    }
+
+    // ================================================================ AZ9 the cloth services in the contract
+
+    const string ClothPhrase = "the cloth services may change in any minor release";
+
+    static void Az9()
+    {
+        var types = new[] { typeof(HS2Next.Api.Unity.ICloth), typeof(HS2Next.Api.Unity.ClothShape), typeof(HS2Next.Api.Unity.ClothCollider), typeof(HS2Next.Api.Unity.ClothInstanceInfo),
+            typeof(HS2Next.Api.Unity.ChainInfo) };   // (7.4) ChainInfo
+        foreach (var t in types) Check("AZ9", t.Name + " is experimental", ExperimentalReason(t) == ClothPhrase, ExperimentalReason(t));
+        var prop = typeof(HS2Next.Api.Unity.IUnityPluginServices).GetProperty("Cloth");
+        Check("AZ9", "IUnityPluginServices.Cloth is experimental", prop != null && ExperimentalReason(prop) == ClothPhrase, prop == null ? "no such member" : ExperimentalReason(prop));
+        Check("AZ9", "Api 1.4 or later (the cloth services came with 1.4)", HS2Next.ApiVersion.Major > 1 || HS2Next.ApiVersion.Minor >= 4, HS2Next.ApiVersion.Semver);
+        var members = typeof(HS2Next.Api.Unity.ICloth).GetMembers().Select(x => x.Name).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        Check("AZ9", "ICloth: AddCollider, Instances, ReadPositions, the event Settled and (IY1, 7.4) Chains and ReadChain, implemented by the host",
+            members.SequenceEqual(new[] { "AddCollider", "Instances", "ReadPositions", "Settled", "add_Settled", "remove_Settled", "Chains", "ReadChain" }.OrderBy(x => x, StringComparer.Ordinal))
+            && !PluginImplemented.Contains(typeof(HS2Next.Api.Unity.ICloth).FullName), string.Join(", ", members));
+        var fields = typeof(HS2Next.Api.Unity.ClothCollider).GetFields().Select(f => f.Name).ToList();
+        Check("AZ9", "ClothCollider's fields", fields.SequenceEqual(new[] { "Shape", "Follow", "Center", "Axis", "Radius", "Length", "Size", "StaticFriction", "KineticFriction" }), string.Join(", ", fields));
+        var info = typeof(HS2Next.Api.Unity.ClothInstanceInfo).GetFields().Select(f => f.Name).ToList();
+        Check("AZ9", "ClothInstanceInfo's fields", info.SequenceEqual(new[] { "Part", "Renderer", "Mode", "Particles", "Settled" }), string.Join(", ", info));
+        var chain = typeof(HS2Next.Api.Unity.ChainInfo).GetFields().Select(f => f.Name).ToList();
+        Check("AZ9", "IY1: ChainInfo's fields", chain.SequenceEqual(new[] { "Part", "Chains", "Particles", "Active" }), string.Join(", ", chain));
+
+        string unity = File.ReadAllText(Path.Combine(ListingDir, ApiUnityFile), Encoding.UTF8).Replace("\r\n", "\n");
+        var lines = unity.Split('\n').Where(l => types.Any(t => l.StartsWith("T " + t.FullName + " ", StringComparison.Ordinal) || l.StartsWith("M " + t.FullName + "::", StringComparison.Ordinal))
+            || l.StartsWith("M HS2Next.Api.Unity.IUnityPluginServices::Cloth ", StringComparison.Ordinal)).ToList();
+        int chainLines = lines.Count(l => l.StartsWith("M HS2Next.Api.Unity.ICloth::Chains(", StringComparison.Ordinal) || l.StartsWith("M HS2Next.Api.Unity.ICloth::ReadChain(", StringComparison.Ordinal)
+            || l.StartsWith("T HS2Next.Api.Unity.ChainInfo ", StringComparison.Ordinal) || l.StartsWith("M HS2Next.Api.Unity.ChainInfo::", StringComparison.Ordinal));
+        Check("AZ9", "the listing holds the five types with their members and IUnityPluginServices.Cloth, all experimental; IY1: the read of chains' 7 lines among them (Present: " + lines.Count + " lines, " + chainLines + " of chains)",
+            lines.Count >= 5 && lines.Count(l => l.StartsWith("T ", StringComparison.Ordinal)) == 5 && chainLines == 7 && lines.All(l => l.EndsWith("[Experimental]", StringComparison.Ordinal)), string.Join(" / ", lines.Take(6)));
+
+        // the host's check of a plugin's collider (PluginCloth.Problem)
+        var ok = new HS2Next.Api.Unity.ClothCollider { Shape = HS2Next.Api.Unity.ClothShape.Capsule, Radius = 0.1f, Length = 1f, StaticFriction = 0.7f, KineticFriction = 0.6f };
+        Check("AZ9", "a capsule with the body's friction is taken", HS2Next.App.Plugins.Engine.PluginCloth.Problem(ok) == null, HS2Next.App.Plugins.Engine.PluginCloth.Problem(ok));
+        var bad = new List<(string, HS2Next.Api.Unity.ClothCollider)>();
+        var c1 = ok; c1.Radius = -0.1f; bad.Add(("a radius below 0", c1));
+        var c2 = ok; c2.KineticFriction = 0.8f; bad.Add(("a kinetic friction above the static one", c2));
+        var c3 = ok; c3.Center = new UnityEngine.Vector3(float.NaN, 0f, 0f); bad.Add(("a centre that is no number", c3));
+        var c4 = ok; c4.StaticFriction = 2.5f; bad.Add(("a static friction above 2", c4));
+        var c5 = ok; c5.Shape = (HS2Next.Api.Unity.ClothShape)7; bad.Add(("a shape that is none", c5));
+        foreach (var (what, c) in bad)
+            Check("AZ9", "refused: " + what, HS2Next.App.Plugins.Engine.PluginCloth.Problem(c) != null, "");
     }
 
     // ================================================================ YE2 the experimental set in the plugin guides

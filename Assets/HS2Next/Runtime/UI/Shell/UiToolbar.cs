@@ -2,8 +2,12 @@
 // Redo (labels "Undo <entry>", history drop-down) · Add menu · tools Select / Move / Rotate / Scale · space · pivot ·
 // snap · camera menu (reset, frame, the field of view: widen / narrow / reset, slots, active camera / free camera) ·
 // view menu (toggles, panels) · language · help. Every button runs an action of the registry (one behaviour for
-// keys, menus, toolbar and ui.action); buttons are named "tb-<action id>" for ui.query. Status bar: selection summary,
-// the latest finding ≥ warning (click shows the findings), dirty mark and file name, FPS / frame ms (option view.fps).
+// keys, menus, toolbar and ui.action); buttons are named "tb-<action id>" for ui.query. An action button's tooltip is its
+// label with the action's chords of the key map in use, "Label (Chord)", or the label alone when the action is unbound
+// (7.4a); it follows a language switch and a key-map change at once, also for the "tb-<action id>" buttons other modules
+// put on the toolbar later (re-bound by Refresh). Status bar: selection summary, the latest finding ≥ warning (click
+// shows the findings, whose last entry opens the «Messages» panel), dirty mark and file name, FPS / frame ms (option
+// view.fps).
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -63,6 +67,47 @@ namespace HS2Next.UI
             ctx.HistoryChanged += _ => Refresh();
             ctx.ViewStateChanged += _ => Refresh();
             ctx.SelectionChanged += _ => Refresh();
+            if (ctx.Keys != null) ctx.Keys.Changed += OnKeymapChanged;
+            Refresh();
+        }
+
+        // ---------------- tooltips with the chords (7.4a)
+
+        /// <summary>The bound action tooltips of the toolbar's direct children (element → its binding).</summary>
+        readonly Dictionary<VisualElement, LocBinding> tips = new Dictionary<VisualElement, LocBinding>();
+
+        /// <summary>"Label (Chord)" with the action's chords in the key map in use, or the label when the action has none.</summary>
+        public static string TooltipText(UiContext ctx, string label, string actionId)
+        {
+            string keys = ctx?.Keys?.ChordText(actionId) ?? "";
+            return keys.Length == 0 ? label : L10n.Format("toolbar.tooltipChord", label, keys);
+        }
+
+        /// <summary>Binds an element's tooltip to an action: its localised label and its chords (see <see cref="TooltipText"/>),
+        /// re-written on a language switch (the binding) and on a key-map change (the toolbar's Keys.Changed).</summary>
+        public static LocBinding ActionTooltip(UiContext ctx, VisualElement el, string actionId)
+        {
+            var b = new LocBinding(ActionIds.LabelKey(actionId)) { Apply = (e, t) => e.tooltip = TooltipText(ctx, t, actionId), Target = new WeakReference<VisualElement>(el) };
+            el.SetBinding("tooltip", b);   // the property Loc.Tooltip binds: this binding replaces a label-only one
+            b.Write(el);
+            return b;
+        }
+
+        /// <summary>Binds the tooltip of every direct "tb-&lt;manifest action id&gt;" button not bound yet (undo and redo write their own).</summary>
+        void BindTooltips()
+        {
+            foreach (var el in Element.Children())
+            {
+                if (!(el is Button) || tips.ContainsKey(el) || el.name == null || !el.name.StartsWith("tb-", StringComparison.Ordinal)) continue;
+                string id = el.name.Substring(3);
+                if (id == ActionIds.Undo || id == ActionIds.Redo || !ActionManifest.Contains(id)) continue;
+                tips[el] = ActionTooltip(ctx, el, id);
+            }
+        }
+
+        void OnKeymapChanged()
+        {
+            foreach (var kv in tips) kv.Value.Write(kv.Key);
             Refresh();
         }
 
@@ -77,7 +122,8 @@ namespace HS2Next.UI
         {
             var b = new Button(() => ctx.Registry.Run(id, "toolbar")) { name = "tb-" + id };
             b.AddToClassList("hs-toolbar__button");
-            if (glyph != null) { b.text = glyph; Loc.Tooltip(b, ActionIds.LabelKey(id)); }
+            // the tooltip: undo / redo write theirs in Refresh ("Undo <entry> (Ctrl+Z)"); every other action button is bound by BindTooltips
+            if (glyph != null) b.text = glyph;
             else Loc.Bind(b, ActionIds.LabelKey(id));
             buttons[id] = b;
             Element.Add(b);
@@ -107,6 +153,15 @@ namespace HS2Next.UI
                 Disabled = d == null || !d.Available,
                 Run = () => ctx.Registry.Run(id, "menu", args),
             };
+        }
+
+        /// <summary>The row of view.physics (the View menu and the viewport's menu): checked while a selected character's physics is on, unavailable
+        /// without a built character in the selection, with its one-line tooltip.</summary>
+        public MenuItem PhysicsItem()
+        {
+            var it = Item(ActionIds.ViewPhysics);
+            it.Tooltip = ctx.L10n.Get("tooltip.view.physics");
+            return it;
         }
 
         List<MenuItem> FileMenu() => new List<MenuItem>
@@ -157,11 +212,14 @@ namespace HS2Next.UI
                 int steps = i + 1;
                 l.Add(new MenuItem { Id = "redo-" + i, Text = "↷ " + redoList[i].Label, Run = () => { for (int k = 0; k < steps; k++) ctx.Registry.Run(ActionIds.Redo, "history"); } });
             }
+            // an undo row goes to the state right after its entry, as in the history panel: row 0 is the current state
             for (int i = 0; i < undoList.Count && i < 30; i++)
             {
-                int steps = i + 1;
+                int steps = i;
                 l.Add(new MenuItem { Id = "undo-" + i, Text = undoList[i].Label, Checked = i == 0, Run = () => { for (int k = 0; k < steps; k++) ctx.Registry.Run(ActionIds.Undo, "history"); } });
             }
+            if (undoList.Count > 0)
+                l.Add(new MenuItem { Id = "origin", Text = ctx.L10n.Get("history.origin"), Run = () => { int n = ctx.Session.Commands.UndoList.Count; for (int k = 0; k < n; k++) ctx.Registry.Run(ActionIds.Undo, "history"); } });
             if (l.Count == 0) l.Add(new MenuItem { Id = "empty", Text = ctx.L10n.Get("history.empty"), Disabled = true });
             return l;
         }
@@ -209,7 +267,8 @@ namespace HS2Next.UI
         {
             Item(ActionIds.ViewGizmos), Item(ActionIds.ViewPlanes), Item(ActionIds.ViewCentre), Item(ActionIds.ViewPivotMarker),
             Item(ActionIds.ViewGimmickIcons), Item(ActionIds.ViewLightHelpers), Item(ActionIds.ViewCameraIcons), Item(ActionIds.ViewKinematicHandles),
-            Item(ActionIds.ViewPhysics), MenuItem.Sep(), Item(ActionIds.ViewPanels), Item(ActionIds.TimelinePanel), Item(ActionIds.ConstraintsPanel), Item(ActionIds.WetPanel), Item(ActionIds.RagdollPanel), Item(ActionIds.BakePanel), Item(ActionIds.CutPanel), Item(ActionIds.ScriptsPanel), Item(ActionIds.ViewFps), Item(ActionIds.UiResetLayout),
+            PhysicsItem(),   // 7.4a: the physics of the selected characters
+            MenuItem.Sep(), Item(ActionIds.ViewPanels), Item(ActionIds.TimelinePanel), Item(ActionIds.ConstraintsPanel), Item(ActionIds.WetPanel), Item(ActionIds.RagdollPanel), Item(ActionIds.BakePanel), Item(ActionIds.CutPanel), Item(ActionIds.ScriptsPanel), Item(ActionIds.DrapePanel), Item(ActionIds.ChainsPanel), Item(ActionIds.MessagesPanel), Item(ActionIds.ViewFps), Item(ActionIds.UiResetLayout),
         };
 
         List<MenuItem> LanguageMenu()
@@ -228,12 +287,14 @@ namespace HS2Next.UI
         public void Refresh()
         {
             var bus = ctx.Session.Commands;
-            var ul = bus.CanUndo && bus.UndoList.Count > 0 ? bus.UndoList[0].Label : null;
-            var rl = bus.CanRedo && bus.RedoList.Count > 0 ? bus.RedoList[0].Label : null;
+            string ul = null, rl = null;
+            if (bus.CanUndo) { var u = bus.UndoList; if (u.Count > 0) ul = u[0].Label; }
+            if (bus.CanRedo) { var r = bus.RedoList; if (r.Count > 0) rl = r[0].Label; }
             undo.SetEnabled(bus.CanUndo);
             redo.SetEnabled(bus.CanRedo);
-            undo.tooltip = ul != null ? ctx.L10n.Format("toolbar.undoLabel", ul) : ctx.L10n.Get("action.edit.undo");
-            redo.tooltip = rl != null ? ctx.L10n.Format("toolbar.redoLabel", rl) : ctx.L10n.Get("action.edit.redo");
+            undo.tooltip = TooltipText(ctx, ul != null ? ctx.L10n.Format("toolbar.undoLabel", ul) : ctx.L10n.Get("action.edit.undo"), ActionIds.Undo);
+            redo.tooltip = TooltipText(ctx, rl != null ? ctx.L10n.Format("toolbar.redoLabel", rl) : ctx.L10n.Get("action.edit.redo"), ActionIds.Redo);
+            BindTooltips();
             foreach (var kv in buttons)
             {
                 if (!ctx.Registry.Actions.TryGet(kv.Key, out var d)) { kv.Value.SetEnabled(false); continue; }
@@ -250,8 +311,6 @@ namespace HS2Next.UI
             nextTick = Time.unscaledTime + 0.5f;
             Refresh();
         }
-
-        public Button ButtonOf(string id) => buttons.TryGetValue(id, out var b) ? b : null;
     }
 
     public sealed class UiStatusBar
@@ -324,6 +383,9 @@ namespace HS2Next.UI
             foreach (var f in ctx.Findings.Reverse().Take(30))
                 items.Add(new MenuItem { Id = "finding-" + f.Code, Text = f.Severity + " " + f.Code + (f.NodeId != null ? " (" + f.NodeId + ")" : "") + ": " + Trim(f.Message, 100), Disabled = f.NodeId == null, Run = () => { if (f.NodeId != null && ctx.Model.Find(f.NodeId) != null) ctx.Ops.Select(new[] { f.NodeId }); } });
             if (items.Count == 0) items.Add(new MenuItem { Id = "none", Text = ctx.L10n.Get("status.noFindings"), Disabled = true });
+            // 7.4a: the «Messages» panel holds the findings uncut and the toasts
+            items.Add(MenuItem.Sep());
+            items.Add(new MenuItem { Id = "messages", Text = ctx.L10n.Get("status.allMessages"), Run = () => HS2Next.UI.Panels.MessagesUiModule.ShowPanel(ctx) });
             ctx.Shell.Menus.Show(items, Finding, null, "findings-menu");
         }
 

@@ -1,6 +1,7 @@
 // The drops of a character: droplets falling from the wet parts and the splashes they leave at the floor, in fixed steps of a stain's clock, drawn by one
 // dynamic mesh on a hidden renderer under the runtime's wet root. Nothing is saved: a loaded running stain emits again from its clock.
-//   step      a droplet falls under gravity and lands on the floor as it is at that moment, where it gives its puddle its share and leaves 3 splashes
+//   step      a droplet falls under gravity and lands on the floor as it is at that moment, where it gives its puddle its share and leaves 3 splashes,
+//             their directions a function of the droplet's seed, emission step and index
 //   caps      1,500 droplets and 600 splashes; an emission over a cap is lost
 //   drawing   per droplet the head, the tail and the highlight, per splash a small triangle, in world space; the shader turns them to the camera in use, so a
 //             mirror and every capture draw them right
@@ -28,6 +29,9 @@ namespace HS2Next.Scenes.Runtime
             public float Size, Shine;
             public Color32 Color;
             public int Stain, Seed;
+            /// <summary>The emission step and the droplet's index in it (its splashes' random numbers).</summary>
+            public long Step;
+            public int Index;
         }
 
         struct Splash
@@ -62,7 +66,7 @@ namespace HS2Next.Scenes.Runtime
         readonly Transform root;
         Packed[] vertices;
         int[] indices;
-        int dropCount, splashCount, splashIndex, indexed, drawnIndices;
+        int dropCount, splashCount, indexed, drawnIndices;
         bool changed;
         Mesh mesh;
         MeshRenderer renderer;
@@ -76,6 +80,8 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>Droplets emitted, and a hash of where and when (WD8, WD8a).</summary>
         public int Emitted { get; private set; }
         public ulong EmitHash { get; private set; } = 14695981039346656037UL;
+        /// <summary>A hash of the splashes made since the last ResetHash: their start velocities (WD8b).</summary>
+        public ulong SplashHash { get; private set; } = 14695981039346656037UL;
         /// <summary>The hidden renderer, null until something flew (tests).</summary>
         public MeshRenderer Renderer => renderer;
         /// <summary>Hidden with the node.</summary>
@@ -85,7 +91,7 @@ namespace HS2Next.Scenes.Runtime
         public bool Emit(Vector3 p, float size, Color c, float shine, int stain, int seed, long step, int index)
         {
             if (dropCount >= MaxDrops) return false;
-            drops[dropCount++] = new Drop { P = p, Size = size, Shine = shine, Color = c, Stain = stain, Seed = seed };
+            drops[dropCount++] = new Drop { P = p, Size = size, Shine = shine, Color = c, Stain = stain, Seed = seed, Step = step, Index = index };
             Emitted++;
             unchecked
             {
@@ -103,7 +109,7 @@ namespace HS2Next.Scenes.Runtime
         }
 
         /// <summary>Starts the hash over (tests).</summary>
-        public void ResetHash() { EmitHash = 14695981039346656037UL; Emitted = 0; }
+        public void ResetHash() { EmitHash = 14695981039346656037UL; SplashHash = 14695981039346656037UL; Emitted = 0; }
 
         /// <summary>One fixed step: everything falls; <paramref name="land"/> gets each droplet that reached <paramref name="floor"/>.</summary>
         public void Step(float floor, Action<int, Vector3, float> land)
@@ -143,15 +149,26 @@ namespace HS2Next.Scenes.Runtime
         {
             for (int k = 0; k < SplashesPerDrop && splashCount < MaxSplashes; k++)
             {
-                long at = splashIndex++;
+                // the droplet's own numbers (its emission step follows the emission's index scheme, step * 8; j < 2, k < 3): the same steps draw the
+                // same splashes again
+                long at = (d.Step * 8 + d.Index) * SplashesPerDrop + k;
                 double a = WetMath.Rng(d.Seed ^ 0x5a5a5a, at * 2) * Math.PI * 2, up = 2 + 3 * WetMath.Rng(d.Seed ^ 0x5a5a5a, at * 2 + 1);
+                var v = new Vector3((float)Math.Cos(a) * 3f, (float)up, (float)Math.Sin(a) * 3f);
                 splashes[splashCount++] = new Splash
                 {
                     P = d.P,
-                    V = new Vector3((float)Math.Cos(a) * 3f, (float)up, (float)Math.Sin(a) * 3f),
+                    V = v,
                     Size = d.Size * .6f,
                     Color = d.Color,
                 };
+                unchecked
+                {
+                    ulong h = SplashHash;
+                    h = (h ^ (uint)BitConverter.SingleToInt32Bits(v.x)) * 1099511628211UL;
+                    h = (h ^ (uint)BitConverter.SingleToInt32Bits(v.y)) * 1099511628211UL;
+                    h = (h ^ (uint)BitConverter.SingleToInt32Bits(v.z)) * 1099511628211UL;
+                    SplashHash = h;
+                }
             }
         }
 
@@ -171,7 +188,7 @@ namespace HS2Next.Scenes.Runtime
         {
             bool show = !Hidden && (dropCount > 0 || splashCount > 0);
             if (renderer && renderer.enabled != show) renderer.enabled = show;
-            if (!changed || !show) { if (!show) changed = false; return; }
+            if (!changed || !show) return;
             changed = false;
             if (!Ensure()) return;
             int v = 0, idx = 0;

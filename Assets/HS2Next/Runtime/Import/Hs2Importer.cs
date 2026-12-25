@@ -146,15 +146,18 @@ namespace HS2Next.Import
 
             var resolver = new RefResolver(Resolve, esf ? card.Resolve : new List<Card.ResolveInfo>(), report);
             foreach (var f in x.Refs) resolver.Resolve(f);
-            resolver.ReportUnused("");
+            resolver.ReportUnused();
             DropForeignBundles(x, chara.Hair, bundleIds);
 
             if (esf) PluginImport.Apply(x, ext, chara, coord, false);
 
-            // Raw copies: KKEx entries by scope, per-object ExtendedSaveData, or the whole block of another version.
+            // Raw copies: KKEx entries by scope, per-object ExtendedSaveData, or the whole block of another version
+            // (or of version 3 when it is not a readable map: error kkex.noRawBytes).
             var charaStore = KkexImport.NewStore("chara", card.KKExVersion);
             var coordStore = KkexImport.NewStore("chara", card.KKExVersion);
             if (!esf) KkexImport.CopyBlock(x, card.KKExRaw, "chara", charaStore);
+            else if (card.KKExRaw != null && card.KKExRaw.Length > 0 && !(card.KKEx is Dictionary<object, object>))
+                KkexImport.CopyUnreadable(x, card.KKExRaw, "chara", charaStore);
             else KkexImport.CopyKkex(x, ext, "chara", charaStore, coordStore);
             KkexImport.CopyObjects(x, face, "ChaFileFace", "chara", charaStore);
             KkexImport.CopyObjects(x, body, "ChaFileBody", "chara", charaStore);
@@ -170,13 +173,13 @@ namespace HS2Next.Import
 
             NegativeZeros(x, face, body, hair, clothes, accessory);
             var now = Options.Now;
-            c.Subtree.Import = Provenance("hs2.chara", fileName, data, now, card.Version, "character", card.Resolve);
+            c.Subtree.Import = Provenance("hs2.chara", fileName, data, x.Sha256, now, card.Version, "character", card.Resolve);
             c.CreatedUtc = now;
             c.LoadedManifest = RequiresSeed(x, card.Resolve);
             report.Count("accessory.slots", coord.Accessories.Count);
+            report.Milliseconds = sw.Elapsed.TotalMilliseconds;
             if (Options.Thumbnails != null) c.Thumbnail = Thumbnail(report, () => Options.Thumbnails.RenderChara(c));
             res.Container = c;
-            report.Milliseconds = sw.Elapsed.TotalMilliseconds;
             return res;
         }
 
@@ -236,7 +239,7 @@ namespace HS2Next.Import
 
             var resolver = new RefResolver(Resolve, card.Resolve, report);
             foreach (var f in x.Refs) resolver.Resolve(f);
-            resolver.ReportUnused("");
+            resolver.ReportUnused();
 
             PluginImport.Apply(x, ext, null, coord, true);
 
@@ -244,6 +247,7 @@ namespace HS2Next.Import
                 : h.TrailerVersion >= 0 ? h.TrailerVersion.ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
             var store = KkexImport.NewStore("coord", blockVersion);
             if (h.OtherTrailer != null) KkexImport.CopyBlock(x, h.OtherTrailer, "coord", store);
+            else if (card.KKExUnreadable) KkexImport.CopyUnreadable(x, card.KKExRaw, "coord", store);
             else KkexImport.CopyKkex(x, ext, "coord", store, store);
             KkexImport.CopyObjects(x, card.Clothes, "ChaFileClothes", "coord", store);
             KkexImport.CopyObjects(x, card.Accessory, "ChaFileAccessory", "coord", store);
@@ -251,26 +255,14 @@ namespace HS2Next.Import
 
             NegativeZeros(x, null, null, null, card.Clothes, card.Accessory);
             var now = Options.Now;
-            c.Import = Provenance("hs2.coord", fileName, data, now, card.Version, how, card.Resolve);
+            c.Import = Provenance("hs2.coord", fileName, data, x.Sha256, now, card.Version, how, card.Resolve);
             c.CreatedUtc = now;
             c.LoadedManifest = RequiresSeed(x, card.Resolve);
             report.Count("accessory.slots", coord.Accessories.Count);
+            report.Milliseconds = sw.Elapsed.TotalMilliseconds;
             if (Options.Thumbnails != null) c.Thumbnail = Thumbnail(report, () => Options.Thumbnails.RenderCoord(c));
             res.Container = c;
-            report.Milliseconds = sw.Elapsed.TotalMilliseconds;
             return res;
-        }
-
-        // ===================================================================================== either kind
-
-        /// <summary>Imports a character or coordinate card by its marker (the other marker routes to the other importer).
-        /// Exactly one of the two results is set; a file that is no card gives a character result with the error.</summary>
-        public (CharaImportResult chara, CoordImportResult coord) ImportFile(string path)
-        {
-            var data = File.ReadAllBytes(path);
-            return Hs2Header.Detect(data) == Hs2SourceKind.Coord
-                ? ((CharaImportResult)null, ImportCoord(data, Path.GetFileName(path), path))
-                : (ImportChara(data, Path.GetFileName(path), path), (CoordImportResult)null);
         }
 
         // ===================================================================================== scene hook (2.2 CharaImport)
@@ -323,7 +315,7 @@ namespace HS2Next.Import
 
         ImportContext NewContext(ImportReport report, byte[] data, ResStore res) => new ImportContext
         {
-            Report = report, Raw = new RawReader(report), Catalog = Resolve, Res = res, Sha256 = ResStore.Sha256Hex(data),
+            Report = report, Raw = new RawReader(report), Res = res, Sha256 = ResStore.Sha256Hex(data),
         };
 
         static bool Reject(Hs2Header h, Hs2SourceKind want, ImportReport report)
@@ -414,7 +406,7 @@ namespace HS2Next.Import
             if (total > 0) x.Report.Info("float.negativeZero", "", "−0 values normalised to +0", total);
         }
 
-        ImportProvenance Provenance(string from, string fileName, byte[] data, DateTime now, string hs2Version, string coordSex, List<Card.ResolveInfo> resolve)
+        ImportProvenance Provenance(string from, string fileName, byte[] data, string sha256, DateTime now, string hs2Version, string coordSex, List<Card.ResolveInfo> resolve)
         {
             var guids = new List<string>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -426,7 +418,7 @@ namespace HS2Next.Import
             guids.Sort(GuidOrder.Instance);
             return new ImportProvenance
             {
-                From = from, FileName = fileName ?? "", Sha256 = ResStore.Sha256Hex(data), FileSize = data.LongLength, ImportedUtc = now,
+                From = from, FileName = fileName ?? "", Sha256 = sha256, FileSize = data.LongLength, ImportedUtc = now,
                 Importer = ImporterVersion, Hs2Version = hs2Version ?? "", CoordSex = coordSex, SideloaderGuids = guids,
             };
         }

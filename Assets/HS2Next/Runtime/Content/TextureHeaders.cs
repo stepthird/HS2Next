@@ -102,7 +102,11 @@ namespace HS2Next.Content
             return n;
         }
 
-        /// <summary>Bytes of the first <paramref name="mips"/> levels of a known format, or -1.</summary>
+        /// <summary>Whether <see cref="ChainSize"/> knows the format's block layout.</summary>
+        internal static bool IsKnownFormat(int f) => Formats.ContainsKey(f);
+
+        /// <summary>Bytes of the first <paramref name="mips"/> levels of a known format, or -1. The sum saturates at
+        /// long.MaxValue (sizes no GPU accepts), so it agrees with the unbounded integers of Tools/texguard_repair.py.</summary>
         public static long ChainSize(int w, int h, int format, int mips)
         {
             if (!Formats.TryGetValue(format, out var f)) return -1;
@@ -110,10 +114,14 @@ namespace HS2Next.Content
             for (int i = 0; i < mips; i++)
             {
                 int mw = Math.Max(1, w >> i), mh = Math.Max(1, h >> i);
-                total += f.bw == 1 ? (long)mw * mh * f.bpb : (long)((mw + 3) / 4) * ((mh + 3) / 4) * f.bpb;
+                long lv = f.bw == 1 ? SatMul(SatMul(mw, mh), f.bpb) : SatMul(SatMul(((long)mw + 3) / 4, ((long)mh + 3) / 4), f.bpb);
+                total = lv > long.MaxValue - total ? long.MaxValue : total + lv;
             }
             return total;
         }
+
+        // a * b for operands >= 0, saturating at long.MaxValue
+        static long SatMul(long a, long b) => a != 0 && b > long.MaxValue / a ? long.MaxValue : a * b;
 
         /// <summary>Why Unity 6 must not upload a texture with this header, or null (the census' classes).</summary>
         public static string Defect(TextureHeader h)
@@ -174,7 +182,7 @@ namespace HS2Next.Content
             }
             catch (Exception e)
             {
-                return new BundleTextureHeaders { Error = e.GetType().Name + ": " + e.Message, Lzma = e.Message.IndexOf("LZMA", StringComparison.Ordinal) >= 0, Malformed = IsStructural(e) };
+                return new BundleTextureHeaders { Error = e.GetType().Name + ": " + e.Message, Lzma = e.Message.IndexOf("LZMA", StringComparison.Ordinal) >= 0, Malformed = TextureCheck.IsStructural(e) };
             }
         }
 
@@ -223,25 +231,15 @@ namespace HS2Next.Content
             catch (Exception e)
             {
                 r.Error = e.GetType().Name + ": " + e.Message;
-                r.Malformed = IsStructural(e);
+                r.Malformed = TextureCheck.IsStructural(e);
                 r.ByName = null;
             }
             return r;
         }
 
-        // A parse error that says the bundle itself is broken (as opposed to a layout this reader does not know).
-        static bool IsStructural(Exception e)
-        {
-            if (!(e is Hs2SerializedFileException)) return false;
-            string m = e.Message;
-            foreach (var k in new[] { "outside the", "truncated", "past the", "in no block", "header size", "malformed", "lzma: " })
-                if (m.IndexOf(k, StringComparison.Ordinal) >= 0) return true;
-            return false;
-        }
-
         // Serialized files carry node flag 4; older writers leave every node's flags 0, so there a name without an extension
         // counts too (the pre-upload check's rule). An empty node holds nothing to read.
-        static bool IsSerialized(Hs2BundleFile b, Hs2BundleNode n)
+        internal static bool IsSerialized(Hs2BundleFile b, Hs2BundleNode n)
         {
             if (n.Size <= 0) return false;
             if ((n.Flags & 4) != 0) return true;
@@ -314,7 +312,7 @@ namespace HS2Next.Content
             r.Skip((long)preload * (wide ? 12 : 8));
             int n = r.I32();
             if (n < 0 || n > 10000000) throw new Hs2SerializedFileException("container size " + n);
-            var list = new List<(string, int, long)>(n);
+            var list = new List<(string, int, long)>(Math.Min(n, (r.Length - r.Position) / 4));
             for (int i = 0; i < n; i++)
             {
                 string key = r.AlignedString();

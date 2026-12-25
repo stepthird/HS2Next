@@ -2,7 +2,7 @@
 // the block, the history and the widgets; no pixel is read.
 //   WY10  the panel at widths 360 and 300 in the three languages: its controls within the region
 //   WY11  every row edits and its default button goes back; one entry per drag; Esc takes a drag back; a shape drag previews and commits once; a typed value; the run buttons, the order,
-//         the presets, keep; a kept stain takes no edit; «Pick origin» through the tool; the marker in the view and not in a capture; a closed panel reads nothing; «Open in panel»
+//         the presets, keep; a kept stain takes no edit; «Pick origin» through the tool; the marker in the view and not in a capture; a closed panel reads nothing, draws no marker; «Open in panel»
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -365,6 +365,11 @@ public static partial class WetTest
         ui.Session.Set(tA, "transform.pos", new Vec3(0, 10, 0), UiContext.User());
         yield return PFrames(30);
         Check("a closed panel reads nothing", !WetUiModule.PanelShown(ui) && panel.Reads == reads, panel.Reads - reads + " reads");
+        bool m0 = ui.Ops.WetShowMarker;
+        ui.Ops.WetShowMarker = true;
+        TRender();
+        Check("a closed panel draws no marker", Tools.LastDrawn == 0, Tools.LastDrawn.ToString());
+        ui.Ops.WetShowMarker = m0;
 
         // the section of the State tab
         ui.Shell.ResetLayout();

@@ -96,6 +96,8 @@ public static partial class RagdollTest
     const double LookBar = 1e-5;
     /// <summary>Under this a chain's bones are at rest, in units a frame.</summary>
     const float ChainRest = 0.01f;
+    /// <summary>Frames a chain must stay under <see cref="ChainRest"/> a frame to count as at rest.</summary>
+    const int ChainQuiet = 30;
     /// <summary>How a run ends in <see cref="RB12OnRun"/>.</summary>
     enum Ending { AtOnce, AtOnceNoReset, Blended, TwinReset }
 
@@ -211,7 +213,7 @@ public static partial class RagdollTest
             }
             double angle = c.Bones.Max(i => Deg(body[at - 1].R[i], twin[at - 1].R[i]));
             double place = c.Bones.Max(i => (double)(body[at - 1].W[i] - twin[at - 1].W[i]).magnitude);
-            bool rest = stop < at;
+            bool rest = stop <= at - ChainQuiet;
             if (!rest) e.Never++;
             if (rest && angle <= 0.01) e.Rest++; else e.Outside++;
             if (rest && angle > 0.01) e.Off.Add($"{c.Name}: at rest from frame {stop}, {angle:G4} degrees and {place:G4} units from the twin at frame {at}");
@@ -236,7 +238,7 @@ public static partial class RagdollTest
         var n = Chains(twin, skip, chains, at);
         Measure($"RB14 {what}, {chains.Count} chains at frame {at}, against the twin with the reset: {e.Line}");
         Measure($"RB14 {what}, against the plain twin, information: {p.Outside} of {chains.Count} outside .01 degrees: {string.Join("; ", p.Off)}");
-        Check(what + $": every chain at rest and within .01 degrees of the twin with the same reset by frame {at}", e.Outside == 0 && chains.Count > 0, $"{e.Rest} of {chains.Count}");
+        Check(what + $": every chain at rest, the last {ChainQuiet} frames quiet, and within .01 degrees of the twin with the same reset by frame {at}", e.Outside == 0 && chains.Count > 0, $"{e.Rest} of {chains.Count}");
         Check(what + ": Present: the body stood at least 10 from its pose", stood >= 10f, stood.ToString("F2"));
         Info($"{what}: with no reset {n.Outside} of {chains.Count} chains outside the bar: {string.Join("; ", n.Off)}");
         if (n.Outside > 0) noReset.Add($"{name}, {pose.Name}");
@@ -274,7 +276,7 @@ public static partial class RagdollTest
         const int at = 300;
         var e = Chains(reference, run, chains, at);
         Measure($"RB14 {what}, {chains.Count} chains at frame {at}: {e.Line}");
-        Check(what + $": every chain at rest and within .01 degrees of the reference by frame {at}", e.Outside == 0 && chains.Count > 0, $"{e.Rest} of {chains.Count}{(e.Off.Count > 0 ? ": " + string.Join("; ", e.Off) : "")}{(e.Never > 0 ? ", " + e.Never + " not at rest" : "")}");
+        Check(what + $": every chain at rest, the last {ChainQuiet} frames quiet, and within .01 degrees of the reference by frame {at}", e.Outside == 0 && chains.Count > 0, $"{e.Rest} of {chains.Count}{(e.Off.Count > 0 ? ": " + string.Join("; ", e.Off) : "")}{(e.Never > 0 ? ", " + e.Never + " not at rest" : "")}");
     }
 
     // a body that stays or comes back: its head is physics. The bar is at rest by frame 300; the difference is printed, a numbered WARN above 1 degree
@@ -283,7 +285,7 @@ public static partial class RagdollTest
         const int at = 300;
         var e = Chains(reference, run, chains, at);
         Measure($"RB14 {what}, {chains.Count} chains at frame {at}, against {against}: {e.Line}");
-        Check(what + $": every chain at rest by frame {at}", e.Never == 0 && chains.Count > 0, $"{chains.Count - e.Never} of {chains.Count}");
+        Check(what + $": every chain at rest, the last {ChainQuiet} frames quiet, by frame {at}", e.Never == 0 && chains.Count > 0, $"{chains.Count - e.Never} of {chains.Count}");
         foreach (var off in e.Wide) Warn($"RB14C {what}, {off}");
     }
 
@@ -353,7 +355,7 @@ public static partial class RagdollTest
         var run = PathRun(rel, sex, pose, 300, what + ": the undo", (h, k, r) =>
         {
             Preset(h, k, RagdollPreset.Limp);
-            var res = h.Part.Build(k, ExecuteOptions.From(CommandSource.User));
+            h.Part.Build(k, ExecuteOptions.From(CommandSource.User));
             var b = h.Part.BodyOf(k);
             b.Push(b.Part("chest"), new Vector3(0f, 0f, -800f));
             h.Frames(30);
@@ -382,7 +384,7 @@ public static partial class RagdollTest
         var e = Chains(twin, body, chains, at);
         Measure($"RB14 {what}, {chains.Count} chains at frame {at}: {e.Line}");
         foreach (var off in e.Off) Warn($"RB14B {name}, {pose.Name}, {off}");
-        Check(what + $": every chain comes to rest by frame {at}", e.Never == 0 && chains.Count > 0, $"{e.Never} of {chains.Count} not at rest");
+        Check(what + $": every chain comes to rest, the last {ChainQuiet} frames quiet, by frame {at}", e.Never == 0 && chains.Count > 0, $"{e.Never} of {chains.Count} not at rest");
     }
 
     static void RB14()

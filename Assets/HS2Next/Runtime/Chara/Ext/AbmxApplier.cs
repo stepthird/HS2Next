@@ -81,6 +81,9 @@ namespace HS2Next.Chara.Ext
             var applier = ctx.Root.GetComponent<BoneModifierApplier>();
             if (!applier) applier = ctx.Root.AddComponent<BoneModifierApplier>();
             applier.AddRange(list);
+            // While the nipples are flat, a re-created component keeps the nipple bones left out.
+            var shape = ctx.BodyShape;
+            if (shape != null && shape.NippleFlat) applier.SetSuppressed(shape.NippleBones);
             applier.Apply();
             if (!options.BoneModifierComponent) Object.DestroyImmediate(applier);
             else ctx.Bones = applier;
@@ -107,7 +110,7 @@ namespace HS2Next.Chara.Ext
             for (int i = 0; i < t.childCount; i++)
             {
                 var c = t.GetChild(i);
-                if (skip != null && (skip.Contains(c) || c.name.StartsWith("chaF_") || c.name.StartsWith("chaM_"))) continue;
+                if (skip != null && (skip.Contains(c) || c.name.StartsWith("chaF_", System.StringComparison.Ordinal) || c.name.StartsWith("chaM_", System.StringComparison.Ordinal))) continue;
                 Collect(c, d, skip);
             }
         }

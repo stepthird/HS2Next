@@ -23,7 +23,7 @@ only applies. Order, hooks and options are summarised in `Runtime/Chara/README.m
 | `MaterialEditorShaders.cs` | MaterialEditor's shader registry: the manifests' `<Shader>` declarations of the loaded zipmods (later wins, cached by zipmod stamp) and the declared copy of a name, loaded through the catalog |
 | `OverlayCompositor.cs` | GPU compositing (`ApplyOverlay`, skin pass with under / over layers, render-texture resize) |
 | `Resources/HS2NextOverlayComposite.shader` | `Hidden/HS2Next/OverlayComposite`, the overlay blend (Default / LinearAlpha, override) |
-| `ExtTextures.cs` | decoding of embedded PNG / JPEG with a reference-counted SHA-1 cache; PNG / JPEG header sizes |
+| `ExtTextures.cs` | decoding of embedded PNG / JPEG with a reference-counted SHA-1 cache; PNG / JPEG header sizes; one texture per distinct wrap / filter / aniso of a cached image (`WithSampler`, a GPU copy of the decoded texture, not a second decode) |
 | `CharaExtResources.cs` | component on the root: releases the character's `ExtTextures` references on destroy |
 
 Push-up has no module: the decoded data is stored on `CharaContext.PushUp` and the effect stays off.
@@ -54,7 +54,10 @@ Push-up has no module: the decoded data is stored on `CharaContext.PushUp` and t
 Memory. Card skin images stay encoded on the `SkinLayer` and are decoded only for the duration of a rebuild, then released.
 KCOX images are released right after compositing. MaterialEditor textures are decoded lazily (only for edits whose material
 and property exist), mipmapped and non-readable, and held by the character's `CharaExtResources` until the root is
-destroyed; identical bytes share one texture across characters (SHA-1 cache, reference-counted). Grown render textures: a
+destroyed; identical bytes share one texture across characters (SHA-1 cache, reference-counted). MaterialEditor
+`RecalculateNormals` mesh copies are held per object in the MaterialEditor cache: the object's next structural pass that makes a
+new copy of it, or a swap, destroys the previous copies no renderer draws, and `CharaContext.ReleaseOwnedMeshes` destroys the rest with the
+content (`CharaContext.OwnedMeshes` stays the breast-normal copies). Grown render textures: a
 4096² face texture is 85 MB with mips, a 6144² body texture 192 MB.
 
 Without a graphics device (`-nographics`) nothing is drawn: images are still decoded and counted, and render-texture growth
@@ -84,8 +87,11 @@ unknown shaders, properties absent from the fitted URP shader, missing material 
   binding. This holds for the face as well, where HS2 does not re-apply the edits after rebuilding the face texture.
 - KCOX render-texture growth scales the finished colour result into the larger texture. The plugin re-runs the colour pass
   at the larger size.
-- MaterialEditor textures: one decoded texture per image. Wrap, filter and aniso are copied from the first texture it
-  replaces, and every later use shares them. The plugin blits each image into a render texture of its own; here the
+- MaterialEditor textures: one decoded texture per image. Wrap, filter and aniso are copied from the texture it replaces on
+  each material; a material whose replaced texture has other settings than the decoded one carries gets a texture of the
+  same image and name with those (`ExtTextures.WithSampler`, one per distinct settings: a GPU copy of the decoded texture with
+  all its mip levels, so the image is decoded once; without a graphics device a texture of the same size, format and mips
+  without pixels, as the decoded one holds none there); materials with equal settings share one. The plugin blits each image into a render texture of its own; here the
   `Texture2D` is used directly. Decoding is sRGB for all properties, as the plugin does, so normal maps are sampled as
   stored. `MaterialEditorLinearNormals` decodes Bump / Normal properties linear instead.
 - MaterialEditor shaders: the registry's per-shader `<Property DefaultValue>` writes are not reproduced. The fitted shaders
@@ -96,15 +102,14 @@ unknown shaders, properties absent from the fitted URP shader, missing material 
 - The card's uncensor selection is kept as data only: the official build applies no body, part or bone of it, and a
   character keeps the body's own bone chain.
 - KSOX eye / eyebrow / eyeline types (5-30): counted as skipped. No card on the reference install has one. KCOX
-  `Colormask_`, `Pattern_` and `Override_` ids: skipped (none on the reference install). `TextureSizeOverride` is honoured
-  for growth only.
+  `Colormask_`, `Pattern_` and `Override_` ids: ignored, not counted and not logged (the per-kind pass takes only the
+  eight main ids; none on the reference install). `TextureSizeOverride` is honoured for growth only.
 - MaterialEditor: projector edits, cubemaps, texture animation (the first texture is shown), "CorrectTongue", the alpha-mask
   copy to the plugin's material copies, and re-application after clothes-state changes (there are none at build time).
   Shaders without a fitted URP replacement (Hanmen/*, Fur 20 B, eye_shader, FX/Hologram Effect, AIT/main standard2, ...) are
   kept as the item's current shader; their properties are then mostly absent from it ("property not on the shader").
 - Push-up effects; Additional Accessory Controls' AdvancedParent, CharacterAccessory, AutoMatchBackHairColor and
-  re-evaluation after clothes-state changes; dynamic-bone simulation and the particle rebuild after DynamicBoneEditor
-  writes; ABMX bust gravity; the per-coordinate data of coordinate cards.
+  re-evaluation after clothes-state changes; ABMX bust gravity; the per-coordinate data of coordinate cards.
 
 ## Verification (CardImportTest, -nographics, on the reference install)
 

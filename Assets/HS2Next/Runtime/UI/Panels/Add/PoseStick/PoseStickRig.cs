@@ -35,8 +35,6 @@ namespace HS2Next.UI.Panels
         public bool FkApplied, IkApplied;
         /// <summary>The IK conversion's scale (1, 10; 0 = rejected / none).</summary>
         public int IkScale;
-        /// <summary>FK values written (applied groups only).</summary>
-        public int FkWritten;
         /// <summary>The import's IK conversion on this skeleton (null when the file has no enableIK).</summary>
         public PoseIkResult Ik;
         /// <summary>The IK step's solve (reach clamps, residuals), or null.</summary>
@@ -80,27 +78,37 @@ namespace HS2Next.UI.Panels
             rows = fkRows ?? new FkRow[0];
             // the transforms from the rest data, under a hidden root standing for the character root
             Root = new GameObject("HS2Next pose stick rig " + (sex == 0 ? "m" : "f")) { hideFlags = HideFlags.HideAndDontSave };
-            transforms = new Transform[rest.Count];
-            for (int i = 0; i < rest.Count; i++)
+            // a build that throws destroys the hidden tree before the exception leaves (the caller only records the problem)
+            try
             {
-                var go = new GameObject(rest.Names[i]) { hideFlags = HideFlags.HideAndDontSave };
-                var t = go.transform;
-                int p = rest.Parents[i];
-                t.SetParent(p < 0 ? Root.transform : transforms[p], false);
-                transforms[i] = t;
-                if (!bones.ContainsKey(rest.Names[i])) bones[rest.Names[i]] = t;
+                transforms = new Transform[rest.Count];
+                for (int i = 0; i < rest.Count; i++)
+                {
+                    var go = new GameObject(rest.Names[i]) { hideFlags = HideFlags.HideAndDontSave };
+                    var t = go.transform;
+                    int p = rest.Parents[i];
+                    t.SetParent(p < 0 ? Root.transform : transforms[p], false);
+                    transforms[i] = t;
+                    if (!bones.ContainsKey(rest.Names[i])) bones[rest.Names[i]] = t;
+                }
+                ResetToRest();
+                for (int j = 0; j < StickJoints.Count; j++)
+                    if (StickJoints.Bones[j] != null) bones.TryGetValue(StickJoints.Bones[j], out jointBones[j]);
+                Fk = FkBoneTable.Discover(new FkDiscovery { Root = Root.transform, BodyBones = bones, Female = sex != 0, Rows = rows }, log);
+                fkStage = new FkStage(Fk) { Enabled = true };
+                IkBones = IkBones.Discover(bones, Root.transform);
+                ikBody = BodyOf();
+                map = PoseImport.MapFor(rows, null, new PoseImportOptions().AiBreastRemap);
+                var rp = Read();
+                headUnit = rp.HeadUnit;
+                restHeight = rp.RestHeight;
             }
-            ResetToRest();
-            for (int j = 0; j < StickJoints.Count; j++)
-                if (StickJoints.Bones[j] != null) bones.TryGetValue(StickJoints.Bones[j], out jointBones[j]);
-            Fk = FkBoneTable.Discover(new FkDiscovery { Root = Root.transform, BodyBones = bones, Female = sex != 0, Rows = rows }, log);
-            fkStage = new FkStage(Fk) { Enabled = true };
-            IkBones = IkBones.Discover(bones, Root.transform);
-            ikBody = BodyOf();
-            map = PoseImport.MapFor(rows, null, new PoseImportOptions().AiBreastRemap);
-            var rp = Read();
-            headUnit = rp.HeadUnit;
-            restHeight = rp.RestHeight;
+            catch
+            {
+                Kill(Root);
+                Root = null;
+                throw;
+            }
         }
 
         /// <summary>
@@ -285,8 +293,6 @@ namespace HS2Next.UI.Panels
             {
                 fkStage.WriteApplied();
                 info.FkApplied = true;
-                for (int g = 0; g < FkGroupInfo.Count; g++)
-                    if (fkStage.Applied[g]) foreach (var b in Fk.Of((FkGroup)g)) if (b.HasValue && b.Used && b.Bone) info.FkWritten++;
             }
             // IK on the FK base: the stage of the app (latch, snapshots of missing targets, the solver), one step
             if (plan.IkEnabled)

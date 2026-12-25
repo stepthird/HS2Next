@@ -1,4 +1,4 @@
-// Map audio until Phase 3.6 (M9, M13): every AudioSource of the map scene is stopped and
+// Map audio is not played (deferred, M9, M13): every AudioSource of the map scene is stopped and
 // disabled at post-load step 3 (HS2 plays its env loops on awake; MapEnvSetting's mixer routing is ignored).
 // The FMOD "Cannot create FMOD::Sound instance ... File not found" lines: vanilla map clips keep their sample data outside
 // the bundle, m_Resource.m_Source = "../abdata/studio/map/<bundle>.resource". Measured (MapTest.RunAudioProbe):
@@ -8,7 +8,7 @@
 // HS2Next provides that path as a directory junction → <hs2Root>/abdata (setting mapAudioLink, default false; never a copy,
 // never replacing an existing file or folder): in a player next to its data folder; in the Editor only with the setting
 // maps.audioLinkEditor (default false), because the Editor's place is outside the project (the parent of the project
-// folder). Without the junction the clips stay unloaded (sources are off until 3.6) and map.envAudioUnavailable counts
+// folder). Without the junction the clips stay unloaded (the sources are off) and map.envAudioUnavailable counts
 // them. EnsureLink runs once per process before the first map load. Removing a link never recurses (rmdir without /s).
 using System;
 using System.Collections.Generic;
@@ -92,9 +92,6 @@ namespace HS2Next.Scenes.Runtime
             if (!Directory.Exists(target)) return LinkState = "no abdata in hs2Root";
             return LinkState = CreateJunction(LinkPath, target);
         }
-
-        /// <summary>Forgets the once-per-process guard (tests).</summary>
-        public static void ResetLinkGuard() { tried = false; LinkState = "not tried"; }
 
         /// <summary>A directory junction <paramref name="link"/> → <paramref name="target"/> unless <paramref name="link"/>
         /// exists (file, folder or link). Windows only (mklink /J needs no elevation).</summary>

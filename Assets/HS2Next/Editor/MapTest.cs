@@ -42,7 +42,7 @@ public static partial class MapTest
     static readonly Dictionary<string, (int pass, int fail, int warn)> perTest = new Dictionary<string, (int, int, int)>();
     static string current = "setup";
     static readonly List<string> exceptions = new List<string>();
-    static string[] only;
+    static TestOnly only;
     static readonly List<Object> made = new List<Object>();
 
     static void Check(string name, bool ok, string detail = "")
@@ -108,7 +108,7 @@ public static partial class MapTest
     static void Begin()
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perTest.Clear(); exceptions.Clear();
-        only = OnlyArgs();
+        only = TestOnly.Of(OnlyArgs());
         Directory.CreateDirectory(OutDir);
         Application.logMessageReceived += OnLog;
     }
@@ -116,6 +116,7 @@ public static partial class MapTest
     static string End(string file, string title, Stopwatch sw)
     {
         Application.logMessageReceived -= OnLog;
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal))

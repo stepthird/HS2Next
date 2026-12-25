@@ -10,8 +10,11 @@
 //   TO4  the owner's release restores every channel (the pose, colours, face, animation, camera, depth of field of before);
 //        300 ticks of play leave the model untouched (no change batch, no history change, version and dirty flag unchanged)
 //   TO5  a character rebuild (chara.change) keeps and re-applies its slots; delete -> TargetExists false, undo -> shown again;
-//        a forgotten node's slots and a new scene's are released
+//        animation time, row, speed, face and light colour slots released or changed while their node is buried show
+//        correctly after the undo; a forgotten node's slots and a new scene's are released
 //   TO7  the save capture keeps chara.anime.time of a character with an animation slot and the look of one with an FK slot
+//   TO8  a row slot whose row does not resolve (not effective): a model row edit shows at once and stays after the release;
+//        a resolving row slot still holds its row over the model's
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -33,8 +36,9 @@ public static partial class TimelineTest
         {
             Group("TO3", "every channel applied (all_types on BR-Chan, HERO107, an item, a light)", TO3);
             Group("TO4", "release restores each channel; play leaves the model untouched", TO4);
-            Group("TO5", "rebuild, delete / undo, forget and scene.new", TO5);
+            Group("TO5", "rebuild, delete / undo (also slots released or changed while buried), forget and scene.new", TO5);
             Group("TO7", "the save-capture exclusions", TO7);
+            Group("TO8", "a row slot whose row does not resolve: a model row edit shows at once and stays after the release", TO8);
         }
         finally
         {
@@ -146,42 +150,51 @@ public static partial class TimelineTest
     {
         if (ofix != null) return ofix;
         var f = new OFix { H = NewHost(0x0f0e0d0c0b0aUL) };
-        var h = f.H;
-        f.A = (string)h.Ok(new { cmd = "chara.load", path = femaleRel, sex = "female" }, "fixture: chara.load BR-Chan").Key();
-        f.B = (string)h.Ok(new { cmd = "chara.load", path = maleRel, sex = "male" }, "fixture: chara.load HERO107").Key();
-        f.P = (string)h.Ok(new { cmd = "item.add", no = 399 }, "fixture: item.add 399").Key();
-        f.L = (string)h.Ok(new { cmd = "light.add", no = 0, pos = new[] { 0, 12, 3 } }, "fixture: light.add 0").Key();
-        f.RefItem = (string)h.Ok(new { cmd = "item.add", no = 399, pos = new[] { 0, 0, -20 } }, "fixture: the reference item").Key();
-        f.RefLight = (string)h.Ok(new { cmd = "light.add", no = 0, pos = new[] { 0, 12, -20 } }, "fixture: the reference light").Key();
-        h.Ok(new { cmd = "obj.transform", key = f.B, pos = new[] { 5, 0, 0 } }, "fixture: HERO107 at (5, 0, 0)");
-        h.Ok(new { cmd = "chara.anime", key = f.A, group = 19, category = 0, no = 0, speed = 0 }, "fixture: BR-Chan Idle_00 at speed 0");
-        h.Ok(new { cmd = "chara.anime", key = f.B, group = 11, category = 5, no = 0, speed = 0 }, "fixture: HERO107 dance_00 at speed 0");
-        h.Ok(new { cmd = "fk.enable", key = f.A, on = true }, "fixture: FK on (BR-Chan)");
-        h.Ok(new { cmd = "fk.enable", key = f.A, groups = new[] { "Body", "Neck" }, on = true }, "fixture: FK groups Body and Neck (BR-Chan)");
-        h.Frames(3);
-        f.ItemPrint = ItemPrint(h, f.P);
-        f.LightPrint = LightPrint(h, f.L);
-        f.NeckBefore = Bone(h, f.A, "cf_J_Neck").localRotation;
-        f.ArmBefore = Bone(h, f.A, "cf_J_ArmUp00_R").localRotation;
-        // the composition with its placeholders
-        string json = File.ReadAllText(Path.Combine(ContentSettings.ProjectRoot, "Tests", "Timeline", "compositions", "all_types.json"));
-        json = json.Replace("\"$a\"", "\"" + f.A + "\"").Replace("\"$b\"", "\"" + f.B + "\"").Replace("\"$p\"", "\"" + f.P + "\"").Replace("\"$l\"", "\"" + f.L + "\"");
-        var root = JObject.Parse(json);
-        float duration = root.Value<float>("duration");
-        var warnings = new List<string>();
-        var doc = new TimelineDocument
+        try
         {
-            Duration = duration,
-            Loop = root.Value<bool?>("loop") ?? true,
-            Tracks = TimelineBuildInput.ParseTracks(root["tracks"], duration, new BuildHost(h), new CountingIdSource(77), false, warnings),
-        };
-        Check("fixture: all_types parses (15 tracks)", doc.Tracks.Count == 15, doc.Tracks.Count + " tracks; " + string.Join("; ", warnings));
-        f.Compiled = TimelineCompiler.Compile(doc);
-        f.Sink = new LayerSink(h.Rt);
-        f.Player = new TimelinePlayer(f.Sink);
-        f.Player.SetTimeline(f.Compiled);
-        ofix = f;
-        return f;
+            var h = f.H;
+            f.A = (string)h.Ok(new { cmd = "chara.load", path = femaleRel, sex = "female" }, "fixture: chara.load BR-Chan").Key();
+            f.B = (string)h.Ok(new { cmd = "chara.load", path = maleRel, sex = "male" }, "fixture: chara.load HERO107").Key();
+            f.P = (string)h.Ok(new { cmd = "item.add", no = 399 }, "fixture: item.add 399").Key();
+            f.L = (string)h.Ok(new { cmd = "light.add", no = 0, pos = new[] { 0, 12, 3 } }, "fixture: light.add 0").Key();
+            f.RefItem = (string)h.Ok(new { cmd = "item.add", no = 399, pos = new[] { 0, 0, -20 } }, "fixture: the reference item").Key();
+            f.RefLight = (string)h.Ok(new { cmd = "light.add", no = 0, pos = new[] { 0, 12, -20 } }, "fixture: the reference light").Key();
+            h.Ok(new { cmd = "obj.transform", key = f.B, pos = new[] { 5, 0, 0 } }, "fixture: HERO107 at (5, 0, 0)");
+            h.Ok(new { cmd = "chara.anime", key = f.A, group = 19, category = 0, no = 0, speed = 0 }, "fixture: BR-Chan Idle_00 at speed 0");
+            h.Ok(new { cmd = "chara.anime", key = f.B, group = 11, category = 5, no = 0, speed = 0 }, "fixture: HERO107 dance_00 at speed 0");
+            h.Ok(new { cmd = "fk.enable", key = f.A, on = true }, "fixture: FK on (BR-Chan)");
+            h.Ok(new { cmd = "fk.enable", key = f.A, groups = new[] { "Body", "Neck" }, on = true }, "fixture: FK groups Body and Neck (BR-Chan)");
+            h.Frames(3);
+            f.ItemPrint = ItemPrint(h, f.P);
+            f.LightPrint = LightPrint(h, f.L);
+            f.NeckBefore = Bone(h, f.A, "cf_J_Neck").localRotation;
+            f.ArmBefore = Bone(h, f.A, "cf_J_ArmUp00_R").localRotation;
+            // the composition with its placeholders
+            string json = File.ReadAllText(Path.Combine(ContentSettings.ProjectRoot, "Tests", "Timeline", "compositions", "all_types.json"));
+            json = json.Replace("\"$a\"", "\"" + f.A + "\"").Replace("\"$b\"", "\"" + f.B + "\"").Replace("\"$p\"", "\"" + f.P + "\"").Replace("\"$l\"", "\"" + f.L + "\"");
+            var root = JObject.Parse(json);
+            float duration = root.Value<float>("duration");
+            var warnings = new List<string>();
+            var doc = new TimelineDocument
+            {
+                Duration = duration,
+                Loop = root.Value<bool?>("loop") ?? true,
+                Tracks = TimelineBuildInput.ParseTracks(root["tracks"], duration, new BuildHost(h), new CountingIdSource(77), false, warnings),
+            };
+            Check("fixture: all_types parses (15 tracks)", doc.Tracks.Count == 15, doc.Tracks.Count + " tracks; " + string.Join("; ", warnings));
+            f.Compiled = TimelineCompiler.Compile(doc);
+            f.Sink = new LayerSink(h.Rt);
+            f.Player = new TimelinePlayer(f.Sink);
+            f.Player.SetTimeline(f.Compiled);
+            ofix = f;
+            return f;
+        }
+        catch
+        {
+            // the fixture is kept (and later disposed) only once it is complete: dispose the host of a failed build here
+            f.Dispose();
+            throw;
+        }
     }
 
     // ------------------------------------------------------------ readers
@@ -216,15 +229,6 @@ public static partial class TimelineTest
         if (l?.Light == null) return "not built";
         var o = HS2Next.BundleLights.OriginalOf(l.Light);
         return l.Light.color.ToString("R") + " i " + l.Light.intensity.ToString("R") + (o ? " orig " + o.Color.ToString("R") : "");
-    }
-
-    static double Angle(Quaternion a, Quaternion b)
-    {
-        double dot = Math.Abs((double)a.x * b.x + (double)a.y * b.y + (double)a.z * b.z + (double)a.w * b.w);
-        double na = Math.Sqrt((double)a.x * a.x + (double)a.y * a.y + (double)a.z * a.z + (double)a.w * a.w);
-        double nb = Math.Sqrt((double)b.x * b.x + (double)b.y * b.y + (double)b.z * b.z + (double)b.w * b.w);
-        dot /= Math.Max(na * nb, 1e-30);
-        return dot >= 1 ? 0 : 2 * Math.Acos(dot) * 180 / Math.PI;
     }
 
     static Quaternion Q(TimelineQuat q) => new Quaternion((float)q.X, (float)q.Y, (float)q.Z, (float)q.W);
@@ -262,7 +266,7 @@ public static partial class TimelineTest
             maxPos = Math.Max(maxPos, dp);
             if (!Has(f, f.B, "transform.pos") || dp > 1e-5) Note($"t {t}: $b pos {h.Rt.HolderOf(f.B).localPosition:F6} vs {V(pos):F6}");
             var rot = Last<TimelineQuat>(f, f.P, "transform.rot");
-            double dr = Angle(h.Rt.HolderOf(f.P).localRotation, Q(rot));
+            double dr = RotationCompare.Deg(h.Rt.HolderOf(f.P).localRotation, Q(rot));
             maxRot = Math.Max(maxRot, dr);
             if (dr > 0.01) Note($"t {t}: $p rot {dr:F4} deg");
             var sc = Last<TimelineVec3>(f, f.P, "transform.scale");
@@ -271,7 +275,7 @@ public static partial class TimelineTest
             if (ds > 1e-5) Note($"t {t}: $p scale {h.Rt.HolderOf(f.P).lossyScale:F6} vs {V(sc):F6}");
             // FK bone (Neck group on)
             var fk = Last<TimelineQuat>(f, f.A, "chara.fk.bones[\"cf_J_Neck\"]");
-            double dfk = Angle(Bone(h, f.A, "cf_J_Neck").localRotation, Q(fk));
+            double dfk = RotationCompare.Deg(Bone(h, f.A, "cf_J_Neck").localRotation, Q(fk));
             maxFk = Math.Max(maxFk, dfk);
             if (dfk > 0.01) Note($"t {t}: $a cf_J_Neck {dfk:F4} deg from the slot");
             // face
@@ -304,7 +308,7 @@ public static partial class TimelineTest
             var cam = Last<TimelineCameraValue>(f, null, "camera");
             var q = Q(cam.Rotation);
             var expect = V(cam.Target) + q * new Vector3(0f, 0f, -(float)cam.Dist);
-            double dcp = (view.Camera.transform.position - expect).magnitude, dcr = Angle(view.Camera.transform.rotation, q);
+            double dcp = (view.Camera.transform.position - expect).magnitude, dcr = RotationCompare.Deg(view.Camera.transform.rotation, q);
             maxCamPos = Math.Max(maxCamPos, dcp); maxCamRot = Math.Max(maxCamRot, dcr);
             if (dcp > 1e-4 || dcr > 0.01 || Math.Abs(view.Camera.fieldOfView - (float)cam.Fov) > 1e-4) Note($"t {t}: camera pos {dcp:E2} rot {dcr:F4} fov {view.Camera.fieldOfView}/{cam.Fov}");
             // depth of field
@@ -341,7 +345,7 @@ public static partial class TimelineTest
         var pose2 = Pose(h, f.B);
         float t2 = h.Rt.FindChara(f.B).Animation.NormalizedTime;
         double moved = 0;
-        foreach (var kv in pose1) if (pose2.TryGetValue(kv.Key, out var q2)) moved = Math.Max(moved, Angle(kv.Value, q2));
+        foreach (var kv in pose1) if (pose2.TryGetValue(kv.Key, out var q2)) moved = Math.Max(moved, RotationCompare.Deg(kv.Value, q2));
         Check("TO3 the time slot re-poses a character at speed 0 (a bone turns by more than 0.1 deg between two times)", moved > 0.1 && Math.Abs(t1 - 0.125f) < 1e-5 && Math.Abs(t2 - 0.5f) < 1e-5,
             $"max {moved:F3} deg; times {t1} / {t2}");
         f.H.Frames(5);
@@ -353,7 +357,7 @@ public static partial class TimelineTest
         h.Frames(2);
         var slot = h.Rt.Overrides.BoneWinner(f.A, "cf_J_Neck");
         Check("TO3 FK group off: the slot wins but is not effective", slot != null && slot.IsWinning && !slot.IsEffective, slot?.ToString());
-        Check("TO3 FK group off: the bone does not show the slot", Angle(Bone(h, f.A, "cf_J_Neck").localRotation, new Quaternion((float)slot[0], (float)slot[1], (float)slot[2], (float)slot[3])) > 0.01);
+        Check("TO3 FK group off: the bone does not show the slot", RotationCompare.Deg(Bone(h, f.A, "cf_J_Neck").localRotation, new Quaternion((float)slot[0], (float)slot[1], (float)slot[2], (float)slot[3])) > 0.01);
         // a bone the look leaves alone (the Body group off, the Timeline stopped: the model's animation at speed 0): the same
         // with and without a slot
         f.Player.Stop();
@@ -367,17 +371,11 @@ public static partial class TimelineTest
         arm.Release();
         h.Frames(2);
         var withoutSlot = Bone(h, f.A, "cf_J_ArmUp00_R").localRotation;
-        Check("TO3 FK group off: the bone = the model's (the same with and without the slot; not effective)", Angle(withSlot, withoutSlot) < 1e-4 && !armEffective,
-            $"{Angle(withSlot, withoutSlot):E2} deg, effective {armEffective}");
+        Check("TO3 FK group off: the bone = the model's (the same with and without the slot; not effective)", RotationCompare.Deg(withSlot, withoutSlot) < 1e-4 && !armEffective,
+            $"{RotationCompare.Deg(withSlot, withoutSlot):E2} deg, effective {armEffective}");
         h.Ok(new { cmd = "fk.enable", key = f.A, groups = new[] { "Body", "Neck" }, on = true }, "Body and Neck groups on again");
         f.Player.SetTimeline(f.Compiled);   // the released channel is driven again
         SeekFrame(f, 2.0);
-    }
-
-    static TimelineChannel FindChannel(OFix f, string node, string path)
-    {
-        foreach (var c in f.Player.Channels) if (c.NodeId == node && c.Path == path) return c;
-        return null;
     }
 
     static Dictionary<string, Quaternion> Pose(Host h, string chara)
@@ -421,10 +419,10 @@ public static partial class TimelineTest
         var tb = model.Find(f.B).Doc.Transform;
         Check("TO4 the node position is the model's again", (h.Rt.HolderOf(f.B).localPosition - UnityObjects.V(tb.Pos)).magnitude < 1e-6, h.Rt.HolderOf(f.B).localPosition.ToString("F6"));
         var tp = model.Find(f.P).Doc.Transform;
-        Check("TO4 the item rotation and scale are the model's again", Angle(h.Rt.HolderOf(f.P).localRotation, Quaternion.Euler(UnityObjects.V(tp.Rot))) < 1e-4 && (h.Rt.HolderOf(f.P).localScale - UnityObjects.V(tp.Scale)).magnitude < 1e-6);
+        Check("TO4 the item rotation and scale are the model's again", RotationCompare.Deg(h.Rt.HolderOf(f.P).localRotation, Quaternion.Euler(UnityObjects.V(tp.Rot))) < 1e-4 && (h.Rt.HolderOf(f.P).localScale - UnityObjects.V(tp.Scale)).magnitude < 1e-6);
         Check("TO4 the FK bone and the arm show the pose of before (the model's row at its stored time, speed 0)",
-            Angle(Bone(h, f.A, "cf_J_Neck").localRotation, f.NeckBefore) < 0.01 && Angle(Bone(h, f.A, "cf_J_ArmUp00_R").localRotation, f.ArmBefore) < 0.01,
-            $"neck {Angle(Bone(h, f.A, "cf_J_Neck").localRotation, f.NeckBefore):F4}, arm {Angle(Bone(h, f.A, "cf_J_ArmUp00_R").localRotation, f.ArmBefore):F4} deg");
+            RotationCompare.Deg(Bone(h, f.A, "cf_J_Neck").localRotation, f.NeckBefore) < 0.01 && RotationCompare.Deg(Bone(h, f.A, "cf_J_ArmUp00_R").localRotation, f.ArmBefore) < 0.01,
+            $"neck {RotationCompare.Deg(Bone(h, f.A, "cf_J_Neck").localRotation, f.NeckBefore):F4}, arm {RotationCompare.Deg(Bone(h, f.A, "cf_J_ArmUp00_R").localRotation, f.ArmBefore):F4} deg");
         var c = h.Rt.FindChara(f.A);
         var st = (CharaNodeState)model.Find(f.A).State;
         Check("TO4 the animation row and speed are the model's", c.Animation.Current != null && c.Animation.Current.Group == 19 && c.Animation.Current.Category == 0 && c.Animation.Speed == st.Anime.Speed,
@@ -497,15 +495,15 @@ public static partial class TimelineTest
             pos.Set(1, 2, 3);
             h.Frames(2);
             var q = Quaternion.Euler(20, 30, 0);
-            Check("TO5 before the rebuild: the slots show", Angle(Bone(h, a, "cf_J_Neck").localRotation, q) < 0.01 && Math.Abs(h.Rt.FindChara(a).Expression.Status.EyesOpenMax - 0.25f) < 1e-6);
+            Check("TO5 before the rebuild: the slots show", RotationCompare.Deg(Bone(h, a, "cf_J_Neck").localRotation, q) < 0.01 && Math.Abs(h.Rt.FindChara(a).Expression.Status.EyesOpenMax - 0.25f) < 1e-6);
             var root0 = h.Rt.FindChara(a).Root;
             h.Ok(new { cmd = "chara.change", key = a, path = maleRel, sex = "male" }, "chara.change BR-Chan -> HERO107 (a rebuild)");
             h.Frames(3);
             var c = h.Rt.FindChara(a);
             Check("TO5 the character was rebuilt", c.Root != null && c.Root != root0);
             Check("TO5 the rebuild keeps the slots", !neck.IsReleased && !eyes.IsReleased && !spd.IsReleased && neck.IsWinning);
-            Check("TO5 the FK slot is bound to the new body and shown", neck.IsEffective && Angle(Bone(h, a, "cf_J_Neck").localRotation, q) < 0.01,
-                $"{Angle(Bone(h, a, "cf_J_Neck").localRotation, q):F4} deg");
+            Check("TO5 the FK slot is bound to the new body and shown", neck.IsEffective && RotationCompare.Deg(Bone(h, a, "cf_J_Neck").localRotation, q) < 0.01,
+                $"{RotationCompare.Deg(Bone(h, a, "cf_J_Neck").localRotation, q):F4} deg");
             Check("TO5 the face and speed slots are applied again", Math.Abs(c.Expression.Status.EyesOpenMax - 0.25f) < 1e-6 && Math.Abs(c.Animation.Speed - 0.5f) < 1e-6,
                 $"eyesOpen {c.Expression.Status.EyesOpenMax}, speed {c.Animation.Speed}");
             // delete / undo
@@ -516,6 +514,51 @@ public static partial class TimelineTest
             h.Frames(1);
             Check("TO5 undo: the target exists again and the revived holder shows the slot", pos.TargetExists && (h.Rt.HolderOf(p).localPosition - new Vector3(1, 2, 3)).magnitude < 1e-6,
                 h.Rt.HolderOf(p)?.localPosition.ToString("F4"));
+            // slots released or changed while their node is buried: the undo shows the model's values, or the value set meanwhile
+            string b = (string)h.Ok(new { cmd = "chara.load", path = femaleRel, sex = "female" }, "chara.load BR-Chan (second character)").Key();
+            h.Ok(new { cmd = "chara.anime", key = b, group = 19, category = 0, no = 0, speed = 1 }, "Idle_00 at speed 1 (second character)");
+            string l = (string)h.Ok(new { cmd = "light.add", no = 0, pos = new[] { 0, 12, 3 } }, "light.add 0").Key();
+            h.Frames(2);
+            string lp0 = LightPrint(h, l);
+            var stb = (CharaNodeState)h.Session.Model.Find(b).State;
+            var tb = ov.Acquire("test.to5", b, "chara.anime.time");
+            tb.Set(0.5);
+            var rb = ov.Acquire("test.to5", b, "chara.anime.ref");
+            rb.Set(11, 5, 0);
+            var sb = ov.Acquire("test.to5", b, "chara.anime.speed");
+            sb.Set(0.5);
+            var eb = ov.Acquire("test.to5", b, "chara.face.eyesOpen");
+            eb.Set(0.25);
+            var lc = ov.Acquire("test.to5", l, "light.color");
+            lc.Set(1, 0, 0, 1);
+            h.Frames(2);
+            var cb = h.Rt.FindChara(b);
+            Check("TO5 before the delete: the animation, face and light slots show",
+                cb.Animation.TimePinned && cb.Animation.Current != null && cb.Animation.Current.Group == 11 && cb.Animation.Current.Category == 5
+                && Math.Abs(cb.Animation.Speed - 0.5f) < 1e-6 && Math.Abs(cb.Expression.Status.EyesOpenMax - 0.25f) < 1e-6 && LightPrint(h, l) != lp0,
+                $"pinned {cb.Animation.TimePinned}, row {cb.Animation.Current?.Group}/{cb.Animation.Current?.Category}, speed {cb.Animation.Speed}, eyesOpen {cb.Expression.Status.EyesOpenMax}, light {LightPrint(h, l)}");
+            h.Ok(new { cmd = "delete", keys = new[] { b, l } }, "delete the second character and the light");
+            h.Frames(1);
+            tb.Release();
+            rb.Release();
+            sb.Release();
+            lc.Release();
+            eb.Set(0.75);   // a value change while buried
+            h.Frames(1);
+            h.Ok(new { cmd = "undo" }, "undo the delete of the second character and the light");
+            h.Frames(2);
+            cb = h.Rt.FindChara(b);
+            Check("TO5 revive after releases during the burial: the time is unpinned", !cb.Animation.TimePinned);
+            Check("TO5 revive after releases during the burial: the model's row plays", cb.Animation.Current != null && cb.Animation.Current.Group == 19 && cb.Animation.Current.Category == 0,
+                cb.Animation.Current?.Group + "/" + cb.Animation.Current?.Category);
+            Check("TO5 revive after releases during the burial: the model's speed", cb.Animation.Speed == stb.Anime.Speed, cb.Animation.Speed + " vs " + stb.Anime.Speed);
+            Check("TO5 revive after releases during the burial: the light's colour of before", LightPrint(h, l) == lp0, LightPrint(h, l) + " vs " + lp0);
+            Check("TO5 revive: a value set while buried shows", Math.Abs(cb.Expression.Status.EyesOpenMax - 0.75f) < 1e-6, cb.Expression.Status.EyesOpenMax.ToString("R"));
+            h.Ok(new { cmd = "chara.anime", key = b, group = 11, category = 5, no = 0, speed = 1 }, "dance_00 (second character, after the revive)");
+            h.Frames(2);
+            Check("TO5 revive: a model row edit after the revive loads", cb.Animation.Current != null && cb.Animation.Current.Group == 11 && cb.Animation.Current.Category == 5,
+                cb.Animation.Current?.Group + "/" + cb.Animation.Current?.Category);
+            eb.Release();
             // forgotten
             h.Ok(new { cmd = "delete", key = p }, "delete the item again");
             h.Session.Commands.ClearHistory();
@@ -563,5 +606,43 @@ public static partial class TimelineTest
     }
 
     static string Neck(CharaNodeState s) => s.Look?.NeckFix == null ? "null" : string.Join(";", s.Look.NeckFix.Select(kv => kv.Key + "=" + kv.Value.X.ToString("R") + "," + kv.Value.Y.ToString("R") + "," + kv.Value.Z.ToString("R") + "," + kv.Value.W.ToString("R")));
-    static string Eyes(CharaNodeState s) => s.Look?.EyeRotations == null ? "null" : s.Look.EyeRotations.Left.X.ToString("R") + "," + s.Look.EyeRotations.Left.Y.ToString("R") + "," + s.Look.EyeRotations.Right.X.ToString("R");
+    static string Eyes(CharaNodeState s) => s.Look?.EyeRotations == null ? "null" : Q4(s.Look.EyeRotations.Left) + ";" + Q4(s.Look.EyeRotations.Right);
+    static string Q4(Quat4 q) => q.X.ToString("R") + "," + q.Y.ToString("R") + "," + q.Z.ToString("R") + "," + q.W.ToString("R");
+
+    // ------------------------------------------------------------ TO8
+
+    static void TO8()
+    {
+        var h = NewHost(0x7088eedUL);
+        try
+        {
+            string a = (string)h.Ok(new { cmd = "chara.load", path = femaleRel, sex = "female" }, "chara.load BR-Chan").Key();
+            h.Ok(new { cmd = "chara.anime", key = a, group = 19, category = 0, no = 0, speed = 0 }, "Idle_00 at speed 0");
+            h.Frames(2);
+            var ov = h.Rt.Overrides;
+            var c = h.Rt.FindChara(a);
+            bool Plays(int g, int cat) => c.Animation.Current != null && c.Animation.Current.Group == g && c.Animation.Current.Category == cat;
+            string Row() => c.Animation.Current == null ? "none" : c.Animation.Current.Group + "/" + c.Animation.Current.Category + "/" + c.Animation.Current.No;
+            var slot = ov.Acquire("test.to8", a, "chara.anime.ref");
+            slot.Set(9999, 9999, 9999);   // a row no install has
+            h.Frames(2);
+            Check("TO8 the unresolved slot wins, is not effective, the model's row plays", slot.IsWinning && !slot.IsEffective && Plays(19, 0),
+                $"winning {slot.IsWinning}, effective {slot.IsEffective}, row {Row()}");
+            h.Ok(new { cmd = "chara.anime", key = a, group = 11, category = 5, no = 0, speed = 0 }, "dance_00 under the unresolved slot");
+            h.Frames(2);
+            Check("TO8 a model row edit under the unresolved slot shows at once", Plays(11, 5), Row());
+            slot.Release();
+            h.Frames(2);
+            Check("TO8 after the release the model's row still plays", Plays(11, 5), Row());
+            // control: a slot whose row resolves holds it over the model's, and the release shows the model's again
+            var ctl = ov.Acquire("test.to8", a, "chara.anime.ref");
+            ctl.Set(19, 0, 0);
+            h.Frames(2);
+            Check("TO8 control: a resolving row slot is effective and plays its row over the model's", ctl.IsEffective && Plays(19, 0), $"effective {ctl.IsEffective}, row {Row()}");
+            ctl.Release();
+            h.Frames(2);
+            Check("TO8 control: released, the model's row plays again", Plays(11, 5), Row());
+        }
+        finally { h.Dispose(); }
+    }
 }

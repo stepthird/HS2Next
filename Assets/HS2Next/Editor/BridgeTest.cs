@@ -38,7 +38,7 @@ public static partial class BridgeTest
         PlayModeHarness.Start("BridgeTest.PlayMain", ReportPath, 30, true, Launch);
     }
 
-    /// <summary>UI1 alone with the Studio UI on (Phase 3.5 package A): -executeMethod BridgeTest.RunPlayUi (-NoQuit; graphics).</summary>
+    /// <summary>UI1 to UI9 in order with the Studio UI on (Phase 3.5 package A): -executeMethod BridgeTest.RunPlayUi (-NoQuit; graphics).</summary>
     public static void RunPlayUi()
     {
         Directory.CreateDirectory(OutDir);
@@ -53,6 +53,7 @@ public static partial class BridgeTest
         var total = System.Diagnostics.Stopwatch.StartNew();
         var targets = TestTargets.Load();
         c.FemaleRel = BridgeCoreTest.RelTo(TestTargets.Abs(targets.visual.female), Path.Combine(TestTargets.UserData, "chara", "female"));
+        BridgeAcceptance.Ui2MaleRel = BridgeCoreTest.RelTo(TestTargets.Abs(targets.visual.male), Path.Combine(TestTargets.UserData, "chara", "male"));
         c.Client = new BridgeClient("http://127.0.0.1:" + Port + "/");
         c.Rep.AppendLine($"Bridge play test {(Ui9Only ? "UI9" : Ui8Only ? "UI8" : Ui7Only ? "UI7" : Ui6Only ? "UI6" : Ui5Only ? "UI5" : Ui4Only ? "UI4" : Ui3Only ? "UI3" : Ui2Only ? "UI2" : "UI1 + UI2 + UI3 + UI4 + UI5 + UI6 + UI7 + UI8 + UI9")} (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}); {c.Url}");
         var ok = new bool[1];
@@ -61,7 +62,6 @@ public static partial class BridgeTest
         var sw = System.Diagnostics.Stopwatch.StartNew();
         if (Ui9Only)
         {
-            BridgeAcceptance.Ui2MaleRel = BridgeCoreTest.RelTo(TestTargets.Abs(targets.visual.male), Path.Combine(TestTargets.UserData, "chara", "male"));
             yield return BridgeAcceptance.Guard(c, "UI9", BridgeAcceptance.Ui9(c));
             c.Info($"UI9: {sw.Elapsed.TotalSeconds:F1} s");
             c.Dispose();
@@ -130,9 +130,19 @@ public static partial class BridgeTest
             PlayModeHarness.ExitCode = c.Failed > 0 ? 1 : 0;
             yield break;
         }
-        if (!Ui2Only) { yield return BridgeAcceptance.Guard(c, "UI1", BridgeAcceptance.Ui(c)); c.Info($"UI1: {sw.Elapsed.TotalSeconds:F1} s"); }
+        if (Ui2Only)
+        {
+            yield return BridgeAcceptance.Guard(c, "UI2", BridgeAcceptance.Ui2(c));
+            c.Info($"UI2: {sw.Elapsed.TotalSeconds:F1} s");
+            c.Dispose();
+            File.WriteAllText(Path.Combine(OutDir, "bridge_play_ui2_report.txt"), c.Report(total.Elapsed.TotalSeconds), new UTF8Encoding(false));
+            Debug.Log($"BRIDGE PLAY UI2 DONE: {c.Passed} PASS, {c.Failed} FAIL, {c.Warned} WARN");
+            PlayModeHarness.ExitCode = c.Failed > 0 ? 1 : 0;
+            yield break;
+        }
+        yield return BridgeAcceptance.Guard(c, "UI1", BridgeAcceptance.Ui(c));
+        c.Info($"UI1: {sw.Elapsed.TotalSeconds:F1} s");
         sw.Restart();
-        BridgeAcceptance.Ui2MaleRel = BridgeCoreTest.RelTo(TestTargets.Abs(targets.visual.male), Path.Combine(TestTargets.UserData, "chara", "male"));
         yield return BridgeAcceptance.Guard(c, "UI2", BridgeAcceptance.Ui2(c));   // Phase 3.6 integrator
         c.Info($"UI2: {sw.Elapsed.TotalSeconds:F1} s");
         sw.Restart();
@@ -157,9 +167,8 @@ public static partial class BridgeTest
         yield return BridgeAcceptance.Guard(c, "UI9", BridgeAcceptance.Ui9(c));   // Phase 4.6 integrator T (the Character and File pages)
         c.Info($"UI9: {sw.Elapsed.TotalSeconds:F1} s");
         c.Dispose();
-        string name = Ui2Only ? "bridge_play_ui2_report.txt" : "bridge_play_ui1_report.txt";
-        File.WriteAllText(Path.Combine(OutDir, name), c.Report(total.Elapsed.TotalSeconds), new UTF8Encoding(false));
-        Debug.Log($"BRIDGE PLAY {(Ui2Only ? "UI2" : "UI1 + UI2")} DONE: {c.Passed} PASS, {c.Failed} FAIL, {c.Warned} WARN");
+        File.WriteAllText(Path.Combine(OutDir, "bridge_play_ui1_report.txt"), c.Report(total.Elapsed.TotalSeconds), new UTF8Encoding(false));
+        Debug.Log($"BRIDGE PLAY UI1-UI9 DONE: {c.Passed} PASS, {c.Failed} FAIL, {c.Warned} WARN");
         PlayModeHarness.ExitCode = c.Failed > 0 ? 1 : 0;
     }
 

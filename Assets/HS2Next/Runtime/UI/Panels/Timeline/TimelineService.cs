@@ -1,5 +1,5 @@
 // The Timeline panel's one way into the scene's Timeline: what the panel reads (the play state, the play head, per track
-// whether it drives its channel now or is suspended by an edit while paused) and what it changes (the document, through
+// whether it is suspended by an edit while paused) and what it changes (the document, through
 // the scene bus as one undo entry per call; playback). The panel builds every document edit itself (a key added, moved,
 // eased or deleted, a track added, renamed, reordered, retargeted or removed) and hands the result over as one track or one
 // whole document with its history label, so each gesture is one entry whatever it touches. The service the panel uses is the
@@ -47,12 +47,8 @@ namespace HS2Next.UI.Panels
         public abstract TimelinePlayState State { get; }
         /// <summary>The play head in seconds.</summary>
         public abstract double Time { get; }
-        /// <summary>The global pause holds the play head (the state stays Playing).</summary>
-        public virtual bool ScenePaused => false;
         /// <summary>Play, pause, stop and seek work (the scene runtime has the Timeline's playback).</summary>
         public abstract bool PlaybackAvailable { get; }
-        /// <summary>The track drives its channel now (it holds a value).</summary>
-        public abstract bool Drives(string trackId);
         /// <summary>The track's channel shows an edit made while paused until the play head moves.</summary>
         public abstract bool Suspended(string trackId);
 
@@ -122,7 +118,6 @@ namespace HS2Next.UI.Panels
 
         public override double Time => Rec?.Time ?? 0;
         public override bool PlaybackAvailable => false;
-        public override bool Drives(string trackId) => false;
         public override bool Suspended(string trackId) => false;
 
         static TimelineResult NoPlayback() => TimelineResult.Fail("unavailable", "the Timeline's playback is not available");
@@ -196,7 +191,6 @@ namespace HS2Next.UI.Panels
 
         public override TimelinePlayState State => Inner?.State ?? bus.State;
         public override double Time => Inner?.Time ?? bus.Time;
-        public override bool ScenePaused => Inner?.ScenePaused ?? false;
         public override bool PlaybackAvailable => Inner != null;
 
         TimelineTrackView View(string trackId)
@@ -209,7 +203,6 @@ namespace HS2Next.UI.Panels
             return null;
         }
 
-        public override bool Drives(string trackId) => View(trackId)?.HasValue ?? false;
         public override bool Suspended(string trackId) => View(trackId)?.Suspended ?? false;
 
         public override TimelineResult Play(double? from = null)
@@ -259,9 +252,7 @@ namespace HS2Next.UI.Panels
             var doc = s.Document;
             int i = after != null ? doc?.IndexOfTrack(after.Id) ?? -1 : -1;
             if (i < 0) return TimelineResult.Fail("not_found", "no such track in the Timeline");
-            var d = doc.Clone();
-            d.Tracks[i] = after;
-            return Run(() => s.SetDocument(d, label ?? TimelineEditCommand.LabelTrack, mergeKey));
+            return Run(() => s.SetTrack(after, label ?? TimelineEditCommand.LabelTrack, mergeKey));
         }
 
         public override TimelineResult AddTrack(TimelineTrack track, int? index, double? keyAt, out string newId)

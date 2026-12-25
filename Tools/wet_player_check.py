@@ -65,7 +65,7 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)        # python -I does not add the script's folder
-from constraint_player_check import (Abort, CmdError, Ctx, Results, SetupError, free_gb, game_processes, guard, log, port_listeners, running_games, target_rel,  # noqa: E402
+from constraint_player_check import (Abort, Ctx, Results, SetupError, free_gb, game_processes, guard, log, port_listeners, running_games, target_rel,  # noqa: E402
                                      CREATE_NO_WINDOW, T0, http)
 
 BAR = {"WW1": 100.0, "WW2": 300.0, "WW3": 5.0, "WW4": 0.2, "WW5": 2.5, "WW6": 30.0, "WW7": 1.0, "WW7a": 0.05, "WW8": 1.0, "WW8first": 60.0, "WW9": 10.0, "WW10": 200.0,
@@ -91,7 +91,7 @@ def utc_now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def within(cid, value, bar):
+def within(value, bar):
     return "PASS" if value <= bar else "WARN"
 
 
@@ -135,6 +135,7 @@ class Session(Ctx):
         self.letter = letter
         self.frames_only = False
         self.key_a = self.key_b = None
+        self.editor = False     # the stop_all of the scripts that run Editor sessions reads it
 
 
 def start(C, kind, deadline):
@@ -194,6 +195,16 @@ def start(C, kind, deadline):
             raise SetupError("not ready after %.0f s" % (time.time() - t0))
         time.sleep(0.5)
     ready = time.time() - t0
+    pid_seen = None
+    for _ in range(20):
+        try:
+            with open(ep, encoding="utf-8") as f:
+                pid_seen = json.load(f).get("pid")
+            break
+        except (OSError, ValueError):
+            time.sleep(0.25)
+    if pid_seen != C.pid:
+        raise SetupError("endpoint.json names PID %s, the started player is PID %s" % (pid_seen, C.pid))
     with open(os.path.join(C.project, "Tools", "targets.json"), encoding="utf-8") as f:
         C.targets = json.load(f)
     p = C.call({"cmd": "ping"})
@@ -242,6 +253,8 @@ def read_log(C):
 
 
 def check_log(C):
+    if C.proc is None:
+        return
     lines = read_log(C)
     exc = [l for l in lines if "Exception" in l]
     C.R.add("LOG" + C.letter, "FAIL" if exc else "PASS", "player.log %d lines; %d with 'Exception'%s" % (len(lines), len(exc), (" (first: %s)" % exc[0][:160]) if exc else ""), exceptions=exc[:20])
@@ -647,8 +660,8 @@ def bake_rows(C, name, k):
         C.R.add("WW1", "FAIL", "%s: %s" % (name, r["why"]))
         return
     x, pv, cm, wh = r["bake"], r["preview"], r["commit"], r["whole"]
-    C.R.add("WW1", within("WW1", x["p95"], BAR["WW1"]), "%s: a bake, no picture: median %.2f ms, p95 %.2f, max %.2f (%d maps); a drag's step with its compose: median %.2f, max %.2f. Bar 100" % (name, x["median"], x["p95"], x["max"], r["maps"], pv["median"], pv["max"]), raw=r)
-    C.R.add("WW2", within("WW2", cm["p95"], BAR["WW2"]), "%s: the pictures' read-back and encode: median %.2f ms, p95 %.2f, max %.2f; a whole bake with them: median %.2f. Bar 300" % (name, cm["median"], cm["p95"], cm["max"], wh["median"]))
+    C.R.add("WW1", within(x["p95"], BAR["WW1"]), "%s: a bake, no picture: median %.2f ms, p95 %.2f, max %.2f (%d maps); a drag's step with its compose: median %.2f, max %.2f. Bar 100" % (name, x["median"], x["p95"], x["max"], r["maps"], pv["median"], pv["max"]), raw=r)
+    C.R.add("WW2", within(cm["p95"], BAR["WW2"]), "%s: the pictures' read-back and encode: median %.2f ms, p95 %.2f, max %.2f; a whole bake with them: median %.2f. Bar 300" % (name, cm["median"], cm["p95"], cm["max"], wh["median"]))
 
 
 def ww1_2_3(C):
@@ -664,8 +677,10 @@ def ww1_2_3(C):
             C.call({"cmd": "wet.set", "key": k, "values": {"drips.on": False}})
             s = C.call({"cmd": "wetprobe.step", "key": k, "ticks": 200}, timeout=120)
             C.call({"cmd": "wet.set", "key": k, "values": {"drips.on": True}})
-            C.R.add("WW3", within("WW3", s["perStep"]["median"], BAR["WW3"]), "%s, %d targets a step, drips off: to the GPU's end over runs of steps median %.3f ms, max %.3f; the main thread alone median %.3f, p95 %.3f; a read with nothing queued %.3f. Bar 5"
-                    % (name, s["targets"], s["perStep"]["median"], s["perStep"]["max"], s["cpu"]["median"], s["cpu"]["p95"], s["read"]["median"]), raw=s)
+            n, comp = s["perStep"]["n"], s.get("composer")
+            verdict = "FAIL" if n == 0 or not comp else within(s["perStep"]["median"], BAR["WW3"])
+            C.R.add("WW3", verdict, ("NOT MEASURED: " if verdict == "FAIL" else "") + "%s, %d targets a step, drips off: to the GPU's end over runs of steps median %.3f ms, max %.3f; the main thread alone median %.3f, p95 %.3f; a read with nothing queued %.3f. Bar 5; %d timed runs, composite texture %s"
+                    % (name, s["targets"], s["perStep"]["median"], s["perStep"]["max"], s["cpu"]["median"], s["cpu"]["p95"], s["read"]["median"], n, "found" if comp else "MISSING (CPU time only)"), raw=s)
         C.call({"cmd": "wet.set", "key": k, "values": {"maxRadius": 2.2}}, timeout=60)
 
 
@@ -693,7 +708,7 @@ def ww12(C):
         worst = max(worst, own2)
         rows.append("%s at 2.2 %.1f MB; at 10 %.1f MB (composites %.1f, masks %.1f, maps %.1f; %d targets; every render texture +%.1f MB, the pool's temporaries in it)"
                     % (name, own1, own2, two_["composites"] / mb, two_["masks"] / mb, two_["maps"] / mb, s["targets"], (two_["bytes"] - was["bytes"]) / mb))
-    C.R.add("WW12", within("WW12", worst, BAR["WW12"]), "by arithmetic: " + "; ".join(rows) + ". Bar 200")
+    C.R.add("WW12", within(worst, BAR["WW12"]), "by arithmetic: " + "; ".join(rows) + ". Bar 200")
     for k in (a, b):
         C.call({"cmd": "wet.set", "key": k, "values": {"maxRadius": 2.2}}, timeout=60)
         run_out(C, k)
@@ -705,7 +720,7 @@ def ww4(C):
         for k in (a, b):
             C.call({"cmd": "wet.set", "key": k, "values": {"film.on": on}})
     off, on, d, xs, ys = ab(C, lambda: film(False), lambda: film(True))
-    C.R.add("WW4", within("WW4", d, BAR["WW4"]), "film off %.3f, on %.3f ms: +%.3f (rounds %s, %s). Bar 0.2" % (off, on, d, xs, ys))
+    C.R.add("WW4", within(d, BAR["WW4"]), "film off %.3f, on %.3f ms: +%.3f (rounds %s, %s). Bar 0.2" % (off, on, d, xs, ys))
 
 
 def counts(C, keys, frames=120):
@@ -807,7 +822,7 @@ def ww5_13_6(C):
     if m1["renders"] <= m0["renders"] or m1["planes"] != 1:
         C.R.add("WW5", "FAIL", "no mirror renders with a puddle in view: %s then %s" % (json.dumps(m0), json.dumps(m1)))
     off, on, d, xs, ys = ab(C, lambda: mirror_on(C, keys, False), lambda: mirror_on(C, keys, True))
-    C.R.add("WW5", within("WW5", d, BAR["WW5"]), "a mirror at scale 0.5, 2 characters, a puddle of radius 14 in view: off %.3f, on %.3f ms: +%.3f (rounds %s, %s); %d renders in 30 frames. Bar 2.5" % (off, on, d, xs, ys, m1["renders"] - m0["renders"]))
+    C.R.add("WW5", within(d, BAR["WW5"]), "a mirror at scale 0.5, 2 characters, a puddle of radius 14 in view: off %.3f, on %.3f ms: +%.3f (rounds %s, %s); %d renders in 30 frames. Bar 2.5" % (off, on, d, xs, ys, m1["renders"] - m0["renders"]))
     # WW6: a capture at 1920 x 1080, mirror on against off, in memory
     times = {True: [], False: []}
     for _ in range(6):
@@ -816,7 +831,7 @@ def ww5_13_6(C):
             r = render(C, "ww6", keep=False, width=1920, height=1080)
             times[flag].append(r["mainThreadMs"])
     off6, on6 = statistics.median(times[False][1:]), statistics.median(times[True][1:])
-    C.R.add("WW6", within("WW6", on6 - off6, BAR["WW6"]), "a capture 1920 x 1080, render and read-back: mirror off %.2f ms, on %.2f: +%.2f (on %s). Bar 30" % (off6, on6, on6 - off6, times[True]))
+    C.R.add("WW6", within(on6 - off6, BAR["WW6"]), "a capture 1920 x 1080, render and read-back: mirror off %.2f ms, on %.2f: +%.2f (on %s). Bar 30" % (off6, on6, on6 - off6, times[True]))
     # WW13: a second plane
     mirror_on(C, keys, True)
     y = p["y"] + 0.6
@@ -827,14 +842,14 @@ def ww5_13_6(C):
     m1 = C.call({"cmd": "wetprobe.mirror"})
     per = (m1["renders"] - m0["renders"]) / 30.0
     off, on, d, xs, ys = ab(C, lambda: mirror_on(C, keys, False), lambda: mirror_on(C, keys, True))
-    v = within("WW13", d, BAR["WW13"]) if m1["planes"] == 2 and per > 1.5 else "FAIL"
+    v = within(d, BAR["WW13"]) if m1["planes"] == 2 and per > 1.5 else "FAIL"
     C.R.add("WW13", v, "2 planes (%d), %.2f renders a frame: off %.3f, on %.3f ms: +%.3f (rounds %s, %s), skipped %d, failures %d. Bar 4" % (m1["planes"], per, off, on, d, xs, ys, m1["skipped"], m1["failures"]))
 
 
 def ww11(C):
     r = C.call({"cmd": "wetprobe.drops", "n": 300}, timeout=60)
     x = r["both"]
-    C.R.add("WW11", within("WW11", x["median"], BAR["WW11"]), "%d drops: step median %.4f ms, mesh median %.4f; both median %.4f, p95 %.4f, max %.4f. Bar 0.3" % (r["drops"], r["step"]["median"], r["mesh"]["median"], x["median"], x["p95"], x["max"]), raw=r)
+    C.R.add("WW11", within(x["median"], BAR["WW11"]), "%d drops: step median %.4f ms, mesh median %.4f; both median %.4f, p95 %.4f, max %.4f. Bar 0.3" % (r["drops"], r["step"]["median"], r["mesh"]["median"], x["median"], x["p95"], x["max"]), raw=r)
 
 
 def where(c):
@@ -950,7 +965,7 @@ def ww10(C):
     a, b = C.key_a, C.key_b
     r = C.call({"cmd": "wetprobe.load", "key": a, "keys": [a, b], "rounds": 5}, timeout=120)
     x = r["load"]
-    C.R.add("WW10", within("WW10", x["median"], BAR["WW10"]), "BR-Chan's maps read again and composed: median %.2f ms, max %.2f, first %.2f; %d maps, %d decoded. Bar 200" % (x["median"], x["max"], x["first"], r["maps"], r["decoded"]), raw=r)
+    C.R.add("WW10", within(x["median"], BAR["WW10"]), "BR-Chan's maps read again and composed: median %.2f ms, max %.2f, first %.2f; %d maps, %d decoded. Bar 200" % (x["median"], x["max"], x["first"], r["maps"], r["decoded"]), raw=r)
 
 
 def wb10p(C):
@@ -991,9 +1006,21 @@ def run_b(C):
 
 # ---------------------------------------------------------------- WW7a against an older player
 
-def frames_of(a, R, exe, label, port, deadline):
+def frames_of(a, R, exe, label, port, deadline, live=None, gated=None):
+    """The frame of `exe` with WetProbe's frames-only build: (rows, exit code). The session is in `live` while it runs, so the watchdog and the game
+    gate can stop it; a setup error is a SETUPO<label> line (FAIL; WARN when gated) and returns no rows with exit code 2 (3), which the caller applies
+    after its other sessions, so a failed baseline loses only the comparison it feeds."""
+    g = lambda: bool(gated and gated[0])
+    if g():
+        R.add("GATE", "WARN", "session O%s not started: the game gate tripped" % label)
+        return [], 3
+    if time.time() >= deadline:
+        R.add("SETUPO" + label, "FAIL", "session O%s not started: past --timeout-min" % label)
+        return [], 2
     C = Session(a, R, "O" + label, port, exe)
     C.frames_only = True
+    if live is not None:
+        live.append(C)
     try:
         start(C, "B", deadline)
         C.call({"cmd": "wetprobe.frames", "vsync": 0, "fps": -1})
@@ -1002,9 +1029,20 @@ def frames_of(a, R, exe, label, port, deadline):
         C.frames(60)
         rows = [frame_ms(C, a.measure_frames)[0] for _ in range(a.rounds)]
         stop(C)
-        return rows
+        return rows, 0
+    except SetupError as e:
+        R.add("SETUPO" + label, "WARN" if g() else "FAIL", str(e))
+        return [], (3 if g() else 2)
+    except Abort as e:
+        if g():
+            R.add("GATE", "WARN", str(e))
+            return [], 3
+        R.add("ABORT", "FAIL", "session O%s stopped: %s" % (label, e))
+        return [], 0
     finally:
         kill(C)
+        if live is not None and C in live:
+            live.remove(C)
 
 
 # ---------------------------------------------------------------- session C
@@ -1411,6 +1449,7 @@ def main(argv):
         stop_all("timed out after %.1f min (--timeout-min); the started player was killed" % a.timeout_min)
 
     def gate_poll():
+        nonlocal exit_code
         while not stop_gate.wait(30):
             try:
                 games = running_games()
@@ -1418,6 +1457,9 @@ def main(argv):
                 continue
             if games:
                 gated[0] = True
+                exit_code = 3
+                if not live:   # between sessions: no session reports the gate, so its line is written here
+                    R.add("GATE", "WARN", "aborted by the game gate (%s): no further session is started" % ", ".join(games))
                 stop_all("aborted by the game gate (%s)" % ", ".join(games))
                 return
 
@@ -1428,6 +1470,14 @@ def main(argv):
 
     def session(letter, port, kind, body):
         nonlocal exit_code
+        if gated[0]:
+            R.add("GATE", "WARN", "session %s not started: the game gate tripped" % letter)
+            exit_code = 3
+            return
+        if time.time() >= deadline:
+            R.add("SETUP" + letter, "FAIL", "session %s not started: past --timeout-min" % letter)
+            exit_code = exit_code or 2
+            return
         C = Session(a, R, letter, port)
         live.append(C)
         try:
@@ -1451,6 +1501,7 @@ def main(argv):
                 R.add("LOG" + letter, "WARN", "player.log not read: %s" % e)
             live.remove(C)
 
+    o_code = 0      # a failed frame session's exit code, applied at the end so the sessions after it still run
     try:
         gate_warning = game_processes()[1]
         if gate_warning:
@@ -1467,18 +1518,22 @@ def main(argv):
             g = free_gb()
         old1 = []
         if exit_code == 0 and a.baseline_exe:
-            old1 = frames_of(a, R, os.path.abspath(a.baseline_exe), "1", a.port_b, deadline)
+            old1, c = frames_of(a, R, os.path.abspath(a.baseline_exe), "1", a.port_b, deadline, live, gated)
+            o_code = max(o_code, c)
         if exit_code == 0 and a.session_on("A", ["GPU", "TRIP", "DRIPS", "WB10", "WT2"]):
             session("A", a.port, "A", run_a)
         if exit_code == 0 and a.session_on("B", ["WW1", "WW2", "WW3", "WW4", "WW4B", "WW12T", "WW5", "WW6", "WW7", "WW8", "WW10", "WW11", "WW12", "WW13", "WO6R", "WB10P"]):
             session("B", a.port_b, "B", run_b)
         if exit_code == 0 and a.baseline_exe:
-            old2 = frames_of(a, R, os.path.abspath(a.baseline_exe), "2", a.port_b, deadline)
+            old2, c = frames_of(a, R, os.path.abspath(a.baseline_exe), "2", a.port_b, deadline, live, gated)
+            o_code = max(o_code, c)
             rounds = next((x["data"]["rounds"] for x in R.items if x["id"] == "WW7f"), None)
-            if rounds:
+            if rounds and old1 and old2:
                 before = statistics.median(old1 + old2)
                 d = statistics.median(rounds) - before
                 R.add("WW7a", "PASS" if d <= BAR["WW7a"] else "WARN", "no wet, the frame: this player %.3f ms (%s), the last build %.3f ms (before %s, after %s): %+.3f. Bar 0.05" % (statistics.median(rounds), rounds, before, old1, old2, d))
+            elif rounds:
+                R.add("WW7a", "FAIL", "not judged: frames of the last build before %s, after %s" % (old1, old2))
         if exit_code == 0 and a.session_on("C", ["WW9", "WO6D", "BIG", "WV6M", "WV6V"]):
             session("C", a.port_c, "C", run_c)
     except Exception as e:
@@ -1486,6 +1541,8 @@ def main(argv):
     finally:
         stop_gate.set()
         watchdog.cancel()
+        if exit_code == 0 and o_code:
+            exit_code = o_code
         if exit_code == 0 and R.count("FAIL"):
             exit_code = 1
         write_reports(a, R, exit_code, started)

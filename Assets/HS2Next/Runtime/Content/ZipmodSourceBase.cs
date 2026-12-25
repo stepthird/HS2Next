@@ -65,8 +65,9 @@ namespace HS2Next.Content
         //   N name author website version (manifest details; U+0001 marks an absent element)
         //   G kind category guidOld guidNew idOld idNew (a <migrationInfo> entry Sideloader accepts)
         //   W game game ... (the manifest's non-blank <game> values, trimmed; a line without values: none)
-        // and a last line "#end <zipmod count>". The cache is rewritten (to <file>.tmp, then moved over the old file) only when
-        // something changed. A cache that cannot be parsed, or lacks its end line, is ignored with one message (a cold scan).
+        // and a last line "#end <zipmod count>". The cache is rewritten (to a per-process temporary file, then moved over the old
+        // file) only when something changed. A zipmod whose scan threw is not cached: it is scanned and reported again at every
+        // start. A cache that cannot be parsed, or lacks its end line, is ignored with one message (a cold scan).
         public ZipmodScanResult ScanZipmods(string cacheFile) => ScanZipmods(cacheFile, null);
 
         // A cached zipmod block (rows checked when the cache was read).
@@ -164,18 +165,19 @@ namespace HS2Next.Content
                 cache = new Dictionary<string, Cached>(StringComparer.OrdinalIgnoreCase);
             }
             var outLines = new List<string> { CacheHeader };
-            int files = 0;
+            int files = 0, blocks = 0;
             foreach (var path in EnumerateZipmodFiles())
             {
                 files++;
+                bool failed = false;
                 var fi = new FileInfo(path);
                 string stamp = fi.Length + ":" + fi.LastWriteTimeUtc.Ticks;
                 if (!cache.TryGetValue(path, out var c) || c.Stamp != stamp)
                 {
                     res.Scanned++;
                     c = new Cached { Stamp = stamp };
-                    try { var s = ScanZip(path, stamp, res.Errors); c.Guid = s.Item2; c.Rows = s.Item3; }
-                    catch (Exception ex) { res.Unreadable++; res.Errors.Add($"zip error {path}: {ex.Message}"); }
+                    try { var s = ScanZip(path, res.Errors); c.Guid = s.Item1; c.Rows = s.Item2; }
+                    catch (Exception ex) { failed = true; res.Unreadable++; res.Errors.Add($"zip error {path}: {ex.Message}"); }
                 }
                 else
                 {
@@ -201,7 +203,8 @@ namespace HS2Next.Content
                         if (err != null) res.Errors.Add($"manifest unreadable {path}: {err}");
                     }
                 }
-                outLines.Add($"Z\t{path}\t{c.Stamp}\t{c.Guid}");
+                // a file whose scan threw gets no block (it has no rows): the next start scans it again
+                if (!failed) { outLines.Add($"Z\t{path}\t{c.Stamp}\t{c.Guid}"); blocks++; }
                 var info = new ZipmodInfo(this, path, c.Guid) { Stamp = c.Stamp };
                 res.Zipmods.Add(info);
                 progress?.Invoke(files);
@@ -240,15 +243,15 @@ namespace HS2Next.Content
                             info.SetManifestElements(r.Skip(1).Where(n => n.Length > 0));
                             continue;
                         case "N":
-                            if (r.Length >= 5) { info.Name = Absent(r[1]); info.Author = Absent(r[2]); info.Website = Absent(r[3]); info.Version = Absent(r[4]); }
+                            info.Name = Absent(r[1]); info.Author = Absent(r[2]); info.Website = Absent(r[3]); info.Version = Absent(r[4]);
                             continue;
                         case "G":
-                            if (r.Length >= 7 && Enum.TryParse(r[1], out MigrationKind kind))
-                                info.AddMigration(new ZipmodMigration
-                                {
-                                    Kind = kind, Category = int.Parse(r[2], CultureInfo.InvariantCulture), GuidOld = r[3], GuidNew = r[4],
-                                    IdOld = int.Parse(r[5], CultureInfo.InvariantCulture), IdNew = int.Parse(r[6], CultureInfo.InvariantCulture),
-                                });
+                            // cached rows passed RowValid; fresh rows are written with all seven fields
+                            info.AddMigration(new ZipmodMigration
+                            {
+                                Kind = (MigrationKind)Enum.Parse(typeof(MigrationKind), r[1]), Category = int.Parse(r[2], CultureInfo.InvariantCulture), GuidOld = r[3], GuidNew = r[4],
+                                IdOld = int.Parse(r[5], CultureInfo.InvariantCulture), IdNew = int.Parse(r[6], CultureInfo.InvariantCulture),
+                            });
                             continue;
                         case "W":
                             continue;
@@ -260,7 +263,7 @@ namespace HS2Next.Content
             }
             if (cacheFile != null && (res.Scanned > 0 || files != cache.Count || version != 8 || dropped || res.GamesRead > 0 || res.ElementsRead > 0 || res.CacheDiscarded))
             {
-                outLines.Add(CacheEnd + "\t" + files.ToString(CultureInfo.InvariantCulture));
+                outLines.Add(CacheEnd + "\t" + blocks.ToString(CultureInfo.InvariantCulture));
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(cacheFile));
@@ -323,7 +326,7 @@ namespace HS2Next.Content
             return r.ToArray();
         }
 
-        static (string, string, List<string[]>) ScanZip(string path, string stamp, List<string> errors)
+        static (string, List<string[]>) ScanZip(string path, List<string> errors)
         {
             var z = new ZipIndex(path);
             string guid = null;
@@ -335,7 +338,7 @@ namespace HS2Next.Content
                 catch { doc = null; var m = Regex.Match(mx, "<guid>(.*?)</guid>"); if (m.Success) guid = m.Groups[1].Value.Trim(); }
             }
             var rows = new List<string[]>();
-            if (string.IsNullOrEmpty(guid)) return (stamp, null, rows);
+            if (string.IsNullOrEmpty(guid)) return (null, rows);
             rows.Add(GamesRow(ReadGames(mx)));
             rows.Add(ElementsRow(doc));
             if (doc?.DocumentElement != null)
@@ -411,10 +414,10 @@ namespace HS2Next.Content
             }
             // Everything shipped under abdata/, for bundle lookups (also across zipmods).
             foreach (var name in z.Entries.Keys)
-                if (name.Length > 7 && name.StartsWith("abdata/", StringComparison.OrdinalIgnoreCase) && !name.EndsWith("/")
+                if (name.Length > 7 && name.StartsWith("abdata/", StringComparison.OrdinalIgnoreCase) && !name.EndsWith("/", StringComparison.Ordinal)
                     && name.IndexOfAny(BadNameChars) < 0)
                     rows.Add(new[] { "B", name.Substring(7) });
-            return (stamp, guid, rows);
+            return (guid, rows);
         }
 
         static readonly char[] BadNameChars = { '\t', '\r', '\n' };

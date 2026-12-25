@@ -12,7 +12,7 @@
 // Cameras: the view camera (ViewSetup.Of) and every game camera that renders inside CaptureScope() (screenshots, the
 // bridge capture, scene thumbnails); never character thumbnails, previews or the Editor's scene view. The texture is
 // the static Texture (written by the scene part SceneImages; null = nothing is drawn and nothing is enqueued, so scenes
-// without a background render exactly as before). Registration: AddTo / RemoveFrom on the active renderer at run time
+// without a background render exactly as before). Registration: AddSceneImageFeatures / RemoveSceneImageFeatures on the active renderer at run time
 // (AppPipeline), as AmbientOcclusionControl does for HS2AoFeature. The shader is listed in the players' shader set
 // (it lives under Assets/HS2Next/Shaders).
 using System;
@@ -105,7 +105,7 @@ namespace HS2Next
 
         /// <summary>
         /// Adds the background and frame features to the active pipeline's first Universal renderer when it has none
-        /// (run-time instances, never saved); returns what was added for <see cref="RemoveFrom"/>. Safe without URP.
+        /// (run-time instances, never saved); returns what was added for <see cref="RemoveSceneImageFeatures"/>. Safe without URP.
         /// </summary>
         public static ScriptableRendererFeature[] AddSceneImageFeatures()
         {

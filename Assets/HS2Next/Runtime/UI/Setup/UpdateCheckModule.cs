@@ -19,8 +19,6 @@ namespace HS2Next.UI.Setup
         /// <summary>After the setup module (900), whose help.about it leaves alone.</summary>
         public int Order => 910;
 
-        /// <summary>The outcome of the last check of this process ("newer 1.0.1", "latest 1.0.0", "failed: …"; null before one).</summary>
-        public static string LastOutcome { get; private set; }
         /// <summary>The start check ran in this process (a second UI start does not ask again).</summary>
         static bool startChecked;
         UiContext context;
@@ -95,9 +93,9 @@ namespace HS2Next.UI.Setup
             state.LastResult = UpdateCheckState.ResultName(outcome);
             state.LastTag = rel?.Tag;
             Save(state, path);
-            LastOutcome = outcome == UpdateOutcome.Failed ? "failed: " + reason
+            string last = outcome == UpdateOutcome.Failed ? "failed: " + reason
                 : UpdateCheckState.ResultName(outcome) + " " + UpdateCheckRules.Display(outcome == UpdateOutcome.Newer ? rel.Tag : current);
-            Debug.Log("[update] " + LastOutcome + " (this build " + current + (rel != null ? ", latest release " + rel.Tag : "") + ")");
+            Debug.Log("[update] " + last + " (this build " + current + (rel != null ? ", latest release " + rel.Tag : "") + ")");
             if (!UpdateCheckRules.ShowsDialog(outcome, rel?.Tag, state.Skipped, byHand) || ctx?.Dialogs == null) return;
             var L = ctx.L10n;
             var spec = new DialogSpec { Id = UpdateCheckRules.DialogId, Title = L.Get("dialog.update.title") };

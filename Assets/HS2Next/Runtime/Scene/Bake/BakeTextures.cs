@@ -9,6 +9,7 @@
 //     copied, drawn and requested before the first is waited for, the copies and targets released after the last;
 //   a texture whose own format this device cannot build as a sampled texture: level 0 drawn as the engine samples it into an 8-bit
 //     target of its sRGB flag, the smaller levels made from it by a 2 × 2 box;
+//   a multisampled render texture: as the line before (an HDR one: decoded into half floats, drawn as it is);
 //   cube, 3D and array textures: not stored (bake.textureKind).
 // The capture hands each texture's levels to a sink at once and keeps none (one texture's texels at a time). The waits and the
 // copies into managed arrays go in level order, so the levels and the findings are those of a read-back one level at a time, which
@@ -41,7 +42,7 @@ namespace HS2Next.Scenes.Bake
             if (!t) return null;
             if (t.dimension != TextureDimension.Tex2D)
             {
-                res?.Findings.Warning("bake.textureKind", t.name, "a " + t.dimension + " texture is not stored; the slot keeps none");
+                res?.Findings.Warning(HS2Next.Save.BakeFindings.TextureKind, t.name, "a " + t.dimension + " texture is not stored; the slot keeps none");
                 res?.Inc("tex.notStored");
                 return null;
             }
@@ -52,6 +53,16 @@ namespace HS2Next.Scenes.Bake
             var d = new TexData { W = t.width, H = t.height, Format = fmt, SourceFormat = fmt.ToString() };
             bool compressed = GraphicsFormatUtility.IsCompressedFormat(fmt);
             bool msaa = rt && rt.antiAliasing > 1;
+            if (msaa && !IsHdr(fmt))
+            {
+                // a multisampled render texture: drawn as the engine samples it (the draw resolves it) into an 8-bit target of its sRGB flag,
+                // as the unsampleable-format route
+                if (!Sampled(t, mips, srgb, d, res)) return null;
+                route = RouteSampled;
+                res?.Inc("tex.route.sampled");
+                mean = Mean(d, srgb);
+                return d;
+            }
             if (!compressed && !msaa)
             {
                 if (ReadOwn(t, mips, d, res))
@@ -206,6 +217,7 @@ namespace HS2Next.Scenes.Bake
                     try
                     {
                         Texture src = t;
+                        // (a multisampled source here is an HDR one: drawn as it is, the draw resolves it)
                         if (!msaa)
                         {
                             // the level as raw texels: a copy flagged linear, so the draw neither decodes nor encodes sRGB
@@ -269,6 +281,7 @@ namespace HS2Next.Scenes.Bake
                 try
                 {
                     bool msaa = t is RenderTexture mrt && mrt.antiAliasing > 1;
+                    // (a multisampled source here is an HDR one: drawn as it is, the draw resolves it)
                     if (!msaa)
                     {
                         // the level as raw texels: a copy flagged linear, so the draw neither decodes nor encodes sRGB
@@ -314,7 +327,7 @@ namespace HS2Next.Scenes.Bake
             return true;
         }
 
-        /// <summary>A texture whose own format the device does not sample: level 0 drawn as the engine samples it into an 8-bit target of its
+        /// <summary>A texture whose own format the device does not sample, or a multisampled render texture: level 0 drawn as the engine samples it into an 8-bit target of its
         /// sRGB flag, read back; the smaller levels made from it by a 2 × 2 box.</summary>
         static bool Sampled(Texture t, int mips, bool srgb, TexData d, BakeCaptureResult res)
         {
@@ -396,7 +409,9 @@ namespace HS2Next.Scenes.Bake
             try { tex = new Texture2D(d.W, d.H, d.Format, mips, flags) { name = r?.Name ?? "" }; }
             catch (Exception) { return null; }
             if (!tex) return null;
-            for (int l = 0; l < d.Levels.Count; l++) tex.SetPixelData(d.Levels[l], l);
+            // a level of the wrong size throws: the texture made here is destroyed and the exception passes on
+            try { for (int l = 0; l < d.Levels.Count; l++) tex.SetPixelData(d.Levels[l], l); }
+            catch { Object.DestroyImmediate(tex); throw; }
             if (r != null)
             {
                 tex.wrapModeU = (TextureWrapMode)r.WrapU;

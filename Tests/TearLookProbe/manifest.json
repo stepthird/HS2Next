@@ -1,0 +1,12 @@
+{
+  "manifestVersion": 1,
+  "guid": "stp3.test.tearlookplayerprobe",
+  "name": "Tear look player probe",
+  "version": "0.1.0",
+  "apiVersion": "1.3",
+  "assemblies": ["Stp3.Test.TearLookPlayerProbe.dll"],
+  "commandPrefixes": ["tearlookplayer."],
+  "author": "stp3",
+  "license": "CC0-1.0",
+  "description": "Test plugin of the rows TearLookCheck.player and TearLookRehearsal.player: on the player's main thread, frame brackets of the script phases with the look's and the shot holes' records, channel 6's digests, the look's bytes, a burst of shots by real time, the walks' moments in memory, and the times that no command reports."
+}

@@ -49,12 +49,13 @@ namespace HS2Next.Scenes
             for (int i = children.Count - 1; i >= 0; i--) children[i].Revert(m, s);
         }
 
-        /// <summary>Merges a composite of property sets on the same (target, path) list, child by child.</summary>
+        /// <summary>Merges a composite of property sets on the same (target, path) list, child by child; every child pair
+        /// is checked before any child changes, so a refused merge leaves this composite as it was.</summary>
         public bool TryMerge(ISceneCommand next)
         {
             if (!(next is CompositeCommand c) || c.children.Count != children.Count) return false;
             for (int i = 0; i < children.Count; i++)
-                if (!(children[i] is SetPropertyCommand a) || !(c.children[i] is SetPropertyCommand b) || !FieldCommand.SameTarget(a, b)) return false;
+                if (!(children[i] is SetPropertyCommand a) || !(c.children[i] is SetPropertyCommand b) || !a.CanMerge(b)) return false;
             for (int i = 0; i < children.Count; i++)
                 if (!children[i].TryMerge(c.children[i])) return false;
             return true;

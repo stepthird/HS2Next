@@ -11,7 +11,7 @@
 // Cache format (UTF-8, tab separated): header line, then one block per zipmod
 //   Z path stamp guid
 //   F skinID headID headGUID                       (one faceSkinInfo, manifest order)
-//   P preset headID headGUID g1 ... g18             (one headPresetInfo; GUIDs in HeadPresets.Elements order, "" = none)
+//   P preset headID headGUID g1 ... g17             (one headPresetInfo; GUIDs in HeadPresets.Elements order, "" = none)
 using System;
 using System.Collections.Generic;
 using System.Globalization;

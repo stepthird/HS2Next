@@ -55,7 +55,6 @@ namespace HS2Next.Scenes
         }
 
         public string Label { get; }
-        public LoadFlags Sections => sections;
 
         /// <summary>The paths the last Apply / Revert reported (tests, the op's report).</summary>
         public IReadOnlyList<string> Reported => reported;

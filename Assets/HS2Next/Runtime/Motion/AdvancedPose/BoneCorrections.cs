@@ -8,6 +8,10 @@
 //             within 1e-6 of E gets Base back; any other value stays (somebody wrote the bone between two frames: a command's FK
 //             write, a Maker flush; it is the next input). Idempotent. Inside a probe the channels are written but the set stays
 //             applied, because the probe writes the corrected values back when it ends.
+//             A restore that gives an IK-owned bone its rotation back relatches IK (IkStage.Relatch): the setter may store other
+//             last bits, and IK finds its own write by the bits. The neck look finds its own write by the bits too: a restore that gives
+//             the look's value back tells the look what the bone holds (DrivenBones.RelatchNeck, as the driven set does), else on a pose
+//             nothing else writes it takes its own output for a new input (a correction on cf_J_Neck: AdvancedPoseTest AB17).
 // Two writers after the apply need a word. The eye look sets the eye bones from its own values and, while no time passes, holds them
 // by not writing: a restore would take its output off for good, so while it is on a rotation correction of an eye bone writes nothing
 // (it does not show either way). A swing chain writes position and rotation of its bones and takes them back to rest only when both
@@ -17,6 +21,7 @@
 using System;
 using System.Collections.Generic;
 using HS2Next.Motion.Face;
+using HS2Next.Motion.Ik;
 using HS2Next.Motion.Look;
 using UnityEngine;
 
@@ -51,6 +56,9 @@ namespace HS2Next.Motion.AdvancedPose
         internal bool ChainBone;
         /// <summary>The last apply wrote the rotation channel (not while the eye look owns it).</summary>
         internal bool RotOn;
+        /// <summary>The IK stage with this bone in its slots, and the slot; null, -1 otherwise.</summary>
+        internal IkStage Ik;
+        internal int IkSlot = -1;
 
         // what a bare read took off
         internal Vector3 SPos, SScale;
@@ -180,17 +188,23 @@ namespace HS2Next.Motion.AdvancedPose
         {
             if (!Applied) return;
             bool probing = motion && motion.Probing;
-            for (int i = 0; i < entries.Count; i++) RestoreEntry(entries[i]);
+            var neck = motion ? motion.Get<NeckLookStage>() : null;
+            for (int i = 0; i < entries.Count; i++) RestoreEntry(entries[i], neck);
             if (!probing) Applied = false;
         }
 
-        static void RestoreEntry(CorrectedBone e)
+        static void RestoreEntry(CorrectedBone e, NeckLookStage neck)
         {
             var t = e.Bone;
             if (!t) return;
             t.GetLocalPositionAndRotation(out var lp, out var lr);
             if ((e.HasPos || e.ChainBone) && Near(lp, e.EPos)) t.localPosition = e.BasePos;
-            if ((e.RotOn || e.ChainBone) && Near(lr, e.ERot)) t.localRotation = e.BaseRot;
+            if ((e.RotOn || e.ChainBone) && Near(lr, e.ERot))
+            {
+                t.localRotation = e.BaseRot;
+                e.Ik?.Relatch(e.IkSlot, e.BaseRot);
+                DrivenBones.RelatchNeck(neck, t, e.BaseRot);
+            }
             if (e.HasScale)
             {
                 if (Near(t.localScale, e.EScale)) t.localScale = e.BaseScale;

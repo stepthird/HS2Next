@@ -1,10 +1,11 @@
 // TM1: the scene's Timeline on the bus (TimelineEditCommand). Each editing operation (build, set, events, clear, a track
 // added / removed / changed, keys set / deleted / moved) is one history entry with its label and raises the version; undo
 // and redo restore the document byte-equal (its JSON); consecutive edits with one merge key merge (a key drag, a typed value
-// edited twice), others do not; `undo: false` applies, records nothing and keeps the history; inside a transaction (a
-// client batch) the edits join its one entry; the limits and the one-track-per-channel rule are refused with bad_args and
-// leave nothing; a no-op edit is NoOp; the change record is SceneChanged("timeline"); a save writes the Timeline (revision
-// 4) and a load, NewScene and Bind replace it. Synthetic ids only.
+// edited twice), others do not; `undo: false` applies, records nothing and keeps the history (an undo of a track edit
+// whose track such an edit removed changes nothing); inside a transaction (a client batch) the edits join its one entry;
+// the limits and the one-track-per-channel rule are refused with bad_args and leave nothing; a no-op edit is NoOp;
+// the change record is SceneChanged("timeline"); a save writes the Timeline (revision 4) and a load, NewScene and Bind
+// replace it. Synthetic ids only.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -234,6 +235,23 @@ namespace HS2Next.Scenes.Tests
             t.Check(s.Commands.Version == v + 2 && s.Commands.IsDirty, "TM1 undo:false: the version still rises (the scene is modified)");
             Kit.Ok(t, s.Commands.Undo(), "TM1 undo:false: the earlier entry still undoes");
             t.Check(s.Model.Timeline.Tracks[0].Keys[0].Vector.X == 0f, "TM1 undo:false: and restores its track");
+
+            // An undo of a key edit whose track an undo: false edit removed changes nothing and keeps the history.
+            s = Kit.Session();
+            Kit.Ok(t, Run(s, TimelineEditCommand.ReplaceDocument(Doc(), TimelineEditCommand.LabelBuild)), "TM1 undo:false: build again");
+            var kt = TrackOf(s, 0);
+            kt.Keys[0].Vector = new Vec3(2f, 0f, 0f);
+            Kit.Ok(t, Run(s, TimelineEditCommand.ReplaceTrack(kt, TimelineEditCommand.LabelKey)), "TM1 undo:false: a recorded key edit on the first track");
+            var rd = s.Model.Timeline.Clone();
+            rd.Tracks.RemoveAt(0);
+            Kit.Ok(t, Run(s, TimelineEditCommand.ReplaceDocument(rd, TimelineEditCommand.LabelRemoveTrack), null, HistoryMode.None), "TM1 undo:false: that track removed");
+            string j = Json(s);
+            n = s.Commands.UndoList.Count;
+            var r = s.Commands.Undo();
+            Kit.Ok(t, r, "TM1 undo:false: the undo of a key edit whose track an undo:false edit removed succeeds");
+            t.Check(Json(s) == j, "TM1 undo:false: that undo changes nothing");
+            t.Check(s.Commands.UndoList.Count == n - 1 && s.Commands.RedoList.Count == 1 && s.Commands.UndoList[0].Label == TimelineEditCommand.LabelBuild,
+                "TM1 undo:false: that undo keeps the history");
 
             // A client batch: the edits join the transaction's one entry.
             s = Kit.Session();

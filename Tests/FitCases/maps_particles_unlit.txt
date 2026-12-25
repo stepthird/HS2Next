@@ -1,8 +1,15 @@
 # Particles/Standard Unlit (Editor built-in) vs HS2Next: modes by keyword and blend factors (fade / additive / premultiply /
-# opaque), colour mode multiply, emission, two backgrounds.
+# opaque / modulate), colour mode multiply, emission, two backgrounds. p6-p9: camera fading (_FADING_ON; the probe camera
+# is at eye depth 2 from the quad, _CameraFadeParams=1.5:1 gives a fade of 0.5, soft particles off) with premultiply and
+# with emission, and the modulate mode (DstColor / OneMinusSrcAlpha, the particle material GUI's factors) without and
+# with emission.
 p0 | _KW=+_ALPHABLEND_ON;_SrcBlend=5;_DstBlend=10;_ZWrite=0;_Cull=0;_BG=0:0:0 | _Color=1:1:1:1,1:0.5:0.2:0.6 | _MainTex=1:1:1:1,0.8:0.4:0.2:0.5 | amb
 p1 | _KW=+_ALPHABLEND_ON;_SrcBlend=5;_DstBlend=10;_ZWrite=0;_Cull=0;_BG=0.3:0.5:0.7 | _Color=1:1:1:1,1:0.5:0.2:0.6 | _VCOL=1:1:1:1,0.5:1:0.25:0.6 | amb
 p2 | _KW=+_ALPHAPREMULTIPLY_ON;_SrcBlend=1;_DstBlend=10;_ZWrite=0;_Cull=0;_BG=0.3:0.5:0.7 | _Color=1:1:1:1,1:0.5:0.2:0.6 | _MainTex=1:1:1:1,0.8:0.4:0.2:0.5 | amb
 p3 | _SrcBlend=5;_DstBlend=1;_ZWrite=0;_Cull=0;_BG=0.3:0.5:0.7 | _Color=1:1:1:1,1:0.5:0.2:0.6 | _MainTex=1:1:1:1,0.8:0.4:0.2:0.5 | amb
 p4 | _KW=+_ALPHABLEND_ON;_KW=+_EMISSION;_SrcBlend=5;_DstBlend=10;_ZWrite=0;_Cull=0;_BG=0.3:0.5:0.7;_EmissionMap=1:1:1:1 | _EmissionColor=0:0:0:1,0.5:0.2:0.1:1 | _Color=1:1:1:1,1:0.5:0.2:0.6 | amb
 p5 | _BG=0:0:0 | _Color=1:1:1:1,1:0.5:0.2:0.6 | _MainTex=1:1:1:1,0.8:0.4:0.2:0.5 | amb
+p6 | _KW=+_ALPHAPREMULTIPLY_ON;_KW=+_FADING_ON;_SrcBlend=1;_DstBlend=10;_ZWrite=0;_Cull=0;_BG=0.3:0.5:0.7;_CameraFadeParams=1.5:1:0:0;_SoftParticleFadeParams=0:0:0:0 | _Color=1:1:1:1,1:0.5:0.2:0.6 | _MainTex=1:1:1:1,0.8:0.4:0.2:0.5 | amb
+p7 | _KW=+_ALPHABLEND_ON;_KW=+_EMISSION;_KW=+_FADING_ON;_SrcBlend=5;_DstBlend=10;_ZWrite=0;_Cull=0;_BG=0.3:0.5:0.7;_EmissionMap=1:1:1:1;_CameraFadeParams=1.5:1:0:0;_SoftParticleFadeParams=0:0:0:0 | _EmissionColor=0:0:0:1,0.5:0.2:0.1:1 | _Color=1:1:1:1,1:0.5:0.2:0.6 | amb
+p8 | _KW=+_ALPHAMODULATE_ON;_SrcBlend=2;_DstBlend=10;_ZWrite=0;_Cull=0;_BG=0.3:0.5:0.7 | _Color=1:1:1:1,1:0.5:0.2:0.6 | _MainTex=1:1:1:1,0.8:0.4:0.2:0.5 | amb
+p9 | _KW=+_ALPHAMODULATE_ON;_KW=+_EMISSION;_SrcBlend=2;_DstBlend=10;_ZWrite=0;_Cull=0;_BG=0.3:0.5:0.7;_EmissionMap=1:1:1:1 | _EmissionColor=0:0:0:1,0.5:0.2:0.1:1 | _Color=1:1:1:1,1:0.5:0.2:0.6 | amb

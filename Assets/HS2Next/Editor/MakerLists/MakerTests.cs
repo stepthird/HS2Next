@@ -218,8 +218,8 @@ namespace HS2Next.Content.Maker.Tests
             if (tried) return rows;
             tried = true;
             var root = t.FixturesDir;
-            var cache = FixtureListRows.FindModCache(root == null ? null : Path.Combine(root, "Cache"));
-            if (cache == null) { Reason = "no zipmod cache Cache/modlists-hs2-install-*.tsv"; return null; }
+            var cache = FixtureListRows.FindModCache(root == null ? null : Path.Combine(root, "Cache"), out var why);
+            if (cache == null) { Reason = why; return null; }
             var sw = Stopwatch.StartNew();
             rows = FixtureListRows.Load(cache, Path.Combine(root, "Cache", "maker", "vanilla_lists.tsv"));
             t.Info($"fixture: {Path.GetFileName(cache)}, {rows.RawModRows.Count} mod rows, vanilla fixture {(rows.HasVanilla ? "yes" : "absent")} " +
@@ -289,15 +289,17 @@ namespace HS2Next.Content.Maker.Tests
             t.Equal(1921, covered, "census: of those, with a faceSkinInfo entry");
             t.Equal(56, own - covered, "census: of those, without an entry");
             // per definition (H3: Sideloader keeps every definition of a repeated id as a row; the entry re-points the first)
-            int listedMod = 0, listedVanilla = 0, wrong = 0, laterCov = 0, firstCov = 0, uncov = 0;
+            int listedMod = 0, listedVanilla = 0, wrong = 0, laterCov = 0, firstCov = 0, uncov = 0, dupSkipped = 0;
             var occurrence = new Dictionary<(int, ContentId), int>();
             foreach (var o in ownRows)
             {
                 int sex = o.cat == 211 ? 1 : 0;
                 var key = new ContentId(o.guid, o.id);
+                // only the zipmod whose row won the key counts (a later zipmod with the same GUID replaces an earlier one)
+                var row = rows.Find(o.cat, key);
+                if (row == null || !string.Equals(row.ZipPath, o.zip, StringComparison.OrdinalIgnoreCase)) { dupSkipped++; continue; }
                 occurrence.TryGetValue((o.cat, key), out int nth);
                 occurrence[(o.cat, key)] = nth + 1;
-                var row = rows.Find(o.cat, key);
                 ContentId want;
                 if (o.cov && nth == 0)
                 {
@@ -310,11 +312,14 @@ namespace HS2Next.Content.Maker.Tests
                 }
                 if (o.cov) laterCov++; else uncov++;
                 // the raw HeadID of this definition (its own column)
-                var def = nth == 0 ? row : rows.DefinitionsOf(o.cat, key)?[nth];
+                var defs = rows.DefinitionsOf(o.cat, key);
+                var def = nth == 0 ? row : (defs != null && nth < defs.Count ? defs[nth] : null);
+                if (def == null) { wrong++; if (wrong <= 5) t.Info($"skin definition #{nth} of {o.cat} {key} not found in the fixture's definitions (zipmod {Path.GetFileName(o.zip)})"); continue; }
                 want = ContentId.Vanilla(int.Parse(def["HeadID"]));
                 if (L.IsListedUnder(row, want) && L.Rows(o.cat, sex, ListContext.ForHead(want)).Contains(row)) listedVanilla++;
                 else { wrong++; if (wrong <= 5) t.Info($"skin definition not under the vanilla head of its HeadID: {o.cat} {key} HeadID {def["HeadID"]}"); }
             }
+            if (dupSkipped > 0) t.Info($"faceSkinInfo per definition: {dupSkipped} own-head skin rows of duplicate-GUID zipmods Sideloader does not load left out");
             t.Info($"faceSkinInfo per definition: {own} own-head skin rows: covered first definitions {firstCov} (under the mod head {listedMod}), covered later definitions {laterCov} and uncovered {uncov} (under the vanilla head of their HeadID {listedVanilla})");
             t.Equal(0, wrong, $"faceSkinInfo: every covered skin lists under its mod head ({listedMod} of {firstCov}; later definitions of a repeated id {laterCov} keep their HeadID as in HS2, H3), every uncovered one under the vanilla head of its HeadID ({listedVanilla} of {laterCov + uncov})");
             // the whole skin lists: how every shown mod skin row was placed
@@ -325,7 +330,7 @@ namespace HS2Next.Content.Maker.Tests
                 t.Check(!hist.ContainsKey(FaceSkinHeads.How.HeadMissing) && !hist.ContainsKey(FaceSkinHeads.How.Mismatch), $"faceSkinInfo {sc}: no entry names a missing head or a mismatching headID on this install (probe)");
             }
 
-            if (!rows.HasVanilla) { t.Info("SKIP vanilla checks: Cache/maker/vanilla_lists.tsv absent (MakerListsDump.Run writes it)"); return; }
+            if (!rows.HasVanilla) { t.Info("SKIP vanilla checks: Cache/maker/vanilla_lists.tsv absent (MakerListTest.Run writes it)"); return; }
 
             // ---- vanilla census
             var vanilla = rows.Categories.SelectMany(c => rows.RowsOf(c)).Where(r => r.IsVanilla).ToList();
@@ -404,7 +409,7 @@ namespace HS2Next.Content.Maker.Tests
             double coldMed = coldList[coldList.Count / 2];
             t.Info($"timing: MakerLists.Rows(ft_skin_f, head) first call {coldMs:0.00} ms, rebuilt (Invalidate) median {coldMed:0.00} ms, warm median {med * 1000:0.0} us over 200 heads ({rows.RowsOf(211).Count} rows)");
             t.Check(med <= 2.0, $"timing: Rows(ft_skin_f, head) warm median {med:0.000} ms <= 2 ms");
-            // the first call of a category builds the head index once per catalog load (FAIL above 2x)
+            // the first call of a category builds the head index once per catalog load (an informational WARN above the 2 ms target, not counted; FAIL only above the 10 ms sanity bound)
             if (coldMed > 2.0) t.Info($"WARN timing: the first Rows(ft_skin_f, head) call builds the head index in {coldMed:0.00} ms (> 2 ms); later calls {med * 1000:0.0} us");
             t.Check(coldMed <= 10.0, $"timing: Rows(ft_skin_f, head) with the index rebuilt {coldMed:0.00} ms <= 10 ms (sanity bound; the 2 ms target is the call, WARN above)");
         }
@@ -450,6 +455,7 @@ namespace HS2Next.Content.Maker.Tests
                     t.Check(hp.SetEquals(op), $"H3 {cat}: the (skin, head) pairs equal HS2's ({op.Count} pairs; only HS2 {hp.Except(op).Count()}: {string.Join(" ", hp.Except(op).Take(3))}; only HS2Next {op.Except(hp).Count()}: {string.Join(" ", op.Except(hp).Take(3))})");
                 }
             }
+            if (cats == 0) { t.Info("SKIP: HS2's lists folder holds no recorded list (" + dir + ", package H)"); return; }
             t.Equal(cats, catsSame, $"H1: the references of every Maker list equal HS2's ({catsSame} of {cats} categories; gate open as HS2 here, Possess 99 hidden)");
             t.Equal(cats, orderSame, $"order: every Maker list in HS2's order ({orderSame} of {cats}; vanilla rows first, zipmods by GUID in the invariant culture's order)");
         }
@@ -471,7 +477,7 @@ namespace HS2Next.Content.Maker.Tests
                 var e = HeadPresets.FindEntry(rows, head);
                 if (e != null) entries++;
                 if (rows.PresetMissing.Contains((hc, key))) { t.Info($"preset {key}: entry {(e == null ? "none" : e.ToString())}; the TextAsset {HeadPresets.PresetName(head)} is not in the head's MainAB (HS2's LoadFacePreset then loads nothing)"); continue; }
-                if (!rows.PresetIds.TryGetValue((hc, key), out var ids)) { t.Info($"preset {key}: entry {(e == null ? "none" : e.ToString())}; ids not in the fixture (MakerListsDump writes them)"); continue; }
+                if (!rows.PresetIds.TryGetValue((hc, key), out var ids)) { t.Info($"preset {key}: entry {(e == null ? "none" : e.ToString())}; ids not in the fixture (MakerListTest.Run writes them)"); continue; }
                 var findings = new List<string>();
                 var res = HeadPresets.ResolveAll(rows, head, hc == 110 ? 0 : 1, ids, findings);
                 // Sideloader's rule restated: a property's ref is (entry GUID, id) when that row exists, else vanilla

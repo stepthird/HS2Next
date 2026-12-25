@@ -93,7 +93,26 @@ namespace HS2Next.Content
         }
 
         /// <summary>A zipmod copy's key ("&lt;zip file&gt;!&lt;path&gt;"); base-game keys ("&lt;source&gt;:&lt;path&gt;") are never quarantined.</summary>
-        public static bool IsZipmodKey(string key) => key != null && key.IndexOf('!') > 0;
+        public static bool IsZipmodKey(string key) => ZipSplit(key) > 0;
+
+        /// <summary>
+        /// The index of the '!' that ends the zip file of a zipmod key: the first '!' preceded by ".zipmod" or ".zip" (a folder or
+        /// file name of the zipmod may hold a '!' too); else the first '!' (-1 when there is none, or when the key is null).
+        /// </summary>
+        public static int ZipSplit(string key)
+        {
+            if (key == null) return -1;
+            int i = key.IndexOf('!');
+            while (i >= 0)
+            {
+                if (EndsWithAt(key, i, ".zipmod") || EndsWithAt(key, i, ".zip")) return i;
+                i = key.IndexOf('!', i + 1);
+            }
+            return key.IndexOf('!');
+        }
+
+        static bool EndsWithAt(string s, int end, string suffix) =>
+            end >= suffix.Length && string.Compare(s, end - suffix.Length, suffix, 0, suffix.Length, StringComparison.OrdinalIgnoreCase) == 0;
 
         /// <summary>True when <paramref name="key"/> is quarantined for this stamp; an entry with another stamp is lifted.</summary>
         public bool IsQuarantined(string key, string stamp)
@@ -157,7 +176,7 @@ namespace HS2Next.Content
         /// <summary>A key without the folders of its zipmod file ("&lt;file name&gt;!&lt;path&gt;").</summary>
         public static string ShortKey(string key)
         {
-            int bang = key?.IndexOf('!') ?? -1;
+            int bang = ZipSplit(key);
             if (bang < 0) return key;
             return Path.GetFileName(key.Substring(0, bang)) + key.Substring(bang);
         }

@@ -130,7 +130,8 @@ namespace HS2Next.Api.Plugins
         /// <summary>The reply's <c>ok</c>.</summary>
         bool Ok { get; }
 
-        /// <summary>The reply's <c>cmd</c> (the command name as requested), or null when the reply has none.</summary>
+        /// <summary>The reply's <c>cmd</c> (the command's registered name, also when the request used an alias), or null when
+        /// the reply has none.</summary>
         string Command { get; }
 
         /// <summary>The error code (a value of <see cref="BridgeCodes"/>), or null when <see cref="Ok"/>.</summary>

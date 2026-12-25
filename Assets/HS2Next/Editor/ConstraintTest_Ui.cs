@@ -2,7 +2,8 @@
 // UI, driven through ui.action, ui.input and real pointer events, judged by element state, the history and the document: numbers and text
 // only, nothing is rendered to a file, captured or opened. Its own scene: BR-Chan and HERO107, an item, a light, a folder, a camera, a route.
 //   CU1   the panel is not registered until opened; the layout's version stands; a saved layout lists it; Reset layout leaves the bottom collapsed
-//   CU2   Add by node, bone and IK target, one entry each; a cycle shows its text and adds nothing
+//   CU2   Add by node, bone and IK target, one entry each; a cycle shows its text and adds nothing; a label, weight or offset typed and
+//         committed after another row is selected goes to the entry it was typed for
 //   CU3   a weight drag and an offset label drag are one entry, 40 steps
 //   CU4   Esc during those drags: values as at the press, no entry, later moves ignored
 //   CU5   every state's row and tooltip; a broken row keeps Remove and retarget
@@ -50,7 +51,6 @@ public static partial class ConstraintTest
     static string CuTop => CuUi.Session.Commands.UndoList.Count > 0 ? CuUi.Session.Commands.UndoList[0].Label : null;
     static IEnumerator CuFrames(int n) => PFrames(n);
     static ConstraintsPanel CuPanel => ConstraintsPanel.Current;
-    static ConstraintEditor CuEditor => CuPanel?.Editor;
     static InspectorPanel CuInsp => CuTree?.Q<InspectorPanel>();
     static TransformTool CuGizmo => CuUi.Viewport.Gizmo;
     static ConstraintList CuList => CuUi.Model.Constraints;
@@ -427,6 +427,45 @@ public static partial class ConstraintTest
         (CuQ("constraints-label") as TextField).value = "a label";
         yield return CuReadAll();
         Check("the label: one entry, the row shows it", CuList.Find(id1).Label == "a label" && CuUndos == u0 + 1 && CuLine(1).Text.text == "a label", CuLine(1).Text.text);
+
+        // a value typed, then another row selected before the blur commits it: the value goes to the entry it was typed for. Select
+        // is what a row's press runs (before the focus moves); setting the value raises the change the blur's commit raises
+        string idOther = CuLine(0)?.Id;
+        string other0 = CuEntryText(idOther);
+        var lf = CuQ("constraints-label") as TextField;
+        lf.Focus();
+        yield return CuFrames(1);
+        p.Select(idOther);
+        yield return CuFrames(1);
+        lf.value = "typed for one";
+        yield return CuReadAll();
+        Check("a label typed, then another row selected: the label goes to the entry it was typed for", CuList.Find(id1).Label == "typed for one" && CuEntryText(idOther) == other0,
+            CuList.Find(id1).Label + " / " + Short(CuEntryText(idOther)));
+        p.Select(id1);
+        yield return CuReadAll();
+        var wf = ed.Weight.Field;
+        wf.Focus();
+        yield return CuFrames(1);
+        p.Select(idOther);
+        yield return CuFrames(1);
+        wf.value = 0.25f;
+        yield return CuReadAll();
+        Check("a weight typed, then another row selected: the weight goes to the entry it was typed for", Math.Abs(CuList.Find(id1).Weight - 0.25f) < 1e-5f && CuEntryText(idOther) == other0,
+            CuList.Find(id1).Weight + " / " + Short(CuEntryText(idOther)));
+        p.Select(id1);
+        yield return CuReadAll();
+        var xf = ed.PosRow.Field.Fields[0];
+        xf.Focus();
+        yield return CuFrames(1);
+        p.Select(idOther);
+        yield return CuFrames(1);
+        xf.value = 0.125f;
+        yield return CuReadAll();
+        Check("an offset typed, then another row selected: the offset goes to the entry it was typed for", Math.Abs(CuList.Find(id1).Offset.Pos.X - 0.125f) < 1e-5f && CuEntryText(idOther) == other0,
+            CuList.Find(id1).Offset.Pos + " / " + Short(CuEntryText(idOther)));
+        xf.Blur();
+        p.Select(id1);
+        yield return CuReadAll();
         u0 = CuUndos;
         yield return CuClick(CuLine(1).Remove, "Remove");
         yield return CuReadAll();
@@ -1066,7 +1105,7 @@ public static partial class ConstraintTest
         if (!Check("the section", first != null)) yield break;
         first.Fold.value = true;
         yield return CuFrames(3);
-        int ticks0 = -1, subs0 = -1, lang0 = -1, bind0 = -1;
+        int ticks0 = -1, subs0 = -1, lang0 = -1;
         var dropped = new List<WeakReference>();
         for (int i = 0; i < 20; i++)
         {
@@ -1160,10 +1199,9 @@ public static partial class ConstraintTest
         int all = pop.AllRows.Count;
         Measure("CU9: " + all + " rows on the body, " + pop.VisibleRows.Count + " listed at first");
         Check("the list is the tree of the part", all > 100 && pop.VisibleRows.Count > 0 && pop.VisibleRows.Count < all, all + " / " + pop.VisibleRows.Count);
-        int elements = pop.List.Query<Label>("constraints-bone-text").ToList().Count;
         foreach (var r in pop.AllRows.ToList()) if (r.HasChildren) pop.SetExpanded(r.Address, true);
         yield return CuFrames(3);
-        elements = pop.List.Query<Label>("constraints-bone-text").ToList().Count;
+        int elements = pop.List.Query<Label>("constraints-bone-text").ToList().Count;
         Check("every row open: all of them listed, a screenful of elements", pop.VisibleRows.Count == all && elements > 0 && elements < 40, pop.VisibleRows.Count + " rows, " + elements + " elements");
 
         // search
@@ -1228,6 +1266,15 @@ public static partial class ConstraintTest
         Check("the popup stays, the viewport takes the pointer", CuVisible(CuQ(ConstraintBonePopup.BoxName)) && CuQ("menu-blocker")?.resolvedStyle.display == DisplayStyle.None);
         var pts = CuPickPoints();
         Check("gizmo.handles lists the spheres of a node that is not selected", pts.Count > 0 && pts.Keys.All(k => k.StartsWith(cuA + "/bone/", StringComparison.Ordinal)), pts.Count.ToString());
+        // the pick the user turned on shows with gizmos hidden too
+        bool gizmos0 = ui.Options.Bool(OptionDefs.ViewGizmos);
+        ui.Options.Set(OptionDefs.ViewGizmos, false);
+        yield return CuFrames(2);
+        int hiddenListed = CuPickPoints().Count, hiddenDrawn = CuGizmo.BonePicksDrawn;
+        ui.Options.Set(OptionDefs.ViewGizmos, gizmos0);
+        yield return CuFrames(2);
+        // listed through gizmo.handles (the frames drawn depend on whether batch mode renders the view: told, not checked)
+        Check("with gizmos hidden the pick's spheres are still listed", hiddenListed == pts.Count, hiddenListed + " / " + pts.Count + " listed, " + hiddenDrawn + " drawn in the last frame");
         var box = CuQ(ConstraintBonePopup.BoxName).worldBound;
         var vb = ui.Viewport.Element.worldBound;
         string sub = null; Vector2 tp = default;
@@ -1584,13 +1631,16 @@ public static partial class ConstraintTest
         if (!Check(what + ": the handle can be grabbed", grabbed, "tool " + CuGizmo.ShownTool + ", pivot " + (Vector2)CuGizmo.ToPanel(CuGizmo.PivotWorld))) yield break;
         string v0 = read();
         int u0 = CuUndos;
+        var toasts0 = CuUi.Toasts.History.ToList();
         yield return CuCall(new JObject { ["cmd"] = "ui.input", ["events"] = new JArray(CuPointer(p, "down"), CuPointer(p + d * 15, "move"), CuPointer(p + d * 30, "move"), CuPointer(p + d * 30, "up")), ["frames"] = 1 });
         yield return CuFrames(3);
         if (refused)
         {
             Check(what + ": refused, nothing changes, no entry", read() == v0 && CuUndos == u0 && !CuGizmo.Dragging, read() + " / " + v0 + ", entries " + (CuUndos - u0));
             yield return CuCall(new { cmd = "ui.state" });
-            Check(what + ": the toast", (pLast["toasts"]?.ToString() ?? "").Contains(L10n.Get("toast.constraintDriven")), pLast["toasts"]?.ToString(Formatting.None));
+            // a toast this drag raised (one an earlier refusal raised still stands in the history)
+            var added = CuNewToasts(toasts0, CuUi.Toasts.History);
+            Check(what + ": the toast", added.Any(t => t.Contains(L10n.Get("toast.constraintDriven"))), string.Join(" | ", added));
         }
         else
         {
@@ -1600,6 +1650,21 @@ public static partial class ConstraintTest
             yield return CuFrames(3);
             Check(what + ": undo", read() == v0 && CuUndos == u0, read());
         }
+    }
+
+    /// <summary>
+    /// The toasts added to the history after <paramref name="before"/> was taken. The history drops its oldest entries past its cap,
+    /// so the longest tail of <paramref name="before"/> that starts <paramref name="now"/> is matched; a history of identical entries
+    /// reads as nothing added.
+    /// </summary>
+    static List<string> CuNewToasts(List<string> before, List<string> now)
+    {
+        for (int drop = 0; drop <= before.Count; drop++)
+        {
+            int keep = before.Count - drop;
+            if (now.Count >= keep && before.Skip(drop).SequenceEqual(now.Take(keep))) return now.Skip(keep).ToList();
+        }
+        return now.ToList();
     }
 
     static string CuVec(object v) => v?.ToString();

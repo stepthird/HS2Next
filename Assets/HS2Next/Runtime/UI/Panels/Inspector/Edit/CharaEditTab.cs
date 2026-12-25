@@ -75,10 +75,8 @@ namespace HS2Next.UI.Panels
         /// <summary>Frames a marked live section stays watched for the flush that realizes the change.</summary>
         public const int LiveFrames = LiveSections.LiveFrames;
 
-        /// <summary>Live-gate re-evaluations that rebuilt a section's rows / passes that compared signatures, over every page of
-        /// this tab (tests).</summary>
+        /// <summary>Live-gate re-evaluations that rebuilt a section's rows, over every page of this tab (tests).</summary>
         public int LiveRebuilds => (hairLive?.Rebuilds ?? 0) + LivePageRebuilds();
-        public int LiveEvaluations => (hairLive?.Evaluations ?? 0) + LivePageEvaluations();
 
         public string CurrentNode { get; private set; }
         /// <summary>The page shown in the current node (null for a node without pages).</summary>
@@ -195,14 +193,6 @@ namespace HS2Next.UI.Panels
         /// <summary>The sections of a tree node (ids "&lt;node&gt;.…"), in schema order.</summary>
         static IEnumerable<SchemaSection> SectionsOf(string node) => InspectorSchemas.CharaEdit.Where(s => InspectorSchemas.CharaEditTreeOf(s) == node);
 
-        /// <summary>The page of a section id ("face.eyes.iris" → "eyes"; a two-part id has no page: null).</summary>
-        public static string PageOf(string sectionId)
-        {
-            if (sectionId == null) return null;
-            var parts = sectionId.Split('.');
-            return parts.Length >= 3 ? parts[1] : null;
-        }
-
         VisualElement BuildNode(string node)
         {
             var c = new VisualElement { name = "edit-page-" + node };
@@ -218,14 +208,14 @@ namespace HS2Next.UI.Panels
             var named = new List<string>();
             foreach (var s in sections)
             {
-                string pg = PageOf(s.Id);
+                string pg = InspectorSchemas.CharaEditPageOf(s.Id);
                 if (pg != null && !named.Contains(pg)) named.Add(pg);
             }
             var ids = InspectorSchemas.CharaEditPagesOf(node).Where(named.Contains).ToList();
             foreach (var pg in named) if (!ids.Contains(pg)) ids.Add(pg);
             if (ids.Count <= 1)
             {
-                // one page (or sections without a page segment): the sections as foldouts directly
+                // one page: the sections as foldouts directly
                 foreach (var s in sections) AddSection(c, s);
                 return c;
             }
@@ -240,8 +230,8 @@ namespace HS2Next.UI.Panels
                 string p = pg;
                 var b = new Button(() => ShowPage(p)) { name = "edit-page-" + node + "-" + pg };
                 b.AddToClassList("hs-inspector__tab");
-                Loc.Bind(b, "inspector.charaEdit.page." + node + "." + pg);
-                bool any = sections.Any(s => PageOf(s.Id) == pg && SectionVisible(s));
+                Loc.Bind(b, InspectorSchemas.CharaEditPageLabel(node, pg));
+                bool any = sections.Any(s => InspectorSchemas.CharaEditPageOf(s.Id) == pg && SectionVisible(s));
                 b.style.display = any ? DisplayStyle.Flex : DisplayStyle.None;
                 strip.Add(b);
                 pageButtons[node + "." + pg] = b;
@@ -263,7 +253,7 @@ namespace HS2Next.UI.Panels
             {
                 var sw = Stopwatch.StartNew();
                 body = new VisualElement { name = "edit-subpage-" + node + "-" + pg };
-                foreach (var s in SectionsOf(node)) if (PageOf(s.Id) == pg) AddSection(body, s);
+                foreach (var s in InspectorSchemas.CharaEditSections(node, pg)) AddSection(body, s);
                 subPages[key] = body;
                 PageBuildMs[key] = sw.Elapsed.TotalMilliseconds;
             }
@@ -457,7 +447,7 @@ namespace HS2Next.UI.Panels
         public VisualElement Reveal(string node, string pg = null, string section = null, int part = -1, int kind = -1, int slot = -1)
         {
             if (string.IsNullOrEmpty(node)) node = CurrentNode ?? "face";
-            if (pg == null && section != null) pg = PageOf(section);
+            if (pg == null && section != null) pg = InspectorSchemas.CharaEditPageOf(section);
             // a part page: the part / kind first (before the first build the view state is set so that only that group is built)
             int hp = PrepareHairReveal(node, section, part);
             int ck = PrepareClothesReveal(node, section, kind);

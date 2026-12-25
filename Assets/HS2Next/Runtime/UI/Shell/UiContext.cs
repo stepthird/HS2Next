@@ -60,7 +60,7 @@ namespace HS2Next.UI
 
         /// <summary>A view-state member changed ("tool", "space", "pivot", "snap", "language", "preset", "options", "layout", …).</summary>
         public event Action<string> ViewStateChanged;
-        internal void RaiseView(string what) => Guard(() => ViewStateChanged?.Invoke(what));
+        internal void RaiseView(string what) => Guard(ViewStateChanged, what);
 
         // ---------------- services
 
@@ -72,6 +72,7 @@ namespace HS2Next.UI
         public Dialogs Dialogs { get; internal set; }
         public Toasts Toasts { get; internal set; }
         public UiShell Shell { get; internal set; }
+        internal Panels.SceneFiles Files { get; set; }
         /// <summary>Popup menus of the shell (null before it is built).</summary>
         public PopupMenus Menus => Shell?.Menus;
         public UiHost Host { get; internal set; }
@@ -88,6 +89,9 @@ namespace HS2Next.UI
 
         /// <summary>UI findings (`ui.*` codes) go into the session's findings list (status bar, findings panel).</summary>
         public SceneFindings Findings => Session.Findings;
+
+        /// <summary>The toasts and findings of the session for the «Messages» panel (7.4a). Never null.</summary>
+        public MessageLog Messages { get; }
 
         // ---------------- fan-out of the session events
 
@@ -107,6 +111,7 @@ namespace HS2Next.UI
             App = app ?? throw new ArgumentNullException(nameof(app));
             Options = new UiOptions(this);
             Keys = new UiKeymap(this);
+            Messages = new MessageLog(Session.Findings);   // after the options and the key map: their findings are the log's first entries
             Bindings = new BindingHub(this);
             Tools = new HS2Next.UI.Viewport.ToolHost(this);
             var ev = Session.Events;
@@ -121,14 +126,14 @@ namespace HS2Next.UI
             if (Ops != null) Ops.SubSelectionChanged += OnSub;
         }
 
-        void OnChanged(SceneChangeBatch b) { Bindings.OnChanged(b); Guard(() => SceneChanged?.Invoke(b)); }
-        void OnCleared() { Bindings.DirtyAll(); Guard(() => SceneCleared?.Invoke()); }
-        void OnLoaded(SceneLoadedArgs a) { Bindings.DirtyAll(); Guard(() => SceneLoaded?.Invoke(a)); }
-        void OnHistory(HistoryChangedArgs a) => Guard(() => HistoryChanged?.Invoke(a));
-        void OnSelection(SelectionChangedArgs a) { Bindings.OnSelection(); Guard(() => SelectionChanged?.Invoke(a)); }
-        void OnSub(string s) { Bindings.OnSelection(); Guard(() => SubSelectionChanged?.Invoke(s)); }
-        void OnForgotten(string id) => Guard(() => NodeForgotten?.Invoke(id));
-        void OnFinding(SceneFinding f) => Guard(() => FindingAdded?.Invoke(f));
+        void OnChanged(SceneChangeBatch b) { Bindings.OnChanged(b); Guard(SceneChanged, b); }
+        void OnCleared() { Bindings.DirtyAll(); Guard(SceneCleared); }
+        void OnLoaded(SceneLoadedArgs a) { Bindings.DirtyAll(); Guard(SceneLoaded, a); }
+        void OnHistory(HistoryChangedArgs a) => Guard(HistoryChanged, a);
+        void OnSelection(SelectionChangedArgs a) { Bindings.OnSelection(); Guard(SelectionChanged, a); }
+        void OnSub(string s) { Bindings.OnSelection(); Guard(SubSelectionChanged, s); }
+        void OnForgotten(string id) => Guard(NodeForgotten, id);
+        void OnFinding(SceneFinding f) => Guard(FindingAdded, f);
 
         /// <summary>Runs a UI handler, logging (not throwing) its exception: a broken panel must not stop the others.</summary>
         public static void Guard(Action a)
@@ -141,10 +146,23 @@ namespace HS2Next.UI
             }
         }
 
+        /// <summary>Raises an event with one argument, each subscriber guarded on its own: a broken panel must not stop the others.</summary>
+        public static void Guard<T>(Action<T> ev, T arg)
+        {
+            if (ev == null) return;
+            foreach (var d in ev.GetInvocationList())
+            {
+                try { ((Action<T>)d)(arg); }
+                catch (Exception e) { Debug.LogError("[ui] handler " + d.Method.DeclaringType?.Name + "." + d.Method.Name + " threw: " + e); }
+            }
+        }
+
         internal void Dispose()
         {
             if (disposed) return;
             disposed = true;
+            Files?.Dispose();
+            Files = null;
             Tools.Close();
             var ev = Session?.Events;
             if (ev != null)
@@ -158,6 +176,7 @@ namespace HS2Next.UI
             }
             if (Session != null) { Session.Findings.Added -= OnFinding; Session.Findings.Removed -= OnFinding; }
             if (Ops != null) Ops.SubSelectionChanged -= OnSub;
+            Messages.Detach();
         }
 
         // ---------------- helpers for panels
@@ -166,17 +185,34 @@ namespace HS2Next.UI
         public static ExecuteOptions User(string label = null, string mergeKey = null) =>
             new ExecuteOptions { Source = CommandSource.User, Label = label, MergeKey = mergeKey };
 
-        /// <summary>Shows an operation's outcome: an error as an error toast (code and message), warnings as warning toasts.
-        /// Returns r.</summary>
+        /// <summary>Shows an operation's outcome: an error as an error toast (<see cref="FailureText"/>: the headline, the code and the
+        /// message), warnings as warning toasts. Returns r.</summary>
         public OpResult ShowResult(OpResult r)
         {
             if (r == null) return null;
             if (Toasts != null)
             {
                 foreach (var w in r.Warnings) Toasts.Show(w, ToastKind.Warning);
-                if (!r.Ok) Toasts.Show(L10n.Format("msg.opFailed", r.Code ?? "error", r.Message ?? ""), ToastKind.Error);
+                if (!r.Ok) Toasts.Show(FailureText(r.Code, r.Message), ToastKind.Error, Toasts.DefaultSeconds, r.Code ?? "error", null);
             }
             return r;
+        }
+
+        /// <summary>
+        /// The text of a failed operation (7.4a): "&lt;headline&gt; — &lt;code&gt;: &lt;message&gt;" with the localised headline of a
+        /// CommandCodes value (msg.code.&lt;code&gt;: bad_args, not_found, wrong_kind, unsupported, busy, internal); another code keeps
+        /// "&lt;code&gt;: &lt;message&gt;" (msg.opFailed). The code and the engine's English message stay as they are, so "code: message" is
+        /// always the end of the text.
+        /// </summary>
+        public static string FailureText(string code, string message)
+        {
+            code = code ?? "error";
+            message = message ?? "";
+            string key = "msg.code." + code;
+            var t = HS2Next.UI.Core.L10n.Table;
+            return t != null && t.Has(key)
+                ? HS2Next.UI.Core.L10n.Format("msg.opFailedHeadline", HS2Next.UI.Core.L10n.Get(key), code, message)
+                : HS2Next.UI.Core.L10n.Format("msg.opFailed", code, message);
         }
 
         /// <summary>The ids of the selected nodes of a kind (null = any kind), primary first.</summary>

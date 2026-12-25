@@ -102,7 +102,10 @@ namespace HS2Next.Save
 
         public Finding Add(FindingSeverity severity, string code, string path, string message)
         {
-            string key = code + "\u0000" + (path ?? "");
+            // U+0001 between code and path, not NUL: Unity's Mono stops a string's hash at a NUL, so every key of one code
+            // fell into one bucket (a load of n nodes with n findings of one code was quadratic in the Editor and player).
+            // A code never holds U+0001, so the first one ends the code and keys stay distinct.
+            string key = code + "\u0001" + (path ?? "");
             if (byKey.TryGetValue(key, out var f))
             {
                 f.Count++;

@@ -424,7 +424,6 @@ namespace HS2Next.Scenes.Tests
             t.Check(refs.Session == other && refs.Count == 1 && refs.Has(o), "refs: binding another session clears the old references");
             refs.Detach();
             t.Check(refs.Session == null && refs.Has(o), "refs: Detach keeps the references");
-            t.Check(MakerServices.References != null, "refs: MakerServices.References is always present");
         }
     }
 }

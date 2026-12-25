@@ -1,6 +1,7 @@
 // The rest pose of a character's skeleton, worked out on paper: nothing here writes a bone, so no latch of a writer that compares a bone with its last value sees it. From the
 // hips down a rest matrix is the parent's times the bone's live local position, the rotation of the same-named transform of the skeleton's prefab and the live local scale; the
 // parent of the hips counts with its world matrix, so the character's scale and body shape are in what comes out. A bone the prefab lacks keeps its live rotation.
+// The prefab's name map is kept for the same loaded prefab object (SizesStale solves on every flush).
 using System;
 using System.Collections.Generic;
 using HS2Next.Chara;
@@ -20,6 +21,10 @@ namespace HS2Next.Scenes.Runtime
             public readonly double[] M = new double[12];
             public Dq Q;
         }
+
+        // The name map of the last prefab read, reused while the catalog returns the same loaded object (only read, never written).
+        static GameObject cachedPrefab;
+        static Dictionary<string, Transform> cachedMap;
 
         readonly Dictionary<Transform, Node> nodes = new Dictionary<Transform, Node>();
         readonly Dictionary<string, Transform> prefab;
@@ -47,9 +52,15 @@ namespace HS2Next.Scenes.Runtime
             Dictionary<string, Transform> map = null;
             if (go)
             {
-                map = new Dictionary<string, Transform>(StringComparer.Ordinal);
-                foreach (var t in go.GetComponentsInChildren<Transform>(true))
-                    if (!map.ContainsKey(t.name)) map[t.name] = t;
+                if (ReferenceEquals(go, cachedPrefab) && cachedMap != null) map = cachedMap;
+                else
+                {
+                    map = new Dictionary<string, Transform>(StringComparer.Ordinal);
+                    foreach (var t in go.GetComponentsInChildren<Transform>(true))
+                        if (!map.ContainsKey(t.name)) map[t.name] = t;
+                    cachedPrefab = go;
+                    cachedMap = map;
+                }
             }
             return new RagdollRest(hips, map);
         }

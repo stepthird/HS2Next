@@ -41,7 +41,7 @@ namespace HS2Next.Api.Bridge
         public const string NotFound = "not_found";
         /// <summary>The target exists but is of another kind (e.g. an item key given to a character command).</summary>
         public const string WrongKind = "wrong_kind";
-        /// <summary>The app is not ready for this command yet (detail.extra.ready: the stages).</summary>
+        /// <summary>The app is not ready for this command yet (detail.ready: the stages; detail.readyDetail when a stage has a progress text).</summary>
         public const string NotReady = "not_ready";
         /// <summary>The bridge or the model cannot take the request now (queue full, a re-entrant call).</summary>
         public const string Busy = "busy";
@@ -55,7 +55,7 @@ namespace HS2Next.Api.Bridge
         public const string PluginFault = "plugin_fault";
         /// <summary>A handler of the app or of the bridge failed unexpectedly.</summary>
         public const string Internal = "internal";
-        /// <summary>The target exists but is not realized (e.g. a character node whose build failed or is pending; detail.extra.state).</summary>
+        /// <summary>The target exists but is not realized (e.g. a character node whose build failed or is pending; detail.state).</summary>
         public const string Unavailable = "unavailable";
 
         static readonly string[] all =

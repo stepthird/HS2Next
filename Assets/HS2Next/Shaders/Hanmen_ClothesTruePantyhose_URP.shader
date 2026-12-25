@@ -7,6 +7,10 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Pantyhose"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         [NoScaleOffset] _MainTex ("MainTex", 2D) = "white" {}
         [NoScaleOffset] _DetailMainTex ("DetailMainTex", 2D) = "gray" {}
         [NoScaleOffset] _ColorMask ("ColorMask", 2D) = "black" {}
@@ -104,6 +108,8 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Pantyhose"
             #define HS2_HANMEN_CUTOFF
             #define HS2_HANMEN_BLEND
             #define HS2_HANMEN_PH
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
         }
@@ -120,6 +126,8 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Pantyhose"
             #define HS2_HANMEN_CUTOFF
             #define HS2_HANMEN_BLEND
             #define HS2_HANMEN_PH
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
         }

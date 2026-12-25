@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The test plugin of the row ClothCheck.player (CC0-1.0). It reads the app's own classes and the cloth kernel, so it is built by Tools/cloth_player_check.py against the Managed
+       folder of the player under test (PlayerManaged), not by Tools/plugins.ps1. Its assembly and guid differ from Tests/Plugins/ClothProbe (the cloth services' test plugin), so both
+       can load in one process. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>Stp3.Test.ClothPlayerProbe</AssemblyName>
+    <RootNamespace>Stp3.Test.ClothPlayerProbe</RootNamespace>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <NoWarn>$(NoWarn);CS1701;CS1702;NU1701</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- the allocation meter shared by the probes (compiled into each, so two probes in one process share no assembly) -->
+    <Compile Include="..\ProbeKit\ProbeAllocMeter.cs" Link="ProbeAllocMeter.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="HS2Next.Api"><HintPath>$(PlayerManaged)\HS2Next.Api.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="HS2Next.Api.Unity"><HintPath>$(PlayerManaged)\HS2Next.Api.Unity.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="HS2Next.Bridge"><HintPath>$(PlayerManaged)\HS2Next.Bridge.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="HS2Next.Cloth"><HintPath>$(PlayerManaged)\HS2Next.Cloth.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Assembly-CSharp"><HintPath>$(PlayerManaged)\Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.Burst"><HintPath>$(PlayerManaged)\Unity.Burst.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.BurstModule"><HintPath>$(PlayerManaged)\UnityEngine.BurstModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.Collections"><HintPath>$(PlayerManaged)\Unity.Collections.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(PlayerManaged)\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.MathematicsModule"><HintPath>$(PlayerManaged)\UnityEngine.MathematicsModule.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

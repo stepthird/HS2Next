@@ -14,6 +14,9 @@
 //   HS2_HOOH_BLEND      blended output (ClotheReplicaAlpha): alpha MainTex.a x BaseColor.a, clip(_CutoutMap.R - _Cutoff)
 //   HS2_HOOH_NODMT1     (with HS2_HOOH_CULLOFF) the ClotheReplicaAlphaCullOff copy without _DetailMainTex1 (Phase 5.2): metal /
 //                       smoothness of the plain replica rule, the cutout of AlphaCullOff
+//   HS2_TEAR_LOOK        the tear look of Phase 7.3a (HS2NextTearLook.hlsl): the look stream on TEXCOORD6, the clip in every pass and the
+//                        tint in the colour pass while the material carries the local dynamic-branch keyword _HS2_TEAR (set
+//                        with `#pragma dynamic_branch_local _HS2_TEAR` by the 21 garment shaders and the wet film only)
 //
 // Measured (flat probe values exact to the 4th decimal):
 //   albedo    = MainTex.rgb * BaseColor.rgb
@@ -50,13 +53,28 @@ CBUFFER_START(UnityPerMaterial)
 #if defined(HS2_HOOH_BLEND)
     float _HS2FogModes;
 #endif
+#if defined(HS2_TEAR_LOOK)
+    float4 _HS2TearFray, _HS2TearRag, _HS2TearMisc;   // the tear look's values (HS2NextTearLook.hlsl), hidden properties
+#endif
 CBUFFER_END
+#if defined(HS2_TEAR_LOOK)
+#include "HS2NextTearLook.hlsl"
+#endif
 
-struct HS2HoohAttributes { float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0; };
+struct HS2HoohAttributes
+{
+    float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0;
+#if defined(HS2_TEAR_LOOK)
+    float4 look : TEXCOORD6;   // the tear look's stream: rest position, edge distance (HS2NextTearLook.hlsl)
+#endif
+};
 struct HS2HoohVaryings
 {
     float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float3 wpos : TEXCOORD1;
     float3 n : TEXCOORD2; float4 t : TEXCOORD3; float3 b : TEXCOORD4;
+#if defined(HS2_TEAR_LOOK)
+    float4 look : TEXCOORD5;
+#endif
 };
 
 HS2HoohVaryings HS2HoohVert(HS2HoohAttributes a)
@@ -68,6 +86,9 @@ HS2HoohVaryings HS2HoohVert(HS2HoohAttributes a)
     o.n = nn.normalWS; o.t = float4(nn.tangentWS, a.t.w * GetOddNegativeScale());
     o.b = cross(o.n, o.t.xyz) * o.t.w;   // Built-in surface shaders build the binormal per vertex
     o.uv = a.uv;
+#if defined(HS2_TEAR_LOOK)
+    o.look = a.look;
+#endif
     return o;
 }
 
@@ -134,7 +155,13 @@ HS2HoohSurface HS2HoohSurf(HS2HoohVaryings i)
 half4 HS2HoohFrag(HS2HoohVaryings i) : SV_Target
 {
     half alpha = HS2HoohAlpha(i.uv);
+#if defined(HS2_TEAR_LOOK)
+    HS2TearResult tr = HS2TearApply(i.look, i.uv, i.pos);
+#endif
     HS2HoohSurface hs = HS2HoohSurf(i);
+#if defined(HS2_TEAR_LOOK)
+    if (_HS2_TEAR) hs.albedo = HS2TearTint(hs.albedo, tr);
+#endif
 #if defined(HS2_HOOH_BLEND)
     HS2ShadowReceive = 0;   // Built-in forward rendering: no realtime shadows in the transparent queues
 #endif
@@ -171,6 +198,9 @@ HS2HoohVaryings HS2HoohShadowVert(HS2HoohAttributes a)
 half4 HS2HoohDepthFrag(HS2HoohVaryings i) : SV_Target
 {
     HS2HoohAlpha(i.uv);
+#if defined(HS2_TEAR_LOOK)
+    HS2TearClip(i.look, i.uv, i.pos);
+#endif
     return 0;
 }
 #endif

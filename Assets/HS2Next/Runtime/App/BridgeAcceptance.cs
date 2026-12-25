@@ -163,7 +163,7 @@ namespace HS2Next.App
                 bool Ok(string id, string what)
                 {
                     bool ok = last != null && last.Ok;
-                    check(ok, id + ": " + what + (ok ? "" : "  " + Short(last?.ToString())));
+                    check(ok, id + ": " + what + (ok ? "" : "  " + AcceptanceCtx.Short(last?.ToString())));
                     return ok;
                 }
                 void Info(string line) => report?.AppendLine("   " + line);
@@ -185,7 +185,7 @@ namespace HS2Next.App
                     for (int i = 0; i < 15; i++) yield return null;
                 }
                 res.ReadySeconds = sw.Elapsed.TotalSeconds;
-                check(ready, $"A1: ping until every ready stage is true ({res.ReadySeconds:F1} s; warm target < 15 s)  {Short(ping?.ToString())}");
+                check(ready, $"A1: ping until every ready stage is true ({res.ReadySeconds:F1} s; warm target < 15 s)  {AcceptanceCtx.Short(ping?.ToString())}");
                 check(ping != null && ping.Json?.Value<bool?>("studio") == true, "A1: ping.studio true");
                 check(ping != null && ping.Headers.ContainsKey(HS2Next.Api.Bridge.BridgeProtocol.BridgeHeader), "A1: HTTP header " + HS2Next.Api.Bridge.BridgeProtocol.BridgeHeader + " present");
                 if (!ready) yield break;
@@ -201,13 +201,13 @@ namespace HS2Next.App
                 yield return Call(new { cmd = "scene.new" });
                 Ok("A3", "scene.new");
                 yield return Call(new { cmd = "scene" });
-                check(last.Ok && (last.Json["objects"] as JArray)?.Count == 0 && (int?)last.Json["map"]?["no"] == -1, "A3: scene.objects empty, map.no −1  " + Short(last.Text));
+                check(last.Ok && (last.Json["objects"] as JArray)?.Count == 0 && (int?)last.Json["map"]?["no"] == -1, "A3: scene.objects empty, map.no −1  " + AcceptanceCtx.Short(last.Text));
 
                 // A4 chara.load
                 yield return Call(new { cmd = "chara.load", path = o.CardPath, sex = o.Sex });
                 var added = last.Json?["added"]?[0];
                 res.CharaKey = (string)added?["key"];
-                check(last.Ok && (string)added?["state"] == "Built" && last.Json.Value<bool?>("imported") == true, "A4: chara.load: added[0].state Built, imported  " + Short(last.Text));
+                check(last.Ok && (string)added?["state"] == "Built" && last.Json.Value<bool?>("imported") == true, "A4: chara.load: added[0].state Built, imported  " + AcceptanceCtx.Short(last.Text));
                 if (res.CharaKey == null) yield break;
                 string key = res.CharaKey;
 
@@ -221,7 +221,7 @@ namespace HS2Next.App
                 sw.Restart();
                 yield return Call(new { cmd = "map.load", no = o.Map }, o.MapSeconds + 30);
                 double mapS = sw.Elapsed.TotalSeconds;
-                check(last.Ok && (string)last.Json["state"] == "Loaded" && mapS <= o.MapSeconds, $"A6: map.load {o.Map}: state Loaded within {o.MapSeconds:F0} s ({mapS:F1} s)  " + Short(last.Text));
+                check(last.Ok && (string)last.Json["state"] == "Loaded" && mapS <= o.MapSeconds, $"A6: map.load {o.Map}: state Loaded within {o.MapSeconds:F0} s ({mapS:F1} s)  " + AcceptanceCtx.Short(last.Text));
                 yield return Call(new { cmd = "scene" });
                 check((string)last.Json?["map"]?["id"] == "illusion.hs2#" + o.Map, "A6: scene.map.id = illusion.hs2#" + o.Map + "  " + (string)last.Json?["map"]?["id"]);
 
@@ -252,7 +252,7 @@ namespace HS2Next.App
                 }
                 check(f1 - f0 >= 30, "A8: ping.frame advanced ≥ 30  " + (f1 - f0));
                 yield return Call(new { cmd = "chara.motion", key, paused = true, physics = false, waitFrames = 2 });
-                check(last.Ok && (last.Json.Value<double?>("time") ?? 0) > 0, "A8: chara.motion {paused, physics:false}: time > 0  " + Short(last.Text));
+                check(last.Ok && (last.Json.Value<double?>("time") ?? 0) > 0, "A8: chara.motion {paused, physics:false}: time > 0  " + AcceptanceCtx.Short(last.Text));
 
                 // A9 D1, B1, capture before
                 yield return Call(new { cmd = "scene.doc" });
@@ -273,7 +273,7 @@ namespace HS2Next.App
                 // A10 save
                 yield return Call(new { cmd = "scene.save", name = o.SceneName, overwrite = true });
                 string scenePath = (string)last.Json?["path"];
-                check(last.Ok && scenePath != null && File.Exists(scenePath) && last.Json.Value<bool?>("dirty") == false, "A10: scene.save: the file exists, dirty false  " + Short(last.Text));
+                check(last.Ok && scenePath != null && File.Exists(scenePath) && last.Json.Value<bool?>("dirty") == false, "A10: scene.save: the file exists, dirty false  " + AcceptanceCtx.Short(last.Text));
 
                 // A11 new, then reload and pause in one pump; wait for the map
                 yield return Call(new { cmd = "scene.new" });
@@ -304,7 +304,7 @@ namespace HS2Next.App
                 double t1 = last.Json?.Value<double?>("time") ?? double.NaN;
                 var objs = sc?["objects"] as JArray;
                 check(objs?.Count == 1 && (string)sc["map"]["state"] == "Loaded" && (string)objs[0]["state"] == "Built" && (string)objs[0]["key"] == key,
-                    $"A11: nodes 1, map Loaded ({sw.Elapsed.TotalSeconds:F1} s), character Built  " + Short(sc?.ToString(Newtonsoft.Json.Formatting.None)));
+                    $"A11: nodes 1, map Loaded ({sw.Elapsed.TotalSeconds:F1} s), character Built  " + AcceptanceCtx.Short(sc?.ToString(Newtonsoft.Json.Formatting.None)));
                 check(t0 == t1 && !double.IsNaN(t0), $"A11: chara.motion.time unchanged while the map loads  {t0} → {t1}");
 
                 // A12 D2 = D1
@@ -342,8 +342,6 @@ namespace HS2Next.App
             }
         }
 
-        static string Short(string s) => s == null ? "null" : s.Length > 300 ? s.Substring(0, 300) + "…" : s;
-
         static string FirstDiff(string a, string b)
         {
             if (a == null || b == null) return "missing: " + (a == null ? "before" : "after");
@@ -368,7 +366,8 @@ namespace HS2Next.App
                 if (!map.TryGetValue(k, out var o)) { missing++; if (worst.Count < 10) worst.Add("missing " + k); continue; }
                 double dp = MaxAbs(b["lp"], o["lp"]), ds = MaxAbs(b["ls"], o["ls"]), da = Angle(b["lq"], o["lq"]);
                 maxPos = Math.Max(maxPos, dp); maxAng = Math.Max(maxAng, da); maxScale = Math.Max(maxScale, ds);
-                if (dp > 1e-4 || da > 0.01 || ds > 1e-5)
+                // negated so a non-finite value (null in the dump, NaN here) counts as over
+                if (!(dp <= 1e-4) || !(da <= 0.01) || !(ds <= 1e-5))
                 {
                     bad++;
                     if (worst.Count < 10) worst.Add($"{(string)b["path"]}: pos {dp:G3}, angle {da:G3}°, scale {ds:G3}");
@@ -383,17 +382,15 @@ namespace HS2Next.App
         {
             if (!(a is JArray x) || !(b is JArray y) || x.Count != y.Count) return double.PositiveInfinity;
             double m = 0;
-            for (int i = 0; i < x.Count; i++) m = Math.Max(m, Math.Abs(Num(x[i]) - Num(y[i])));
+            for (int i = 0; i < x.Count; i++) m = Math.Max(m, Math.Abs(Dbl(x[i]) - Dbl(y[i])));
             return m;
         }
-
-        static double Num(JToken t) => t == null || t.Type == JTokenType.Null ? double.NaN : (double)t;
 
         static double Angle(JToken a, JToken b)
         {
             if (!(a is JArray x) || !(b is JArray y) || x.Count != 4 || y.Count != 4) return double.PositiveInfinity;
             double dot = 0, na = 0, nb = 0;
-            for (int i = 0; i < 4; i++) { dot += Num(x[i]) * Num(y[i]); na += Num(x[i]) * Num(x[i]); nb += Num(y[i]) * Num(y[i]); }
+            for (int i = 0; i < 4; i++) { dot += Dbl(x[i]) * Dbl(y[i]); na += Dbl(x[i]) * Dbl(x[i]); nb += Dbl(y[i]) * Dbl(y[i]); }
             double c = Math.Min(1, Math.Abs(dot) / Math.Sqrt(na * nb));
             return 2 * Math.Acos(c) * 180 / Math.PI;
         }

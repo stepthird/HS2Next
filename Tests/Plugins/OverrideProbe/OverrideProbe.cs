@@ -8,7 +8,7 @@
 //   overrideprobe.clear    {name}                             -> {name, result}
 //   overrideprobe.release  {name? | all, forget?}             -> {released} (forget: no auto slot any more)
 //   overrideprobe.state    {}                                 -> {available, updates, slots: {name: {...}}, list: [...]}
-//   overrideprobe.bench    {name, n}                          -> {n, medianUs, p95Us, collections, allocatedBytes}
+//   overrideprobe.bench    {name, n}                          -> {n, medianUs, p95Us, collections, heapRiseBytes}
 //   overrideprobe.post     {mark?, throws?}                   -> {posts, marked, frame, sceneDt, sceneTime, paused}: ScenePost's calls, those
 //                          with SceneDt = mark and the last of them; throws: ScenePost throws from now on
 using System;
@@ -70,7 +70,7 @@ namespace Stp3.Test.OverrideProbe
                 .Arg("all", ArgTypes.Bool, "ReleaseAll", defaultValue: false)
                 .Arg("forget", ArgTypes.Bool, "forget the auto slots too", defaultValue: false), Release);
             c.Register(new CommandSpec("overrideprobe.state", "The probe's slots and the listing of every owner's slots.").WithFlags(CommandFlags.ReadOnly), State);
-            c.Register(new CommandSpec("overrideprobe.bench", "Times Set(x, y, z) of a named slot (median and p95 in microseconds, collections and bytes allocated).")
+            c.Register(new CommandSpec("overrideprobe.bench", "Times Set(x, y, z) of a named slot (median and p95 in microseconds, collections and the used heap's rise).")
                 .Arg("name", ArgTypes.String, "the slot's name", required: true)
                 .Arg("n", ArgTypes.Int, "calls", defaultValue: 10000), Bench);
             c.Register(new CommandSpec("overrideprobe.post", "The probe's ScenePost calls, those with a marked scene delta and the last of them; throws makes ScenePost throw from now on.")
@@ -212,19 +212,20 @@ namespace Stp3.Test.OverrideProbe
             // warm up (the first calls compile)
             for (int i = 0; i < 100; i++) s.Set(i * 0.001, 0.5, -i * 0.001);
             int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
-            long a0 = GC.GetAllocatedBytesForCurrentThread();
+            // this Mono's per-thread allocation counter reads 0, so the used heap is read (a lower bound at the heap's page size)
+            long m0 = GC.GetTotalMemory(false);
             for (int i = 0; i < n; i++)
             {
                 long t0 = Stopwatch.GetTimestamp();
                 s.Set(1 + i * 1e-4, 0.25, -1 - i * 1e-4);
                 ticks[i] = Stopwatch.GetTimestamp() - t0;
             }
-            long a1 = GC.GetAllocatedBytesForCurrentThread();
+            long m1 = GC.GetTotalMemory(false);
             int collections = GC.CollectionCount(0) - g0 + GC.CollectionCount(1) - g1 + GC.CollectionCount(2) - g2;
             Array.Sort(ticks);
             double us(long t) => t * 1e6 / Stopwatch.Frequency;
             return new BridgeReply().With("n", n).With("medianUs", Math.Round(us(ticks[n / 2]), 3)).With("p95Us", Math.Round(us(ticks[(int)(n * 0.95)]), 3))
-                .With("maxUs", Math.Round(us(ticks[n - 1]), 3)).With("collections", collections).With("allocatedBytes", a1 - a0);
+                .With("maxUs", Math.Round(us(ticks[n - 1]), 3)).With("collections", collections).With("heapRiseBytes", Math.Max(0, m1 - m0));
         }
     }
 }

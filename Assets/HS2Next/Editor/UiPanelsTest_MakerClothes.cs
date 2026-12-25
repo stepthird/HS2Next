@@ -580,6 +580,7 @@ public static partial class UiPanelsTest
     {
         var grid = pl.Grid;
         int rows = Math.Max(1, (pl.Items.Count + Math.Max(1, grid.Columns) - 1) / Math.Max(1, grid.Columns));
+        grid.RecordBindMs = true;
         int binds0 = grid.BindMs.Count;
         var frames = new List<double>();
         int step = Math.Max(1, MakerThumbList.ExpandedRows);
@@ -592,6 +593,7 @@ public static partial class UiPanelsTest
         }
         for (int i = 0; i < 30; i++) { yield return null; frames.Add(Time.unscaledDeltaTime * 1000.0); }
         var binds = grid.BindMs.Skip(binds0).ToList();
+        grid.RecordBindMs = false;
         double perCell = binds.Count > 0 ? binds.Average() / Math.Max(1, grid.Columns) : double.NaN;
         var tp = pl.Thumbnails;
         c.Info($"WU5 {what}: {frames.Count} frames, frame median {Median(frames):0.0} ms, p95 {Pct(frames, 0.95):0.0}, max {frames.DefaultIfEmpty(0).Max():0.0}; row binds {binds.Count}, median {Median(binds):0.000} ms per grid row ({grid.Columns} cells, {perCell:0.000} ms per cell); pending thumbnails {tp?.Pending}, open bundles {c.App.Catalog.OpenBundleCount}");

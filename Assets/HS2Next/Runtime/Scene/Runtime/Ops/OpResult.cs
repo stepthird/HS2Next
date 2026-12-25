@@ -55,7 +55,7 @@ namespace HS2Next.Scenes.Runtime
             return o;
         }
 
-        public static OpResult Success(CommandResult r = null) => new OpResult(r ?? CommandResult.Success(null));
+        public static OpResult Success() => new OpResult(CommandResult.Success(null));
         public static OpResult NothingToDo() => new OpResult(CommandResult.NoOp(null));
 
         /// <summary>An error with the bridge detail members.</summary>

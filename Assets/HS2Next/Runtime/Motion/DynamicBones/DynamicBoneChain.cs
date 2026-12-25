@@ -45,6 +45,8 @@ namespace HS2Next.Motion.DynamicBones
         public bool NoShake;
         /// <summary>Per-chain user switch (Studio). The effective state also needs the category switch, !NoShake and an active, enabled component.</summary>
         public bool Enabled = true;
+        /// <summary>The cloth and hair foundation owns the chain's bones (its part is cloth or under hair physics): the chain is off while this is set.</summary>
+        public bool Foundation;
         /// <summary>Applied state: true while the chain simulates (OnEnable / OnDisable semantics on change).</summary>
         public bool Active { get; private set; }
 
@@ -113,6 +115,8 @@ namespace HS2Next.Motion.DynamicBones
         public Vector3 EndOffset(int i) => endOffset[i];
         public int ColliderIndex(int k) => colliders[k];
         public float ObjScale => objScale;
+        /// <summary>(7.4) The root's world rotation when the chain was built (its gravity's rest cancellation is against it).</summary>
+        public Quaternion BuildRootRotation => buildRootRotation;
 
         /// <summary>Builds the chain from the component's fields and the current pose.</summary>
         /// <param name="colliderList">Collider list to use instead of the component's m_Colliders (null = m_Colliders).</param>
@@ -671,7 +675,9 @@ namespace HS2Next.Motion.DynamicBones
         // (A elasticity, B stiffness cone, colliders, [intended: freeze axis], hard length)
         // Collider broad-phase for one step (exact). Before its collider loop a particle lies within
         // B = max(|x_integrated − x0|, path length of rest lengths) of the root particle x0: elasticity and the cone move
-        // it towards the rest target, and the rest target lies within the path length of x0. A collider whose grown shape
+        // it towards the rest target, and the rest target lies within the path length of x0 (per particle the step is the
+        // rest length, or |M_j q| when the particle hangs under a skipped notRoll bone, where the rest target may lie
+        // farther than the rest length). A collider whose grown shape
         // stays outside the ball of radius B cannot push a particle that stays inside the ball, so only the others are
         // tested; a particle that a push carries out of the ball is redone with the full ordered list (Constrain).
         int SelectColliders()
@@ -688,7 +694,13 @@ namespace HS2Next.Motion.DynamicBones
             pathLen[0] = 0f;
             for (int i = 1; i < n; i++)
             {
-                float pl = pathLen[parent[i]] + restLen[i];
+                float step = restLen[i];
+                if (!direct[i])
+                {
+                    float mq = sM[parent[i]].MultiplyVector(sLocal[i]).magnitude;
+                    if (mq > step) step = mq;
+                }
+                float pl = pathLen[parent[i]] + step;
                 pathLen[i] = pl;
                 float dx = x[i].x - ox, dy = x[i].y - oy, dz = x[i].z - oz;
                 float d2 = dx * dx + dy * dy + dz * dz;

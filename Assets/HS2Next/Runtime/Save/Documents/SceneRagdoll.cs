@@ -46,8 +46,8 @@ namespace HS2Next.Save
                 mostPins = Math.Max(mostPins, c.Ragdoll.Pins.Count);
                 mostTies = Math.Max(mostTies, c.Ragdoll.Ties.Count);
             }
-            if (pins > MaxPins && mostPins <= MaxPins) r.Report(FindingSeverity.Warning, RagdollFindings.Limit, "nodes[*].chara.ragdoll.pins", pins + " pins in the scene are over the limit of " + MaxPins + "; kept");
-            if (ties > MaxTies && mostTies <= MaxTies) r.Report(FindingSeverity.Warning, RagdollFindings.Limit, "nodes[*].chara.ragdoll.ties", ties + " ties in the scene are over the limit of " + MaxTies + "; kept");
+            if (pins > MaxPins && mostPins <= MaxPins) r.Context.Findings.Add(FindingSeverity.Warning, RagdollFindings.Limit, r.Context.Where("nodes[*].chara.ragdoll.pins"), pins + " pins in the scene are over the limit of " + MaxPins + "; kept");
+            if (ties > MaxTies && mostTies <= MaxTies) r.Context.Findings.Add(FindingSeverity.Warning, RagdollFindings.Limit, r.Context.Where("nodes[*].chara.ragdoll.ties"), ties + " ties in the scene are over the limit of " + MaxTies + "; kept");
         }
     }
 
@@ -517,7 +517,7 @@ namespace HS2Next.Save
 
         internal override void ReadMembers(DocReader r)
         {
-            Center = r.Has("center") ? r.V2("center", default) : (Vec2?)null;
+            Center = r.Optional("center", (Vec2?)null, v => v.AsV2());
             Size = r.V3("size", Size);
             if (!RagdollRanges.RoomWidth.Contains(Size.X) || !RagdollRanges.RoomHeight.Contains(Size.Y) || !RagdollRanges.RoomWidth.Contains(Size.Z))
                 r.Report(FindingSeverity.Info, RagdollFindings.Range, "size", Size + " is outside " + RagdollRanges.RoomWidth + " by " + RagdollRanges.RoomHeight + " by " + RagdollRanges.RoomWidth + "; kept, clamped when applied");
@@ -595,10 +595,10 @@ namespace HS2Next.Save
             Id = r.Str("id", Id);
             Part = r.Str("part", Part);
             Point = r.V3("point", Point);
-            At = r.Has("at") ? r.V3("at", default) : (Vec3?)null;
-            Follow = r.Has("follow") ? r.Id("follow") : "";
+            At = r.Optional("at", (Vec3?)null, v => v.AsV3());
+            Follow = r.Optional("follow", "", v => v.AsId());
             Bone = r.Str("bone", Bone);
-            Offset = r.Has("offset") ? r.V3("offset", default) : (Vec3?)null;
+            Offset = r.Optional("offset", (Vec3?)null, v => v.AsV3());
             RagdollRead.Part(r, "part", Part);
         }
 
@@ -1031,7 +1031,7 @@ namespace HS2Next.Save
                 {
                     if (!map.TryGetValue(p.Key, out var key)) continue;
                     if (b.Pushers.Count >= RagdollLimits.MaxPushers) { leftOut++; continue; }
-                    b.Pushers.Add(new RagdollPusher { Id = b.NextPusherId(), Key = key, A = p.A, B = p.B, Radius = p.Radius, Unknown = p.Unknown });
+                    b.Pushers.Add(new RagdollPusher { Id = b.NextPusherId(), Key = key, A = p.A, B = p.B, Radius = p.Radius, Unknown = p.Unknown?.Clone() });
                 }
                 foreach (var o in from.Obstacles)
                 {

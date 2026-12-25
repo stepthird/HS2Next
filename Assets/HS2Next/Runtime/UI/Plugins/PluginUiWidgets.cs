@@ -3,7 +3,9 @@
 // runs on the main thread inside the plugin's fault wrapper and not at all once the plugin has unloaded or faulted. Labels,
 // titles and messages are keys of the plugin's strings (a missing key shows the key itself); a toast's text is plain text.
 // Element names: a widget's base name is "plugin-widget-<labelKey>" (the label key starts with the plugin's prefix, so it
-// is unique) with the part suffixes of PluginWidgetKit; a dialog is "dialog-plugin-<guid>" with buttons
+// is unique) with the part suffixes of PluginWidgetKit; a widget without a label key is "plugin-widget-<guid>-<n>", n
+// counting the plugin's unnamed widgets while it is loaded in one UI session (unique, but a rebuilt panel gets new
+// numbers: give a widget a label key to address it); a dialog is "dialog-plugin-<guid>" with buttons
 // "dialog-button-<index>"; a menu "plugin-menu-<guid>" with items "menu-item-plugin-<guid>-<index>".
 using System;
 using System.Collections.Generic;
@@ -35,8 +37,6 @@ namespace HS2Next.UI.Plugins
             this.run = run ?? ((hook, a) => { a(); return true; });
             this.live = live ?? (() => true);
         }
-
-        public string Guid => guid;
 
         string Name(string labelKey) => "plugin-widget-" + (string.IsNullOrEmpty(labelKey) ? guid + "-" + (++seq) : labelKey);
 
@@ -88,9 +88,17 @@ namespace HS2Next.UI.Plugins
             IReadOnlyList<(string, string)> List()
             {
                 var l = new List<(string, string)>();
-                IReadOnlyList<KeyValuePair<string, string>> got = null;
-                if (choices != null && live()) run("widget " + labelKey + " choices", () => got = choices());
-                if (got != null) foreach (var kv in got) l.Add((kv.Key, kv.Value));
+                List<(string, string)> got = null;
+                // the plugin's list is copied inside the fault wrapper: its enumeration is plugin code too
+                if (choices != null && live()) run("widget " + labelKey + " choices", () =>
+                {
+                    var src = choices();
+                    if (src == null) return;
+                    var t = new List<(string, string)>();
+                    foreach (var kv in src) t.Add((kv.Key, kv.Value));
+                    got = t;
+                });
+                if (got != null) l.AddRange(got);
                 return l;
             }
             string LabelOf(string v)

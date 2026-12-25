@@ -82,6 +82,7 @@ namespace HS2Next.Scenes
         internal readonly History History = new History();
         HistoryLimits limits;
         bool applying;
+        SilentWriter activeWriter;
 
         internal CommandBus(SceneSession session, HistoryLimits limits)
         {
@@ -94,8 +95,8 @@ namespace HS2Next.Scenes
         SceneEvents Events => session.Events;
 
         /// <summary>True while a command applies or a handler runs: bus calls answer `busy`.</summary>
-        internal bool Busy => applying || Events.IsDelivering;
-        internal bool Applying => applying;
+        internal bool Busy => Applying || Events.IsDelivering;
+        internal bool Applying => applying || activeWriter != null;
 
         static CommandResult BusyResult(string what) => CommandResult.Error(CommandCodes.Busy, what);
 
@@ -179,8 +180,9 @@ namespace HS2Next.Scenes
             finally { applying = false; }
         }
 
-        /// <summary>An unexpected exception inside a command: checked model, logged, history cleared.</summary>
-        internal CommandResult Internal(ISceneCommand cmd, Exception e)
+        /// <summary>An unexpected exception inside a command: checked model, logged, history cleared. The nodes out of the model that only the
+        /// open transaction's steps or <paramref name="held"/> (steps the caller already took from it) held are forgotten too.</summary>
+        internal CommandResult Internal(ISceneCommand cmd, Exception e, IEnumerable<TreeNode> held = null)
         {
             applying = false;
             string violation = null;
@@ -188,8 +190,15 @@ namespace HS2Next.Scenes
             catch (Exception v) { violation = v.Message; }
             SceneEvents.Log?.Invoke("scene command " + cmd?.Label + " failed: " + e + (violation != null ? "\nmodel: " + violation : ""));
             var forgotten = new List<TreeNode>();
-            if (ActiveTransaction != null) ActiveTransaction.Abort();
+            var orphans = new List<TreeNode>();
+            if (held != null) orphans.AddRange(held);
+            if (ActiveTransaction != null)
+            {
+                ActiveTransaction.CollectHeld(orphans);
+                ActiveTransaction.Abort();
+            }
             History.ClearAll(forgotten);
+            Unheld(orphans, forgotten);
             Selection.PruneSilently();
             Version++;
             foreach (var n in forgotten) Events.RaiseNodeForgotten(n.Id);
@@ -284,12 +293,12 @@ namespace HS2Next.Scenes
 
         // ---------------- classification ----------------
 
-        /// <summary>Property sets only (directly or in composites): safe to apply without history. A Timeline, constraint, wet, ragdoll or bake
-        /// edit counts as one (it replaces a value and holds no node), so it merges and applies without history as they do.</summary>
+        /// <summary>Property sets only (directly or in composites): safe to apply without history. A Timeline, constraint, wet, ragdoll, bake, script
+        /// or cloth edit counts as one (it replaces a value and holds no node), so it merges and applies without history as they do.</summary>
         internal static bool IsPropertyOnly(ISceneCommand c)
         {
             if (c is SetPropertyCommand || c is TimelineEditCommand || c is ConstraintEditCommand || c is WetEditCommand || c is RagdollEditCommand || c is RagdollWorldEditCommand || c is BakeEditCommand ||
-                c is ScriptEditCommand) return true;
+                c is ScriptEditCommand || c is ClothEditCommand || c is ClothWorldEditCommand || c is ClothHolesCommand) return true;
             if (c is CompositeCommand k)
             {
                 foreach (var x in k.Children) if (!IsPropertyOnly(x)) return false;
@@ -346,7 +355,7 @@ namespace HS2Next.Scenes
 
         internal string[] SelectionSnapshot() => Selection.Snapshot();
         internal void SetSelectionSilently(IEnumerable<string> ids) => Selection.SetSilently(ids);
-        internal void CheckThreadFor(Transaction tx) => session.CheckThread();
+        internal void CheckThreadFor() => session.CheckThread();
 
         /// <summary>Reverts transaction steps in reverse order (Cancel).</summary>
         internal void RevertSteps(List<ISceneCommand> steps, ChangeSink sink)
@@ -390,6 +399,9 @@ namespace HS2Next.Scenes
             return CommandResult.Success(e.Command);
         }
 
+        /// <summary>Redoes the newest undone entry. A command of the scene that refuses (its Validate fails because an
+        /// unrecorded property-only edit changed the state; a composite reverts itself) answers that error and leaves the
+        /// model as it was; that entry and the redo branch above it are dropped, the undo list stays.</summary>
         public CommandResult Redo()
         {
             session.CheckThread();
@@ -398,12 +410,14 @@ namespace HS2Next.Scenes
             var e = History.Redo[History.Redo.Count - 1];
             History.Redo.RemoveAt(History.Redo.Count - 1);
             var sink = new ChangeSink();
+            CommandException refused = null;
             applying = true;
             try
             {
                 e.Command.Validate(Model);
                 e.Command.Apply(Model, sink);
             }
+            catch (CommandException ce) when (e.Owner == null) { refused = ce; }
             catch (Exception ex) when (e.Owner == null)
             {
                 History.Undo.Add(e);
@@ -411,6 +425,15 @@ namespace HS2Next.Scenes
             }
             catch (Exception ex) { ExternalFailed(e, "redo", ex); }
             finally { applying = false; }
+            if (refused != null)
+            {
+                var dropped = new List<TreeNode>();
+                History.Release(e, dropped);
+                foreach (var r in History.Redo) History.Release(r, dropped);
+                History.Redo.Clear();
+                Deliver(ChangeOrigin.Redo, CommandSource.User, null, null, null, dropped, true);
+                return CommandResult.Error(refused.Code, refused.Message, e.Command);
+            }
             SealTop();
             History.Undo.Add(e);
             e.Sealed = true;
@@ -587,22 +610,39 @@ namespace HS2Next.Scenes
         internal void WriteSilently(ChangeOrigin origin, Action<SilentWriter> body)
         {
             session.CheckThread();
-            if (applying || Events.IsDeliveringChanged)
+            if (Applying || Events.IsDeliveringChanged)
                 throw new InvalidOperationException("silent writes are not allowed while a command applies or Changed handlers run");
-            var w = new SilentWriter(session);
-            body?.Invoke(w);
-            if (w.Sink.Count == 0) return;
-            Version++;
-            Deliver(origin, CommandSource.System, w.Sink.Changes, null, null, null, false);
+            var w = activeWriter = new SilentWriter(session);
+            try { body?.Invoke(w); }
+            catch
+            {
+                // These commands have the same old-value copies as a recorded transaction.
+                // No changes have been delivered yet, so a successful rollback needs no event.
+                try { RevertSteps(w.Steps, new ChangeSink()); }
+                catch (Exception rollback)
+                {
+                    activeWriter = null;
+                    Internal(null, rollback);
+                    Deliver(origin, CommandSource.System, w.Sink.Changes, null, null, null, false);
+                }
+                throw;
+            }
+            finally { activeWriter = null; w.Steps.Clear(); }
+            Silent(origin, w.Sink);
         }
 
-        internal CommandResult SilentSet(ChangeSink sink, string nodeId, string path, object value)
+        internal CommandResult SilentSet(SilentWriter writer, string nodeId, string path, object value)
         {
+            session.CheckThread();
+            if (writer != activeWriter) throw new InvalidOperationException("the silent write group has ended");
             if (applying) throw new InvalidOperationException("silent writes are not allowed while a command applies");
+            var sink = writer.Sink;
             var cmd = new SetPropertyCommand(nodeId, path, value);
             int before = sink.Count;
             if (!TryApply(cmd, sink, out var error)) return error;
-            return sink.Count == before ? CommandResult.NoOp(cmd) : CommandResult.Success(cmd);
+            if (sink.Count == before) return CommandResult.NoOp(cmd);
+            writer.Steps.Add(cmd);
+            return CommandResult.Success(cmd);
         }
 
         /// <summary>Applies a silent structural or appearance change of the session (import cache, normalisation).</summary>

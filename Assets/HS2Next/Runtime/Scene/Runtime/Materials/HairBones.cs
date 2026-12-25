@@ -35,7 +35,21 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>The first bone of the class with this name, or null.</summary>
         public static Transform Find(CharaContext ctx, string name)
         {
-            foreach (var t in Of(ctx)) if (t.name == name) return t;
+            var root = ctx?.HeadBone ? EditContext.Find(ctx.HeadBone.transform, RootName) : null;
+            return root ? FindIn(root, name) : null;
+        }
+
+        // The first match in the order of Collect (the node, then its children that are no scene node holders), without a list.
+        static Transform FindIn(Transform t, string name)
+        {
+            if (t.name == name) return t;
+            for (int i = 0; i < t.childCount; i++)
+            {
+                var c = t.GetChild(i);
+                if (SceneNodeHolder.IsHolder(c)) continue;
+                var f = FindIn(c, name);
+                if (f) return f;
+            }
             return null;
         }
 

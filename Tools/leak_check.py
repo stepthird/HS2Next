@@ -92,6 +92,7 @@ TEXT_EXT = {
     ".shadersubgraph", ".shadervariants", ".spriteatlas", ".terrainlayer", ".mixer", ".playable", ".signal",
     ".inputactions", ".fontsettings", ".guiskin", ".flare", ".brush", ".giparams", ".html", ".css", ".js", ".toml",
     ".sln", ".slnx", ".csproj", ".props", ".targets", ".config", ".editorconfig", ".gitignore", ".gitattributes",
+    ".hs2nscript",   # scene scripts (Phase 6.9: text; the sample Tests/SceneScripts/sample.hs2nscript ships)
 }
 TEXT_NAMES = {"license", "licence", "copying", "notice", ".gitignore", ".gitattributes", ".editorconfig"}
 
@@ -677,7 +678,17 @@ def scan(args, self_test=True):
             s = text[a:b].strip()
             if len(s) > 160:
                 k = max(0, at - a - 60)
-                s = ("..." if k else "") + text[a + k:a + k + 150].strip() + "..."
+                # widen the window to whole tokens, so that masking never sees a token cut at the window's edge
+                w0, w1 = a + k, a + k + 150
+                changed = True
+                while changed:
+                    changed = False
+                    for _, rx in (tokens or []):
+                        for m in rx.finditer(text, a, b):
+                            if m.start() < w1 and m.end() > w0 and (m.start() < w0 or m.end() > w1):
+                                w0, w1 = min(w0, m.start()), max(w1, m.end())
+                                changed = True
+                s = ("..." if w0 > a else "") + text[w0:w1].strip() + "..."
             return mask(s)
 
         for cls in ("path.drive", "path.profile", "email"):
@@ -744,7 +755,10 @@ def scan(args, self_test=True):
                             for n, rx in (tokens or []):
                                 if rx.search(name):
                                     hits.append(("token", p + "!" + name, 0, "token line %d in the entry name" % n, ""))
-                            if not is_text(name) or info.file_size > SIZE_CAP:
+                            if not is_text(name):
+                                continue
+                            if info.file_size > SIZE_CAP:
+                                skipped_size.append((p + "!" + name, info.file_size))
                                 continue
                             b = z.read(info)
                             if b"\0" in b[:8192]:
@@ -767,11 +781,19 @@ def scan(args, self_test=True):
     for p in exported:
         if RX["policy.uncensor"].search(p) and not allow.policy_data_file(p):
             hits.append(("policy.uncensor", p, 0, "in the path", ""))
+
+    def list_rel(i, path):
+        """the manifest (0) or allow-list (1) as the report names it; --public names the list it was derived from"""
+        public_of = getattr(args, "public_of", None)
+        if public_of:
+            return "public variant of " + rel_or_abs(os.path.abspath(public_of[i]), root)
+        return rel_or_abs(os.path.abspath(path), root)
     return {"root": root, "tree": tree, "files": files, "exported": exported, "hits": hits, "allowed": allowed,
             "self_test": st_cases,
             "soft": soft, "unclassified": unclassified, "excluded_present": excluded_present, "scanned": scanned,
             "skipped_size": skipped_size, "skipped_binary": skipped_binary, "skipped_type": skipped_type,
             "tokens": tokens, "token_file_rel": rel_or_abs(token_file, root),
+            "manifest_rel": list_rel(0, args.manifest), "allow_rel": list_rel(1, args.allow),
             "manifest": manifest, "allow": allow, "since": since, "mask": mask}
 
 
@@ -790,8 +812,9 @@ def summary_line(r, coverage_only):
 def write_report(r, out, coverage_only):
     mask = r["mask"]
     L = [summary_line(r, coverage_only)]
-    L.append("source: %s; %d paths, %d exported; manifest Tools/export_manifest.json; allow-list Tools/leak_allow.json" % (
-        "tree " + mask(r["tree"]) if r["tree"] else "tracked files (git ls-files)", len(r["files"]), len(r["exported"])))
+    L.append("source: %s; %d paths, %d exported; manifest %s; allow-list %s" % (
+        "tree " + mask(r["tree"]) if r["tree"] else "tracked files (git ls-files)", len(r["files"]), len(r["exported"]),
+        mask(r["manifest_rel"]), mask(r["allow_rel"])))
     if r["tokens"] is None:
         L.append("tokens: no local token file (%s); the private-token class did not run" % r["token_file_rel"])
     else:
@@ -901,6 +924,7 @@ def main():
         except (OSError, ValueError) as e:
             print("leak_check: setup error: %s" % e)
             return 2
+        args.public_of = (args.manifest, args.allow)
         args.manifest, args.allow = os.path.join(tmp, "export_manifest.json"), os.path.join(tmp, "leak_allow.json")
         for p, d in ((args.manifest, m), (args.allow, a)):
             with open(p, "w", encoding="utf-8") as f:

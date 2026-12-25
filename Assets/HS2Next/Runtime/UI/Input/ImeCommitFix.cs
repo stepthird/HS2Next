@@ -83,13 +83,6 @@ namespace HS2Next.UI.Input
             return found;
         }
 
-        /// <summary>True while the field shows a composition preview.</summary>
-        public static bool Composing(TextElement field)
-        {
-            var u = Utilities(field);
-            return u != null && (bool)compositionActive.GetValue(u);
-        }
-
         /// <summary>
         /// Ends the field's composition preview when one is open: the caret goes back to where the composition started and the
         /// field forgets the composition string (the event that ends the composition then changes nothing). True when it acted.

@@ -8,7 +8,9 @@
 // Report: Spike/out/items/item_corpus_report.txt ("SUMMARY: N PASS, M FAIL"), per-row problems in
 // item_corpus_rows.tsv. PASS = no exception outside findings, every non-null slot owned, every defaults record equal to
 // the expectation, the writes equal to the expectation, the rows whose prefab does not load = the expectation's
-// "prefab not found" rows (they build the fallback 399).
+// "prefab not found" rows (they build the fallback 399), and no row of a "prefab not found" entry loads its prefab.
+// The whole-list equality runs only in a run over the whole list;
+// every run prints a "corpus totals:" line, and run_tests.ps1 sums the chunks' lines into ItemTest.corpus.total.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -73,9 +75,11 @@ public static partial class ItemTest
         int every = int.TryParse(Arg("-every"), out var e) && e > 0 ? e : 1;
         int from = int.TryParse(Arg("-from"), out var fr) && fr > 0 ? fr : 0;
         string guid = Arg("-guid");
-        var rows = sv.Db.Items.All.Where(r => src == null || (src == "vanilla" ? r.IsVanilla : !r.IsVanilla))
-            .Where(r => guid == null || string.Equals(r.Key.SourceGuid, guid, StringComparison.OrdinalIgnoreCase)).Where((r, i) => i % every == 0).Skip(from).Take(limit).ToList();
+        var listed = sv.Db.Items.All.Where(r => src == null || (src == "vanilla" ? r.IsVanilla : !r.IsVanilla))
+            .Where(r => guid == null || string.Equals(r.Key.SourceGuid, guid, StringComparison.OrdinalIgnoreCase)).Where((r, i) => i % every == 0).ToList();
+        var rows = listed.Skip(from).Take(limit).ToList();
         Info($"{rows.Count} rows (src {src ?? "all"}, every {every}, from {from})");
+        Info($"rows after this chunk: {Math.Max(0, listed.Count - from - rows.Count)}");
 
         // Native crashes (a corrupted bundle: "The file 'archive:/CAB-...' is corrupted", a fatal error no managed code can
         // catch): the row being loaded is written to item_corpus_current.txt first; a run that finds it moves it to
@@ -103,7 +107,7 @@ public static partial class ItemTest
         int crashRows = 0;
         var lines = new StringBuilder("ref\tgroup\tcategory\tname\tproblem\n");
         int built = 0, fallbackRows = 0, fallbackOk = 0, defaultsEqual = 0, defaultsDiffer = 0, noRecord = 0, notOwned = 0, writesOk = 0, writesBad = 0,
-            exceptionRows = 0, failedBuilds = 0, partFailed = 0, shadowed = 0, bundleRetries = 0, gimbalRows = 0, otherBundle = 0;
+            exceptionRows = 0, failedBuilds = 0, partFailed = 0, shadowed = 0, bundleRetries = 0, gimbalRows = 0, otherBundle = 0, knownLoaded = 0;
         long slots = 0;
         var buildMs = new List<double>();
         var fallbackShaders = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -111,6 +115,11 @@ public static partial class ItemTest
         var missingRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (JObject x in (JArray)expect["items"])
             if ((string)x["status"] == "prefab not found") missingRefs.Add((string)x["ref"] + "|" + (int)x["key"]["group"] + "|" + (int)x["key"]["category"]);
+        // a listed row that should build the fallback: a known missing prefab that no other row of its key shadows (the
+        // same in every chunk: counted over the whole list)
+        bool KnownTarget(StudioItem kr) => missingRefs.Contains(kr.Key + "|" + kr.Group + "|" + kr.Category)
+            && !(sv.Db.TryGetItem(kr.Key.SourceGuid, kr.Group, kr.Category, kr.No, out var kres) && kres != null && kres != kr);
+        int knownInList = listed.Count(KnownTarget), crashKnown = 0;
 
         void Row(StudioItem row, string problem) => lines.Append(row.Key).Append('\t').Append(row.Group).Append('\t').Append(row.Category).Append('\t').Append(row.Name).Append('\t').Append(problem).Append('\n');
 
@@ -122,7 +131,7 @@ public static partial class ItemTest
             foreach (var row in rows)
             {
                 if (s == null) s = new Scene(sv);
-                if (crashed.Contains(RowId(row)) || crashedBundles.Contains(row.BundlePath ?? "")) { crashRows++; Row(row, "skipped: its bundle crashed Unity natively in an earlier run (Cache/items/corpus_crashes.txt)"); continue; }
+                if (crashed.Contains(RowId(row)) || crashedBundles.Contains(row.BundlePath ?? "")) { crashRows++; if (KnownTarget(row)) crashKnown++; Row(row, "skipped: its bundle crashed Unity natively in an earlier run (Cache/items/corpus_crashes.txt)"); continue; }
                 File.WriteAllText(currentFile, RowId(row));
                 int ex0 = exceptions.Count, f0 = s.Session.Findings.Count;
                 try
@@ -142,6 +151,7 @@ public static partial class ItemTest
                         // bundle): unload everything (the scene is empty between rows) and try once more
                         s.Dispose();
                         s = new Scene(sv);
+                        f0 = s.Session.Findings.Count;   // the new session's findings are this row's
                         ReleaseBundles(sv.Catalog);
                         bundleRetries++;
                         try { prefab = sv.Catalog.LoadAsset<GameObject>(row); } catch (Exception) { }
@@ -159,6 +169,13 @@ public static partial class ItemTest
                         else Row(row, "prefab not loadable" + (known ? "" : " (not a known missing prefab)") + (ok ? "" : ", fallback not built"));
                         if (ar.NewId != null) { s.Runtime.Ops.Delete(new[] { ar.NewId }); s.Runtime.Apply(); }
                         continue;
+                    }
+                    // the expectation says "prefab not found" but the catalog loads it: the row builds normally without a
+                    // record, and the expectation entry is stale (the census read another copy or missed the name)
+                    if (missingRefs.Contains(row.Key + "|" + row.Group + "|" + row.Category))
+                    {
+                        knownLoaded++;
+                        Row(row, "prefab loads, but the expectation says prefab not found (" + row.BundlePath + " / " + row.FileName + ")");
                     }
                     var d = DefaultsDiff(sv, row, prefab, out var rec);
                     if (d == null) noRecord++;
@@ -262,6 +279,7 @@ public static partial class ItemTest
         Info($"writes: {writesOk} rows equal, {writesBad} differ; largest colour deviation {MaxColorError:G6}");
         Info("fallback (URP/Lit) shaders by slots: " + string.Join(", ", fallbackShaders.OrderByDescending(k => k.Value).Take(40).Select(k => k.Key + " x" + k.Value)));
         Info("findings: " + string.Join(", ", findings.OrderByDescending(k => k.Value).Select(k => k.Key + " x" + k.Value)));
+        Info($"corpus totals: list {listed.Count}, known missing in list {knownInList}, from {from}, rows {rows.Count}, fallback ok {fallbackOk}, crash-skipped {crashRows}, crash-skipped known {crashKnown}, known loaded {knownLoaded}");
         if (crashRows > 0) Warn(crashRows + " rows skipped: they crashed Unity natively (corrupted bundles; Cache/items/corpus_crashes.txt): " + string.Join(", ", crashed.Take(5)));
         Check("no exception outside findings", exceptionRows == 0 && partFailed == 0, exceptionRows + " rows with exceptions, " + partFailed + " build parts failed");
         Check("every row builds (or builds the fallback for a missing prefab)", failedBuilds == 0, "" + failedBuilds);
@@ -270,8 +288,11 @@ public static partial class ItemTest
         Check("the writes of every row equal the expectation", writesBad == 0, $"{writesOk} equal, {writesBad} differ");
         Check("every row whose prefab does not load is a known missing prefab of the expectation and builds the fallback", fallbackRows == fallbackOk,
             $"{fallbackRows} rows, {fallbackOk} known (the whole corpus: {missingRefs.Count})");
+        Check("every known missing prefab of the expectation does not load (it builds the fallback)", knownLoaded == 0,
+            knownLoaded + " rows load their prefab (item_corpus_rows.tsv: 'prefab loads'; the expectation file is stale)");
         if (src == null && guid == null && limit == int.MaxValue && every == 1 && from == 0)
-            Check("the rows whose prefab does not load = the known missing prefabs", fallbackOk == missingRefs.Count, $"{fallbackOk} of {missingRefs.Count}");
+            Check("the rows whose prefab does not load = the known missing prefabs", fallbackOk == knownInList,
+                $"{fallbackOk} of {knownInList} in the list (crash-skipped known {crashKnown}; the expectation: {missingRefs.Count})");
         Info($"mean build time {mean:F2} ms (acceptance: <= 20 ms)");
         Check("mean build time <= 20 ms per item headless", mean <= 20.0, mean.ToString("F2"));
     }

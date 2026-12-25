@@ -5,8 +5,10 @@
 //                           marker, temporary files and the bridge's output are not copied; UM5 the old settings file is copied
 //                           only when the new root has none, relative paths made absolute against the old root, a userData naming
 //                           the migrated folder dropped, comments and other members kept; UM6 the source is byte-identical before
-//                           and after; UM7 not enough free space: a clear error and nothing copied; the offer's conditions
-//                           (per-user and override roots offer, portable and the Editor do not).
+//                           and after; UM7 not enough free space: a clear error and nothing copied; UM8 a source folder that
+//                           cannot be listed (an access rule denying it; skipped when none can be made) is reported in failed
+//                           as "<rel>: not readable" and the rest copies; the offer's conditions (per-user and override roots
+//                           offer, portable and the Editor do not).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -29,12 +31,13 @@ namespace HS2Next.Content.Tests
             string src = Path.Combine(oldRoot, "UserData");
             string outside = Path.Combine(tmp, "outside target");
             string link = Path.Combine(src, "chara", "linked");
+            bool junction = false;
             try
             {
                 Fixture(src, oldRoot);
                 Directory.CreateDirectory(outside);
                 File.WriteAllText(Path.Combine(outside, "secret.hs2nchara"), "must not be copied");
-                bool junction = Cmd("/c mklink /J \"" + link + "\" \"" + outside + "\"") == 0 && Directory.Exists(link);
+                junction = Cmd("/c mklink /J \"" + link + "\" \"" + outside + "\"") == 0 && Directory.Exists(link);
                 if (!junction) t.Info("UM3 skipped: no junction could be made");
                 var before = Hashes(src);
 
@@ -143,12 +146,40 @@ namespace HS2Next.Content.Tests
                 t.Equal(src, UserDataMigration.NormaliseSource(src), "a picked UserData stays");
                 t.Throws<MigrationException>(() => UserDataMigration.Run(src, Path.Combine(src, "scene", "inner")), "the destination inside the source is refused");
                 t.Throws<MigrationException>(() => UserDataMigration.Run(Path.Combine(tmp, "no such folder"), dest), "a missing source is an error");
+
+                // UM8 a folder that cannot be listed (an access rule that denies listing it to everyone), in a source of its own
+                string src8 = Path.Combine(tmp, "um8", "UserData"), dest8 = Path.Combine(tmp, "um8", "dest");
+                string locked = Path.Combine(src8, "chara", "locked"), rel8 = Path.Combine("chara", "locked");
+                Directory.CreateDirectory(locked);
+                File.WriteAllText(Path.Combine(src8, "chara", "a.hs2nchara"), "chara a");
+                File.WriteAllText(Path.Combine(locked, "b.hs2nchara"), "chara b");
+                try
+                {
+                    if (Cmd("/c icacls \"" + locked + "\" /deny *S-1-1-0:(RD)") != 0 || CanList(locked)) t.Info("UM8 skipped: no unreadable folder could be made");
+                    else
+                    {
+                        var p8 = UserDataMigration.Plan(src8);
+                        t.Check(p8.Unreadable.Count == 1 && p8.Unreadable[0] == rel8, "UM8 the plan lists the folder that cannot be listed: " + string.Join(", ", p8.Unreadable));
+                        var r8 = UserDataMigration.Run(src8, dest8, null, null, _ => long.MaxValue);
+                        t.Check(r8.Failed.Contains(rel8 + ": not readable") && r8.Copied == 1,
+                            "UM8 the run reports it in failed, the rest copies: " + string.Join("; ", r8.Failed) + ", copied " + r8.Copied);
+                        var runs8 = ((JObject)UserDataMigration.Parse(File.ReadAllText(Path.Combine(dest8, UserDataMigration.ReportFile))))["runs"] as JArray;
+                        t.Check(runs8 != null && runs8.Count == 1 && (runs8[0]["failed"] as JArray)?.Any(f => (string)f == rel8 + ": not readable") == true,
+                            "UM8 migration.json records it in failed: " + runs8?[0]?["failed"]?.ToString(Newtonsoft.Json.Formatting.None));
+                    }
+                }
+                finally
+                {
+                    // the folder listable again before the harness removes the temporary folder
+                    Cmd("/c icacls \"" + locked + "\" /remove:d *S-1-1-0");
+                }
             }
             finally
             {
                 // the junction itself (never its target's content), before the harness removes the temporary folder
                 if (Directory.Exists(link) && (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0) Cmd("/c rmdir \"" + link + "\"");
-                t.Check(!Directory.Exists(link) && File.Exists(Path.Combine(outside, "secret.hs2nchara")), "UM3 the fixture junction is removed, its target kept");
+                if (junction)
+                    t.Check(!Directory.Exists(link) && File.Exists(Path.Combine(outside, "secret.hs2nchara")), "UM3 the fixture junction is removed, its target kept");
             }
         }
 
@@ -208,14 +239,25 @@ namespace HS2Next.Content.Tests
             return d;
         }
 
+        static bool CanList(string dir)
+        {
+            try { Directory.GetFileSystemEntries(dir); return true; }
+            catch (Exception) { return false; }
+        }
+
         static int Cmd(string args)
         {
             try
             {
-                var p = Process.Start(new ProcessStartInfo("cmd.exe", args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true });
-                p.StandardOutput.ReadToEnd();
-                p.StandardError.ReadToEnd();
-                return p.WaitForExit(15000) ? p.ExitCode : -1;
+                using (var p = Process.Start(new ProcessStartInfo("cmd.exe", args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+                {
+                    // both pipes drained concurrently, so the time limit applies and neither pipe can fill up
+                    var so = p.StandardOutput.ReadToEndAsync();
+                    var se = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(15000)) { try { p.Kill(); } catch (Exception) { } return -1; }
+                    p.WaitForExit();
+                    return p.ExitCode;
+                }
             }
             catch (Exception) { return -1; }
         }

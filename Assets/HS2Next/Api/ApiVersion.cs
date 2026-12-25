@@ -31,6 +31,8 @@
 //          surface picks that name the part, the UV and the bone) and the map query, both experimental. Phase 6.7: the
 //          character stages (a motion stage on a scene character, kept across its rebuilds), experimental. Phase 6.8:
 //          generated item rows (item groups of the Studio list whose rows a plugin makes), experimental.
+//   1.4.0  Phase 7.1: cloth colliders and the read of cloth instances, experimental. Phase 7.4: the read of chains under hair
+//          physics (ICloth.Chains, ReadChain, ChainInfo), experimental.
 using System.Reflection;
 
 // MAJOR.0.0.0 keeps assembly binding stable across minor and patch releases; the full version is informational.
@@ -45,11 +47,11 @@ namespace HS2Next
         /// <summary>The major version: it rises when public surface is removed or changed.</summary>
         public const int Major = 1;
         /// <summary>The minor version: it rises when public surface is added.</summary>
-        public const int Minor = 3;
+        public const int Minor = 4;
         /// <summary>The patch version: it rises for fixes that change no public surface.</summary>
         public const int Patch = 0;
 
         /// <summary>"MAJOR.MINOR.PATCH".</summary>
-        public const string Semver = "1.3.0";
+        public const string Semver = "1.4.0";
     }
 }

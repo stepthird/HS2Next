@@ -266,6 +266,7 @@ namespace HS2Next.Scenes.Runtime
         static void Free(RenderTexture t)
         {
             if (!t) return;
+            if (RenderTexture.active == t) RenderTexture.active = null;
             t.Release();
             if (Application.isPlaying) Object.Destroy(t); else Object.DestroyImmediate(t);
         }

@@ -114,7 +114,11 @@ namespace HS2Next.App.Plugins.Engine
                 Inner.Refresh(new ContentId(owner.guard.Guid, id));
             }
 
-            public void Dispose() => Inner.Remove();
+            public void Dispose()
+            {
+                Inner.Remove();
+                owner.groups.Remove(this);
+            }
         }
     }
 }

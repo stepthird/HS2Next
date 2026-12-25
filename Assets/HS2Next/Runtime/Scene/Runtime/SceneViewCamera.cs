@@ -6,8 +6,9 @@
 //         fieldOfView = fov; current null → HS2's reset view (StudioScene.Start: pivot (0, 10, 0), rot (15, 180, 0),
 //         distance 25, fov 23; Phase 3.3 E4, replaces the provisional O7 values)
 //   node  an active camera node overrides: every LateApply the camera copies the node holder's world position and
-//         rotation, and its `fov` when non-null; the model's `current` is not changed. When no node is active the view
-//         returns to `current`.
+//         rotation, and its `fov` when non-null; the model's `current` is not changed. A node without `fov` keeps the
+//         FOV, except after a load, a clear or the end of an override slot, where it first takes `current`'s fov (23 when
+//         null). When no node is active the view returns to `current`.
 //   slot  a winning `camera` slot of the runtime override layer (Phase 6.2) is above both: every LateApply the camera is
 //         placed at target + rotation·(0, 0, −distance) with that rotation and field of view; when no slot wins any more the
 //         view returns to the active camera node or `current`.
@@ -51,6 +52,10 @@ namespace HS2Next.Scenes.Runtime
         GameObject view;
         bool created, adopted, viewDirty = true, activeDirty = true, overrideShown;
         string activeId;
+        // The next follow of a camera node without fov first takes scene.camera.current.fov (after a load, a clear, the
+        // end of an override slot): the shown FOV is the file's, not the history's. A flag of its own, not viewDirty: any
+        // `camera.*` scene change raises viewDirty, and after those activating a node keeps the FOV (H14).
+        bool fovFromCurrent = true;
 
         /// <summary>The object that holds the created camera (the runtime's `View`).</summary>
         public GameObject View => view;
@@ -64,14 +69,6 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>A part: the camera is created on <see cref="SceneRuntime.ViewRoot"/> at <see cref="Attach"/>.</summary>
         public SceneViewCamera() { }
-
-        /// <summary>Standalone: creates a `View` object with a camera under <paramref name="parent"/> (null = scene root).</summary>
-        public SceneViewCamera(Transform parent)
-        {
-            var go = new GameObject("View");
-            if (parent) go.transform.SetParent(parent, false);
-            Create(go);
-        }
 
         void Create(GameObject go)
         {
@@ -219,6 +216,7 @@ namespace HS2Next.Scenes.Runtime
             {
                 overrideShown = false;
                 viewDirty = true;   // back to the active camera node or `current`
+                fovFromCurrent = true;
             }
             if (activeId != null)
             {
@@ -226,12 +224,16 @@ namespace HS2Next.Scenes.Runtime
                 var node = runtime.Model.Find(activeId);
                 if (holder && node != null && node.InModel)
                 {
-                    FollowNode(holder, (node.State as CameraNodeState)?.Fov);
+                    var nodeFov = (node.State as CameraNodeState)?.Fov;
+                    if (fovFromCurrent && !nodeFov.HasValue) Camera.fieldOfView = runtime.Model.Settings.Camera.Current?.Fov ?? DefaultFov;
+                    fovFromCurrent = false;
+                    FollowNode(holder, nodeFov);
                     return;
                 }
             }
             if (!viewDirty) return;
             viewDirty = false;
+            fovFromCurrent = false;   // ApplyView sets current's FOV
             ApplyView(runtime.Model.Settings.Camera.Current);
         }
 
@@ -240,9 +242,14 @@ namespace HS2Next.Scenes.Runtime
             activeId = null;
             overrideShown = false;
             viewDirty = activeDirty = true;
+            fovFromCurrent = true;
         }
 
-        public void OnLoadedRealized() => viewDirty = activeDirty = true;
+        public void OnLoadedRealized()
+        {
+            viewDirty = activeDirty = true;
+            fovFromCurrent = true;
+        }
 
         /// <summary>Destroy in play mode, DestroyImmediate in edit mode (batch tests).</summary>
         internal static void Kill(Object o)
@@ -252,14 +259,13 @@ namespace HS2Next.Scenes.Runtime
             else Object.DestroyImmediate(o);
         }
 
-        /// <summary>Removes what this object created: the camera (and its URP data) it added, or the standalone `View`
-        /// object. An adopted camera stays. A runtime's Dispose destroys its `View` anyway.</summary>
+        /// <summary>Removes what this object created: the camera (and its URP data) it added. An adopted camera stays.
+        /// A runtime's Dispose destroys its `View` anyway.</summary>
         public void Destroy()
         {
             if (Camera && LookTargets.DefaultCamera == Camera.transform) LookTargets.DefaultCamera = null;
             if (Camera) ViewSetup.Register(Camera, null);
-            if (runtime == null) Kill(view);
-            else if (created && view)
+            if (created && view)
             {
                 var cam = view.GetComponent<Camera>();
                 if (cam) { Kill(cam.GetComponent<UniversalAdditionalCameraData>()); Kill(cam); }
@@ -301,7 +307,7 @@ namespace HS2Next.Scenes.Runtime
             float ry = s.Rot != null && s.Rot.Length > 1 ? s.Rot[1] : 0f;
             go.transform.localPosition = Vector3.zero;
             go.transform.localRotation = Quaternion.Euler(rx, ry, 0f);
-            if (!Light.TryGetComponent<BundleLightOriginal>(out var o)) { o = go.AddComponent<BundleLightOriginal>(); o.Light = Light; }
+            if (!Light.TryGetComponent<BundleLightOriginal>(out var o)) o = go.AddComponent<BundleLightOriginal>();
             o.Color = new Color(s.Color.R, s.Color.G, s.Color.B, s.Color.A);
             o.Intensity = s.Intensity;
             Light.color = BundleLights.Folded(new Color(s.Color.R, s.Color.G, s.Color.B, 1f), s.Intensity);

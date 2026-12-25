@@ -14,6 +14,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -171,7 +172,7 @@ public static partial class ConstraintTest
             var state = ra.Node.State as CharaNodeState;
             h.Frames(5);
             h.Rt.CaptureNow();
-            string neck0 = Fix(state), eyes0 = state.Look.EyeRotations?.ToString();
+            string neck0 = Fix(state), eyes0 = EyeRot(state);
             Check("a character without a slot is captured", neck0.Length > 2, neck0.Length.ToString());
             string s = Node(h, "the source");
             Place(h, s, Vector3.zero, new Vector3(0f, 30f, 0f));
@@ -183,7 +184,7 @@ public static partial class ConstraintTest
             h.Rt.CaptureNow();
             Check("the time is still captured", state.Anime.Time.ToString("R") != time0);
             Check("the look stands: a driven head is not captured", Fix(state) == neck0, Fix(state).Length.ToString());
-            Check("the eyes stand", state.Look.EyeRotations?.ToString() == eyes0);
+            Check("the eyes stand", EyeRot(state) == eyes0, EyeRot(state) + " was " + eyes0);
             var off = e.Clone();
             off.On = false;
             h.Session.Commands.Execute(ConstraintEditCommand.ReplaceEntry(off), ExecuteOptions.NotRecorded);
@@ -196,6 +197,15 @@ public static partial class ConstraintTest
 
     static string Fix(CharaNodeState s) => string.Join(";", s.Look.NeckFix.Select(k => k.Key + "=" + k.Value));
 
+    /// <summary>The captured eye rotations as exact numbers ("null" when none), to compare a capture with an earlier one.</summary>
+    static string EyeRot(CharaNodeState s)
+    {
+        var e = s.Look?.EyeRotations;
+        if (e == null) return "null";
+        string Q(Quat4 q) => string.Join(",", new[] { q.X, q.Y, q.Z, q.W }.Select(v => v.ToString("R", CultureInfo.InvariantCulture)));
+        return Q(e.Left) + "|" + Q(e.Right);
+    }
+
     static void CD5()
     {
         var (h, a, b) = Twins("CD5");
@@ -204,7 +214,7 @@ public static partial class ConstraintTest
             string s = Node(h, "the source"), t = Node(h, "the target");
             Place(h, s, new Vector3(3f, 4f, 5f));
             Place(h, t, new Vector3(1f, 1f, 1f));
-            var built = h.Ok(new { cmd = "timeline.build", duration = 2f, play = false, tracks = new object[] { new { type = "pos", key = t, keys = new object[] { new { t = 0f, v = new[] { 7f, 7f, 7f } } } } } }, "a track on the target");
+            h.Ok(new { cmd = "timeline.build", duration = 2f, play = false, tracks = new object[] { new { type = "pos", key = t, keys = new object[] { new { t = 0f, v = new[] { 7f, 7f, 7f } } } } } }, "a track on the target");
             Put(h, "the constraint on it", CEntry(new ConstraintEnd(s), new ConstraintEnd(t), ConstraintComponents.Position));
             h.Ok(new { cmd = "timeline.seek", t = 0.5f }, "seek");
             h.Frames(3);
@@ -215,7 +225,7 @@ public static partial class ConstraintTest
             Check("the key stores the value shown, the winning slot's", v != null && Math.Abs((double)v[0] - 3) <= 1e-5 && Math.Abs((double)v[1] - 4) <= 1e-5 && Math.Abs((double)v[2] - 5) <= 1e-5, key["v"]?.ToString(Newtonsoft.Json.Formatting.None));
             h.Ok(new { cmd = "timeline.seek", t = 0f }, "seek to the first key");
             h.Frames(3);
-            var stop = h.Ok(new { cmd = "timeline.stop", bake = true }, "stop with bake");
+            h.Ok(new { cmd = "timeline.stop", bake = true }, "stop with bake");
             var doc = h.Session.Model.Find(t).Doc.Transform.Pos;
             Check("bake wrote the Timeline's value, not the constraint's", Math.Abs(doc.X - 7f) <= 1e-5 && Math.Abs(doc.Y - 7f) <= 1e-5, doc.ToString());
             h.Frames(2);
@@ -334,7 +344,6 @@ public static partial class ConstraintTest
         double w1 = 0, w2 = 0, w3 = 0, w4 = 0, w5 = 0, w6 = 0, moved = 0;
         var last = hs.position; var lastBone = fk.position;
         double movedBone = 0;
-        var worldOfLocal = new Func<Vector3, Vector3>(v => v);
         yield return Sampled(app, 120, () =>
         {
             w1 = Math.Max(w1, (h1.position - hs.position).magnitude);
@@ -373,7 +382,7 @@ public static partial class ConstraintTest
         yield return PFrames(3);
         Check("the Timeline paused, a model edit: the constraint stays on the target", (h3.position - hs.position).magnitude <= 1e-5, (h3.position - hs.position).magnitude.ToString("G3"));
         // stop: the Timeline's slots go, and the base changes in that frame
-        var model4 = h4.parent ? app.Session.Model.Find(t4).Doc.Transform.Pos : default;
+        var model4 = app.Session.Model.Find(t4).Doc.Transform.Pos;
         yield return PCall(app, new { cmd = "timeline.stop" });
         Check("timeline.stop", POk, Short(pLastText));
         yield return PFrames(2);
@@ -400,16 +409,22 @@ public static partial class ConstraintTest
         int s0 = rb.Motion.Settles;
         var hs = app.Runtime.HolderOf(s); var ht = app.Runtime.HolderOf(t); var hb = rb.Holder;
         var tx = app.Session.Commands.Begin("drag");
-        double worst = 0;
+        double worstNode = 0, worstHolder = 0;
         int n = 0;
         yield return Sampled(app, 30, () =>
         {
-            worst = Math.Max(worst, Math.Max((ht.position - hs.position).magnitude, (hb.position - hs.position).magnitude));
+            // from the second sample on: each follows a full frame whose pass read the source moved by the sample before
+            if (n > 0)
+            {
+                worstNode = Math.Max(worstNode, (ht.position - hs.position).magnitude);
+                worstHolder = Math.Max(worstHolder, (hb.position - hs.position).magnitude);
+            }
             n++;
             app.Session.Set(s, "transform.pos", new Vec3(0.02f * n, 0f, 0f));
         });
         yield return PFrames(1);
-        Check("each frame of the drag: the targets stand on the source", worst <= 0.021, worst.ToString("G3"));
+        Check("each frame of the drag: the targets stand on the source", worstNode <= 1e-5 && worstHolder <= 1e-5, $"node {worstNode:G3}, holder {worstHolder:G3}");
+        Measure($"CO14 drag: worst node {worstNode:G3}, holder {worstHolder:G3} over 29 frames");
         Check("no settle during the drag", rb.Motion.Settles == s0, (rb.Motion.Settles - s0).ToString());
         tx.Commit();
         yield return PFrames(5);
@@ -484,6 +499,7 @@ public static partial class ConstraintTest
         // a seek, in one list with a capture
         c = new Co11Ids();
         yield return Co11Scene(app, c, false);
+        if (c.H2 == null) yield break;
         yield return PCall(app, new { cmd = "scene.pause", paused = true });
         int frameAtLate = -1;
         double[] atLate = null;
@@ -505,6 +521,7 @@ public static partial class ConstraintTest
         // a pause and scene.step: the scene's time runs through the steps
         c = new Co11Ids();
         yield return Co11Scene(app, c, true);
+        if (c.H2 == null) yield break;
         yield return PCall(app, new { cmd = "scene.pause", paused = true });
         yield return PCall(app, new { cmd = "timeline.seek", t = 0f });
         yield return PFrames(2);
@@ -523,6 +540,7 @@ public static partial class ConstraintTest
         // a recording: its frames are ordinary frames
         c = new Co11Ids();
         yield return Co11Scene(app, c, false);
+        if (c.H2 == null) yield break;
         var recorded = new List<(double t, double[] v)>();
         var rec = new LateHook { OnLate = () => recorded.Add((TimelineTime(app), Co11Read(c))) };
         app.Runtime.AddPart(rec);

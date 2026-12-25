@@ -25,9 +25,6 @@ namespace HS2Next.Scenes.Overrides
     /// <summary>A parsed override path (immutable; one instance per canonical text).</summary>
     public sealed class OverridePath
     {
-        /// <summary>The number of channels a node keeps in its fixed table (every channel but the FK bones and the item colours' extra slots).</summary>
-        internal const int FixedChannels = 15;
-
         OverridePath(string text, OverrideChannel channel, OverrideValueKind kind, string bone, int index, string modelPath)
         {
             Text = text;
@@ -117,12 +114,6 @@ namespace HS2Next.Scenes.Overrides
 
         static readonly Dictionary<string, OverridePath> cache = new Dictionary<string, OverridePath>(StringComparer.Ordinal);
         static readonly object gate = new object();
-
-        static readonly string[] Simple =
-        {
-            "transform.pos", "transform.rot", "transform.scale", "chara.anime.ref", "chara.anime.speed", "chara.anime.time",
-            "chara.face.eyes", "chara.face.mouth", "chara.face.eyesOpen", "chara.face.mouthOpen", "light.color", "camera", "effects.depthOfField",
-        };
 
         /// <summary>The paths of 6.2 as their canonical texts (FK bones and item colours as patterns).</summary>
         public static readonly string[] Known =
@@ -233,38 +224,6 @@ namespace HS2Next.Scenes.Overrides
         /// <summary>Parses <paramref name="text"/>; ArgumentException naming the path for one that is not an override path.</summary>
         public static OverridePath Parse(string text) =>
             TryParse(text, out var p, out string e) ? p : throw new ArgumentException(e, "path");
-
-        /// <summary>The path of a channel (FkBone needs the bone, ItemColor the slot).</summary>
-        public static OverridePath Of(OverrideChannel ch, string bone = null, int index = 0)
-        {
-            switch (ch)
-            {
-                case OverrideChannel.FkBone: return Parse("chara.fk.bones[" + FieldPath.Quote(bone ?? "") + "]");
-                case OverrideChannel.ItemColor: return Parse("item.colors[" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) + "].main");
-                default: return Parse(Simple[SimpleIndex(ch)]);
-            }
-        }
-
-        static int SimpleIndex(OverrideChannel ch)
-        {
-            switch (ch)
-            {
-                case OverrideChannel.TransformPos: return 0;
-                case OverrideChannel.TransformRot: return 1;
-                case OverrideChannel.TransformScale: return 2;
-                case OverrideChannel.AnimeRef: return 3;
-                case OverrideChannel.AnimeSpeed: return 4;
-                case OverrideChannel.AnimeTime: return 5;
-                case OverrideChannel.FaceEyes: return 6;
-                case OverrideChannel.FaceMouth: return 7;
-                case OverrideChannel.FaceEyesOpen: return 8;
-                case OverrideChannel.FaceMouthOpen: return 9;
-                case OverrideChannel.LightColor: return 10;
-                case OverrideChannel.Camera: return 11;
-                case OverrideChannel.DepthOfField: return 12;
-                default: throw new ArgumentOutOfRangeException(nameof(ch));
-            }
-        }
 
         /// <summary>
         /// True when a model change at <paramref name="changePath"/> (a node path, or for the scene channels a path of the scene

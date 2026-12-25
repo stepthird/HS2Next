@@ -76,7 +76,6 @@ public static class ShaderProbe
             RenderTexture.active = null;
             var px = read.GetPixels();
             Last = px;
-            int n = px.Length;
             // centre half of the image only
             var c = new Color(0, 0, 0, 0); int k = 0;
             int s = rt.width;
@@ -105,10 +104,10 @@ public static class ShaderProbe
         }
     }
 
-    static readonly Dictionary<string, Texture2D> consts = new Dictionary<string, Texture2D>();
+    static readonly Dictionary<(Color, bool), Texture2D> consts = new Dictionary<(Color, bool), Texture2D>();
     public static Texture2D Const(Color c, bool linear = true)
     {
-        string key = $"{c}{linear}";
+        var key = (c, linear);
         if (consts.TryGetValue(key, out var t) && t) return t;
         t = new Texture2D(4, 4, TextureFormat.RGBAFloat, false, linear);
         t.SetPixels(Enumerable.Repeat(c, 16).ToArray()); t.Apply();

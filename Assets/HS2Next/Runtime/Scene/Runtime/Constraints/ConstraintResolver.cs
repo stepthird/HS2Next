@@ -170,7 +170,7 @@ namespace HS2Next.Scenes.Runtime
 
         // ------------------------------------------------------------ what a row shows
 
-        /// <summary>An end as text: the node's name, else its kind and id, then the bone or the IK target.</summary>
+        /// <summary>An end as text: the node's name, else the first 8 characters of its id, then the bone or the IK target.</summary>
         public static string EndText(SceneRuntime rt, ConstraintEnd end)
         {
             if (end == null) return "?";

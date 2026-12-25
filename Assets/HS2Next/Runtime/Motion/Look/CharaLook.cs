@@ -94,9 +94,6 @@ namespace HS2Next.Motion.Look
             SetEyePatternRaw(ptn);
         }
 
-        /// <summary>Eye panel button i = eye pattern i.</summary>
-        public void SetEyeButton(int i) => SetEyePattern(i);
-
         /// <summary>The look-target size slider is interactable only in eye pattern 4.</summary>
         public bool LookTargetSizeInteractable => EyePattern == EyeLookTargetPattern;
 
@@ -116,10 +113,6 @@ namespace HS2Next.Motion.Look
             else Targets?.ChangeLookNeckTarget(0);
         }
 
-        /// <summary>Target types: 0 camera, 1..8 directions around the head, 9 (eyes) straight ahead.</summary>
-        public void SetEyeTargetType(int type, float rate = 0.5f) => Targets?.ChangeLookEyesTarget(type, null, rate);
-        public void SetNeckTargetType(int type, float rate = 0.5f) => Targets?.ChangeLookNeckTarget(type, null, rate);
-
         public Transform LookAtTarget => Targets?.LookAtTarget;
 
         // ---------------------------------------------------------------- switches
@@ -131,20 +124,6 @@ namespace HS2Next.Motion.Look
             set { if (Eyes != null) Eyes.LookEnabled = value; }
         }
 
-        /// <summary>The game's global eye-look switch (all characters).</summary>
-        public static bool EyeLookGlobalEnabled
-        {
-            get => EyeLookStage.GlobalEnabled;
-            set => EyeLookStage.GlobalEnabled = value;
-        }
-
-        /// <summary>NeckLookCalcVer2.SetEnable.</summary>
-        public bool NeckLookEnabled
-        {
-            get => Neck != null && Neck.CalcEnabled;
-            set { if (Neck != null) Neck.CalcEnabled = value; }
-        }
-
         // ---------------------------------------------------------------- read-out
 
         /// <summary>Smoothed eye angles (degrees; H positive = character's right, V positive = down).</summary>
@@ -154,9 +133,6 @@ namespace HS2Next.Motion.Look
         public Vector2 NeckBoneAngle(int bone) =>
             Neck?.Bones != null && bone >= 0 && bone < Neck.Bones.Length ? new Vector2(Neck.Bones[bone].AngleH, Neck.Bones[bone].AngleV) : Vector2.zero;
 
-        /// <summary>The total the chain was asked to turn (x = V, y = H).</summary>
-        public Vector2 NeckNowAngle => Neck?.NowAngle ?? Vector2.zero;
-
         // ---------------------------------------------------------------- persistence
 
         /// <summary>Neck state for a scene: pattern and the per-bone fixed rotations (dst length >= bone count).</summary>
@@ -164,12 +140,5 @@ namespace HS2Next.Motion.Look
         public void LoadNeck(int ptn, Quaternion[] src) { if (Neck == null) return; Neck.LoadFixAngles(Neck.ClampPtn(ptn), src); Status.neckLookPtn = Neck.PtnNo; }
         public void SaveEyes(Quaternion[] dst) => Eyes?.SaveAngles(dst);
         public void LoadEyes(Quaternion[] src) => Eyes?.LoadAngles(src);
-
-        /// <summary>ChaControl's mannequin switch: neck with skipCalc (immediate), then the eyes, outside the normal step.</summary>
-        public void ForceUpdate(float dt)
-        {
-            Neck?.ForceStep(dt);
-            if (Eyes != null && Eyes.Enabled) Eyes.Step(new MotionFrame(dt, dt, 0f, 0));
-        }
     }
 }

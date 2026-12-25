@@ -30,6 +30,11 @@ namespace Stp3.Test.WetProbe
 #endif
         }
 
-        public void Unload() { }
+        public void Unload()
+        {
+#if !FRAMES_ONLY
+            UnloadTimes();
+#endif
+        }
     }
 }

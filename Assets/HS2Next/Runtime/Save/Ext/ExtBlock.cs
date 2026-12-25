@@ -50,6 +50,9 @@ namespace HS2Next.Save
         public readonly SortedDictionary<string, ExtBlock> Blocks = new SortedDictionary<string, ExtBlock>(StringComparer.Ordinal);
         /// <summary>Imported HS2 plugin data; null when there is none.</summary>
         public KkexStore Kkex;
+        /// <summary>Unknown members of the hs2.kkex manifest entry as loaded, written back with it; its version and
+        /// required flag are fixed.</summary>
+        public JsonLeftovers KkexManifestUnknown;
 
         public ExtScopeData(ExtScope scope) { Scope = scope; }
 
@@ -65,7 +68,7 @@ namespace HS2Next.Save
 
         public ExtScopeData Clone()
         {
-            var c = new ExtScopeData(Scope) { Kkex = Kkex?.Clone() };
+            var c = new ExtScopeData(Scope) { Kkex = Kkex?.Clone(), KkexManifestUnknown = KkexManifestUnknown?.Clone() };
             foreach (var kv in Blocks) c.Blocks[kv.Key] = kv.Value.Clone();
             return c;
         }

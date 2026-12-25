@@ -358,8 +358,14 @@ public static partial class AdvancedPoseTest
             for (int i = 0; i < 2; i++) r.Motion.Step(Dt);
             var bare = t.localScale;
             face.VoiceValue = 0.8f;
-            for (int i = 0; i < 20; i++) r.Motion.Step(Dt);
-            Check("without a modifier the width moves x", Mathf.Abs(t.localScale.x - bare.x) > 1e-3f || face.Width.AdjustWidthScale == bare.x, $"{t.localScale.x} / {face.Width.AdjustWidthScale}");
+            float widthMoved = 0f;
+            for (int i = 0; i < 20; i++)
+            {
+                r.Motion.Step(Dt);
+                widthMoved = Mathf.Max(widthMoved, Mathf.Abs(face.Width.AdjustWidthScale - 1f));
+            }
+            Check("without a modifier the width moves during speech", face.Width.Enabled && widthMoved > 1e-3f, $"enabled {face.Width.Enabled}, largest |width - 1| {widthMoved:G3}");
+            Check("without a modifier the bone x follows the width", Mathf.Abs(t.localScale.x - face.Width.AdjustWidthScale) <= 1e-5f, $"{t.localScale.x} / {face.Width.AdjustWidthScale}");
             face.VoiceValue = 0f;
             face.InvalidateMouthWidth();
             for (int i = 0; i < 5; i++) r.Motion.Step(Dt);

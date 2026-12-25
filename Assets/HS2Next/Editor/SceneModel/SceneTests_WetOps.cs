@@ -225,6 +225,9 @@ namespace HS2Next.Scenes.Tests
             t.Check(WetEdits.Set(x, y, "shape.radius", 500f, out _) == null && y.Shape.Radius == 500f && y.Shape.Applied().Radius == 10f, "WE3: a value outside its range is stored as given and clamped when applied");
             t.Check(WetEdits.Set(x, y, "origin.bone", "cf_J_Spine03", out _) == null && y.Origin.Bone == "cf_J_Spine03", "WE3: a bone address");
             t.Check(WetEdits.Set(x, y, "preset", WetPreset.Blood, out bool preset) == null && preset && y.Preset == WetPreset.Blood && y.Look.Amount == 0.85f, "WE3: a preset writes its values");
+            WetEdits.Set(x, y, "look.amount", 0.5f, out _);
+            t.Check(WetEdits.Set(x, y, "preset", WetPreset.Blood, out bool again) == null && again && y.Look.Amount == 0.85f, "WE3: the same preset restores edited values (amount " + y.Look.Amount + ")");
+            t.Check(WetEdits.Set(x, y, "preset", WetPreset.Blood, out bool same) == null && !same, "WE3: the same preset on its own values is no change");
             t.Equal(1.15f, new WetLookValues().Saturate, "WE3: a default stays what it was");
 
             // what a path is
@@ -385,6 +388,11 @@ namespace HS2Next.Scenes.Tests
             b.CurrentStain.Shape.Spread = 500f;
             WetEdits.Full(b.CurrentStain);
             t.Equal(120f, b.CurrentStain.T, "WE5: full reads the spread as it is applied");
+            b.CurrentStain.Shape.Spread = 0f;
+            WetEdits.Full(b.CurrentStain);
+            t.Check(b.CurrentStain.T > 0f && !b.CurrentStain.Running && WetMath.Radius(b.CurrentStain.T, 0, 2.2) == 2.2, "WE5: full at spread 0 shows the whole stain (t " + b.CurrentStain.T + ")");
+            b.CurrentStain.Shape.Spread = 500f;
+            WetEdits.Full(b.CurrentStain);
             Entry(t, s, id, b, WetEditCommand.LabelEdit, "WE5: full");
         }
 

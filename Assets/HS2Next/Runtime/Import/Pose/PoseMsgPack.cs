@@ -1,5 +1,5 @@
-// Minimal bounds-checked MessagePack reader for the ExtendedSave trailer of pose files (Unity-free; the shared
-// Runtime/IO/MsgPack.cs has UnityEngine helpers and no bounds checks). Values decode to plain objects: null, bool,
+// Minimal bounds-checked MessagePack reader for the ExtendedSave trailer of pose files (Unity-free and self-contained:
+// the pose folder builds alone, without the shared Runtime/IO/MsgPack.cs). Values decode to plain objects: null, bool,
 // long, ulong, float (float32), double (float64), string, byte[] (bin), List<object>, Dictionary<object, object>
 // and PoseMsgPackExt. Every value also has an exact byte span, so callers keep raw slices and re-emit them unchanged.
 // Malformed input raises PoseMsgPackException (an internal type that the trailer decoder catches).

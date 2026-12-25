@@ -422,41 +422,48 @@ public static partial class BridgeCoreTest
         string plainDir = Path.Combine(c.Out, "e44coord", "plain");
         Directory.CreateDirectory(plainDir);
         string plain = Path.Combine(plainDir, "plain.png");
-        File.Copy(full, plain, true);
-        foreach (var (key, sex, who) in new[] { (m, 0, "HERO107"), (f, 1, "BR-Chan") })
+        string inMale = null;
+        try
         {
-            var rp = c.Ok(new { cmd = "chara.edit.coordinate", key, file = plain, mode = "clothes" }, "the female card «" + Path.GetFileNameWithoutExtension(C34FemaleCoord) + "» outside a coordinate/<sex> folder on " + who);
-            c.Check((int?)rp["source"]?["sex"] == sex && C34Warned(rp, "coord.sexAssumed"), who + ": the character's sex (" + sex + ") with the warning coord.sexAssumed", Ctx.Short(C34J(rp)));
-            c.Ok(new { cmd = "undo" }, "undo");
-        }
-        c.Check(W1DocSha(c) == sha0, "scene.doc back to before");
-        // evidence wins over the folder: a female card whose import finds sex evidence, put into a coordinate/male folder
-        var importer = ImportSetup.ImporterFor(c.Services.Catalog) as HS2Next.Import.Hs2Importer;
-        string femaleDir = Path.GetDirectoryName(full), evidence = null;
-        int tried = 0;
-        if (importer != null && Directory.Exists(femaleDir))
-            foreach (var p in Directory.GetFiles(femaleDir, "*.png").OrderBy(x => x, StringComparer.Ordinal))
+            File.Copy(full, plain, true);
+            foreach (var (key, sex, who) in new[] { (m, 0, "HERO107"), (f, 1, "BR-Chan") })
             {
-                if (++tried > 300) break;
-                var res = importer.ImportCoord(p);
-                if (res == null || !res.Ok || res.Container?.Coord.Sex != 1) continue;
-                var counts = res.Report.Counts;
-                if (counts.ContainsKey("coord.sex.coordinateSex") || counts.ContainsKey("coord.sex.resolveInfo")) { evidence = p; break; }
+                var rp = c.Ok(new { cmd = "chara.edit.coordinate", key, file = plain, mode = "clothes" }, "the female card «" + Path.GetFileNameWithoutExtension(C34FemaleCoord) + "» outside a coordinate/<sex> folder on " + who);
+                c.Check((int?)rp["source"]?["sex"] == sex && C34Warned(rp, "coord.sexAssumed"), who + ": the character's sex (" + sex + ") with the warning coord.sexAssumed", Ctx.Short(C34J(rp)));
+                c.Ok(new { cmd = "undo" }, "undo");
             }
-        if (evidence == null) { c.Warn("no female coordinate card with sex evidence among " + tried + ": the evidence case is not checked"); return; }
-        c.Info("evidence card: the " + tried + "th female coordinate card in name order (its import finds sex evidence)");
-        string maleDir = Path.Combine(c.Out, "e44coord", "coordinate", "male");
-        Directory.CreateDirectory(maleDir);
-        string inMale = Path.Combine(maleDir, "evidence.png");
-        File.Copy(evidence, inMale, true);
-        var ev = c.App.Ops.LoadCoordinate(inMale, new HS2Next.Save.FindingList(), out _, out _, 0);
-        c.Check(ev != null && ev.Coord.Sex == 1, "a female card with evidence inside coordinate/male still reads as female (the evidence wins)", "sex " + ev?.Coord.Sex);
-        c.Fails(new { cmd = "chara.edit.coordinate", key = m, file = inMale, mode = "clothes" }, "bad_args", "… so HERO107 refuses it (bad_args)");
-        var rf = c.Ok(new { cmd = "chara.edit.coordinate", key = f, file = inMale, mode = "clothes" }, "… and BR-Chan wears it");
-        c.Check((int?)rf["source"]?["sex"] == 1 && !C34Warned(rf, "coord.sexAssumed"), "female source, no coord.sexAssumed", Ctx.Short(C34J(rf["source"])));
-        c.Ok(new { cmd = "undo" }, "undo");
-        c.Check(W1DocSha(c) == sha0 && W1UndoCount(c) == n0, "scene.doc and the history back to before");
-        try { File.Delete(plain); File.Delete(inMale); } catch (Exception) { }
+            c.Check(W1DocSha(c) == sha0, "scene.doc back to before");
+            // evidence wins over the folder: a female card whose import finds sex evidence, put into a coordinate/male folder
+            var importer = ImportSetup.ImporterFor(c.Services.Catalog) as HS2Next.Import.Hs2Importer;
+            string femaleDir = Path.GetDirectoryName(full), evidence = null;
+            int tried = 0;
+            if (importer != null && Directory.Exists(femaleDir))
+                foreach (var p in Directory.GetFiles(femaleDir, "*.png").OrderBy(x => x, StringComparer.Ordinal))
+                {
+                    if (++tried > 300) break;
+                    var res = importer.ImportCoord(p);
+                    if (res == null || !res.Ok || res.Container?.Coord.Sex != 1) continue;
+                    var counts = res.Report.Counts;
+                    if (counts.ContainsKey("coord.sex.coordinateSex") || counts.ContainsKey("coord.sex.resolveInfo")) { evidence = p; break; }
+                }
+            if (evidence == null) { c.Warn("no female coordinate card with sex evidence among " + tried + ": the evidence case is not checked"); return; }
+            c.Info("evidence card: the " + tried + "th female coordinate card in name order (its import finds sex evidence)");
+            string maleDir = Path.Combine(c.Out, "e44coord", "coordinate", "male");
+            Directory.CreateDirectory(maleDir);
+            inMale = Path.Combine(maleDir, "evidence.png");
+            File.Copy(evidence, inMale, true);
+            var ev = c.App.Ops.LoadCoordinate(inMale, new HS2Next.Save.FindingList(), out _, out _, 0);
+            c.Check(ev != null && ev.Coord.Sex == 1, "a female card with evidence inside coordinate/male still reads as female (the evidence wins)", "sex " + ev?.Coord.Sex);
+            c.Fails(new { cmd = "chara.edit.coordinate", key = m, file = inMale, mode = "clothes" }, "bad_args", "… so HERO107 refuses it (bad_args)");
+            var rf = c.Ok(new { cmd = "chara.edit.coordinate", key = f, file = inMale, mode = "clothes" }, "… and BR-Chan wears it");
+            c.Check((int?)rf["source"]?["sex"] == 1 && !C34Warned(rf, "coord.sexAssumed"), "female source, no coord.sexAssumed", Ctx.Short(C34J(rf["source"])));
+            c.Ok(new { cmd = "undo" }, "undo");
+            c.Check(W1DocSha(c) == sha0 && W1UndoCount(c) == n0, "scene.doc and the history back to before");
+        }
+        finally
+        {
+            try { if (File.Exists(plain)) File.Delete(plain); if (inMale != null && File.Exists(inMale)) File.Delete(inMale); } catch (Exception) { }
+        }
     }
 
     // ---------------------------------------------------------------- chara.edit.materials / rtstats part clothes
@@ -585,6 +592,23 @@ public static partial class BridgeCoreTest
         c.Check((bool?)s["inSession"] == true && CharaEditSessions.Instance.IsActive(f), "the session opens on a built character");
         c.Ok(new { cmd = "chara.edit.info", key = f, session = false }, "{session: false}");
         c.Check(!CharaEditSessions.Instance.IsActive(f), "the session closes");
+        // a bridge session whose node has no built character in any runtime ends after BridgeExpirySeconds
+        string gone = "c34-gone-node";
+        double keep = CharaEditSessions.BridgeExpirySeconds;
+        try
+        {
+            CharaEditSessions.Instance.Begin(gone);
+            app.Runtime.ApplyNow();
+            c.Check(CharaEditSessions.Instance.IsActive(gone), "a bridge session whose node is gone stays until the expiry");
+            CharaEditSessions.BridgeExpirySeconds = 0;
+            app.Runtime.ApplyNow();
+            c.Check(!CharaEditSessions.Instance.IsActive(gone), "… and ends after BridgeExpirySeconds without its character");
+        }
+        finally
+        {
+            CharaEditSessions.BridgeExpirySeconds = keep;
+            CharaEditSessions.Instance.End(gone);
+        }
     }
 
     // ---------------------------------------------------------------- content.redirect
@@ -598,8 +622,8 @@ public static partial class BridgeCoreTest
         var paths = C30Strs(sum["paths"]).Select(x => (string)x).ToList();
         c.Check((int?)sum["redirectable"] == paths.Count && paths.Count == (cat.Redirect?.RedirectablePaths.Count ?? -1) && (bool?)sum["switch"]?["redirect"] == on,
             "summary: the redirectable paths = the catalog's index, switch states", paths.Count + "");
-        if (paths.Count == 96) c.Check(true, "96 redirectable paths (the census: 18 abdata paths a zipmod ships + 78 shipped by several zipmods)");
-        else c.Warn("redirectable paths " + paths.Count + " (the census counted 96 with the zipmod loader's set; zipmod set " + ContentCatalog.SideloaderZipmodSet + ")");
+        if (ContentCatalog.SideloaderZipmodSet) c.Check(paths.Count == 96, "96 redirectable paths (the census: 18 abdata paths a zipmod ships + 78 shipped by several zipmods)", paths.Count + "");
+        else c.Info("redirectable paths " + paths.Count + " (zipmod set off; the census of 96 is taken with the set on)");
         c.Check((int?)sum["withAbdata"] == 18 || !ContentCatalog.SideloaderZipmodSet, "18 of them with an abdata file (with the zipmod loader's set)", "" + sum["withAbdata"]);
         // the kimono top: Terable Kimonos' copy holds p_cf_top_dougi
         var k = c.Ok(new { cmd = "content.redirect", path = "chara/30/fo_top_30.unity3d", asset = "p_cf_top_dougi" }, "content.redirect kimono top 240#223");
@@ -641,6 +665,8 @@ public static partial class BridgeCoreTest
         var plain = c.Ok(new { cmd = "content.redirect", path = "chara/00/fo_top_00.unity3d", asset = "p_cf_top_t_00" }, "content.redirect of a path no zipmod ships");
         c.Check((bool?)plain["redirectable"] == false && (string)plain["served"]?["kind"] == (string)plain["today"]?["kind"], "not redirectable: served = today", Ctx.Short(C34J(plain)));
         c.Check(sum["cabClashes"] != null && k["cabClashes"] is JArray && k["loads"]?.Type == JTokenType.Integer, "cabClashes and loads reported");
+        var rh = c.Ok(new { cmd = "help", name = "content.redirect" }, "help content.redirect");
+        c.Check(((string)rh["command"]?["returnsDoc"] ?? "").Contains("loadsByPath"), "help content.redirect: the reply notes name the members beyond the declared returns (loadsByPath)", Ctx.Short((string)rh["command"]?["returnsDoc"] ?? "null"));
         // errors
         c.Fails(new { cmd = "content.redirect", asset = "p_cf_anim" }, "bad_args", "asset without path → bad_args");
         c.Fails(new { cmd = "content.redirect", path = "chara/oo_base.unity3d", row = new { category = 240, @ref = "illusion.hs2#1", column = "MainData" } }, "bad_args", "path and row → bad_args");

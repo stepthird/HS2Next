@@ -2,7 +2,7 @@
 // on, node keys (exact id or unique prefix of ≥ 8 characters) and key / keys arrays, kind and build checks, the
 // strict optional arguments (a number is never read as a string) and name-or-number arguments, content references
 // (maps, items, animations), the bus options of a bridge mutation (Source = Bridge, `undo: false` = no
-// history, one transaction per command that joins a batch's), bus results as bridge errors, HS2's four
+// history, one transaction per command that joins a batch's), bus results as bridge errors, HS2's
 // number forms and the HS2-shaped objects several commands share (Describe, CameraState, FaceState).
 // Handlers read the app through their CoreContext, never through statics. The class is partial: package W2
 // adds FaceStateCore (the body of FaceState) and its own helpers in its files.
@@ -67,6 +67,9 @@ namespace HS2Next.App.Commands
         /// commands registered outside CoreCommands.Register (tools); Core commands use the overload with the group.</summary>
         public static CommandSpec Spec(string name, string summary) => new CommandSpec(name, summary).WithSince(Since).WithOwner(BridgeOwners.Core);
 
+        /// <summary>Sets the spec's reply notes (help's returnsDoc): members a reply carries beyond its declared returns.</summary>
+        public static CommandSpec ReturnsNote(this CommandSpec s, string doc) { s.ReturnsDoc = doc; return s; }
+
         /// <summary>The group CoreCommands.Register is registering now (null outside it). A spec registered meanwhile whose
         /// group differs is listed in CoreCommands.RegistrationErrors (it still registers).</summary>
         internal static string RegisteringGroup;
@@ -104,7 +107,7 @@ namespace HS2Next.App.Commands
         public static BridgeException BadArgs(string arg, string expected, string message = null) => new BridgeException(BridgeError.BadArgs(arg, expected, message));
         public static BridgeException NotFound(string message, string arg = null, IReadOnlyList<string> candidates = null) =>
             new BridgeException(BridgeError.NotFound(message, arg, candidates));
-        public static BridgeException Unsupported(string message, string phase = null) => new BridgeException(BridgeError.Unsupported(message, phase));
+        public static BridgeException Unsupported(string message) => new BridgeException(BridgeError.Unsupported(message));
         public static BridgeException NotRealized(string message, string arg, string state) =>
             new BridgeException(Unavailable, message, new BridgeErrorDetail { Arg = arg, Extra = new Dictionary<string, object> { ["state"] = state } });
 
@@ -322,8 +325,6 @@ namespace HS2Next.App.Commands
 
         // ------------------------------------------------------------ number forms
 
-        /// <summary>D: the exact double of a float (HS2 `(double)f`).</summary>
-        public static double D(float f) => f;
         public static double[] D3(Vector3 v) => new double[] { v.x, v.y, v.z };
         public static double[] D3(Vec3 v) => new double[] { v.X, v.Y, v.Z };
         public static double[] D4(Quaternion q) => new double[] { q.x, q.y, q.z, q.w };
@@ -334,22 +335,11 @@ namespace HS2Next.App.Commands
         public static double R4(float f) => Math.Round((double)f, 4);
         public static double[] R4(Vector3 v) => new[] { R4(v.x), R4(v.y), R4(v.z) };
         public static double[] R4(Vec3 v) => new[] { R4(v.X), R4(v.Y), R4(v.Z) };
-        /// <summary>R6: a quaternion rounded to 6 decimals, xyzw.</summary>
-        public static double[] R6(Quaternion q) =>
-            new[] { Math.Round((double)q.x, 6), Math.Round((double)q.y, 6), Math.Round((double)q.z, 6), Math.Round((double)q.w, 6) };
 
         // ------------------------------------------------------------ content references
 
         /// <summary>Sideloader runtime numbers start here; they do not exist in HS2Next.</summary>
         public const int SideloaderBase = 100000000;
-
-        /// <summary>The reply form of a content reference: no (local id), guid, id ("guid#no").</summary>
-        public static void AddRef(BridgeReply r, ContentId id)
-        {
-            r["no"] = id.IsEmpty ? -1 : id.Id;
-            r["guid"] = id.IsEmpty ? null : id.SourceGuid;
-            r["id"] = id.IsEmpty ? null : id.ToString();
-        }
 
         /// <summary>
         /// The argument naming a content id ("guid#no"), `id` in the design, but `id` is the envelope's request id (package B's
@@ -362,12 +352,6 @@ namespace HS2Next.App.Commands
             var text = c.Args.Get<string>(arg);
             if (!ContentId.TryParse(text, out var id) || id.IsEmpty) throw BadArgs(arg, ArgTypes.ContentId, "bad content id \"" + text + "\": expected \"guid#no\"");
             return id;
-        }
-
-        static bool HasAny(CoreContext c, params string[] args)
-        {
-            foreach (var a in args) if (c.Args.Has(a)) return true;
-            return false;
         }
 
         /// <summary>
@@ -595,6 +579,14 @@ namespace HS2Next.App.Commands
             return (float)c.Args.Get<double>(arg);
         }
 
+        /// <summary>Re-reads an argument's raw JSON as the envelope parsed it: dates stay strings, numbers doubles.</summary>
+        internal static Newtonsoft.Json.Linq.JToken ParseRaw(string json)
+        {
+            using (var sr = new System.IO.StringReader(json ?? "null"))
+            using (var jr = new Newtonsoft.Json.JsonTextReader(sr) { DateParseHandling = Newtonsoft.Json.DateParseHandling.None, FloatParseHandling = Newtonsoft.Json.FloatParseHandling.Double })
+                return Newtonsoft.Json.Linq.JToken.ReadFrom(jr);
+        }
+
         /// <summary>
         /// An [x, y, z] of finite numbers (null when absent): not an array is bad_args vec3; another length is bad_args with
         /// <paramref name="countExpected"/>; an element that is not a finite number is bad_args naming the element.
@@ -605,7 +597,7 @@ namespace HS2Next.App.Commands
             if (Absent(k)) return null;
             if (k != ArgKind.Array) throw BadArgs(arg, ArgTypes.Vec3);
             Newtonsoft.Json.Linq.JArray a;
-            try { a = Newtonsoft.Json.Linq.JArray.Parse(c.Args.RawJson(arg)); }
+            try { a = (Newtonsoft.Json.Linq.JArray)ParseRaw(c.Args.RawJson(arg)); }
             catch (Exception e) { throw BadArgs(arg, ArgTypes.Vec3, e.Message); }
             if (a.Count != 3) throw BadArgs(arg, countExpected, arg + " has " + a.Count + " values");
             var v = new float[3];
@@ -626,7 +618,7 @@ namespace HS2Next.App.Commands
             if (Absent(k)) return null;
             if (k != ArgKind.Array) throw BadArgs(arg, ArgTypes.ArrayOf(ArgTypes.String));
             Newtonsoft.Json.Linq.JArray ja;
-            try { ja = Newtonsoft.Json.Linq.JArray.Parse(c.Args.RawJson(arg)); }
+            try { ja = (Newtonsoft.Json.Linq.JArray)ParseRaw(c.Args.RawJson(arg)); }
             catch (Exception e) { throw BadArgs(arg, ArgTypes.ArrayOf(ArgTypes.String), e.Message); }
             var r = new string[ja.Count];
             for (int i = 0; i < ja.Count; i++)

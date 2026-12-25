@@ -31,11 +31,9 @@ namespace HS2Next.Scenes.Bake
         public int Builds { get; private set; }
         /// <summary>Prototypes released.</summary>
         public int Releases { get; private set; }
-        /// <summary>Prototypes built from blobs (a load), and of them the pieces made again from their cut.</summary>
+        /// <summary>Prototypes built from blobs (a load).</summary>
         public int Loads { get; internal set; }
-        public int Recomputed { get; internal set; }
         public int Count => byMain.Count;
-        public IEnumerable<BakePrototype> Prototypes => byMain.Values;
 
         /// <summary>
         /// Milliseconds spent in this runtime per stage (tests; the time split of a cut): capture (main thread, its readback and its textures

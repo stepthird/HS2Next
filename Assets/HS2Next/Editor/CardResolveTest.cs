@@ -56,10 +56,11 @@ public static class CardResolveTest
         var sb = new StringBuilder();
         var gd = BuildDb(sb);
         int ok = 0, miss = 0, cards = 0;
+        int loadFail = 0;
         foreach (var f in Directory.GetFiles(dir, "*.png").Take(limit))
         {
             Card c;
-            try { c = Card.Load(f); } catch (Exception e) { sb.AppendLine($"CARD FAIL {Path.GetFileName(f)}: {e.Message}"); continue; }
+            try { c = Card.Load(f); } catch (Exception e) { sb.AppendLine($"CARD FAIL {Path.GetFileName(f)}: {e.Message}"); loadFail++; continue; }
             cards++;
             sb.AppendLine($"== {c.Name}  ({Path.GetFileName(f)})  resolve entries {c.Resolve.Count}");
             void One(string label, int cat, int id, string prop)
@@ -88,7 +89,7 @@ public static class CardResolveTest
                 ai++;
             }
         }
-        sb.Insert(0, $"cards {cards}, resolved {ok}, missing {miss}\n");
+        sb.Insert(0, $"cards {cards}, resolved {ok}, missing {miss}, load failures {loadFail}\n");
         foreach (var l in gd.Log.Where(l => l.StartsWith("missing"))) sb.AppendLine(l);
         Directory.CreateDirectory(OutDir);
         File.WriteAllText(Path.Combine(OutDir, "resolve.txt"), sb.ToString());

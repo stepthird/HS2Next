@@ -33,8 +33,6 @@ namespace HS2Next.UI.Panels
         public IReadOnlyList<VisualElement> HairGroups => hairGroups;
         /// <summary>Time of the last part switch of the Hair page (ms; a first selection includes the group build; UH5).</summary>
         public double HairPartSwitchMs { get; private set; }
-        /// <summary>The Hair page's live sections (null until the Hair node is built).</summary>
-        public LiveSections HairLive => hairLive;
 
         /// <summary>The options and part sections, then the host of the selected part's group (built on first selection).</summary>
         VisualElement BuildHairPage(VisualElement c, List<SchemaSection> sections)
@@ -104,9 +102,6 @@ namespace HS2Next.UI.Panels
         /// <summary>«Edit materials»: the Materials tab on a target's array.</summary>
         Button MaterialsButton(string target, string id) =>
             InspectorUi.Button("inspector.materials.open", () => ctx.ShowResult(HS2Next.UI.Binding.ButtonActions.Run(ctx, "ui.materials.open:" + target, new[] { primary })), id);
-
-        /// <summary>Re-evaluates the Hair page's marked live sections now (tests; the tick does the same at the next frame).</summary>
-        public void EvaluateHairNow() => hairLive?.EvaluateNow();
 
         /// <summary>Hair sections still waiting for the flush that realizes a change (tests).</summary>
         public int HairPending => hairLive?.PendingCount ?? 0;

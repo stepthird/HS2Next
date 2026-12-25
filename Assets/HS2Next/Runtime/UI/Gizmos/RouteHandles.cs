@@ -6,7 +6,8 @@
 //             are on (also while gizmos are hidden: HS2's sub-camera keeps the route layer); drawn while playing.
 //   Markers   a dot at each point (HS2's markers keep their own blue whatever the route colour) with its label "S" / "1" …
 //             (UI labels over the viewport: never in captures), and a small dot at each Curve point's aid while the route
-//             is selected; the sub-selected one in the hover colour. Pickable within 8 logical px (the sub-selection).
+//             is selected; the sub-selected and the hovered one in the hover colour. Pickable within 8 logical px (the
+//             sub-selection), also with nothing selected while gizmos show.
 //   Handles   a sub-selected start point gets a rotate gizmo, another point or an aid a move gizmo (Auto / World = world
 //             axes as HS2, Local = the route's axes; the start point's own rotation for Local rotate); a drag is one
 //             transaction ("Route point": StudioOps.SetRoutePointPose / SetRouteAid inside one UiEdit).
@@ -31,6 +32,7 @@ namespace HS2Next.UI.Gizmos
         public const float RouteLinePx = 16f;
 
         readonly Dictionary<string, Mesh> routeMeshes = new Dictionary<string, Mesh>(StringComparer.Ordinal);
+        readonly HashSet<string> routeMeshesUsed = new HashSet<string>(StringComparer.Ordinal);
         readonly List<Label> routeLabels = new List<Label>();
         /// <summary>Routes whose line was drawn in the last frame (tests).</summary>
         public int RouteLinesDrawn { get; private set; }
@@ -170,9 +172,11 @@ namespace HS2Next.UI.Gizmos
             RouteLinesDrawn = 0;
             RouteLineVertices = 0;
             int labels = 0;
-            var used = new HashSet<string>(StringComparer.Ordinal);
+            var used = routeMeshesUsed;
+            used.Clear();
             if (cam && RoutesShown)
             {
+                var px = PxScaleNow();
                 string sub = ctx.SubSelection;
                 var camPos = cam.transform.position;
                 float width = Mathf.Clamp(RouteSettings.LineWidth, 0.1f, 4f) * RouteLinePx;
@@ -189,7 +193,7 @@ namespace HS2Next.UI.Gizmos
                             mesh.MarkDynamic();
                             routeMeshes[n.Id] = mesh;
                         }
-                        Strip(mesh, verts, h, camPos, width);
+                        Strip(mesh, verts, h, camPos, width, px);
                         used.Add(n.Id);
                         var c = new Color(st.Color.R, st.Color.G, st.Color.B, 1f);
                         pass.Add(new GizmoDraw { Mesh = mesh, Matrix = Matrix4x4.identity, Color = c });
@@ -199,9 +203,10 @@ namespace HS2Next.UI.Gizmos
                 }
                 foreach (var (addr, pos, aid, index) in RouteMarkers())
                 {
-                    float wpp = WorldPerPx(pos);
+                    float wpp = WorldPerPx(px, pos);
                     bool on = addr == sub;
-                    var col = on ? HoverColor : aid ? RouteAidMarker : RouteMarker;
+                    bool lit = on || (HoverHandle.Kind == HandleKind.Sub && HoverHandle.Sub == addr);
+                    var col = lit ? HoverColor : aid ? RouteAidMarker : RouteMarker;
                     pass.Add(new GizmoDraw { Mesh = GizmoMeshes.Disc, Matrix = Matrix4x4.TRS(pos, cam.transform.rotation, Vector3.one * (aid ? 4f : 6f) * wpp), Color = col });
                     if (!aid) PlaceLabel(labels++, pos, index == 0 ? "S" : index.ToString(System.Globalization.CultureInfo.InvariantCulture), on);
                 }
@@ -217,15 +222,17 @@ namespace HS2Next.UI.Gizmos
 
         readonly List<Vector3> stripVerts = new List<Vector3>();
         readonly List<int> stripTris = new List<int>();
+        readonly List<Vector3> stripWorld = new List<Vector3>();
 
         /// <summary>A camera-facing strip of <paramref name="widthPx"/> logical px through the route's world line.</summary>
-        void Strip(Mesh mesh, IReadOnlyList<Vec3d> local, Transform h, Vector3 camPos, float widthPx)
+        void Strip(Mesh mesh, IReadOnlyList<Vec3d> local, Transform h, Vector3 camPos, float widthPx, in PxScale px)
         {
             int n = local.Count;
             stripVerts.Clear();
             stripTris.Clear();
-            var w = new Vector3[n];
-            for (int i = 0; i < n; i++) w[i] = h.TransformPoint(V(local[i]));
+            stripWorld.Clear();
+            for (int i = 0; i < n; i++) stripWorld.Add(h.TransformPoint(V(local[i])));
+            var w = stripWorld;
             for (int i = 0; i < n; i++)
             {
                 var a = w[Math.Max(0, i - 1)];
@@ -235,7 +242,7 @@ namespace HS2Next.UI.Gizmos
                 var view = w[i] - camPos;
                 var side = Vector3.Cross(tan, view);
                 if (side.sqrMagnitude < 1e-12f) side = Vector3.Cross(tan, Vector3.up);
-                side = side.normalized * (0.5f * widthPx * WorldPerPx(w[i]));
+                side = side.normalized * (0.5f * widthPx * WorldPerPx(px, w[i]));
                 stripVerts.Add(w[i] - side);
                 stripVerts.Add(w[i] + side);
                 if (i > 0)

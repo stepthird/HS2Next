@@ -2,9 +2,12 @@
 //   Headless_Commands  BE1 one entry per operation, undo and redo of a cut restore its nodes and the target's visibility, the blobs stay for redo;
 //                      BE2 an edit of a piece's cut is one entry, undo gives both blocks back bit for bit; BE3 a rename of a store row renames the
 //                      items that carried the old name in one entry, undo renames them back, the index keeps the new name; BE4 duplicate and
-//                      scene import carry the blobs under their names. Stored bakes made in code (BakeTest.Synthetic), cuts on the CPU.
+//                      scene import carry the blobs under their names; BE5 (7.4a) a rename refused by a busy bus leaves the index's name and the
+//                      items' names as they were. Stored bakes made in code (BakeTest.Synthetic), cuts on the CPU.
 //   Render_Commands    BE1r a bake of a live character through bake.make (one entry, the character hidden, undo and redo, the store row stays)
-//                      and a cut of the live character through cut.make (one entry, undo and redo). BR-Chan, graphics edit mode.
+//                      and a cut of the live character through cut.make (one entry, undo and redo); (7.4a) a bake whose entry fails after the
+//                      store took its row (the character deleted inside the entry, so the hide is refused) leaves the store as it was: rows, last
+//                      number, index.json bytes, blob files. BR-Chan, graphics edit mode.
 // The store is the run's own (Spike/out/bake/userdata/bakes), emptied before and after. Every check that compares a difference prints what shows
 // the thing compared is there.
 using System;
@@ -107,14 +110,23 @@ public static partial class BakeTest
     {
         ClearStore();
         var h = NewHost();
-        BakeCmdKit.RegisterRows(h.App, UserDataDir);
-        int no = BakeCmdKit.StoreSynthetic(h.App, name, new Color32(180, 120, 60, 255));
-        var r = h.Ok(new { cmd = "item.add", group = AppItemRows.Group, category = AppItemRows.BakesCategory, no }, "item.add of the store row " + no);
-        string key = Key(r);
-        h.Rt.ApplyNow();
-        var it = BakeCmdKit.Built(h.App, key);
-        Check("the store row's item is built from its bake", it != null && it.Source == "bake" && !it.IsFallback && it.Instance, it?.Source + " fallback " + it?.IsFallback);
-        return (h, key, no);
+        try
+        {
+            BakeCmdKit.RegisterRows(h.App, UserDataDir);
+            int no = BakeCmdKit.StoreSynthetic(h.App, name, new Color32(180, 120, 60, 255));
+            var r = h.Ok(new { cmd = "item.add", group = AppItemRows.Group, category = AppItemRows.BakesCategory, no }, "item.add of the store row " + no);
+            string key = Key(r);
+            h.Rt.ApplyNow();
+            var it = BakeCmdKit.Built(h.App, key);
+            Check("the store row's item is built from its bake", it != null && it.Source == "bake" && !it.IsFallback && it.Instance, it?.Source + " fallback " + it?.IsFallback);
+            return (h, key, no);
+        }
+        catch
+        {
+            // the caller gets no host to release: undo the registration and release the host here
+            CmdDone(h);
+            throw;
+        }
     }
 
     static void CmdDone(Host h)
@@ -135,6 +147,37 @@ public static partial class BakeTest
         Group("BE2", "an edit of a piece's cut: one entry, undo gives the cut and bake blocks back bit for bit", Be2);
         Group("BE3", "a rename of a store row: the index and the items' names; undo renames the items back, the index keeps the new name", Be3);
         Group("BE4", "duplicate and scene import carry the blobs under their names", Be4);
+        Group("BE5", "a rename refused by a busy bus leaves the index's name and the items' names as they were (7.4a)", Be5);
+    }
+
+    static void Be5()
+    {
+        var (h, item, no) = CmdFixture("be5 old");
+        try
+        {
+            if (item == null) return;
+            h.Ok(new { cmd = "obj.rename", key = item, name = "be5 old" }, "the item carries the row's name");
+            var store = BakeProvider.StoreOf(h.Rt);
+            int n0 = UndoLabels(h).Count;
+            OpResult inside = null;
+            void FromHandler(SceneChangeBatch b)
+            {
+                if (inside == null) inside = h.App.Ops.BakeRename(no, null, "be5 new");
+            }
+            h.Session.Events.Changed += FromHandler;
+            try { h.Session.Set(item, "transform.pos", new Vec3(0.25f, 0f, 0f)); }
+            finally { h.Session.Events.Changed -= FromHandler; }
+            Check("Present: a rename from a Changed handler is refused busy", inside != null && !inside.Ok && inside.Code == CommandCodes.Busy, inside?.ToString());
+            store.Reload();
+            Check("the refused rename leaves the index's name, on disk too", store.Find(no)?.Name == "be5 old", store.Find(no)?.Name);
+            Check("and the item's name, with no entry", h.Session.Model.Find(item)?.Label == "be5 old" && UndoLabels(h).Count == n0 + 1,
+                h.Session.Model.Find(item)?.Label + ", entries " + n0 + " -> " + UndoLabels(h).Count + " (the move is one)");
+            var r = h.Ok(new { cmd = "bake.rename", no, name = "be5 new" }, "bake.rename outside the handler (control)");
+            store.Reload();
+            Check("control: the rename outside the handler renames the index and the item", store.Find(no)?.Name == "be5 new" && h.Session.Model.Find(item)?.Label == "be5 new" &&
+                (r["items"] as JArray)?.Count == 1, Short(h.LastText));
+        }
+        finally { CmdDone(h); }
     }
 
     static void Be1()
@@ -272,6 +315,7 @@ public static partial class BakeTest
     {
         var (h, item, no) = CmdFixture("be4");
         Host h2 = null;
+        string path = null;
         try
         {
             if (item == null) return;
@@ -297,7 +341,7 @@ public static partial class BakeTest
             }
             // scene import into another host whose store is empty
             var save = h.Ok(new { cmd = "scene.save", name = "be4_import", overwrite = true, thumb = "placeholder", clock = "2026-11-08T00:00:00Z" }, "scene.save");
-            string path = (string)save["path"];
+            path = (string)save["path"];
             AppItemRows.Remove(h.App.Db);
             h.Dispose();
             h = null;
@@ -313,13 +357,13 @@ public static partial class BakeTest
             h2.Rt.ApplyNow();
             var fb = added.Select(n => BakeCmdKit.Built(h2.App, n.Id)).Where(x => x == null || x.Source != "bake" || x.IsFallback).ToList();
             Check("scene import: every one builds from the scene's blobs (no store)", fb.Count == 0, fb.Count + " not from their bakes");
-            try { File.Delete(path); } catch (Exception) { }
         }
         finally
         {
             CmdDone(h);
             h2?.Dispose();
             ClearStore();
+            if (path != null) try { File.Delete(path); } catch (Exception) { }
         }
     }
 
@@ -417,7 +461,37 @@ public static partial class BakeTest
             h.Ok(new { cmd = "redo" }, "redo of the cut");
             h.Rt.ApplyNow();
             Check("redo: the pieces are back and built", pieces.All(k => BakeCmdKit.Built(h.App, k)?.Source == "bake" && BakeCmdKit.Built(h.App, k)?.IsFallback == false));
+            Be1rRefused(h, chara, chosen[0]);
         }
         finally { CmdDone(h); }
+    }
+
+    /// <summary>7.4a: a bake whose entry fails after the store took its row (the character is deleted inside the entry when the store writes its index,
+    /// so the hide that follows is refused) leaves the store as it was.</summary>
+    static void Be1rRefused(Host h, string chara, string part)
+    {
+        h.Ok(new { cmd = "obj.visible", key = chara, visible = true, undo = false }, "the character shown again (a bake to refuse)");
+        h.Rt.ApplyNow();
+        var store = BakeProvider.StoreOf(h.Rt);
+        byte[] index0 = File.Exists(store.IndexPath) ? File.ReadAllBytes(store.IndexPath) : null;
+        string[] Blobs() => Directory.Exists(store.BlobsPath) ? Directory.GetFiles(store.BlobsPath).Select(Path.GetFileName).OrderBy(x => x, StringComparer.Ordinal).ToArray() : new string[0];
+        var blobs0 = Blobs();
+        int rows0 = store.AllRows().Count, last0 = store.LastNumber, n0 = UndoLabels(h).Count;
+        int fired = 0;
+        store.BeforeIndexWrite = () => { if (fired++ == 0) h.Session.Delete(new[] { chara }); };
+        JObject r;
+        try { r = h.Call(new { cmd = "bake.make", key = chara, parts = new[] { part }, name = "be1r refused" }); }
+        finally { store.BeforeIndexWrite = null; }
+        h.Rt.ApplyNow();
+        var blobs1 = Blobs();
+        Check("refused bake: Present: the store was writing the bake's row when the character went", fired == 1, fired + " index writes");
+        Check("refused bake: the reply is not_found (the hide), no entry, the character in the scene and shown",
+            (bool?)r["ok"] == false && (string)r["code"] == CommandCodes.NotFound && UndoLabels(h).Count == n0 && h.Session.Model.Find(chara) != null && BakeCmdKit.Visible(h.App, chara),
+            Short(h.LastText) + "; entries " + n0 + " -> " + UndoLabels(h).Count);
+        Check("refused bake: the store as before: rows, last number, index.json bytes, blob files",
+            store.AllRows().Count == rows0 && store.LastNumber == last0 && index0 != null && File.ReadAllBytes(store.IndexPath).SequenceEqual(index0) && blobs1.SequenceEqual(blobs0),
+            $"rows {rows0} -> {store.AllRows().Count}, last {last0} -> {store.LastNumber}, blob files {blobs0.Length} -> {blobs1.Length}");
+        var list = h.Ok(new { cmd = "bake.list" }, "bake.list after the refused bake");
+        Check("refused bake: the list shows no row of it", (list["rows"] as JArray)?.Count == rows0 && store.LiveRows().Count == rows0, Short(h.LastText));
     }
 }

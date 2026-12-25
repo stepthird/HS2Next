@@ -95,7 +95,7 @@ namespace HS2Next.UI.Panels
                 if (p != null)
                 {
                     var fc = FileRefContext.Of(ctx.Runtime, CaptureSettings.Embed);
-                    if (!FileRefs.TryFromPicked(p, field, fc, out f, out var why))
+                    if (!FileRefs.TryFromPicked(p, fc, out f, out var why))
                     {
                         ctx.Toasts?.Show(why, ToastKind.Error);
                         return;

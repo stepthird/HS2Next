@@ -330,8 +330,6 @@ public static partial class UiPanelsTest
         var slotsBefore = JsonText(c.App.Session.Model.Settings.Camera.Slots);
         var v1 = R2View(1, 9, 2, 12, 160, 30, 31);
         yield return R2SetView(c, v1);
-        var free = new Vector3(cam.position.x, cam.position.y, cam.position.z);
-        var freeRot = cam.rotation;
 
         // the action of «Add ▸ camera at the current view» and its menu rows
         var tbAdd = ui.Shell.Toolbar.Element.Q<Button>("tb-add");
@@ -407,6 +405,8 @@ public static partial class UiPanelsTest
         c.Check(panel.Ids.SequenceEqual(new[] { a }), "the tab lists the camera (" + panel.Ids.Count + ")");
         var v2 = R2View(3, 12, -5, 5, 270, 22, 27);
         yield return R2SetView(c, v2);
+        var freePos = cam.position;
+        var freeRot = cam.rotation;
         var row = panel.Q("camera-row-" + a);
         var upd = row?.Q<Button>("camera-update");
         c.Check(upd != null, "the row has «" + L10n.Get("cameras.update") + "»");
@@ -416,17 +416,29 @@ public static partial class UiPanelsTest
         ui.Session.Commands.Undo();
         yield return PlayModeHarness.WaitFrames(2);
         c.Check(!R2Same(ah, cam) && Mathf.Abs((ast?.Fov ?? 0) - 31f) < 1e-3f, "undo of Update: the camera back (fov " + ast?.Fov + ")");
+        // Update on the camera the view looks through: nothing to do (a stored -15 would come back as 345 otherwise)
+        ui.Session.Set(a, "transform.rot", new Vec3(-15, 200, 0));
+        ui.Ops.SetActiveCamera(a, User);
+        yield return PlayModeHarness.WaitFrames(3);
+        var labelBefore = c.UndoLabel;
+        var inUse = ui.Ops.UpdateCameraFromView(a, User);
+        var rotAfter = ui.Model.Find(a).Doc.Transform.Rot;
+        c.Check(inUse.Status == CommandStatus.NoOp && c.UndoLabel == labelBefore && rotAfter.X == -15f,
+            $"Update on the camera looked through: nothing to do, no entry, stored rotation untouched ({inUse.Status}, entry {c.UndoLabel}, rot.x {rotAfter.X})");
+        ui.Ops.SetActiveCamera(null, User);
+        yield return PlayModeHarness.WaitFrames(3);
         var viewBtn = panel.Q("camera-row-" + a)?.Q<Button>("camera-view");
         if (viewBtn != null) { using (var e = NavigationSubmitEvent.GetPooled()) { e.target = viewBtn; viewBtn.SendEvent(e); } }
         yield return PlayModeHarness.WaitFrames(3);
         panel.Refresh();
         c.Check(R2Active(c) == a && panel.Q("camera-row-" + a)?.Q<Button>("camera-view")?.ClassListContains("hs-seg--on") == true, "the tab's «View» looks through it and shows it pressed");
-        var free2 = new Vector3(cam.position.x, cam.position.y, cam.position.z);
         var freeBtn = panel.Q<Button>("cameras-free");
         if (freeBtn != null) { using (var e = NavigationSubmitEvent.GetPooled()) { e.target = freeBtn; freeBtn.SendEvent(e); } }
         yield return PlayModeHarness.WaitFrames(3);
         var fv = c.App.Session.Model.Settings.Camera.Current;
-        c.Check(R2Active(c) == null && fv != null && Mathf.Abs(fv.Fov - 27f) < 1e-3f && Mathf.Abs(fv.Distance - 22f) < 1e-3f, "«Free camera» returns to the free view as it was (fov " + fv?.Fov + ", distance " + fv?.Distance + ")");
+        c.Check(R2Active(c) == null && fv != null && Mathf.Abs(fv.Fov - 27f) < 1e-3f && Mathf.Abs(fv.Distance - 22f) < 1e-3f
+            && Vector3.Distance(cam.position, freePos) < 1e-3f && RotationCompare.Deg(cam.rotation, freeRot) < 0.01f,
+            "«Free camera» returns to the free view as it was (fov " + fv?.Fov + ", distance " + fv?.Distance + ", pose " + R2Pose(cam) + " vs " + freePos.ToString("F3") + ")");
 
         // many cameras: 60 views, 60 cameras
         var sw = Stopwatch.StartNew();

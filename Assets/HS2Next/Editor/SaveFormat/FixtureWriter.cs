@@ -13,8 +13,6 @@ namespace HS2Next.Save.Tests
 {
     public static class FixtureWriter
     {
-        /// <summary>The folder under the save-format fixtures (Tests/SaveFormat/).</summary>
-        public const string V02Dev1Folder = "fixtures/v02_dev1";
         public const string V02AppVersion = "0.2.0";
         /// <summary>The character node of the golden scene that holds the subtree.</summary>
         public const string V02CharaNode = "6f1c0e4a9b2d4c3e8f7a6b5c4d3e2f10";

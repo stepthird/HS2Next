@@ -63,12 +63,6 @@ namespace HS2Next.Content
         public int TruncatedMeshes;
         /// <summary>The container paths of the assets whose preload range needs such a mesh: loads of them are refused.</summary>
         public readonly List<string> RefusedAssets = new List<string>();
-        /// <summary>The node names the patch writes (index = node; null = kept), when the streamed textures name files the
-        /// node table does not carry, and the node offsets it moves (index = node; -1 = kept; null = none moved); null
-        /// otherwise.</summary>
-        public string[] NodeNames;
-        public long[] NodeOffsets;
-        public bool Lzma;
         public double Ms;
         /// <summary>Answered from the verdict cache (memory or disk).</summary>
         public bool Cached;
@@ -117,22 +111,20 @@ namespace HS2Next.Content
         public const int ClassTexture2D = 28, ClassMesh = 43, ClassAssetBundle = 142;
 
         /// <summary>The version of the classes and rules below: the verdict cache drops verdicts of another version.</summary>
-        public const int RulesVersion = 6;
+        public const int RulesVersion = 7;
 
-        // TextureFormat -> (block width, bytes per block); block width 1 = uncompressed bytes per pixel (TextureHeaders' table)
-        static readonly Dictionary<int, (int bw, int bpb)> Formats = new Dictionary<int, (int, int)>
-        {
-            [1] = (1, 1), [2] = (1, 2), [3] = (1, 3), [4] = (1, 4), [5] = (1, 4), [7] = (1, 2), [9] = (1, 2), [13] = (1, 2), [14] = (1, 4),
-            [15] = (1, 2), [16] = (1, 4), [17] = (1, 8), [18] = (1, 4), [19] = (1, 8), [20] = (1, 16), [62] = (1, 2), [63] = (1, 1),
-            [10] = (4, 8), [12] = (4, 16), [24] = (4, 16), [25] = (4, 16), [26] = (4, 8), [27] = (4, 16), [28] = (4, 8), [29] = (4, 16),
-        };
-
-        static bool Known(int f) => Formats.ContainsKey(f);
+        static bool Known(int f) => TextureHeaders.IsKnownFormat(f);
         static bool Block(int f) => f == 10 || f == 12 || (f >= 24 && f <= 29);
         static bool Crunched(int f) => f == 28 || f == 29 || f == 64 || f == 65;
         static bool CpuDecoded(int f) => TextureHeaders.IsCpuDecoded(f);
 
         static long Chain(int w, int h, int f, int mips) => TextureHeaders.ChainSize(w, h, f, mips);
+        /// <summary>The chain of <paramref name="images"/> images (at least 1), saturating at long.MaxValue as ChainSize does.</summary>
+        static long Chain(int w, int h, int f, int mips, int images)
+        {
+            long c = Chain(w, h, f, mips);
+            return c > long.MaxValue / images ? long.MaxValue : c * images;
+        }
         static int Full(int w, int h) => TextureHeaders.FullChain(w, h);
         static int Blocks(int n) => (n + 3) / 4;
 
@@ -206,8 +198,6 @@ namespace HS2Next.Content
         // serialized file and one resource file that do not overlap, every streamed texture naming the same path with its
         // range inside the resource file, and the table's names not those, the patch names the serialized file <dir> and the
         // resource file <file>. Null otherwise.
-        static string[] StreamNames(Hs2BundleFile b, List<Facts> streamed) => StreamNames(b, streamed, out _);
-
         // With the two nodes overlapping, the names are given only when the table's offset of the resource file is the one
         // thing wrong, beyond doubt: two nodes, the serialized file at 0 holding exactly its own bytes (its header's size), the
         // two sizes adding up to the data exactly, and the streamed ranges ending exactly at the resource file's end. Then the
@@ -314,9 +304,9 @@ namespace HS2Next.Content
             if (Block(f) && (w % 4 != 0 || h % 4 != 0)) c.Add("block size");
             if (mips > Full(w, h)) c.Add("mips > chain");
             bool chainKnown = Known(f) && !Crunched(f) && mips >= 1 && mips <= Full(w, h);
-            if (chainKnown && t.Data < Chain(w, h, f, mips) * images) c.Add("data short");
+            if (chainKnown && t.Data < Chain(w, h, f, mips, images)) c.Add("data short");
             if (CpuDecoded(f)) c.Add("cpu format");
-            if (chainKnown && t.Size < Chain(w, h, f, mips) * images) c.Add("image size");
+            if (chainKnown && t.Size < Chain(w, h, f, mips, images)) c.Add("image size");
             if (t.StreamOutside) c.Add("stream outside");
             else
             {
@@ -360,18 +350,19 @@ namespace HS2Next.Content
             return p;
         }
 
-        // texguard_repair.diagnose: the mip count from the data, valid textures left alone, else null for "grey" decided by the caller
+        // texguard_repair.diagnose, reduced to what the app uses: the mip count from the data, or null (no mip repair: the caller
+        // greys it, as texguard_repair.plan does). The Python branches that keep a valid texture matter only to its repair path.
         static Plan Diagnose(Facts t)
         {
             int w = t.W, h = t.H, f = t.Format, mips = t.Mips, size = t.Size, images = Math.Max(1, t.Images);
             long data = t.Data;
             if (w < 1 || h < 1) return null;
-            bool okChain = Known(f) && mips >= 1 && mips <= Full(w, h) && Chain(w, h, f, mips) * images == size;
+            bool okChain = Known(f) && mips >= 1 && mips <= Full(w, h) && Chain(w, h, f, mips, images) == size;
             if (okChain && data >= size && size > 0) return null;
             if (data > 0 && size > 0 && data >= size && Known(f))
             {
                 for (int n = 1; n <= Full(w, h); n++)
-                    if (Chain(w, h, f, n) * images == size)
+                    if (Chain(w, h, f, n, images) == size)
                     {
                         if (n != mips)
                         {
@@ -381,13 +372,6 @@ namespace HS2Next.Content
                         }
                         break;
                     }
-            }
-            if (!okChain && mips >= 1 && data >= size && size > 0 && !Known(f)) return null;
-            if (Known(f) && mips >= 1 && data >= size && size > 0)
-            {
-                int pw = (w + 3) & ~3, ph = (h + 3) & ~3;
-                if (mips <= Full(w, h) && Chain(w, h, f, mips) * images <= size) return null;
-                if (Block(f) && mips <= Full(pw, ph) && Chain(pw, ph, f, mips) * images == size) return null;
             }
             return null;   // the caller greys it
         }
@@ -507,11 +491,10 @@ namespace HS2Next.Content
             var v = new TextureVerdict();
             var streamed = new List<Facts>();
             var sw = Stopwatch.StartNew();
+            var truncated = new Dictionary<string, HashSet<long>>(StringComparer.OrdinalIgnoreCase);
+            var bundleObjects = new List<(Hs2SerializedFile sf, Hs2SerializedObject o, Hs2BundleNode node)>();
             try
             {
-                v.Lzma = b.DataCompression == 1;
-                var truncated = new Dictionary<string, HashSet<long>>(StringComparer.OrdinalIgnoreCase);
-                var bundleObjects = new List<(Hs2SerializedFile sf, Hs2SerializedObject o, Hs2BundleNode node)>();
                 foreach (var n in b.Nodes)
                 {
                     if (!IsSerialized(b, n)) continue;
@@ -549,8 +532,9 @@ namespace HS2Next.Content
                         t.StreamOutside = StreamOutside(t, b, names);
                         if (names == null && !t.StreamOutside) t.StreamFix = StreamDirFix(t, b, holder);
                         if (t.Inline == 0 && t.StreamSize > 0) streamed.Add(t);
-                        long chain = Known(t.Format) && t.Mips >= 1 && t.Mips <= Full(t.W, t.H) && t.W > 0 && t.H > 0 ? Chain(t.W, t.H, t.Format, t.Mips) * Math.Max(1, t.Images) : t.Data;
-                        v.TextureBytes += Math.Max(0, chain);
+                        long chain = Known(t.Format) && t.Mips >= 1 && t.Mips <= Full(t.W, t.H) && t.W > 0 && t.H > 0 ? Chain(t.W, t.H, t.Format, t.Mips, Math.Max(1, t.Images)) : t.Data;
+                        chain = Math.Max(0, chain);
+                        v.TextureBytes = chain > long.MaxValue - v.TextureBytes ? long.MaxValue : v.TextureBytes + chain;
                         var cls = Classes(t);
                         if (cls.Count == 0) continue;
                         // the plan needs no inline bytes to be decided (a dropped-level pad of inline data is known from the sizes)
@@ -565,9 +549,7 @@ namespace HS2Next.Content
                 {
                     // the streamed textures read again with the names the patch gives
                     v = Analyze(b, given);
-                    v.NodeNames = given;
-                    v.NodeOffsets = moved;
-                    v.Defects.Insert(0, NamesDefect(b, given, moved));
+                    v.Defects.Insert(0, NamesDefect(given, moved));
                     v.Kind = v.Defects.Exists(d => d.Grey) ? TextureVerdictKind.PatchGrey : TextureVerdictKind.Patch;
                     return v;
                 }
@@ -578,6 +560,27 @@ namespace HS2Next.Content
                 v.Kind = IsStructural(e) ? TextureVerdictKind.Malformed : TextureVerdictKind.Unreadable;
                 v.Error = e.GetType().Name + ": " + e.Message;
                 v.Defects.Clear();
+                // a mesh cut inside a field was found before the read failed: the assets that need it are refused and the
+                // bundle opens unreadable; when they cannot be named (no AssetBundle object read, or its container does not
+                // read) the bundle is refused whole
+                if (v.Kind == TextureVerdictKind.Unreadable && truncated.Count > 0)
+                {
+                    v.RefusedAssets.Clear();
+                    bool named = bundleObjects.Count > 0;
+                    if (named)
+                    {
+                        try
+                        {
+                            foreach (var (sf, o, node) in bundleObjects) RefuseUsers(sf, b.ReadRange(node, o.Start, (int)o.Size), node.Path, truncated, v.RefusedAssets);
+                        }
+                        catch (Exception) { named = false; }
+                    }
+                    if (!named)
+                    {
+                        v.Kind = TextureVerdictKind.Malformed;
+                        v.RefusedAssets.Clear();
+                    }
+                }
             }
             v.Ms = sw.Elapsed.TotalMilliseconds;
             return v;
@@ -606,7 +609,7 @@ namespace HS2Next.Content
                 }
             }
             var names = StreamNames(b, streamed, out var moved);
-            if (names != null) actions.Add(NamesDefect(b, names, moved));
+            if (names != null) actions.Add(NamesDefect(names, moved));
             var replace = new Dictionary<string, byte[]>(StringComparer.Ordinal);
             foreach (var n in b.Nodes)
             {
@@ -648,20 +651,43 @@ namespace HS2Next.Content
             return actions.Count == 0 ? null : b.WithNodes(data, replace, names, moved);
         }
 
+        static readonly string[] NotBundleExtensions = { ".csv", ".png", ".txt", ".xml", ".wav", ".ogg" };
+
+        /// <summary>True when <paramref name="name"/> ends with an extension of a zipmod's lists, loose textures and sounds
+        /// (.csv, .png, .txt, .xml, .wav, .ogg), which the background check does not read.</summary>
+        public static bool IsKnownNotBundle(string name)
+        {
+            if (name == null) return false;
+            foreach (var x in NotBundleExtensions) if (name.EndsWith(x, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
         /// <summary>
         /// True when a zip entry holds an asset bundle: a name ending in ".unity3d", else the first bytes are a UnityFS header
         /// (some mods give bundles other extensions; the abdata folder of a zipmod also holds loose textures, lists and sounds,
-        /// which the background check skips). False when the entry cannot be read.
+        /// which the background check skips). A name ending in .csv, .png, .txt, .xml, .wav or .ogg is not read (a bundle under
+        /// such a name is still checked at its open). The zip is opened once: the entry's local header is read through the same
+        /// stream. False when the entry cannot be read.
         /// </summary>
         public static bool IsBundleEntry(HS2Next.IO.ZipIndex zip, HS2Next.IO.ZipIndex.Entry e, string name)
         {
             if (name.EndsWith(".unity3d", StringComparison.OrdinalIgnoreCase)) return true;
+            if (IsKnownNotBundle(name)) return false;
             if (e.Size < 32) return false;
             try
             {
                 using (var fs = new FileStream(zip.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
-                    fs.Position = e.DataOffset;
+                    long data = e.dataOffset;
+                    if (data < 0)
+                    {
+                        fs.Position = e.LocalHeaderOffset + 26;
+                        var lh = new byte[4];
+                        if (fs.Read(lh, 0, 4) != 4) return false;
+                        data = e.LocalHeaderOffset + 30 + (lh[0] | lh[1] << 8) + (lh[2] | lh[3] << 8);
+                        e.dataOffset = data;
+                    }
+                    fs.Position = data;
                     Stream src = e.Method == 0 ? (Stream)fs : new System.IO.Compression.DeflateStream(fs, System.IO.Compression.CompressionMode.Decompress, true);
                     try
                     {
@@ -684,7 +710,7 @@ namespace HS2Next.Content
         }
 
         // The bundle-level action of the names repair: "node names=names <dir> <file>[ moved <offset>] (stream name)".
-        static TextureDefect NamesDefect(Hs2BundleFile b, string[] names, long[] moved = null)
+        static TextureDefect NamesDefect(string[] names, long[] moved = null)
         {
             var given = new List<string>();
             for (int i = 0; i < names.Length; i++) if (names[i] != null) given.Add(names[i]);
@@ -712,6 +738,9 @@ namespace HS2Next.Content
             r.AlignedString();
             int pre = r.I32();
             if (pre < 0 || pre > 10000000) return;
+            // a table longer than the object's bytes throws the reader's past-the-end error before it is allocated
+            int entry = wide ? 12 : 8;
+            if (pre > (r.Length - r.Position) / entry) r.Skip((long)pre * entry);
             var table = new (int file, long path)[pre];
             for (int i = 0; i < pre; i++) table[i] = (r.I32(), wide ? r.I64() : r.I32());
             int n = r.I32();
@@ -734,17 +763,11 @@ namespace HS2Next.Content
 
         // Serialized files carry node flag 4; older writers leave every node's flags 0, so there a name without an extension
         // counts too. An empty node holds nothing to read.
-        static bool IsSerialized(Hs2BundleFile b, Hs2BundleNode n)
-        {
-            if (n.Size <= 0) return false;
-            if ((n.Flags & 4) != 0) return true;
-            if (n.Flags != 0 || n.Path.IndexOf('.') >= 0) return false;
-            foreach (var x in b.Nodes) if ((x.Flags & 4) != 0) return false;
-            return true;
-        }
+        static bool IsSerialized(Hs2BundleFile b, Hs2BundleNode n) => TextureHeaders.IsSerialized(b, n);
 
-        // A parse error that says the bundle itself is broken (as opposed to a layout this reader does not know).
-        static bool IsStructural(Exception e)
+        // A parse error that says the bundle itself is broken (as opposed to a layout this reader does not know). The texture
+        // header reader uses the same rule.
+        internal static bool IsStructural(Exception e)
         {
             if (!(e is Hs2SerializedFileException)) return false;
             string m = e.Message;
@@ -758,8 +781,10 @@ namespace HS2Next.Content
     /// The texture verdicts of this machine: in memory per bundle key and on disk in &lt;cache&gt;/texcheck/verdicts-v1.tsv, one
     /// line per verdict (bundle key, source stamp, verdict, textures, texture bytes, milliseconds, defects as
     /// "name=action (classes)" joined by '|', error). Lines are appended with one write each; at load the last line of a key
-    /// wins, a line that does not parse is ignored and the file is rewritten without it; a file written under other rules (its
-    /// first line "#texcheck verdicts rules N") is emptied. A verdict whose stamp differs from the bundle's current stamp is
+    /// wins and a line that does not parse is ignored; the file is rewritten (replaced in one step) without the ignored and the
+    /// superseded lines when a line was ignored or the file holds more than twice as many lines as keys (rewrites stay rare:
+    /// several processes append to the same file); a file written under other rules (its first line
+    /// "#texcheck verdicts rules N") is emptied. A verdict whose stamp differs from the bundle's current stamp is
     /// stale (the bundle is checked again and a new line appended). Thread-safe.
     /// </summary>
     public sealed class TextureVerdictCache
@@ -780,7 +805,8 @@ namespace HS2Next.Content
             FilePath = string.IsNullOrEmpty(cacheRoot) ? null : Path.Combine(cacheRoot, "texcheck", FileName);
         }
 
-        /// <summary>Reads the disk file (once at boot); a file with lines that do not parse is rewritten without them.</summary>
+        /// <summary>Reads the disk file (once at boot); a file with lines that do not parse is rewritten without them, and
+        /// compacted when it holds more than twice as many lines as keys.</summary>
         public void Load()
         {
             if (FilePath == null) return;
@@ -805,7 +831,7 @@ namespace HS2Next.Content
                     byKey[v.Key] = v;
                     Loaded++;
                 }
-                if (Ignored > 0) Rewrite();
+                if (Ignored > 0 || Loaded > 2 * byKey.Count) Rewrite();
             }
         }
 
@@ -846,9 +872,9 @@ namespace HS2Next.Content
 
         void Rewrite()
         {
+            string tmp = FilePath + ".tmp";
             try
             {
-                string tmp = FilePath + ".tmp";
                 using (var w = new StreamWriter(tmp, false, new UTF8Encoding(false)))
                 {
                     w.NewLine = "\n";
@@ -856,11 +882,17 @@ namespace HS2Next.Content
                     w.WriteLine("#key\tstamp\tverdict\ttextures\ttextureBytes\tms\tdefects\terror\trefused assets");
                     foreach (var v in byKey.Values) w.WriteLine(Format(v));
                 }
-                if (File.Exists(FilePath)) File.Delete(FilePath);
-                File.Move(tmp, FilePath);
+                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null);
+                else File.Move(tmp, FilePath);
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (IOException) { DeleteTemp(tmp); }
+            catch (UnauthorizedAccessException) { DeleteTemp(tmp); }
+        }
+
+        // a failed replace leaves no stray file
+        static void DeleteTemp(string tmp)
+        {
+            try { File.Delete(tmp); } catch (Exception) { }
         }
 
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -893,7 +925,7 @@ namespace HS2Next.Content
                 foreach (var t in p[6].Split('|'))
                 {
                     int eq = t.LastIndexOf('='), open = t.LastIndexOf(" (", StringComparison.Ordinal);
-                    if (eq <= 0 || open < eq || !t.EndsWith(")", StringComparison.Ordinal)) return null;
+                    if (eq < 0 || open < eq || !t.EndsWith(")", StringComparison.Ordinal)) return null;
                     string action = t.Substring(eq + 1, open - eq - 1);
                     v.Defects.Add(new TextureDefect { Texture = t.Substring(0, eq), Action = action, Class = t.Substring(open + 2, t.Length - open - 3), Grey = action.EndsWith(" 4x4", StringComparison.Ordinal) });
                 }
@@ -908,7 +940,10 @@ namespace HS2Next.Content
     /// The repair cache (shared with Tools/texguard_repair.py): a patched bundle is written once, uncompressed, to
     /// &lt;cache&gt;/texguard/bundles/&lt;sha1(key)[:16]&gt;.unity3d (a new name "_2", "_3"... when that file exists, so a process
     /// that has an older copy open keeps it) and the index &lt;cache&gt;/texguard/repaired.tsv gets the line "key, file, source
-    /// label, name=action|..." in place of the key's earlier line. The index is rewritten through a temporary file.
+    /// label, name=action|..., source stamp" in place of the key's earlier line. The source stamp is the size and the
+    /// modification ticks of the zipmod or abdata file the bundle came from ("size:ticks", <see cref="StampOf"/>): a copy whose
+    /// stamp differs from its source file's current stamp, or a line without one (the 4-column lines of earlier versions,
+    /// dropped when the index is rewritten), is not used. The index is rewritten through a temporary file.
     /// </summary>
     public static class TextureRepairCache
     {
@@ -916,6 +951,25 @@ namespace HS2Next.Content
 
         public static string Dir(string cacheRoot) => Path.Combine(cacheRoot, "texguard");
         public static string IndexFile(string cacheRoot) => Path.Combine(Dir(cacheRoot), "repaired.tsv");
+
+        /// <summary>The index's first line.</summary>
+        public const string IndexHeader = "# cache key\trepaired file\tsource label\ttextures (name=action)\tsource stamp (size:ticks)";
+
+        /// <summary>A file's stamp as the index stores it: "&lt;length&gt;:&lt;LastWriteTimeUtc ticks&gt;" (invariant); "" when the
+        /// file is missing or cannot be read.</summary>
+        public static string StampOf(string file)
+        {
+            if (string.IsNullOrEmpty(file)) return "";
+            try
+            {
+                var fi = new FileInfo(file);
+                return fi.Exists ? fi.Length.ToString(CultureInfo.InvariantCulture) + ":" + fi.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture) : "";
+            }
+            catch (IOException) { return ""; }
+            catch (ArgumentException) { return ""; }
+            catch (NotSupportedException) { return ""; }
+            catch (UnauthorizedAccessException) { return ""; }
+        }
 
         /// <summary>The file name stem of a key: the first 16 hex digits of the SHA-1 of its UTF-8 bytes.</summary>
         public static string Stem(string key)
@@ -930,7 +984,8 @@ namespace HS2Next.Content
         }
 
         /// <summary>Writes the patched bundle and its index line; returns the copy's full path (null when it could not be written).</summary>
-        public static string Store(string cacheRoot, string key, string sourceLabel, byte[] bytes, string actions)
+        /// <param name="sourceStamp">The stamp of the zipmod or abdata file the bundle came from (<see cref="StampOf"/>).</param>
+        public static string Store(string cacheRoot, string key, string sourceLabel, byte[] bytes, string actions, string sourceStamp)
         {
             if (string.IsNullOrEmpty(cacheRoot) || key == null || bytes == null) return null;
             lock (gate)
@@ -950,11 +1005,12 @@ namespace HS2Next.Content
                     if (File.Exists(index))
                         foreach (var l in File.ReadAllLines(index, Encoding.UTF8))
                         {
+                            // the key's earlier line, comment lines and lines without a source stamp are dropped
                             var f = l.TrimStart('﻿').Split('\t');
-                            if (l.StartsWith("#", StringComparison.Ordinal) || f.Length < 4 || !string.Equals(f[0], key, StringComparison.OrdinalIgnoreCase)) lines.Add(l);
+                            if (!l.TrimStart('﻿').StartsWith("#", StringComparison.Ordinal) && f.Length >= 5 && !string.Equals(f[0], key, StringComparison.OrdinalIgnoreCase)) lines.Add(l);
                         }
-                    if (lines.Count == 0 || !lines[0].StartsWith("#", StringComparison.Ordinal)) lines.Insert(0, "# cache key\trepaired file\tsource label\ttextures (name=action)");
-                    lines.Add(string.Join("\t", key, rel, TextureVerdict.Clean(sourceLabel), actions));
+                    lines.Insert(0, IndexHeader);
+                    lines.Add(string.Join("\t", key, rel, TextureVerdict.Clean(sourceLabel), actions, sourceStamp ?? ""));
                     string tmp = index + ".tmp";
                     File.WriteAllText(tmp, string.Join("\n", lines) + "\n", new UTF8Encoding(false));
                     if (File.Exists(index)) File.Replace(tmp, index, null);

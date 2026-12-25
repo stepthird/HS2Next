@@ -135,13 +135,9 @@ public static partial class PluginLoaderTest
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = ContentSettings.ProjectRoot,
         };
-        using (var p = Process.Start(psi))
-        {
-            string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-            bool exited = p.WaitForExit(300000);
-            Line("staged: plugins.ps1 exit " + (exited ? p.ExitCode.ToString() : "timeout") + (exited && p.ExitCode == 0 ? "" : ": " + o));
-            return exited && p.ExitCode == 0;
-        }
+        bool exited = BridgeCoreTest.RunTool(psi, 300000, out int code, out string o);
+        Line("staged: plugins.ps1 exit " + (exited ? code.ToString() : "timeout") + (exited && code == 0 ? "" : ": " + o));
+        return exited && code == 0;
     }
 
     static void Hook()
@@ -157,10 +153,11 @@ public static partial class PluginLoaderTest
         if (watchdog != null) return;
         long.TryParse(SessionState.GetString(K + "startedUtc", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out long t0);
         var start = t0 > 0 ? new DateTime(t0, DateTimeKind.Utc) : DateTime.UtcNow;
+        string report = Report;
         watchdog = new Thread(() =>
         {
             while ((DateTime.UtcNow - start).TotalMinutes < 18) Thread.Sleep(1000);
-            try { File.AppendAllText(Report, "RESULT: FAIL (watchdog: 18 minutes)\n"); } catch (Exception) { }
+            try { File.AppendAllText(report, "RESULT: FAIL (watchdog: 18 minutes)\n"); } catch (Exception) { }
             Process.GetCurrentProcess().Kill();
         }) { IsBackground = true };
         watchdog.Start();
@@ -278,7 +275,7 @@ public static partial class PluginLoaderTest
     // ================================================================ the worker side
 
     /// <summary>
-    /// What a play check works with (on a worker thread; HTTP to the session's bridge only, no Unity API): Call / Ok / Fails send
+    /// What a play check works with (on a worker thread; HTTP to the session's bridge only, no Unity API): Call / Ok send
     /// one request; Check / Info write report lines (the part's id is prefixed); WaitFrames waits for the app's frames.
     /// </summary>
     public sealed class PlayCtx
@@ -300,8 +297,6 @@ public static partial class PluginLoaderTest
         public string Id = "";
         internal Func<string, bool> Wanted = _ => true;
         public string LastText { get; private set; }
-        public int Passed { get; private set; }
-        public int Failed { get; private set; }
 
         public List<string> Lines { get { lock (lines) return new List<string>(lines); } }
 
@@ -338,16 +333,8 @@ public static partial class PluginLoaderTest
             return r;
         }
 
-        public JObject Fails(object request, string code, string what)
-        {
-            var r = Call(request);
-            Check(!IsOk(r) && (string)r["code"] == code, what, "code " + (string)r["code"] + " (" + Short(LastText) + ")");
-            return r;
-        }
-
         public bool Check(bool ok, string what, string detail = "")
         {
-            if (ok) Passed++; else Failed++;
             lock (lines) lines.Add((ok ? "PASS " : "FAIL ") + Id + " " + what + (string.IsNullOrEmpty(detail) ? "" : "  " + detail));
             return ok;
         }
@@ -542,20 +529,20 @@ public static partial class PluginLoaderTest
         Dictionary<string, int> goBase = null, matBase = null;   // the census of cycle -1 (the info lines show each cycle's difference)
         var started = new List<int>();   // UnloadUnusedAssets calls started up to each cycle's sample, cycle -1 first
         bool tracksEmpty = true, played = true;
-        string firstProblem = null;
+        string playProblem = null, tracksProblem = null;
         for (int cycle = -1; cycle <= 20; cycle++)
         {
             var ld = c.Call(new { cmd = "scene.load", name = "plugin_leak_fixture" });
             var play = c.Call(new { cmd = "seq.play" });
-            if (!PlayCtx.IsOk(ld) || !PlayCtx.IsOk(play)) { played = false; firstProblem ??= "cycle " + cycle + ": " + PlayCtx.Short(c.LastText); }
+            if (!PlayCtx.IsOk(ld) || !PlayCtx.IsOk(play)) { played = false; playProblem ??= "cycle " + cycle + ": " + PlayCtx.Short(c.LastText); }
             c.WaitFrames(60);
             var status = c.Call(new { cmd = "seq.status" });
-            if ((string)status["state"] != "playing" && (string)status["state"] != "ended") { played = false; firstProblem ??= "cycle " + cycle + " status " + PlayCtx.Short(c.LastText); }
+            if ((string)status["state"] != "playing" && (string)status["state"] != "ended") { played = false; playProblem ??= "cycle " + cycle + " status " + PlayCtx.Short(c.LastText); }
             c.Call(new { cmd = "seq.stop" });
             c.Call(new { cmd = "scene.new" });
             c.WaitFrames(2);
             var after = c.Call(new { cmd = "seq.status" });
-            if ((after["tracks"] as JArray)?.Count > 0) { tracksEmpty = false; firstProblem ??= "cycle " + cycle + " tracks after scene.new " + PlayCtx.Short(c.LastText); }
+            if ((after["tracks"] as JArray)?.Count > 0) { tracksEmpty = false; tracksProblem ??= "cycle " + cycle + " tracks after scene.new " + PlayCtx.Short(c.LastText); }
             var list = c.Call(new { cmd = "plugin.list", diagnostics = true });
             var p = PluginOf(list, G);
             var d = list["diagnostics"] as JObject ?? new JObject();
@@ -582,7 +569,7 @@ public static partial class PluginLoaderTest
         var r0 = rows.First();
         var r20 = rows.Last();
         long mb0 = (long)r0["managedBytes"], mb20 = (long)r20["managedBytes"];
-        c.Check(played, "every cycle loads the fixture and plays", firstProblem ?? "");
+        c.Check(played, "every cycle loads the fixture and plays", playProblem ?? "");
         c.Check(mb20 <= mb0 + 2 * 1024 * 1024, "managed bytes after cycle 20 <= after cycle 0 + 2 MiB", mb0 + " -> " + mb20 + " (" + (mb20 - mb0) / 1024 + " KiB)");
         foreach (var k in new[] { "materials", "meshes", "textures", "renderTextures" })
             c.Check((int)r20[k] <= (int)r0[k] + 2, k + " after cycle 20 <= after cycle 0 + 2", r0[k] + " -> " + r20[k]);
@@ -609,7 +596,7 @@ public static partial class PluginLoaderTest
         if (dips.Count > 0) c.Info("PL14 gameObjects below cycle 0's where the upkeep's UnloadUnusedAssets ran (not a leak): " + string.Join(" | ", dips));
         c.Check(unexplained.Count == 0, "gameObjects below cycle 0's only in a cycle where the upkeep's UnloadUnusedAssets started",
             string.Join(" | ", unexplained));
-        c.Check(tracksEmpty, "the sequencer's status.tracks is empty after each scene.new", firstProblem ?? "");
+        c.Check(tracksEmpty, "the sequencer's status.tracks is empty after each scene.new", tracksProblem ?? "");
         foreach (var k in new[] { "commands", "ext", "events" })
             c.Check(rows.Select(r => r[k]?.ToString()).Distinct().Count() == 1, "the sample's " + k + " count is constant", string.Join(",", rows.Select(r => r[k]?.ToString()).Distinct()));
         c.Check(rows.All(r => (string)r["state"] == "loaded"), "the sample stays loaded");

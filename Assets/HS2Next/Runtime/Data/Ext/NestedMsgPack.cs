@@ -38,7 +38,10 @@ namespace HS2Next.Data.Ext
                 int q = p;
                 int raw = MsgPack.Read(bin, ref q).Int(-1);
                 if (raw < 0) throw new InvalidDataException("lz4 ext 99: bad length");
-                return Lz4.DecodeBlock(bin, q, p + len - q, raw);
+                int srcLen = p + len - q;
+                // An LZ4 block expands at most about 255 times; a larger declared length is refused before allocating it.
+                if (srcLen < 0 || raw > 255L * srcLen + 16) throw new InvalidDataException("lz4 ext 99: declared length exceeds the LZ4 bound");
+                return Lz4.DecodeBlock(bin, q, srcLen, raw);
             }
             p = 0;
             int count = ArrayHeader(bin, ref p);
@@ -46,6 +49,8 @@ namespace HS2Next.Data.Ext
             {
                 enc = NestedEncoding.Lz4BlockArray;
                 int q = p, end = p + len;
+                // Every block length takes at least one byte of the ext payload.
+                if (count - 1 > len) throw new InvalidDataException("lz4 ext 98: too many blocks");
                 var sizes = new int[count - 1];
                 long total = 0;
                 for (int i = 0; i < sizes.Length; i++)
@@ -56,6 +61,9 @@ namespace HS2Next.Data.Ext
                     total += sizes[i];
                 }
                 p = end;
+                // The blocks follow the ext value; each expands at most about 255 times.
+                if (total > int.MaxValue || total > 255L * (bin.Length - end) + 16L * sizes.Length)
+                    throw new InvalidDataException("lz4 ext 98: declared length exceeds the LZ4 bound");
                 var dst = new byte[total];
                 int o = 0;
                 for (int i = 0; i < sizes.Length; i++)

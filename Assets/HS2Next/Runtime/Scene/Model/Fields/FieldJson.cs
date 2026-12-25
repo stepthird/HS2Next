@@ -70,19 +70,26 @@ namespace HS2Next.Scenes
         /// <see cref="CommandException"/> (bad_args) when the JSON does not have that form. The value rules of a set
         /// (refs, enums, lengths) are checked by the set, not here.
         /// </summary>
-        public static object FromJson(JToken t, Type type)
+        public static object FromJson(JToken t, Type type) => FromJson(t, type, null);
+
+        /// <summary>As <see cref="FromJson(JToken, Type)"/>; <paramref name="start"/>: the object a JSON object is read
+        /// into (absent members keep its values); null = a fresh object of <paramref name="type"/>.</summary>
+        public static object FromJson(JToken t, Type type, DocObject start)
         {
-            try { return Convert(t, type); }
+            try { return Convert(t, type, start); }
             catch (CommandException) { throw; }
             catch (Exception e) { throw new CommandException(CommandCodes.BadArgs, "JSON does not fit " + type.Name + ": " + e.Message); }
         }
 
         /// <summary>Parses JSON text and converts it.</summary>
-        public static object FromText(string json, Type type)
+        public static object FromText(string json, Type type) => FromText(json, type, null);
+
+        /// <summary>As <see cref="FromText(string, Type)"/> with a start object (<see cref="FromJson(JToken, Type, DocObject)"/>).</summary>
+        public static object FromText(string json, Type type, DocObject start)
         {
             var t = DocReader.TryParseValue(json, out string error);
             if (t == null) throw new CommandException(CommandCodes.BadArgs, "bad JSON: " + error);
-            return FromJson(t, type);
+            return FromJson(t, type, start);
         }
 
         static CommandException Bad(Type type, JToken t) =>
@@ -102,7 +109,8 @@ namespace HS2Next.Scenes
             return r;
         }
 
-        static object Convert(JToken t, Type type)
+        // start: the object a top-level JSON object is read into (null = Blank); nested values always start fresh.
+        static object Convert(JToken t, Type type, DocObject start = null)
         {
             if (t == null) throw Bad(type, null);
             if (t.Type == JTokenType.Null)
@@ -159,7 +167,7 @@ namespace HS2Next.Scenes
             {
                 if (!(t is JObject o)) throw Bad(type, t);
                 var bytes = CanonicalJsonWriter.ToBytes(o);
-                var d = Blank(type, o);
+                var d = start ?? Blank(type, o);
                 if (d is NodeUi u) u.IsChara = true;
                 d.ReadFrom(DocReader.ForDocument(bytes, new DocReadContext(SceneDocument.EntryName)));
                 return d;
@@ -168,7 +176,8 @@ namespace HS2Next.Scenes
         }
 
         // A fresh object for JSON (the character document classes without a parameterless constructor: the set fits
-        // the value to the destination's shape, FieldSchema.Coerce).
+        // the value to the destination's shape, FieldSchema.Coerce). A clothes part read without a destination is of
+        // kind Top, so its absent pushUp members take the Top set; FieldAccessor.FromJsonText starts at the destination.
         static DocObject Blank(Type type, JObject o)
         {
             if (type == typeof(ItemPower)) return new ItemPower(0f);

@@ -252,8 +252,9 @@ namespace HS2Next.App
                 if (!ok[0]) yield break;
             }
             yield return U9Docs(c, id, v1);
-            c.Check(JToken.DeepEquals(v1[0]?["chara"], file["chara"]) && JToken.DeepEquals(v1[0]?["coord"], file["coord"]),
-                "after «顔», «髪», «体», «コーデ» both documents equal the file's", JToken.DeepEquals(v1[0]?["chara"], file["chara"]) ? U4JsonDiff(file["coord"]?.ToString(Newtonsoft.Json.Formatting.None), v1[0]?["coord"]?.ToString(Newtonsoft.Json.Formatting.None)) : U4JsonDiff(file["chara"]?.ToString(Newtonsoft.Json.Formatting.None), v1[0]?["chara"]?.ToString(Newtonsoft.Json.Formatting.None)));
+            bool ch8 = JToken.DeepEquals(v1[0]?["chara"], file["chara"]), co8 = JToken.DeepEquals(v1[0]?["coord"], file["coord"]);
+            c.Check(ch8 && co8,
+                "after «顔», «髪», «体», «コーデ» both documents equal the file's", ch8 && co8 ? "" : ch8 ? U4JsonDiff(file["coord"]?.ToString(Newtonsoft.Json.Formatting.None), v1[0]?["coord"]?.ToString(Newtonsoft.Json.Formatting.None)) : U4JsonDiff(file["chara"]?.ToString(Newtonsoft.Json.Formatting.None), v1[0]?["chara"]?.ToString(Newtonsoft.Json.Formatting.None)));
             yield return U9Open(c, s, id, "character", U9ProfileSection, ok);
             if (!ok[0]) yield break;
             yield return U9Rename(c, s, id, "X");
@@ -269,9 +270,10 @@ namespace HS2Next.App
             if (!ok[0]) yield break;
             yield return U9Docs(c, id, v1);
             s.Docs9 = v1[0];
-            c.Check(JToken.DeepEquals(s.Docs9?["chara"], s.Docs0["chara"]) && JToken.DeepEquals(s.Docs9?["coord"], s.Docs0["coord"]),
+            bool ch9 = JToken.DeepEquals(s.Docs9?["chara"], s.Docs0["chara"]), co9 = JToken.DeepEquals(s.Docs9?["coord"], s.Docs0["coord"]);
+            c.Check(ch9 && co9,
                 "all five from the card → both documents equal the setup's import",
-                JToken.DeepEquals(s.Docs9?["chara"], s.Docs0["chara"]) ? U4JsonDiff(s.Docs0["coord"]?.ToString(Newtonsoft.Json.Formatting.None), s.Docs9?["coord"]?.ToString(Newtonsoft.Json.Formatting.None)) : U4JsonDiff(s.Docs0["chara"]?.ToString(Newtonsoft.Json.Formatting.None), s.Docs9?["chara"]?.ToString(Newtonsoft.Json.Formatting.None)));
+                ch9 && co9 ? "" : ch9 ? U4JsonDiff(s.Docs0["coord"]?.ToString(Newtonsoft.Json.Formatting.None), s.Docs9?["coord"]?.ToString(Newtonsoft.Json.Formatting.None)) : U4JsonDiff(s.Docs0["chara"]?.ToString(Newtonsoft.Json.Formatting.None), s.Docs9?["chara"]?.ToString(Newtonsoft.Json.Formatting.None)));
             yield return U7Get(c, id, new[] { "import" }, v1);
             string impFile = (string)U9O(U9O(v1[0], "import"), "fileName");
             c.Check(impFile == Path.GetFileName(s.Card), $"the import provenance names the card (chara.edit.get import.fileName «{impFile}»)");
@@ -408,7 +410,6 @@ namespace HS2Next.App
                 var flags = (mf[0]?["loadFlags"] as JArray)?.Select(x => (string)x).ToList() ?? new List<string>();
                 c.Check(modal[0] == null && flags.SequenceEqual(U9Flags), $"«キャンセル» closes the dialog; the remembered parts are the five again ({string.Join(",", flags)})");
             }
-            yield return U7Undo(c, new int[1]);
             yield return c.Call(new { cmd = "history" });
             c.Check(((c.J["undo"] as JArray)?.Count ?? -1) == n[0], "opening and cancelling the load dialog records nothing");
         }
@@ -723,7 +724,10 @@ namespace HS2Next.App
             var e = new JObject[1];
             yield return U7Q(c, "dialog-input", e);
             string initial = (string)e[0]?["value"];
-            c.Check(initial == InspectorFlows.CoordInitialName(s.Ui, id) || !string.IsNullOrEmpty(initial), $"the prompt's text «{initial}» (the worn coordinate's name or a stamp)");
+            string cn = s.Ui.Model.Find(id)?.Appearance?.Stored?.Coord?.Name;
+            bool named = !string.IsNullOrWhiteSpace(cn);
+            c.Check(named ? initial == cn.Trim() : (initial != null && System.Text.RegularExpressions.Regex.IsMatch(initial, @"^\d{4}_\d{4}_\d{4}_\d{2}$")),
+                $"the prompt's text «{initial}» ({(named ? "the worn coordinate's name «" + cn.Trim() + "»" : "a yyyy_MMdd_HHmm_ss stamp")})");
             yield return U7TypeText(c, new U7State { S4 = s.S4 }, U9El(s, "dialog-input"), typed, "the prompt's field");
             yield return U9Click(c, s, "dialog-button-ok", "the prompt's OK");
             yield return c.Frames(3);
@@ -772,7 +776,9 @@ namespace HS2Next.App
                 known++;
                 if (string.IsNullOrEmpty(r.Name)) unnamed.Add(r.Guid);
             }
-            c.Check(unnamed.Count == 0, $"every requires item of an installed GUID is named ({known} installed of {m?.Requires.Count ?? 0} items)", string.Join(", ", unnamed));
+            int total = m?.Requires.Count ?? 0;
+            c.Check(importer != null && (known > 0 || total == 0) && unnamed.Count == 0,
+                $"every requires item of an installed GUID is named ({known} installed of {total} items{(importer == null ? ", no Hs2Importer" : "")})", string.Join(", ", unnamed));
             var st = s.Ui.Model.Find(id)?.Appearance?.Stored;
             c.Check(st != null && U9Bytes(st.Chara).SequenceEqual(U9Bytes(cc.Chara)) && U9Bytes(st.Coord).SequenceEqual(U9Bytes(cc.Coord)), "chara.json / coord.json canonical bytes = the node's");
             c.Info($"UI9: {Path.GetFileName(path)} {new FileInfo(path).Length} bytes, thumbnail {cc.Thumbnail?.Length} bytes, requires {m?.Requires.Count}");

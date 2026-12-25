@@ -49,7 +49,8 @@ namespace Stp3.Test.ScriptProbe
 
         static string KeyOf(JObject r) => (string)r?["key"] ?? (string)r?["added"]?[0]?["key"];
 
-        /// <summary>Rounds of one inline request on the main thread: median, p95, max (µs) and the reply's ok of the first.</summary>
+        /// <summary>Rounds of one inline request on the main thread: median, p95, max (µs) and the reply's ok and code as replyOk / replyCode (ok and
+        /// code are the bridge envelope's). The reply is that of the last warm-up round, or of the first timed round when there is no warm-up.</summary>
         static JObject TimeInline(string json, int rounds, int warm = 50)
         {
             var server = App.Bridge.Server;
@@ -59,8 +60,9 @@ namespace Stp3.Test.ScriptProbe
             for (int i = 0; i < rounds; i++)
             {
                 long t0 = Stopwatch.GetTimestamp();
-                server.RunNow(json);
+                string reply = server.RunNow(json);
                 us.Add((Stopwatch.GetTimestamp() - t0) * 1e6 / Stopwatch.Frequency);
+                if (first == null) first = reply;
             }
             us.Sort();
             JObject r0 = null;
@@ -68,7 +70,7 @@ namespace Stp3.Test.ScriptProbe
             return new JObject
             {
                 ["request"] = json, ["rounds"] = rounds, ["medianUs"] = us[us.Count / 2], ["p95Us"] = us[Math.Min(us.Count - 1, (int)Math.Ceiling(0.95 * us.Count) - 1)], ["maxUs"] = us[us.Count - 1],
-                ["ok"] = r0?.Value<bool?>("ok") == true, ["code"] = (string)r0?["code"],
+                ["replyOk"] = r0?.Value<bool?>("ok") == true, ["replyCode"] = (string)r0?["code"],
             };
         }
 

@@ -91,12 +91,6 @@ namespace HS2Next.Motion.Ik
         /// is stored as 0 by HS2Next writers.</summary>
         public static bool UsesRotation(IkTargetId t) { var k = kindOf[(int)t]; return k == IkTargetKind.Hand || k == IkTargetKind.Foot; }
 
-        /// <summary>The `BoneGroup` flag of a group (1, 2, 4, 8, 16).</summary>
-        public static int Flag(IkGroup g) => 1 << (int)g;
-
-        /// <summary>True for the four limb groups.</summary>
-        public static bool IsLimb(IkGroup g) => g != IkGroup.Body;
-
         /// <summary>True for the two arm groups.</summary>
         public static bool IsArm(IkGroup g) => g == IkGroup.RightArm || g == IkGroup.LeftArm;
     }
@@ -173,7 +167,7 @@ namespace HS2Next.Motion.Ik
         public bool TorsoRan;
         /// <summary>A torso frame was degenerate in a pass (that pass left the bones unchanged).</summary>
         public bool TorsoDegenerate;
-        /// <summary>Chest-frame angle left after the two passes (degrees); NaN when the torso did not run.</summary>
+        /// <summary>Chest-frame angle left after the torso passes (IkSolver.TorsoPasses; degrees); NaN when the torso did not run.</summary>
         public float TorsoResidual = float.NaN;
         /// <summary>Solve time (the solver only, ms).</summary>
         public double Milliseconds;

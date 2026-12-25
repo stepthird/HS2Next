@@ -42,8 +42,5 @@ namespace HS2Next.Scenes.Runtime
             }
             return null;
         }
-
-        /// <summary>Forgets the cached lookups (after the hierarchy changed).</summary>
-        public void Clear() => cache.Clear();
     }
 }

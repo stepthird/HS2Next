@@ -67,9 +67,6 @@ namespace HS2Next.Motion.Corrective
             for (int c = 0; c < JointCorrectionTable.PoseCategoryCount && c < flags.Count; c++) Stage.EnableCategory(c, flags[c]);
         }
 
-        /// <summary>Pose flags of a fresh pose object before it is filled from a character (all true).</summary>
-        public static bool[] NewPoseDefault() => new[] { true, true, true, true };
-
         /// <summary>One evaluation now (after an FK / pose edit while the step loop is not running).</summary>
         public void Refresh() => Stage.Refresh();
     }

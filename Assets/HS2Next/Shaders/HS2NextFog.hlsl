@@ -92,20 +92,12 @@ float3 HS2ApplyFogAdditiveCS(float3 color, float4 positionCS, float materialMode
     return color;
 }
 
+// toward the fog colour, or toward black when towardBlack (property-blend passes decide per material)
 float3 HS2ApplyFogEitherCS(float3 color, float4 positionCS, float materialModes, bool towardBlack)
 {
     UNITY_BRANCH
     if (HS2FogActive(materialModes))
         color = lerp(towardBlack ? float3(0, 0, 0) : _HS2NextFogColor.rgb, color, HS2FogFactorCS(positionCS));
-    return color;
-}
-
-// toward the fog colour, or toward black when towardBlack (property-blend passes decide per material)
-float3 HS2ApplyFogEither(float3 color, float3 positionWS, float materialModes, bool towardBlack)
-{
-    UNITY_BRANCH
-    if (HS2FogActive(materialModes))
-        color = lerp(towardBlack ? float3(0, 0, 0) : _HS2NextFogColor.rgb, color, HS2FogFactor(positionWS));
     return color;
 }
 

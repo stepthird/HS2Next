@@ -2,7 +2,8 @@
 // Tools/mono_tests.ps1 -Suite content -Groups ZipIndex. Generated zips (stored and deflated entries, names in several
 // scripts, an empty entry, a directory entry, a ZIP64 directory of 70,000 entries) against System.IO.Compression's reader:
 // the same names, methods, sizes and contents; data offsets agree with the local headers; reading an entry first (before
-// its data offset was asked) and asking afterwards agree.
+// its data offset was asked) and asking afterwards agree. ReadAll refuses (InvalidDataException) a short stored read, inflation
+// to fewer or more bytes than declared, a method other than stored / deflate and a size deflate cannot give.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -57,6 +58,58 @@ namespace HS2Next.Content.Tests
                     if (i % 997 == 0 || i == 69999) small[n] = b;
                 }
             Compare(t, many, small, "zip64", 70000);
+
+            // refusals: copies of a small zip whose central directory record of one entry is patched
+            string clean = Path.Combine(dir, "refuse.zip");
+            var plain = new byte[3000];
+            var text = new byte[5000];
+            for (int i = 0; i < plain.Length; i++) plain[i] = (byte)rnd.Next(256);
+            for (int i = 0; i < text.Length; i++) text[i] = (byte)('a' + i % 13);
+            using (var z = ZipFile.Open(clean, ZipArchiveMode.Create))
+            {
+                using (var s = z.CreateEntry("stored.bin", CompressionLevel.NoCompression).Open()) s.Write(plain, 0, plain.Length);
+                using (var s = z.CreateEntry("deflated.txt", CompressionLevel.Optimal).Open()) s.Write(text, 0, text.Length);
+            }
+            var zip = File.ReadAllBytes(clean);
+            var ci = new ZipIndex(clean);
+            long storedEnd = zip.Length - ci.Entries["stored.bin"].DataOffset + 10;
+            Refused(t, dir, Patch(zip, "stored.bin", 0, storedEnd, storedEnd), "stored.bin", "a stored entry declaring more bytes than the file holds (a short read)");
+            Refused(t, dir, Patch(zip, "deflated.txt", null, null, text.Length - 1), "deflated.txt", "a deflated entry that inflates past its declared size");
+            Refused(t, dir, Patch(zip, "deflated.txt", null, null, text.Length + 1), "deflated.txt", "a deflated entry that inflates to fewer bytes than declared");
+            Refused(t, dir, Patch(zip, "deflated.txt", 12, null, null), "deflated.txt", "an entry of another compression method (12)");
+            Refused(t, dir, Patch(zip, "deflated.txt", null, null, 0x7FFFFFF0), "deflated.txt", "a deflated entry declaring more than deflate can give");
+            Compare(t, clean, new Dictionary<string, byte[]>(StringComparer.Ordinal) { ["stored.bin"] = plain, ["deflated.txt"] = text }, "refusals' unpatched zip");
+        }
+
+        // a copy of the zip with the central directory record of <name> patched (null: the field kept)
+        static byte[] Patch(byte[] zip, string name, int? method, long? csize, long? usize)
+        {
+            var b = (byte[])zip.Clone();
+            var nb = Encoding.UTF8.GetBytes(name);
+            for (int p = 0; p + 46 <= b.Length; p++)
+            {
+                if (b[p] != 0x50 || b[p + 1] != 0x4b || b[p + 2] != 1 || b[p + 3] != 2) continue;
+                int nlen = b[p + 28] | b[p + 29] << 8;
+                if (nlen != nb.Length || p + 46 + nlen > b.Length || !b.Skip(p + 46).Take(nlen).SequenceEqual(nb)) continue;
+                if (method.HasValue) { b[p + 10] = (byte)method.Value; b[p + 11] = (byte)(method.Value >> 8); }
+                if (csize.HasValue) Put32(b, p + 20, csize.Value);
+                if (usize.HasValue) Put32(b, p + 24, usize.Value);
+                return b;
+            }
+            throw new InvalidOperationException("no central directory record for " + name);
+        }
+
+        static void Put32(byte[] b, int o, long v)
+        {
+            for (int i = 0; i < 4; i++) b[o + i] = (byte)(v >> (8 * i));
+        }
+
+        static void Refused(TestRunner t, string dir, byte[] zip, string entry, string what)
+        {
+            string file = Path.Combine(dir, "refuse_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".zip");
+            File.WriteAllBytes(file, zip);
+            var idx = new ZipIndex(file);
+            t.Throws<InvalidDataException>(() => idx.ReadAll(idx.Entries[entry]), "zipindex refusals: " + what + ": InvalidDataException");
         }
 
         static void Compare(TestRunner t, string file, Dictionary<string, byte[]> contents, string label, int expectCount = -1)

@@ -69,7 +69,7 @@ public static class MakerCoreTest
         public CharaContainer Container;
         public CharaBuildResult Result;
         public SceneRuntime Runtime;
-        public double ImportMs, BuildMs;
+        public double BuildMs;
         public GameObject Root => Result?.Root;
         public CharaContext Context => Result?.Context;
         public bool Ok => Error == null && Result != null && Result.Ok;
@@ -115,11 +115,9 @@ public static class MakerCoreTest
             catch (Exception e) { b.Error = "card not readable: " + e.GetType().Name + ": " + e.Message; return b; }
             b.CardSha = Sha(bytes);
             if (Hs2Importer.Detect(bytes) != Hs2SourceKind.Chara) { b.NotCharacter = true; return b; }
-            var sw = Stopwatch.StartNew();
             var src = new CardAppearanceSource { FullPath = cardFile, Sha256 = b.CardSha, ReadBytes = () => bytes, Name = Path.GetFileNameWithoutExtension(cardFile) };
             try { b.Container = Importer.Import(src, new FindingList()); }
             catch (Exception e) { b.Error = "import threw " + e.GetType().Name + ": " + e.Message; return b; }
-            b.ImportMs = sw.Elapsed.TotalMilliseconds;
             if (b.Container == null) { b.Error = "the importer returned nothing"; return b; }
             return BuildInto(b);
         }
@@ -301,11 +299,13 @@ public static class MakerCoreTest
         {
             try
             {
-                var p = new Process { StartInfo = new ProcessStartInfo("git", "-C \"" + ContentSettings.ProjectRoot + "\" " + args) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true } };
-                p.Start();
-                string o = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(20000);
-                return o;
+                using (var p = new Process { StartInfo = new ProcessStartInfo("git", "-C \"" + ContentSettings.ProjectRoot + "\" " + args) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true } })
+                {
+                    p.Start();
+                    var o = p.StandardOutput.ReadToEndAsync();
+                    if (!p.WaitForExit(20000)) { try { p.Kill(); } catch (Exception) { } return "git failed: timed out"; }
+                    return o.Result;
+                }
             }
             catch (Exception e) { return "git failed: " + e.Message; }
         }

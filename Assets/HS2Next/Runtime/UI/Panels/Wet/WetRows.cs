@@ -1,6 +1,6 @@
 // The value rows of the Wet and stains panel: one member of the block each, by its path. Every edit goes through StudioOps. A number's drag is one UI edit with a merge key: each
 // step is WetDrag, which shows a value the maps hold at once and previews one that needs a new bake, the release is WetSet with the last value, Esc gives it up and the character
-// shows its document again. A row's default button goes back to the class's default and is greyed there. A kept stain takes no edit: its rows are greyed.
+// shows its document again (7.4a: also the row, whose drag ends after the edit's cancel). A row's default button goes back to the class's default and is greyed there. A kept stain takes no edit: its rows are greyed.
 using System;
 using HS2Next.Save;
 using HS2Next.Scenes;
@@ -106,8 +106,10 @@ namespace HS2Next.UI.Panels
                 case EditPhase.End:
                     var e = edit;
                     edit = null;
-                    if (e == null || !e.IsOpen) return;
+                    if (e == null || !e.IsOpen) { Panel.MarkDirty(); return; }   // also after Esc: the slider shows the document again
                     var r = Ctx.Ops.WetSet(Panel.Node, Panel.StainId, Path, Value(last), UiContext.User(Label, key));
+                    // a release at the document's value is no edit: a preview the drag left shows the document again
+                    if (r.Ok && r.Changed.Count == 0) Ctx.Ops.WetDragCancel(Panel.Node);
                     if (r.Ok) Ctx.ShowResult(e.Commit());
                     else { e.Cancel(); Ctx.ShowResult(r); }
                     Panel.MarkDirty();
@@ -133,6 +135,7 @@ namespace HS2Next.UI.Panels
     public sealed class WetSwitchRow : WetRow
     {
         readonly Button reset;
+        readonly object fallback;
 
         public Toggle Toggle { get; }
 
@@ -144,6 +147,7 @@ namespace HS2Next.UI.Panels
             Toggle.AddToClassList("hs-wet__grow");
             Toggle.RegisterValueChangedCallback(e => { if (e.target == Toggle) Write(e.newValue); });
             Add(Toggle);
+            fallback = WetEdits.Default(path);
             reset = WetPanel.ResetButton(() => Write(WetEdits.Default(Path)));
             Add(reset);
         }
@@ -152,7 +156,7 @@ namespace HS2Next.UI.Panels
         {
             bool v = WetEdits.Get(block, stain, Path) is bool b && b;
             Toggle.SetValueWithoutNotify(v);
-            reset.SetEnabled(!Equals(v, WetEdits.Default(Path)));
+            reset.SetEnabled(!Equals(v, fallback));
         }
     }
 
@@ -163,6 +167,7 @@ namespace HS2Next.UI.Panels
 
         readonly bool alpha;
         readonly Button reset;
+        readonly object fallback;
 
         public ColorSwatch Swatch { get; }
 
@@ -175,6 +180,7 @@ namespace HS2Next.UI.Panels
             Swatch.AddToClassList("hs-wet__grow");
             Swatch.Clicked += Open;
             Add(Swatch);
+            fallback = WetEdits.Default(path);
             reset = WetPanel.ResetButton(() => Write(WetEdits.Default(Path)));
             Add(reset);
         }
@@ -220,7 +226,7 @@ namespace HS2Next.UI.Panels
         {
             var v = WetEdits.Get(block, stain, Path);
             Swatch.SetDisplay(Shown(v), false);
-            reset.SetEnabled(!Equals(v, WetEdits.Default(Path)));
+            reset.SetEnabled(!Equals(v, fallback));
         }
     }
 

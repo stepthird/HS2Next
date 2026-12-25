@@ -139,6 +139,7 @@ namespace HS2Next.Scenes.Runtime
         {
             if (rt.Model.Constraints == null && rows.Length == 0) return;
             structureDirty = true;
+            staleNames.Remove(r.NodeId);
             if (entries == null) return;
             foreach (var e in entries)
                 if (e != null && (e.Source?.Node == r.NodeId || e.Target?.Node == r.NodeId)) Forget(e.Id);
@@ -276,7 +277,7 @@ namespace HS2Next.Scenes.Runtime
             return list;
         }
 
-        static void Link(ConstraintEntry e, int index, in ConstraintResolved s, in ConstraintResolved t, ConstraintTopology tree, Dictionary<NodeRealization, int> unitOf, out ConstraintLink link)
+        static void Link(int index, in ConstraintResolved s, in ConstraintResolved t, ConstraintTopology tree, Dictionary<NodeRealization, int> unitOf, out ConstraintLink link)
         {
             int source = tree.Place(s.Transform);
             switch (t.Kind)
@@ -384,7 +385,7 @@ namespace HS2Next.Scenes.Runtime
                 if (e.Id != null) byId[e.Id] = row;
                 MarkWanted(e);
                 if (!Judge(e, row, out var s, out var t, out var parts)) continue;
-                Link(e, i, s, t, tree, unitOf, out var link);
+                Link(i, s, t, tree, unitOf, out var link);
                 links.Add(link);
                 entryOf.Add(i);
                 resolved[i] = (s, t, parts);
@@ -429,7 +430,7 @@ namespace HS2Next.Scenes.Runtime
             var plan = ConstraintPlan.Build(live, units, tree);
 
             Active = live.Count;
-            Install(plan, live, liveEntry, kept, resolved, tree);
+            Install(plan, live, liveEntry, kept, units, resolved, tree);
             rt.SetPass(Active > 0 ? evaluator : null);
         }
 
@@ -479,15 +480,13 @@ namespace HS2Next.Scenes.Runtime
             return d;
         }
 
-        void Install(ConstraintPlan plan, List<ConstraintLink> links, List<int> entryAt, List<Candidate> units,
+        void Install(ConstraintPlan plan, List<ConstraintLink> links, List<int> entryAt, List<Candidate> units, List<ConstraintUnit> unitList,
             Dictionary<int, (ConstraintResolved s, ConstraintResolved t, ConstraintParts parts)> resolved, ConstraintTopology tree)
         {
             var targets = new Dictionary<string, ConstraintTarget>(StringComparer.Ordinal);
             var lives = new ConstraintLive[links.Count];
             var lastOn = new Dictionary<ConstraintChannel, ConstraintLive>();
             var usedDrives = new HashSet<ConstraintDrive>();
-            var unitList = new List<ConstraintUnit>(units.Count);
-            foreach (var u in units) unitList.Add(new ConstraintUnit(u.Root, u.HolderParent));
             lagged = new List<string>();
             for (int i = 0; i < links.Count; i++)
             {
@@ -520,7 +519,6 @@ namespace HS2Next.Scenes.Runtime
                 }
                 var c = new ConstraintLive
                 {
-                    Index = index,
                     Parts = parts,
                     Offset = ConstraintMath.ValueOf(e.Offset),
                     Weight = e.AppliedWeight,
@@ -635,7 +633,7 @@ namespace HS2Next.Scenes.Runtime
                 var s = ConstraintResolver.Source(rt, e.Source);
                 var t = ConstraintResolver.Target(rt, e.Target, ConstraintMath.PartsOf(e.Components));
                 if (s.State != ConstraintEndState.Ok || t.State != ConstraintEndState.Ok) continue;
-                Link(e, i, s, t, tree, unitOf, out var link);
+                Link(i, s, t, tree, unitOf, out var link);
                 if (e.Id == id) position = links.Count;
                 links.Add(link);
                 at.Add(i);
@@ -658,8 +656,7 @@ namespace HS2Next.Scenes.Runtime
             var parts = ConstraintMath.PartsOf(e.Components);
             var s = ConstraintResolver.Source(rt, e.Source);
             var t = ConstraintResolver.Target(rt, e.Target, parts);
-            if (s.State != ConstraintEndState.Ok || (t.State != ConstraintEndState.Ok && t.State != ConstraintEndState.Protected)) return false;
-            if (t.State == ConstraintEndState.Protected) return false;
+            if (s.State != ConstraintEndState.Ok || t.State != ConstraintEndState.Ok) return false;
             var source = ConstraintEvaluator.PoseOf(s.Transform, true);
             offset = ConstraintMath.StoredOf(ConstraintMath.Take(parts, source, t.Kind == ConstraintTargetKind.Ik ? IkPose(t) : ConstraintEvaluator.PoseOf(t.Transform, true)));
             return true;
@@ -671,7 +668,7 @@ namespace HS2Next.Scenes.Runtime
             var root = t.Chara.Root.transform;
             var id = (IkTargetId)t.IkIndex;
             var v = t.Ik.Shown(id);
-            if (!v.Has && t.Ik.Stage.HasLastInput) v = t.Ik.Stage.LastInput[t.IkIndex];
+            if (!v.Has && t.Ik.Running && t.Ik.Stage.LastInputCurrent) v = t.Ik.Stage.LastInput[t.IkIndex];
             if (!v.Has)
             {
                 var read = new IkTargetValue[IkGroupInfo.TargetCount];

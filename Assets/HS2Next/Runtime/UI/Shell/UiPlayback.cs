@@ -14,40 +14,32 @@ namespace HS2Next.UI
 {
     public sealed class UiPlaybackModule : IUiModule
     {
-        public const string PauseId = "time.pause", StepId = "time.step", StepDtOption = "time.stepDt";
+        public const string PauseId = ActionIds.TimePause, StepId = ActionIds.TimeStep, StepDtOption = OptionDefs.TimeStepDt;
 
         public int Order => 40;
 
         public void Register(UiContext ctx)
         {
             var a = ctx.Registry.Actions;
-            if (ActionManifest.Contains(PauseId))
+            var d = a.Register(PauseId, call =>
             {
-                var d = a.Register(PauseId, call =>
-                {
-                    var rt = ctx.Runtime;
-                    if (rt == null) return null;
-                    bool want = call.Arg("paused") is bool p ? p : !rt.Paused;
-                    rt.SetPaused(want);
-                    return rt.Paused;
-                }, () => ctx.Runtime != null);
-                d.IsChecked = () => ctx.Runtime != null && ctx.Runtime.Paused;
-            }
-            else Debug.LogWarning("[ui] time.pause is not in the action manifest yet: the playback group has no pause action");
-            if (ActionManifest.Contains(StepId))
+                var rt = ctx.Runtime;
+                if (rt == null) return null;
+                bool want = call.Arg("paused") is bool p ? p : !rt.Paused;
+                rt.SetPaused(want);
+                return rt.Paused;
+            }, () => ctx.Runtime != null);
+            d.IsChecked = () => ctx.Runtime != null && ctx.Runtime.Paused;
+            a.Register(StepId, call =>
             {
-                a.Register(StepId, call =>
-                {
-                    var rt = ctx.Runtime;
-                    if (rt == null || !rt.Paused) return null;
-                    // Phase 6.2: no step while frames are recorded (a step runs inside one frame and could not be recorded)
-                    if (HS2Next.Screenshots.FrameRecorder.IsRecording) { ctx.Toasts?.Show(L10n.Get("toast.stepRecording"), HS2Next.UI.Widgets.ToastKind.Warning); return "busy: a recording is running"; }
-                    int n = call.Arg("n") is int ni ? ni : call.Arg("n") is long nl ? (int)nl : call.Arg("n") is double nd ? (int)nd : 1;
-                    float dt = call.Arg("dt") is double dd ? (float)dd : call.Arg("dt") is float df ? df : StepDt(ctx);
-                    return rt.Step(n, dt) ? (object)rt.Clock.Time : null;
-                }, () => ctx.Runtime != null && ctx.Runtime.Paused);
-            }
-            else Debug.LogWarning("[ui] time.step is not in the action manifest yet: the playback group has no step action");
+                var rt = ctx.Runtime;
+                if (rt == null || !rt.Paused) return null;
+                // Phase 6.2: no step while frames are recorded (a step runs inside one frame and could not be recorded)
+                if (HS2Next.Screenshots.FrameRecorder.IsRecording) { ctx.Toasts?.Show(L10n.Get("toast.stepRecording"), HS2Next.UI.Widgets.ToastKind.Warning); return "busy: a recording is running"; }
+                int n = call.Arg("n") is int ni ? ni : call.Arg("n") is long nl ? (int)nl : call.Arg("n") is double nd ? (int)nd : 1;
+                float dt = call.Arg("dt") is double dd ? (float)dd : call.Arg("dt") is float df ? df : StepDt(ctx);
+                return rt.Step(n, dt) ? (object)rt.Clock.Time : null;
+            }, () => ctx.Runtime != null && ctx.Runtime.Paused);
         }
 
         /// <summary>The step button's dt: the option time.stepDt (0 &lt; dt ≤ 1), else 1/60.</summary>

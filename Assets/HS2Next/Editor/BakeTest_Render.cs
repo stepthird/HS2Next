@@ -109,7 +109,7 @@ public static partial class BakeTest
     internal sealed class Compared
     {
         public string View;
-        public int Pixels, Footprint, FootprintBake, Noise, Differ, Over2, Over8, Max;
+        public int Footprint, FootprintBake, Noise, Differ, Over2, Over8, Max;
         /// <summary>Pixels the bake draws where the source draws nothing (outside the mask).</summary>
         public int BakeOnly;
         /// <summary>The masked-out renderers' footprints: name → (pixels, over 2, over 8 in them).</summary>
@@ -152,7 +152,7 @@ public static partial class BakeTest
         using (new Only(all, src)) { a = Shot(h, v); a2 = Shot(h, v); }
         var bk = new HashSet<Renderer>(bake.Where(r => r));
         using (new Only(all, bk)) b = Shot(h, v);
-        var c = new Compared { View = v.Name, Pixels = a.Length };
+        var c = new Compared { View = v.Name };
         // the masked-out renderers' footprints (each drawn alone) leave the comparison; their pixels are counted apart
         bool[] mask = null;
         if (maskOut != null && maskOut.Count > 0)
@@ -418,12 +418,13 @@ public static partial class BakeTest
         string key = null, mainSha = null;
         int? no = null;
         var h = NewHost();
+        BakeItem bi = null;
         try
         {
             string ck = LoadChara(h, false);
             var c = Chara(h, ck);
             EyesOpen(h, c);
-            var bi = BakeToItem(h, c, new BakeOptions(), true, "BB1");
+            bi = BakeToItem(h, c, new BakeOptions(), true, "BB1");
             key = bi.Key; no = bi.No; mainSha = bi.Job.MainSha;
             var store = BakeProvider.StoreOf(h.Rt);
             var row = no.HasValue ? store.Find(no.Value) : null;
@@ -434,23 +435,21 @@ public static partial class BakeTest
             using (new Only(all, new HashSet<Renderer>(bi.Renderers))) before = Shot(h, view);
             var sr = h.Ok(new { cmd = "scene.save", name = "bb1_bake", overwrite = true, thumb = "placeholder" }, "BB1 scene.save");
             scenePath = (string)sr["path"];
-            bi.Job.Dispose();
         }
-        finally { h.Dispose(); }
+        finally { bi?.Job?.Dispose(); h.Dispose(); }
         if (scenePath == null) return;
         string bakes = Path.Combine(UserDataDir, "bakes"), away = Path.Combine(UserDataDir, "bakes.away");
         Directory.Move(bakes, away);
         var h2 = NewHost();
         try
         {
-            int loads = 0;
             var lr = h2.Ok(new { cmd = "scene.load", path = scenePath }, "BB1 scene.load with the store folder moved away");
             h2.Rt.ApplyNow();
             var findings = (lr["findings"] as Newtonsoft.Json.Linq.JArray)?.Select(x => (string)x["code"]).ToList() ?? new List<string>();
             var it = h2.Rt.Realizations.OfType<ItemRealization>().FirstOrDefault(x => x.NodeId == key);
             Check("BB1 the store folder is away", !Directory.Exists(bakes) && Directory.Exists(away));
-            Check("BB1 the bake item builds from the scene's res/ alone", it != null && it.State == RealizationState.Built && it.Source == "bake" && !it.IsFallback && (BakeCache.Of(h2.Rt, false)?.Loads ?? 0) == loads + 1,
-                it == null ? "no item" : $"state {it.State}, source {it.Source}, fallback {it.IsFallback}, built from blobs {(BakeCache.Of(h2.Rt, false)?.Loads ?? 0) - loads}");
+            Check("BB1 the bake item builds from the scene's res/ alone", it != null && it.State == RealizationState.Built && it.Source == "bake" && !it.IsFallback && (BakeCache.Of(h2.Rt, false)?.Loads ?? 0) == 1,
+                it == null ? "no item" : $"state {it.State}, source {it.Source}, fallback {it.IsFallback}, built from blobs {BakeCache.Of(h2.Rt, false)?.Loads ?? 0}");
             var rtFindings = h2.Rt.Findings.Where(f => f.Code.StartsWith("bake.")).Select(f => f.Code + " " + f.Message).ToList();
             Check("BB1 no bake finding at the load", rtFindings.Count == 0 && !findings.Any(f => f.StartsWith("bake.")), string.Join("; ", rtFindings.Concat(findings)));
             var proto = BakeCache.PrototypeOf(it);
@@ -612,6 +611,36 @@ public static partial class BakeTest
         Check("BD3 decoded: every level equal to a draw of the source", bad["decode"].Count == 0, Few(bad["decode"]));
         Check("BD3 the sRGB flag of the built texture = the source's isDataSRGB", bad["srgb"].Count == 0, Few(bad["srgb"]));
         Check("BD3 every level of the source's chain stored, the built texture's levels equal the blob's", bad["levels"].Count == 0 && bad["built"].Count == 0, Few(bad["levels"].Concat(bad["built"]).ToList()));
+        // a multisampled sRGB render texture (none of the app's own): stored as sampled, its bytes those of the same texture without MSAA,
+        // which goes through the read-back route (bit-exact)
+        RenderTexture msRt = null, plainRt = null;
+        try
+        {
+            msRt = new RenderTexture(new RenderTextureDescriptor(16, 16, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, UnityEngine.Experimental.Rendering.GraphicsFormat.None) { msaaSamples = 4 }) { name = "bd3_msaa" };
+            plainRt = new RenderTexture(new RenderTextureDescriptor(16, 16, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, UnityEngine.Experimental.Rendering.GraphicsFormat.None) { msaaSamples = 1 }) { name = "bd3_plain" };
+            foreach (var x in new[] { msRt, plainRt })
+            {
+                x.Create();
+                var prev = RenderTexture.active;
+                RenderTexture.active = x;
+                GL.Clear(true, true, new Color(0.5f, 0.5f, 0.5f, 1f));
+                RenderTexture.active = prev;
+            }
+            var ms = BakeTextures.Capture(msRt, null, out string msRoute, out _);
+            var plain = BakeTextures.Capture(plainRt, null, out string plainRoute, out _);
+            byte[] m0 = ms != null && ms.Levels.Count > 0 && ms.Levels[0].Length >= 4 ? ms.Levels[0] : null;
+            byte[] p0 = plain != null && plain.Levels.Count > 0 && plain.Levels[0].Length >= 4 ? plain.Levels[0] : null;
+            bool near = m0 != null && p0 != null;
+            for (int c = 0; near && c < 3; c++) near = Math.Abs(m0[c] - p0[c]) <= 2;
+            string Rgb(byte[] l) => l == null ? "none" : l[0] + "," + l[1] + "," + l[2];
+            Check("BD3 a multisampled sRGB render texture: stored as sampled, its bytes those of the same texture without MSAA (within 2)",
+                msRoute == BakeTextures.RouteSampled && ms.Format == UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB && near,
+                $"msaa route {msRoute ?? "none"} format {(ms != null ? ms.Format.ToString() : "none")} rgb {Rgb(m0)}; without msaa route {plainRoute ?? "none"} rgb {Rgb(p0)}");
+        }
+        finally
+        {
+            foreach (var x in new[] { msRt, plainRt }) if (x) { x.Release(); Object.DestroyImmediate(x); }
+        }
     }
 
     static void Bd4()
@@ -918,13 +947,14 @@ public static partial class BakeTest
     static void Bd7()
     {
         var h = NewHost();
+        BakeJob j0 = null, j1 = null, j2 = null, j3 = null;
         try
         {
             string key = LoadChara(h, false);
             var c = Chara(h, key);
-            var j0 = BakeJob.OfChara(c, new BakeOptions());
+            j0 = BakeJob.OfChara(c, new BakeOptions());
             int all = j0.Capture.Bake.Renderers.Count, tops = PartCount(j0.Capture.Bake, "clothes0"), bodies = PartCount(j0.Capture.Bake, "body"), heads = PartCount(j0.Capture.Bake, "head");
-            j0.Dispose();
+            j0.Dispose(); j0 = null;
             // a garment off by its state
             var st = (CharaNodeState)h.Rt.Model.Find(key).State;
             var v = (int[])st.State.Clothes.Clone();
@@ -935,9 +965,9 @@ public static partial class BakeTest
             var topRends = c.Context.Clothes[0] ? c.Context.Clothes[0].GetComponentsInChildren<Renderer>(true) : Array.Empty<Renderer>();
             int disabled = topRends.Count(r => !r.enabled || !r.gameObject.activeInHierarchy);
             Check("BD7 present: the top's renderer exists, disabled, with the top off", w.Ok && topRends.Length > 0 && disabled == topRends.Length && tops > 0, $"{topRends.Length} renderers, {disabled} disabled; baked before {tops}");
-            var j1 = BakeJob.OfChara(c, new BakeOptions());
+            j1 = BakeJob.OfChara(c, new BakeOptions());
             Check("BD7 a garment off by its state is not baked", PartCount(j1.Capture.Bake, "clothes0") == 0, PartCount(j1.Capture.Bake, "clothes0") + " top renderers baked");
-            j1.Dispose();
+            j1.Dispose(); j1 = null;
             v[0] = 0;
             h.Session.Set(key, "chara.state.clothes", v);
             h.Rt.ApplyNow();
@@ -948,29 +978,30 @@ public static partial class BakeTest
             var off = before.Where(r => !r.enabled).ToList();
             try
             {
-                var j2 = BakeJob.OfChara(c, new BakeOptions());
+                j2 = BakeJob.OfChara(c, new BakeOptions());
                 bool bodyOff = off.Contains(c.Context.BodyRenderer);
                 Check("BD7 present: the body's renderer exists, disabled by the body-hiding data", bodyOff && off.Count > 0, off.Count + " renderers disabled");
                 Check("BD7 the body hidden by the body-hiding data is not baked", PartCount(j2.Capture.Bake, "body") == 0 && j2.Capture.Live.All(r => !off.Contains(r)),
                     $"body renderers baked {PartCount(j2.Capture.Bake, "body")} (shown {bodies}), head {PartCount(j2.Capture.Bake, "head")} (shown {heads})");
-                j2.Dispose();
+                j2.Dispose(); j2 = null;
             }
             finally { foreach (var r in off) if (r) r.enabled = true; }
             // a hidden node: baked as if shown
             h.Ok(new { cmd = "obj.visible", key, visible = false }, "BD7 obj.visible false");
             h.Rt.ApplyNow();
             int forced = c.Root.GetComponentsInChildren<Renderer>(true).Count(r => r.forceRenderingOff);
-            var j3 = BakeJob.OfChara(c, new BakeOptions());
+            j3 = BakeJob.OfChara(c, new BakeOptions());
             Check("BD7 a hidden node is baked as if shown", forced > 0 && j3.Capture.Bake.Renderers.Count == all, $"{forced} renderers forced off; baked {j3.Capture.Bake.Renderers.Count} of {all}");
-            j3.Dispose();
+            j3.Dispose(); j3 = null;
             h.Ok(new { cmd = "obj.visible", key, visible = true }, "BD7 obj.visible true");
         }
-        finally { h.Dispose(); }
+        finally { j0?.Dispose(); j1?.Dispose(); j2?.Dispose(); j3?.Dispose(); h.Dispose(); }
     }
 
     static void Bd8()
     {
         var h = NewHost();
+        BakeJob mid = null, open = null;
         try
         {
             string key = LoadChara(h, false);
@@ -980,12 +1011,11 @@ public static partial class BakeTest
             // a moment mid-blink: the eyes at most half open
             int frames = 0;
             while (frames < 1200 && s.Blink.OpenRate > 0.5f) { h.Frames(1); frames++; }
-            var head = c.Context.Head ? c.Context.Head.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(r => r.sharedMesh && r.sharedMesh.blendShapeCount > 0 && r.name == "o_head") : null;
             var live = new Dictionary<SkinnedMeshRenderer, float[]>();
             foreach (var r in c.Root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                 if (r.sharedMesh && r.sharedMesh.blendShapeCount > 0) live[r] = Enumerable.Range(0, r.sharedMesh.blendShapeCount).Select(i => r.GetBlendShapeWeight(i)).ToArray();
             float rateMid = s.Blink.OpenRate;
-            var mid = BakeJob.OfChara(c, new BakeOptions());
+            mid = BakeJob.OfChara(c, new BakeOptions());
             // the hold is undone: every live weight as it was
             int restored = 0, notRestored = 0;
             foreach (var kv in live)
@@ -993,7 +1023,7 @@ public static partial class BakeTest
             // a moment open
             int f2 = 0;
             while (f2 < 1200 && s.Blink.OpenRate < 1f) { h.Frames(1); f2++; }
-            var open = BakeJob.OfChara(c, new BakeOptions());
+            open = BakeJob.OfChara(c, new BakeOptions());
             double worst = 0, blinkLive = 0;
             int compared = 0;
             foreach (var kv in mid.Capture.Weights)
@@ -1006,9 +1036,8 @@ public static partial class BakeTest
             Check("BD8 present: the blink weight was >= 50 when the first bake was taken", blinkLive >= 50 && rateMid <= 0.5f, $"open rate {F(rateMid)} after {frames} frames; the drawn weights off the open ones by up to {F(blinkLive)}");
             Check("BD8 a bake taken mid-blink equals one taken open <= 1e-4 in blend weights", compared > 0 && worst <= 1e-4 && mid.Capture.Count("blink.heldOpen") == 1, $"{compared} weights, worst {F(worst, "E2")}; held open {mid.Capture.Count("blink.heldOpen")}");
             Check("BD8 the face as drawn again after the capture", notRestored == 0 && restored > 0, $"{restored} weights back, {notRestored} not");
-            mid.Dispose(); open.Dispose();
         }
-        finally { h.Dispose(); }
+        finally { mid?.Dispose(); open?.Dispose(); h.Dispose(); }
     }
 
     /// <summary>The driven bones of the joint-correction rows on the left arm.</summary>
@@ -1081,6 +1110,7 @@ public static partial class BakeTest
     {
         var h = NewHost();
         BakeItem bi = null;
+        string scenePath = null;
         try
         {
             var c = Chara(h, LoadChara(h, false));
@@ -1118,13 +1148,17 @@ public static partial class BakeTest
             Check("BB4 delete and undo", del.Ok && undo.Ok, del.Code + " " + undo.Code);
             Judge("a delete undone", key);
             var sr = h.Ok(new { cmd = "scene.save", name = "bb4_bake", overwrite = true, thumb = "placeholder" }, "BB4 scene.save");
-            h.Ok(new { cmd = "scene.load", path = (string)sr["path"] }, "BB4 scene.load");
+            scenePath = (string)sr["path"];
+            h.Ok(new { cmd = "scene.load", path = scenePath }, "BB4 scene.load");
             h.Rt.ApplyNow();
             h.Frames(1);
             Judge("a load", key);
-            try { File.Delete((string)sr["path"]); } catch (Exception) { }
         }
-        finally { h.Dispose(); bi?.Job?.Dispose(); }
+        finally
+        {
+            h.Dispose(); bi?.Job?.Dispose();
+            if (scenePath != null) try { File.Delete(scenePath); } catch (Exception) { }
+        }
     }
 
     static int Members(ItemRealization it)
@@ -1246,10 +1280,7 @@ public static partial class BakeTest
         return bad;
     }
 
-    /// <summary>A mesh whose texture coordinate 0 is stored in <paramref name="f"/> (4 components, values across the format's range).</summary>
-    static Mesh FormatMesh(VertexAttributeFormat f) => FormatMesh(f, out _);
-
-    /// <summary>The same, with the bytes written for texture coordinate 0.</summary>
+    /// <summary>A mesh whose texture coordinate 0 is stored in <paramref name="f"/> (4 components, values across the format's range), with the bytes written for texture coordinate 0.</summary>
     static Mesh FormatMesh(VertexAttributeFormat f, out byte[] written)
     {
         const int n = 64;
@@ -1293,6 +1324,7 @@ public static partial class BakeTest
             bad.Count == 0 ? string.Join(", ", AllFormats) : string.Join("; ", bad.Take(8)));
         // (2) the sample of Step 0 (150 rows spread over the visible item rows) and its two named items: every mesh read both ways
         var h = NewHost();
+        BakeJob job = null;
         try
         {
             var db = h.Rt.Services.Db;
@@ -1358,7 +1390,6 @@ public static partial class BakeTest
                 var src = it.Instance.GetComponentsInChildren<Renderer>(true).Where(r => r.enabled && r.gameObject.activeInHierarchy && BakeCapture.MeshOf(r)).ToList();
                 foreach (var r in src) foreach (var a in BakeCapture.MeshOf(r).GetVertexAttributes()) { string k = a.attribute + " " + a.format + " x" + a.dimension; formatsOf.TryGetValue(k, out int c); formatsOf[k] = c + 1; }
                 BakeMeshes.ForceGpuRoute = true;
-                BakeJob job;
                 try { job = BakeJob.OfItem(it); job.Finish(); }
                 finally { BakeMeshes.ForceGpuRoute = false; }
                 job.Build(BakeCache.Of(h.Rt, true));
@@ -1374,16 +1405,17 @@ public static partial class BakeTest
                 h.Session.Delete(new[] { key, bi.Key });
                 h.Rt.ApplyNow();
                 job.Dispose();
+                job = null;
             }
         }
-        finally { h.Dispose(); }
+        finally { job?.Dispose(); h.Dispose(); }
         // (3) a synthetic unreadable skinned mesh
         Bd12Skinned();
     }
 
     static void Bd12Skinned()
     {
-        var b = Synthetic("bd12_skin", new Color32(180, 120, 60, 255), out var tx);
+        var b = Synthetic("bd12_skin", new Color32(180, 120, 60, 255), out _);
         var src = b.Meshes[0].Data;
         var root = new GameObject("bd12_skinned");
         Mesh mesh = null;

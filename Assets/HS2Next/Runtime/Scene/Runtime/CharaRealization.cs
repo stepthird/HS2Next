@@ -41,7 +41,7 @@ namespace HS2Next.Scenes.Runtime
         public CharaSubtree Stored { get; private set; }
         /// <summary>What the character was built from (the subtree or the card source); a different object rebuilds it.</summary>
         public object BuiltFrom { get; private set; }
-        /// <summary>Build slot → accessory id from the builder (documents), else null (the card formula).</summary>
+        /// <summary>Build slot → accessory id from the builder (its documents' slot table); null when not built or when the builder gives none (AccessoryIdOf then falls back to the card source's ids).</summary>
         public IReadOnlyDictionary<int, string> AccessoryIds { get; private set; }
         public CharaMotion Motion => Context?.Motion;
         public CharaAnimation Animation { get; private set; }
@@ -56,7 +56,6 @@ namespace HS2Next.Scenes.Runtime
         public double BuildMilliseconds { get; private set; }
         /// <summary>Option-item loads handled through the hook (diagnostics).</summary>
         public int OptionItemLoads { get; private set; }
-        public IReadOnlyList<string> BuildLog => Assembler?.Log;
         /// <summary>The realization of `chara.state` (clothes states, wet, gloss, liquid, nipple, son, silhouette); null unless built.</summary>
         public CharaStateRealizer StateRealizer { get; private set; }
         /// <summary>The clothes state types of the worn outfit (kind → supported states); Unknown unless built.</summary>
@@ -87,6 +86,7 @@ namespace HS2Next.Scenes.Runtime
             BrokenInBundleSlots = 0;
             Runtime.Findings.Remove(MeShaderUnavailableCode, NodeId);
             Runtime.Findings.Remove(BrokenInBundleCode, NodeId);
+            Runtime.Findings.Remove(HS2Next.Chara.Ext.MaterialEditorApplier.TextureTooLargeKind, NodeId);
             var a = Node.Appearance;
             if (a == null || a.IsMissing)
             {
@@ -182,6 +182,11 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>True while no time passes for this character: the global pause, or its motion paused or at time scale 0.</summary>
         public bool StandsStill => Runtime.Paused || (Motion && (Motion.Paused || Motion.TimeScale <= 0f));
 
+        /// <summary>A slot write made by a scene step's tick parts on a character that steps with that step's time: it asks no
+        /// settle (the physics advance with the step). A character standing still by its own pause or time scale 0 gets no time
+        /// in the step and keeps settling.</summary>
+        internal bool QuietTickWrite => Runtime.QuietTick && !(Motion && (Motion.Paused || Motion.TimeScale <= 0f));
+
         /// <summary>The finding code of a character whose MaterialEditor shader swaps name shaders HS2Next cannot draw.</summary>
         public const string MeShaderUnavailableCode = "me.shaderUnavailable";
 
@@ -258,6 +263,7 @@ namespace HS2Next.Scenes.Runtime
             StateRealizer?.Release();
             if (Context?.Editor != null) { Context.Editor.SceneHooks = null; Context.Editor.EndSession(); }
             if (Root) UnityObjects.ReleaseRenderTextures(Root.transform);
+            DestroyOptionCopies();   // the option items' material copies go with the character too
             // the character's own material copies go with it (before 4.0 they waited for
             // UnloadUnusedAssets)
             if (Context != null)
@@ -288,16 +294,30 @@ namespace HS2Next.Scenes.Runtime
             Animation = null; Expression = null; Look = null; Correction = null; AttachPoints = null; StateRealizer = null;
         }
 
+        // The URP material copies of the loaded option items (ShaderMap.ApplyUrp with copies): owned by the character, destroyed
+        // when the next option items load (the event comes after the previous items were released) and with the content.
+        readonly List<Material> optionCopies = new List<Material>();
+
+        void DestroyOptionCopies()
+        {
+            foreach (var m in optionCopies) if (m) UnityObjects.Destroy(m);
+            optionCopies.Clear();
+        }
+
         void OnOptionItemsLoaded(CharaAnimation a, IReadOnlyList<GameObject> objects)
         {
             OptionItemLoads++;
+            DestroyOptionCopies();
             bool visible = Node != null && Node.EffectiveVisible;
             foreach (var o in objects)
             {
                 if (!o) continue;
                 ShaderMap.ApplyUrp(o);
+                foreach (var r in o.GetComponentsInChildren<Renderer>(true))
+                    foreach (var m in r.sharedMaterials)
+                        if (m && !optionCopies.Contains(m)) optionCopies.Add(m);
                 if (o.transform.parent == null && OptionItems) o.transform.SetParent(OptionItems, true);
-                VisibilityApplier.SetOwn(o.transform, visible);
+                VisibilityApplier.SetOwn(o.transform, ShownInView(visible));
             }
         }
 
@@ -332,7 +352,7 @@ namespace HS2Next.Scenes.Runtime
 
         protected internal override void ApplyVisibility(bool visible)
         {
-            VisibilityApplier.SetOwn(Holder, visible);
+            VisibilityApplier.SetOwn(Holder, ShownInView(visible));
             if (Animation && Animation.CharacterVisible != visible) Animation.CharacterVisible = visible;
         }
 
@@ -350,17 +370,45 @@ namespace HS2Next.Scenes.Runtime
         /// </summary>
         internal void BeforeRevive()
         {
+            // the look the user holds (neck FIX angles, eye NO_LOOK rotations): the re-activation resets the stages (AfterRevive)
+            reviveLook = false;
+            if (State == RealizationState.Built && Look != null)
+            {
+                reviveEyes = new Quaternion[2];
+                Look.SaveEyes(reviveEyes);
+                reviveNeck = new Quaternion[Look.Neck?.Bones?.Length ?? 0];
+                reviveNeckPtn = Look.SaveNeck(reviveNeck);
+                reviveLook = true;
+            }
             AdvancedPoseDriver.RestoreNow(this);   // the Animator re-enabled with the holder binds the pose without the corrections
             DrivenPoseDriver.RestoreNow(this);     // and without driven values
             RagdollDriver.RestoreNow(this);        // and without a body
             if (Context != null && Context.Bones) Context.Bones.ToBase();   // and without the card's modifiers
             if (Animation) Animation.ExpectBindRead();
-            if (State != RealizationState.Built || !Motion || !PhysicsResetOnReparent || !RestPoseBeforeRevive) return;
-            Step("revive reset", () => Motion.Get<HS2Next.Motion.DynamicBones.DynamicBoneStage>()?.ResetBeforeUpdate());
+            if (State != RealizationState.Built || !Motion || !PhysicsResetOnReparent) return;
+            Step("revive reset", () => { Motion.Get<HS2Next.Motion.DynamicBones.DynamicBoneStage>()?.ResetBeforeUpdate(); ChainInstance.RestoreFor(Root); });   // 7.4: and the hair physics' bones
         }
 
-        /// <summary>The rest pose before a revive (default on; off only for UiOpsTest O12's investigation variant).</summary>
-        public static bool RestPoseBeforeRevive = true;
+        Quaternion[] reviveNeck, reviveEyes;
+        int reviveNeckPtn;
+        bool reviveLook;
+
+        /// <summary>
+        /// After the buried holder was re-activated (SceneRuntime.Reconcile): CharaMotion.OnEnable reset every stage, which would
+        /// drop a held neck FIX (pattern 4) or eye NO_LOOK (pattern 3); the neck fix angles and eye rotations saved in
+        /// <see cref="BeforeRevive"/> are loaded back (UiOpsTest O13).
+        /// </summary>
+        internal void AfterRevive()
+        {
+            if (!reviveLook || Look == null) return;
+            reviveLook = false;
+            Step("revive look", () =>
+            {
+                Look.LoadEyes(reviveEyes);
+                if (reviveNeck.Length > 0) Look.LoadNeck(reviveNeckPtn, reviveNeck);
+                Look.SetNeckPattern(reviveNeckPtn);
+            });
+        }
 
         bool physicsResetPending;
         /// <summary>The physics reset after a reparent / revive (default on; off only for UiOpsTest O12's comparison).</summary>
@@ -370,18 +418,9 @@ namespace HS2Next.Scenes.Runtime
         {
             if (!physicsResetPending || !PhysicsResetOnReparent || State != RealizationState.Built || !Motion) return;
             physicsResetPending = false;
-            Step("physics reset", () =>
-            {
-                var db = Motion.Get<HS2Next.Motion.DynamicBones.DynamicBoneStage>();
-                if (db != null)
-                {
-                    db.Reset();
-                    // chains switched off while buried come back on later in the pass (their OnEnable only re-reads the
-                    // particles): their bones get the frame reset now as well
-                    foreach (var c in db.Chains) if (!c.Active) c.ResetAll();
-                }
-                foreach (var b in Motion.GetAll<HS2Next.Motion.DynamicBones.BustStage>()) b.Reset();
-            });
+            // the jump rule (PhysicsJumps) with the switched-off chains: those switched off while buried come back on later in the pass (their OnEnable
+            // only re-reads the particles), so their bones get the frame reset now as well
+            Step("physics reset", () => PhysicsJumps.ResetNow(this, PhysicsJumps.Reparent, includeInactiveChains: true));
             WantSettle();
         }
 
@@ -390,7 +429,9 @@ namespace HS2Next.Scenes.Runtime
         {
             if (!Holder) return;
             ResetPhysicsIfPending();
-            if (!Runtime.QuietTransforms) WantSettle();   // moved or turned while paused: the chains come to rest on the body as it now stands
+            // moved or turned while paused: the chains come to rest on the body as it now stands; driven by a scene step's tick
+            // parts: no settle, the physics follow with the step's time
+            if (!Runtime.QuietTransforms && !QuietTickWrite) WantSettle();
             var s = Holder.lossyScale;
             if (s == lastScale) return;
             bool first = float.IsNaN(lastScale.x);
@@ -510,14 +551,14 @@ namespace HS2Next.Scenes.Runtime
         internal static string NeckKey(NeckLookStage.Bone b) =>
             !string.IsNullOrEmpty(b.Name) ? b.Name : b.NeckBone ? b.NeckBone.name : "";
 
-        void ApplyAccessories(CharaState s, string onlyId = null)
+        void ApplyAccessories(CharaState s)
         {
             if (Context?.Accessories == null || s == null) return;
             foreach (var slot in Context.Accessories)
             {
                 if (slot == null || !slot.Object || slot.IsEmpty) continue;
                 string id = AccessoryIdOf(slot);
-                if (id == null || (onlyId != null && id != onlyId)) continue;
+                if (id == null) continue;
                 bool visible = (!s.Accessories.TryGetValue(id, out var v) || v) && !(StateRealizer != null && StateRealizer.HidesAccessories);
                 if (slot.Object.activeSelf != visible) slot.Object.SetActive(visible);
             }
@@ -571,8 +612,8 @@ namespace HS2Next.Scenes.Runtime
             bool applied = false;
             if (Touches(paths, "chara.anime.ref"))
             {
-                // a winning chara.anime.ref slot keeps its row (the model's shows when it is released)
-                if (!AnimeRowOverridden) Step("anime", () =>
+                // a chara.anime.ref slot whose row resolves keeps its row (the model's shows when it is released)
+                if (!AnimeRowOverridden && Animation) Step("anime", () =>
                 {
                     if (st.Anime.Ref == null) Animation.Stop();
                     else
@@ -586,7 +627,7 @@ namespace HS2Next.Scenes.Runtime
             }
             else if (Touches(paths, "chara.anime.time"))
             {
-                Step("anime.time", () => Animation.NormalizedTime = TimeShown(st.Anime.Time));
+                if (Animation) Step("anime.time", () => Animation.NormalizedTime = TimeShown(st.Anime.Time));
                 applied = true;
             }
             if (Animation)

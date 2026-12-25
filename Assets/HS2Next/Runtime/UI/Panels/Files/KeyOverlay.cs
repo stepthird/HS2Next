@@ -28,7 +28,6 @@ namespace HS2Next.UI.Panels
 
         public static KeyOverlay Open { get; private set; }
         public int RowCount => rows.Count(r => r is ActionInfo);
-        public string Recording => recording;
 
         KeyOverlay(UiContext ctx)
         {

@@ -20,14 +20,19 @@
 //     BT7 male: the hidden rows' stored values drive the bones (= a fresh build); the height with MaleHeightPin075 on / off
 //     BT8 throttle weight (CPU, no frames): W per family with 0, 1, 2 layers on the creators; the rule per mode
 //     BT9 digest: the body digest's normals / bust sections change exactly when the rules say; no cf_J_look_* anywhere
+//     BT10 build log: after 300 body shape flushes the character's log keeps the build's lines and at most the last 256
+//         edit-time lines (EditContext.EditLogMax)
 //   RunRender (graphics): RT read-back hashes after BT1's selective rebuilds = after rebuilding both body creators (BR-Chan,
 //     HERO107); the gloss state on the body after a draw.body edit; a female at size 0.3 skins with the blended normals.
 //   RunTiming (graphics, its own Unity session): targets and UB2–UB4, UB7.
 // Run: -executeMethod MakerBodyTest.Run [-only BT1,BT3]; MakerBodyTest.RunRender; MakerBodyTest.RunTiming [-reps N];
-//      MakerBodyTest.RunSuite -suite "MakerBodyTest.Run,MakerUnitTest.RunU,..." (with -NoQuit; exits itself).
+//      MakerBodyTest.RunSuite -suite "MakerBodyTest.Run,MakerUnitTest.RunU,..." (with -NoQuit; exits itself): exit code 1
+//      when a method threw, was not found or reported a FAIL counted for the suite (the kit, MakerFaceTest, MakerBodyTest,
+//      MakerHairTest; other classes end Unity on their own failure).
 // Reports: Spike/out/maker/maker_body_report.txt, maker_body_render_report.txt, maker_body_timing_report.txt; first line
-// "SUMMARY: N PASS, M FAIL"; EditorApplication.Exit(1) on any FAIL. Content rule: numbers only (hashes, normals statistics,
-// bone and material values); nothing is rendered to a file or viewed; SFW visual targets.
+// "SUMMARY: N PASS, M FAIL"; exit code 1 on any FAIL (under -suite the suite runner counts it and ends Unity). Content
+// rule: numbers only (hashes, normals statistics, bone and material values); nothing is rendered to a file or viewed; SFW
+// visual targets.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -73,31 +78,32 @@ public static class MakerBodyTest
         Directory.CreateDirectory(OutDir);
         File.WriteAllText(Path.Combine(OutDir, file), rep.ToString(), new UTF8Encoding(false));
         Debug.Log($"MAKER BODY TEST DONE ({file}): {passes} PASS, {fails} FAIL, {warns} WARN");
-        if (fails > 0 && !inSuite) TestExit.Exit(1);
-        suiteFails += fails;
+        MakerTestKit.AddSuiteFails(fails);
+        // under -suite the suite runner ends Unity and counts this FAIL
+        if (fails > 0 && !inSuite && !TestArgs.Get().Contains("-suite")) TestExit.Exit(1);
     }
 
     static bool inSuite;
-    static int suiteFails;
 
     /// <summary>Runs several static parameterless test methods in one Unity session (-suite "A.B,C.D"); exits Unity with 1
-    /// when any MakerBodyTest method failed or any method threw (methods of other classes end Unity on their own failure).</summary>
+    /// when a method threw, was not found or reported a FAIL counted for the suite (the kit, MakerFaceTest, MakerBodyTest,
+    /// MakerHairTest; other classes end Unity on their own failure).</summary>
     public static void RunSuite()
     {
-        inSuite = true; suiteFails = 0;
+        inSuite = true; MakerTestKit.ResetSuiteFails();
         foreach (var name in (Arg("-suite") ?? "").Split(',').Select(s => s.Trim()).Where(s => s.Length > 0))
         {
             int dot = name.LastIndexOf('.');
             var type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(name.Substring(0, dot))).FirstOrDefault(t => t != null);
             var m = type?.GetMethod(name.Substring(dot + 1), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, Type.EmptyTypes, null);
             Debug.Log("MakerBodyTest.RunSuite: " + name + (m == null ? " (not found)" : ""));
-            if (m == null) { suiteFails++; continue; }
+            if (m == null) { MakerTestKit.AddSuiteFails(1); continue; }
             try { m.Invoke(null, null); }
-            catch (Exception e) { suiteFails++; Debug.LogError("MakerBodyTest.RunSuite: " + name + " threw " + (e.InnerException ?? e)); }
+            catch (Exception e) { MakerTestKit.AddSuiteFails(1); Debug.LogError("MakerBodyTest.RunSuite: " + name + " threw " + (e.InnerException ?? e)); }
         }
         inSuite = false;
-        Debug.Log("MakerBodyTest.RunSuite: done, failures " + suiteFails);
-        TestExit.Exit(suiteFails > 0 ? 1 : 0);
+        Debug.Log("MakerBodyTest.RunSuite: done, failures " + MakerTestKit.SuiteFails);
+        TestExit.Exit(MakerTestKit.SuiteFails > 0 ? 1 : 0);
     }
 
     /// <summary>Diagnostic (Y10): S1 with the gravity lerp of before 4.2 (BustStage.ExtrapolateGravity) — the baseline
@@ -318,12 +324,13 @@ public static class MakerBodyTest
                 if (Want("BT1")) Guard("BT1", () => BT1(h));
                 if (Want("BT2")) Guard("BT2", () => BT2(h));
                 if (Want("BT3")) Guard("BT3", () => BT3(h));
-                if (Want("BT4")) Guard("BT4", () => BT4(h));
+                if (Want("BT4")) Guard("BT4", () => BT4(h, extra));
                 if (Want("BT5")) Guard("BT5", () => BT5(h));
                 if (Want("BT6")) Guard("BT6", () => BT6(h));
                 if (Want("BT7")) Guard("BT7", () => BT7(h));
                 if (Want("BT8")) Guard("BT8", () => BT8(h));
                 if (Want("BT9")) Guard("BT9", () => BT9(h));
+                if (Want("BT10")) Guard("BT10", () => BT10(h));
             }
         }
         finally
@@ -331,7 +338,7 @@ public static class MakerBodyTest
             FaceSetup.Seed = fseed; CharaEditFlush.ForcePreview = false;
             CharaAssembler.MaleHeightPin075 = pin; BustStage.ExtrapolateGravity = extra; CharaEditFlush.BodyThrottle = mode;
         }
-        Finish("maker_body_report.txt", "MakerBodyTest BT1-BT9", sw);
+        Finish("maker_body_report.txt", "MakerBodyTest BT1-BT10", sw);
     }
 
     static void Guard(string id, Action a)
@@ -569,8 +576,9 @@ public static class MakerBodyTest
         gy = (float)(-0.05 * wl * b * s * 0.5);
     }
 
-    static void BT4(MakerCoreTest.Harness h)
+    static void BT4(MakerCoreTest.Harness h, bool startExtrapolate)
     {
+        Check("BT4: Y10 default BustStage.ExtrapolateGravity = false (value at the start of Run)", !startExtrapolate, "start value " + startExtrapolate);
         using (var bb = new Disposer(h.Build(FemaleCard)))
         {
             var live = bb.B;
@@ -613,7 +621,7 @@ public static class MakerBodyTest
                 Set(live, "chara.body.bust.softness", () => body.Bust.Softness = s0);
             }
             BustStage.ExtrapolateGravity = false;
-            Check("BT4: Y10 default = clamped (BustStage.ExtrapolateGravity false)", !BustStage.ExtrapolateGravity && BustStage.BustGravityY(0.5f, 1.5f, 0.6f) == BustStage.BustGravityY(0.5f, 1f, 0.6f) && BustStage.BustGravityY(0.5f, -0.5f, 0.6f) == 0f);
+            Check("BT4: Y10 with ExtrapolateGravity false the gravity weight is clamped", BustStage.BustGravityY(0.5f, 1.5f, 0.6f) == BustStage.BustGravityY(0.5f, 1f, 0.6f) && BustStage.BustGravityY(0.5f, -0.5f, 0.6f) == 0f);
             // a body-shape change re-derives the chains; the values follow the new size (and = a fresh build)
             Set(live, "chara.body.shape[1]", () => body.Shape[1] = 0.9f);
             Expect("size 0.9 (after the re-derivation)", body.Bust.Softness, body.Bust.Weight, 0.9f);
@@ -902,6 +910,29 @@ public static class MakerBodyTest
         h.ReleaseBundles();
     }
 
+    // ---------------------------------------------------------------- BT10
+
+    static void BT10(MakerCoreTest.Harness h)
+    {
+        using (var bb = new Disposer(h.Build(FemaleCard)))
+        {
+            var live = bb.B;
+            if (!Check("BT10: built", live.Ok, live.Error)) return;
+            var x = live.Context.Edit; var ed = live.Context.Editor;
+            Check("BT10: the build records its log lines", x.BuildLogLines > 0 && x.BuildLogLines <= x.Log.Count, $"{x.BuildLogLines} build lines, log {x.Log.Count}");
+            if (x.BuildLogLines <= 0) return;
+            var head = x.Log.Take(x.BuildLogLines).ToList();
+            const int flushes = 300;
+            for (int i = 0; i < flushes; i++) { ed.MarkUnit(UnitMap.ShapeBody); ed.Flush(); }
+            int tail = x.Log.Count - x.BuildLogLines;
+            Check($"BT10: after {flushes} body shape flushes at most {EditContext.EditLogMax} edit-time lines follow the build's", tail >= 0 && tail <= EditContext.EditLogMax,
+                  $"{x.BuildLogLines} build lines, {tail} after them");
+            Check("BT10: the build's lines are kept unchanged", x.Log.Take(x.BuildLogLines).SequenceEqual(head));
+            Check("BT10: the newest edit lines are kept (a body shape line among them)", x.Log.Skip(x.BuildLogLines).Any(l => l.StartsWith("body shape:", StringComparison.Ordinal)));
+        }
+        h.ReleaseBundles();
+    }
+
     // ================================================================ RunRender (graphics)
 
     public static void RunRender()
@@ -1076,14 +1107,6 @@ public static class MakerBodyTest
         return t;
     }
 
-    static double TimeOp(MakerEditTest.Node n, Func<OpResult> op, out OpResult res)
-    {
-        var t = Stopwatch.StartNew();
-        res = op();
-        n.Apply();
-        return t.Elapsed.TotalMilliseconds;
-    }
-
     /// <summary>and UB2–UB4, UB7 (edit mode, warm, medians). With -play the editor then enters play mode for the frame
     /// measurements of UB2 (throttled frames per second, PlayTiming; the runner needs -NoQuit).</summary>
     public static void RunTiming()
@@ -1206,7 +1229,6 @@ public static class MakerBodyTest
                         var rc = n.Real.LastEditFlush;
                         if (rc != null && rc.Mode == FlushMode.Normal) commit.Add(rc.Milliseconds);
                     }
-                    var lf = n.Real.LastEditFlush;
                     Info($"UB3 {what}: preview flush median {F(Median(prev))} ms ({prev.Count}), commit flush median {F(Median(commit))} ms ({commit.Count})");
                     Target($"UB3 preview flush of a {what}", Median(prev), tPrev);
                     Target($"UB3 commit flush after a {what}", Median(commit), tCommit);

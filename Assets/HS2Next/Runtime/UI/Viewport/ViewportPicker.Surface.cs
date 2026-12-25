@@ -25,6 +25,11 @@ namespace HS2Next.UI.Viewport
         public const int MaxSurfaceTests = 32;
         const float AcrossMargin = 1e-3f;
         static float[] acrossX, acrossY;
+        // the mesh data of the renderer under test, reused from one test to the next (main thread only); every read is inside the SurfaceOf or Raycast call that filled it
+        static readonly List<Vector3> pickVerts = new List<Vector3>();
+        static readonly List<int> pickTris = new List<int>(), subTris = new List<int>();
+        static readonly List<Vector2> pickUv = new List<Vector2>();
+        static readonly List<Material> pickMats = new List<Material>();
         /// <summary>Time of the last surface pick (ms).</summary>
         public double LastSurfaceMs { get; private set; }
 
@@ -127,11 +132,11 @@ namespace HS2Next.UI.Viewport
                 mesh = mf.sharedMesh;
                 m = r.transform.localToWorldMatrix;
             }
-            Vector3[] v;
-            int[] tris;
-            try { v = mesh.vertices; tris = mesh.triangles; }
+            var v = pickVerts;
+            var tris = pickTris;
+            try { ReadMesh(mesh); }
             catch (Exception) { return false; }
-            if (v == null || v.Length == 0 || tris == null || tris.Length == 0) return false;
+            if (v.Count == 0 || tris.Count == 0) return false;
             readable = true;
             var inv = m.inverse;
             var o = inv.MultiplyPoint3x4(ray.origin);
@@ -141,7 +146,7 @@ namespace HS2Next.UI.Viewport
             int found = -1;
             var px = acrossX;
             var py = acrossY;
-            for (int i = 0; i + 2 < tris.Length; i += 3)
+            for (int i = 0; i + 2 < tris.Count; i += 3)
             {
                 int ia = tris[i], ib = tris[i + 1], ic = tris[i + 2];
                 float xa = px[ia], xb = px[ib], xc = px[ic];
@@ -168,10 +173,11 @@ namespace HS2Next.UI.Viewport
             pick.Slot = SlotOf(mesh, found / 3, r);
             pick.Precise = false;
             pick.Uv = default;
-            Vector2[] uv = null;
-            try { uv = mesh.uv; }
-            catch (Exception) { uv = null; }
-            if (uv != null && uv.Length == v.Length)
+            var uv = pickUv;
+            bool hasUv;
+            try { mesh.GetUVs(0, uv); hasUv = uv.Count == v.Count; }
+            catch (Exception) { hasUv = false; }
+            if (hasUv)
             {
                 pick.Uv = uv[a] * (1 - bu - bw) + uv[b] * bu + uv[c] * bw;
                 pick.Precise = true;
@@ -181,14 +187,30 @@ namespace HS2Next.UI.Viewport
             return true;
         }
 
+        /// <summary>Fills <see cref="pickVerts"/> with the vertices of <paramref name="mesh"/> and <see cref="pickTris"/> with its triangles: the submeshes' triangles in
+        /// submesh order with the base vertex applied, as the mesh's whole triangle list holds them. Throws as the mesh's accessors do.</summary>
+        static void ReadMesh(Mesh mesh)
+        {
+            mesh.GetVertices(pickVerts);
+            pickTris.Clear();
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                var topology = mesh.GetTopology(s);
+                if (topology != MeshTopology.Triangles && topology != MeshTopology.Quads) continue;
+                mesh.GetTriangles(subTris, s, true);
+                pickTris.AddRange(subTris);
+            }
+        }
+
         /// <summary>The vertices' places across the ray, in <see cref="acrossX"/> and <see cref="acrossY"/>: a triangle with all three corners on one side of the ray cannot be hit, so
         /// the exact test runs on the few that are left. The margin keeps a triangle that rounding alone would put on one side.</summary>
-        static void Across(Vector3[] v, Vector3 o, Vector3 dir)
+        static void Across(List<Vector3> v, Vector3 o, Vector3 dir)
         {
-            if (acrossX == null || acrossX.Length < v.Length)
+            int count = v.Count;
+            if (acrossX == null || acrossX.Length < count)
             {
-                acrossX = new float[v.Length];
-                acrossY = new float[v.Length];
+                acrossX = new float[count];
+                acrossY = new float[count];
             }
             var d = dir.normalized;
             var a = Vector3.Cross(d, Mathf.Abs(d.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
@@ -196,9 +218,10 @@ namespace HS2Next.UI.Viewport
             float ax = a.x, ay = a.y, az = a.z, bx = b.x, by = b.y, bz = b.z, ox = o.x, oy = o.y, oz = o.z;
             var px = acrossX;
             var py = acrossY;
-            for (int i = 0; i < v.Length; i++)
+            for (int i = 0; i < count; i++)
             {
-                float x = v[i].x - ox, y = v[i].y - oy, z = v[i].z - oz;
+                var vi = v[i];
+                float x = vi.x - ox, y = vi.y - oy, z = vi.z - oz;
                 px[i] = x * ax + y * ay + z * az;
                 py[i] = x * bx + y * by + z * bz;
             }
@@ -212,7 +235,10 @@ namespace HS2Next.UI.Viewport
                 first += (int)(mesh.GetIndexCount(s) / 3);
                 if (triangle < first) { slot = s; break; }
             }
-            return Mathf.Clamp(slot, 0, Mathf.Max(0, r.sharedMaterials.Length - 1));   // submeshes beyond the slots draw with the last one
+            r.GetSharedMaterials(pickMats);
+            int slots = pickMats.Count;
+            pickMats.Clear();   // holds no material past the call
+            return Mathf.Clamp(slot, 0, Mathf.Max(0, slots - 1));   // submeshes beyond the slots draw with the last one
         }
 
         static Transform NearestBone(SkinnedMeshRenderer s, Vector3 p)

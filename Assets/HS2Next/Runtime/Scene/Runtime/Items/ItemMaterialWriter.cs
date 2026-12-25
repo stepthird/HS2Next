@@ -17,8 +17,8 @@
 //                   _EmissionStrength, _LightCancel — each only when the ORIGINAL shader declares it (light cancel: no item
 //                   shader does, T3)
 //                d  entry with an isGlass slot: isGlass slots → _Color4 if the original shader declares it, else _Color if
-//                   declared; HS2's colour write into the Range properties _Metallic4 / _Glossiness4 is reproduced only
-//                   when GlassMetallicColorWrite is set (T4, R1's Q5)
+//                   declared; HS2's colour write into the Range properties _Metallic4 / _Glossiness4 is not reproduced
+//                   (no effect, T4, R1's Q5)
 //              a slot beyond the MaterialInfo list is skipped; a null renderer entry is skipped (item.nullRenderer);
 //              materials of generic fallback targets (URP/Lit; R2's Q10 table) get _Color → _BaseColor (rgb, the
 //              material's alpha kept), _Glossiness → _Smoothness, _EmissionColor with the keyword _EMISSION (on when the
@@ -37,9 +37,6 @@ namespace HS2Next.Scenes.Runtime
 {
     public sealed class ItemMaterialWriter
     {
-        /// <summary>T4 (Q5): reproduce HS2's SetColor of the glass colour into _Metallic4 / _Glossiness4.</summary>
-        public static bool GlassMetallicColorWrite = false;
-
         public const string FallbackShader = "Universal Render Pipeline/Lit";
 
         public sealed class Slot
@@ -293,12 +290,6 @@ namespace HS2Next.Scenes.Runtime
                             var g = UnityObjects.C(s.Colors[3].Main);
                             if (slot.HasColor4) { m.SetColor("_Color4", g); n++; }
                             else if (slot.HasColor) { SetColor(slot, "_Color", g); n++; }
-                            if (GlassMetallicColorWrite)
-                            {
-                                m.SetColor("_Metallic4", g);
-                                m.SetColor("_Glossiness4", g);
-                                n += 2;
-                            }
                         }
                     }
                 }

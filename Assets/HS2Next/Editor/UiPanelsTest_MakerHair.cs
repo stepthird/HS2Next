@@ -21,7 +21,8 @@
 //   UH5 / UH8 on a 37-bundle mod hair (Roy12.Mila#69): the bundle list build, the markers' hit test per frame, the drag
 //     frame (op + flush); UH5: the back style list (≈ 990 rows) scrolled with thumbnails loading (after the census guard
 //     records of UH7);
-//   male (HERO107): Front with auto off shows under / gloss but no top colour (the prefab has none).
+//   male (HERO107): Front with auto off shows under / gloss but no top colour (the prefab has none);
+//   7.4a: favourites on the Front style list, none on the mesh pattern list (UiPanelsTest_PartFavorites.cs: PF1-PF16, PK1-PK8).
 // Characters: the SFW targets of Tools/targets.json; thumbnails are drawn by the grid and counted, never viewed; hair values
 // are numbers only. Queued thumbnails are waited for before item swaps (the 4.2 W-1 rule of thumb).
 // Run alone: & Tools\unity_batch.ps1 -Method UiPanelsTest.Run -NoQuit -MethodArgs @('-only','MH')
@@ -142,8 +143,6 @@ public static partial class UiPanelsTest
         return a == null ? new Vector2(-1e6f, -1e6f) : new Vector2((float)a[0], (float)a[1]);
     }
 
-    static float MhC(Vec3 v, int a) => a == 0 ? v.X : a == 1 ? v.Y : v.Z;
-
     /// <summary>The view camera on the correction transforms of part k (front of the character).</summary>
     static IEnumerator MhFrame(Ctx c, string id, int k)
     {
@@ -162,7 +161,7 @@ public static partial class UiPanelsTest
     static IEnumerator MakerHairGroup(Ctx c)
     {
         var ui = c.Ui;
-        PartSelector.Part = 0;
+        PartSelectorState.Hair.Part = 0;
         ui.Options.Set(HairBundleList.HandlesOption, true);
         var tool0 = ui.Tool;
         yield return NewScene(c);
@@ -205,7 +204,7 @@ public static partial class UiPanelsTest
         c.Check(secs.SequenceEqual(wantSecs), "sections in order: options, part, back style / colour / decoration / bundles / mesh, the bone adjustments (" + string.Join(", ", secs) + ")");
         var sel = tab.HairParts;
         var partBtns = Enumerable.Range(0, 4).Select(k => MfQ<Button>(tab, "hair-part-" + MhP(k))).ToList();
-        c.Check(sel != null && partBtns.All(b => b != null) && sel.Buttons.Index == 0 && PartSelector.Part == 0,
+        c.Check(sel != null && partBtns.All(b => b != null) && sel.Buttons.Index == 0 && PartSelectorState.Hair.Part == 0,
             "the part selector «後ろ髪 · 前髪 · 横髪 · エクステ» (hair-part-back … option) shows Back");
         c.Check(sel != null && !sel.IsNone(0) && !sel.IsNone(1) && sel.IsNone(2) && sel.IsNone(3), "side / extension (none rows) dimmed, back / front not");
         var toggles = new[] { "editor.sameSetting", "editor.autoSetting", "editor.ctrlTogether" }.Select(p => MfQ<MakerToggleRow>(tab, "field-" + HairRoot + p)).ToList();
@@ -533,6 +532,16 @@ public static partial class UiPanelsTest
             yield return MhWaitRows(c, tab, f, 1, () => MhRowShown(tab, "front.mesh.color"), 5);
             c.Check(MhRowShown(tab, "front.mesh.color") && MhPart(c, f, 1).Mesh.Item == "illusion.hs2#10", "undo shows them again (pattern 10)");
         }
+
+        // ---------------------------------------------------------------- favourites (7.4a): the Front style list; none on the mesh list
+        {
+            var meshList = MfQ<PartList>(tab, "field-" + HairRoot + "front.mesh.item");
+            c.Check(meshList != null && !meshList.Favoritable && meshList.Q<Button>("partlist-favorites") == null && !meshList.FavoritesOnly,
+                "hair: PFm the mesh pattern list (306) has no favourites and no ★ button");
+            yield return PfCheck(c, MfQ<PartList>(tab, "field-" + HairRoot + "front.item"), "hair", MfQ<PartList>(tab.HairGroups[0], "field-" + HairRoot + "back.item"));
+            yield return PfKeep(c, MfQ<PartList>(tab, "field-" + HairRoot + "front.item"), "hair");
+            yield return MhSettle(c, tab);
+        }
         sel.Select(0);
         yield return PlayModeHarness.WaitFrames(3);
 
@@ -653,7 +662,7 @@ public static partial class UiPanelsTest
 
         yield return MfUndoTo(c, u00);
         ui.Tool = tool0;
-        PartSelector.Part = 0;
+        PartSelectorState.Hair.Part = 0;
         ui.Options.Set(HairBundleList.HandlesOption, true);
     }
 
@@ -663,6 +672,7 @@ public static partial class UiPanelsTest
     {
         var grid = pl.Grid;
         int rows = Math.Max(1, (pl.Items.Count + Math.Max(1, grid.Columns) - 1) / Math.Max(1, grid.Columns));
+        grid.RecordBindMs = true;
         int binds0 = grid.BindMs.Count;
         var frames = new List<double>();
         int step = Math.Max(1, MakerThumbList.ExpandedRows);
@@ -675,6 +685,7 @@ public static partial class UiPanelsTest
         }
         for (int i = 0; i < 30; i++) { yield return null; frames.Add(Time.unscaledDeltaTime * 1000.0); }
         var binds = grid.BindMs.Skip(binds0).ToList();
+        grid.RecordBindMs = false;
         double perCell = binds.Count > 0 ? binds.Average() / Math.Max(1, grid.Columns) : double.NaN;
         c.Info($"UH5 {what}: {frames.Count} frames, frame median {Median(frames):0.0} ms, p95 {Pct(frames, 0.95):0.0}, max {frames.DefaultIfEmpty(0).Max():0.0}; row binds {binds.Count}, median {Median(binds):0.000} ms per grid row ({grid.Columns} cells, {perCell:0.000} ms per cell)");
         if (Pct(frames, 0.95) > 20) c.Warning($"UH5 {what}: p95 frame {Pct(frames, 0.95):0.0} ms above 20 ms (Editor batch play frame times include the harness)");

@@ -173,6 +173,13 @@ public static class ShapeMapTest
             ShapeEngine.FaceMapOverride = null;
             gd.UnloadAll();
         }
+        // a run over named sets that compared none of them (missing measurement files or a mistyped -set) is a FAIL;
+        // -set all keeps skipping the sets without files
+        if (set != "all" && allow != null && ran == 0)
+        {
+            fails++;
+            rep.AppendLine($"-- no named set was compared ({string.Join("+", sets)}): FAIL (missing measurement files or a mistyped -set)");
+        }
         rep.AppendLine($"   RESULT {label}: {ran} sets, {fails} FAIL, {allowed} known difference{(allowed == 1 ? "" : "s")} allowed");
         var runs = Path.Combine(OutDir, "runs");
         Directory.CreateDirectory(runs);

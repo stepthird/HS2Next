@@ -335,8 +335,10 @@ namespace HS2Next.Scenes.Runtime
             if (stainId != null && stain == null) return OpResult.NotFound("no stain " + stainId, "name");
             if (stainMember && stain == null) return OpResult.NotFound("the character has no current stain", "name");
             if (stainMember && stain.Kept) return WetKeptStain(stain, "name");
-            var before = stain == null ? null : block.Clone().Find(stain.Id);
-            var reach = block.Clone().Targets;
+            // the document's block equals the copy until the copy is edited, and an edit replaces it rather than changing it
+            var doc = WetBlock(nodeId);
+            var before = stain == null ? null : doc.Find(stain.Id);
+            var reach = doc.Targets;
             // a fixed floor chosen with no height takes the floor of now
             float present = floor && built ? part.FloorEdit(nodeId, block.Clone(), out _) - block.Floor.AppliedOffset : 0f;
             bool wasFixed = block.Floor.AppliedMode == WetFloorValues.ModeFixed, origin = false, other = false, floorChanged = false;
@@ -397,7 +399,7 @@ namespace HS2Next.Scenes.Runtime
             var stain = stainId != null ? block.Find(stainId) : block.CurrentStain;
             if (stain == null) return OpResult.NotFound("the character has no current stain", "name");
             if (stain.Kept) return WetKeptStain(stain, "name");
-            var before = block.Clone().Find(stain.Id);
+            var before = st.Wet.Find(stain.Id);
             string wrong = WetEdits.Set(block, stain, path, value, out bool changed);
             if (wrong != null) return OpResult.BadArgs("values." + name, null, wrong);
             if (!changed) return OpResult.NothingToDo();

@@ -1,17 +1,31 @@
 // The wide screen-space mosaic (method (b), option render.mosaicWide). Drawn by
 // MosaicWideFeature / MosaicWidePass (Runtime/Rendering/Passes) after post-processing and the depth of field. Every
-// coordinate below is a render-target pixel as SV_Position gives it (the mask is drawn with the camera's render-into-texture
-// projection, so the mask, the camera colour and the CPU's anchors share one pixel grid). Up to four groups (characters),
-// group g in channel g of the mask, each with its block B (pixels) and its grid anchor (pixels):
-//   9-12 Mask     DrawRenderer of a member with the camera's own view-projection _HS2MWViewProj (jitter included) and the
-//                 member's depth placement (HS2NextMosaicDepth.hlsl: the same position and constant offset), depth-tested
+// coordinate below is a render-target pixel as SV_Position gives it (the mask is drawn with UNITY_MATRIX_VP as
+// cmd.SetViewProjectionMatrices sets it for a bound render texture, so the mask, the camera colour and the CPU's anchors share
+// one pixel grid). Up to four groups (characters), group g in channel g of the mask, each with its block B (pixels) and its grid
+// anchor (pixels):
+//   Seeds (73f, the owner's decision of 2026-11-11: the wide mosaic follows what is visible): the 3D members (the genital meshes)
+//                 are drawn into _HS2MWMask, the members on the body's surface (o_mnpa, o_mnpb) into _HS2MWMaskS: passes 13-16 write
+//                 0.5 on every pixel of the member (no depth test), the visible passes 1 (every mask pass blends by max); every visible-pixel
+//                 fragment is dropped where _HS2MWLayer (the opacity of the character's blended layers over it, MosaicLayerPass) is at
+//                 least _HS2MWLayerTheta (0.75)
+//   9-12 Mask     DrawRenderer of a member with the camera's view-projection UNITY_MATRIX_VP (the pass sets it with
+//                 cmd.SetViewProjectionMatrices from the inputs URP's camera setup uses; jitter included) and the member's depth
+//                 placement (HS2NextMosaicDepth.hlsl: the same position and constant offset), depth-tested
 //                 LEqual against the camera's depth buffer (ZWrite off): writes 1 into channel g (pass 9 + g) exactly
 //                 where the member won the depth test in the frame - nothing under clothes, an arm or the body
 //   0-3 Mask      the same for a multisampled camera (its depth buffer cannot be attached here): the member's eye depth
 //                 against the camera depth texture with a 0.002 % + 0.0005 tolerance
-//   4 Quarter     the full-resolution mask reduced 4 x 4 -> 1 by max (RGBA8)
-//   5 Occupancy   per group at block resolution (R8): 1 when a quarter texel overlapping the block's pixel rectangle holds
-//                 the group
+//   13-16 Foot    a surface member's every pixel (ZTest Always, both faces as the masks) into _HS2MWMaskS, channel g, value 0.5
+//   4 Quarter     _HS2MWMask and _HS2MWMaskS reduced 4 x 4 -> 1 by max (RGBA8, two targets; the pass draws only the groups' rectangles)
+//   5 Occupancy   per group at block resolution (R8): 1 when a quarter texel overlapping the block's pixel rectangle holds a
+//                 3D member of the group; else, when one holds a surface member, 1 when the block's visible surface-member
+//                 pixels are at least _HS2MWSeedK (0.25) of its surface-member pixels (counted over the block's own pixels).
+//                 The scan covers at most 128 x 128 quarter texels (512 x 512 px) for the 3D members and 256 x 256 px for
+//                 the surface-member count, from the block's low corner; a larger block (only at extreme close-ups or large
+//                 captures) is judged from that part and relies on the two-block dilation from its neighbours
+//   17 Layer      the opacity of the blended layers: 1 - the largest channel of (_HS2MWLayerW - _HS2MWLayerB), the same layers
+//                 drawn over white and over black (MosaicLayerPass)
 //   6 Dilate      per group at block resolution: the occupancy grown by two blocks (every block within 1.5 blocks of a
 //                 covered pixel is covered; conservative)
 //   7 Mean        per group at block resolution (RGBA16F): the mean of 4 x 4 bilinear samples of the camera colour over the
@@ -27,8 +41,7 @@ Shader "HS2Next/Hidden/HS2MosaicWide"
         #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
         #include "HS2NextMosaicDepth.hlsl"
 
-        // mask (globals set by the pass for DrawRenderer)
-        float4x4 _HS2MWViewProj;
+        // mask (globals set by the pass for DrawRenderer; the clip position from UNITY_MATRIX_VP)
         float4x4 _HS2MWView;
         TEXTURE2D(_HS2MWDepth);
         float4 _HS2MWSize;          // render width, height, 1 / width, 1 / height
@@ -37,6 +50,12 @@ Shader "HS2Next/Hidden/HS2MosaicWide"
         TEXTURE2D(_HS2MWMask);
         TEXTURE2D(_HS2MWQuarter);
         TEXTURE2D(_HS2MWOcc);
+        TEXTURE2D(_HS2MWMaskS);
+        TEXTURE2D(_HS2MWQuarterF);
+        TEXTURE2D(_HS2MWLayer);
+        TEXTURE2D(_HS2MWLayerB);
+        TEXTURE2D(_HS2MWLayerW);
+        float _HS2MWSeedK, _HS2MWLayerTheta;
         float4 _HS2MWGroup;         // B, anchor x, anchor y, channel
         float4 _HS2MWGrid;          // first block index x, y, blocks x, y
         float _HS2MWCount, _HS2MWDebug;
@@ -53,7 +72,7 @@ Shader "HS2Next/Hidden/HS2MosaicWide"
         {
             MaskV o;
             float4 w = float4(HS2MosaicPositionWS(a.pos.xyz, a.n), 1.0);
-            o.pos = mul(_HS2MWViewProj, w);
+            o.pos = TransformWorldToHClip(w.xyz);
             o.eye = -mul(_HS2MWView, w).z;
             return o;
         }
@@ -77,26 +96,46 @@ Shader "HS2Next/Hidden/HS2MosaicWide"
             return i.eye <= scene * 1.00002 + 0.0005 ? 1.0 : 0.0;
         }
 
-        half4 MaskFragR(MaskV i) : SV_Target { clip(MaskVisible(i) - 0.5); return half4(1, 0, 0, 0); }
-        half4 MaskFragG(MaskV i) : SV_Target { clip(MaskVisible(i) - 0.5); return half4(0, 1, 0, 0); }
-        half4 MaskFragB(MaskV i) : SV_Target { clip(MaskVisible(i) - 0.5); return half4(0, 0, 1, 0); }
-        half4 MaskFragA(MaskV i) : SV_Target { clip(MaskVisible(i) - 0.5); return half4(0, 0, 0, 1); }
-        half4 MaskDepthFragR(MaskV i) : SV_Target { return half4(1, 0, 0, 0); }
-        half4 MaskDepthFragG(MaskV i) : SV_Target { return half4(0, 1, 0, 0); }
-        half4 MaskDepthFragB(MaskV i) : SV_Target { return half4(0, 0, 1, 0); }
-        half4 MaskDepthFragA(MaskV i) : SV_Target { return half4(0, 0, 0, 1); }
+        // 1 where the character's blended layers over the pixel are opaque enough to hide it (no seed there)
+        float LayerOpaque(MaskV i)
+        {
+            int2 p = (int2)i.pos.xy;
+            return LOAD_TEXTURE2D(_HS2MWLayer, p).r >= _HS2MWLayerTheta ? 1.0 : 0.0;
+        }
+
+        half4 MaskFragR(MaskV i) : SV_Target { clip(MaskVisible(i) - 0.5); clip(0.5 - LayerOpaque(i)); return half4(1, 0, 0, 0); }
+        half4 MaskFragG(MaskV i) : SV_Target { clip(MaskVisible(i) - 0.5); clip(0.5 - LayerOpaque(i)); return half4(0, 1, 0, 0); }
+        half4 MaskFragB(MaskV i) : SV_Target { clip(MaskVisible(i) - 0.5); clip(0.5 - LayerOpaque(i)); return half4(0, 0, 1, 0); }
+        half4 MaskFragA(MaskV i) : SV_Target { clip(MaskVisible(i) - 0.5); clip(0.5 - LayerOpaque(i)); return half4(0, 0, 0, 1); }
+        half4 MaskDepthFragR(MaskV i) : SV_Target { clip(0.5 - LayerOpaque(i)); return half4(1, 0, 0, 0); }
+        half4 MaskDepthFragG(MaskV i) : SV_Target { clip(0.5 - LayerOpaque(i)); return half4(0, 1, 0, 0); }
+        half4 MaskDepthFragB(MaskV i) : SV_Target { clip(0.5 - LayerOpaque(i)); return half4(0, 0, 1, 0); }
+        half4 MaskDepthFragA(MaskV i) : SV_Target { clip(0.5 - LayerOpaque(i)); return half4(0, 0, 0, 1); }
+        half4 FootFragR(MaskV i) : SV_Target { return half4(0.5, 0, 0, 0); }
+        half4 FootFragG(MaskV i) : SV_Target { return half4(0, 0.5, 0, 0); }
+        half4 FootFragB(MaskV i) : SV_Target { return half4(0, 0, 0.5, 0); }
+        half4 FootFragA(MaskV i) : SV_Target { return half4(0, 0, 0, 0.5); }
 
         // ---------------------------------------------------------------- reductions
-        half4 FragQuarter(Varyings i) : SV_Target
+        struct QuarterOut { half4 m : SV_Target0; half4 f : SV_Target1; };
+
+        QuarterOut FragQuarter(Varyings i)
         {
             int2 q = (int2)i.positionCS.xy;
             int2 maxP = (int2)_HS2MWSize.xy - 1;
-            half4 m = 0;
+            QuarterOut o;
+            o.m = 0; o.f = 0;
             [unroll] for (int y = 0; y < 4; y++)
                 [unroll] for (int x = 0; x < 4; x++)
-                    m = max(m, LOAD_TEXTURE2D(_HS2MWMask, min(q * 4 + int2(x, y), maxP)));
-            return m;
+                {
+                    int2 p = min(q * 4 + int2(x, y), maxP);
+                    o.m = max(o.m, LOAD_TEXTURE2D(_HS2MWMask, p));
+                    o.f = max(o.f, LOAD_TEXTURE2D(_HS2MWMaskS, p));
+                }
+            return o;
         }
+
+        half Channel(half4 m, int c) { return c == 0 ? m.r : c == 1 ? m.g : c == 2 ? m.b : m.a; }
 
         // The pixel rectangle [lo, hi) of block texel t of a group (clamped to the frame).
         void BlockRect(int2 t, float4 group, float4 grid, out float2 lo, out float2 hi)
@@ -114,16 +153,34 @@ Shader "HS2Next/Hidden/HS2MosaicWide"
             BlockRect((int2)i.positionCS.xy, _HS2MWGroup, _HS2MWGrid, lo, hi);
             if (any(hi <= lo)) return 0;
             int2 q0 = (int2)floor(lo / 4.0), q1 = (int2)floor((hi - 1.0) / 4.0);
-            q1 = min(q1, q0 + 127);
+            q1 = min(q1, q0 + 127);   // scan cap 512 x 512 px (header)
             int c = (int)_HS2MWGroup.w;
+            bool surface = false;
             [loop] for (int y = q0.y; y <= q1.y; y++)
                 [loop] for (int x = q0.x; x <= q1.x; x++)
                 {
-                    half4 m = LOAD_TEXTURE2D(_HS2MWQuarter, int2(x, y));
-                    half v = c == 0 ? m.r : c == 1 ? m.g : c == 2 ? m.b : m.a;
-                    if (v > 0.5) return 1;
+                    if (Channel(LOAD_TEXTURE2D(_HS2MWQuarter, int2(x, y)), c) > 0.5) return 1;
+                    if (Channel(LOAD_TEXTURE2D(_HS2MWQuarterF, int2(x, y)), c) > 0.25) surface = true;
                 }
-            return 0;
+            if (!surface) return 0;
+            // the surface members: the block's own pixels (centres in [lo, hi)), visible against all
+            int2 p0 = (int2)ceil(lo - 0.5), p1 = min((int2)ceil(hi - 0.5) - 1, p0 + 255);   // count cap 256 x 256 px (header)
+            float seen = 0, all = 0;
+            [loop] for (int py = p0.y; py <= p1.y; py++)
+                [loop] for (int px = p0.x; px <= p1.x; px++)
+                {
+                    half v = Channel(LOAD_TEXTURE2D(_HS2MWMaskS, int2(px, py)), c);
+                    seen += v > 0.75 ? 1 : 0;
+                    all += v > 0.25 ? 1 : 0;
+                }
+            return seen > 0.5 && seen >= _HS2MWSeedK * all ? 1 : 0;
+        }
+
+        half4 FragLayer(Varyings i) : SV_Target
+        {
+            int2 p = (int2)i.positionCS.xy;
+            half3 d = LOAD_TEXTURE2D(_HS2MWLayerW, p).rgb - LOAD_TEXTURE2D(_HS2MWLayerB, p).rgb;
+            return half4(saturate(1.0 - max(d.r, max(d.g, d.b))), 0, 0, 1);
         }
 
         half4 FragDilate(Varyings i) : SV_Target
@@ -188,19 +245,19 @@ Shader "HS2Next/Hidden/HS2MosaicWide"
         Tags { "RenderType"="Opaque" "RenderPipeline"="UniversalPipeline" }
         ZWrite Off ZTest Always Cull Off
 
-        Pass { Name "MaskR" Tags { "LightMode"="HS2NextFullscreen" } ColorMask R Cull Off HLSLPROGRAM
+        Pass { Name "MaskR" Tags { "LightMode"="HS2NextFullscreen" } ColorMask R BlendOp Max Blend One One Cull Off HLSLPROGRAM
             #pragma vertex MaskVert
             #pragma fragment MaskFragR
             ENDHLSL }
-        Pass { Name "MaskG" Tags { "LightMode"="HS2NextFullscreen" } ColorMask G Cull Off HLSLPROGRAM
+        Pass { Name "MaskG" Tags { "LightMode"="HS2NextFullscreen" } ColorMask G BlendOp Max Blend One One Cull Off HLSLPROGRAM
             #pragma vertex MaskVert
             #pragma fragment MaskFragG
             ENDHLSL }
-        Pass { Name "MaskB" Tags { "LightMode"="HS2NextFullscreen" } ColorMask B Cull Off HLSLPROGRAM
+        Pass { Name "MaskB" Tags { "LightMode"="HS2NextFullscreen" } ColorMask B BlendOp Max Blend One One Cull Off HLSLPROGRAM
             #pragma vertex MaskVert
             #pragma fragment MaskFragB
             ENDHLSL }
-        Pass { Name "MaskA" Tags { "LightMode"="HS2NextFullscreen" } ColorMask A Cull Off HLSLPROGRAM
+        Pass { Name "MaskA" Tags { "LightMode"="HS2NextFullscreen" } ColorMask A BlendOp Max Blend One One Cull Off HLSLPROGRAM
             #pragma vertex MaskVert
             #pragma fragment MaskFragA
             ENDHLSL }
@@ -220,25 +277,45 @@ Shader "HS2Next/Hidden/HS2MosaicWide"
             #pragma vertex Vert
             #pragma fragment FragMean
             ENDHLSL }
-        Pass { Name "Composite" HLSLPROGRAM
+        Pass { Name "Composite" Tags { "LightMode"="HS2NextFullscreen" } HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment FragComposite
             ENDHLSL }
-        Pass { Name "MaskDepthR" Tags { "LightMode"="HS2NextFullscreen" } ColorMask R Cull Off ZTest LEqual ZWrite Off Offset 0, -1 HLSLPROGRAM
+        Pass { Name "MaskDepthR" Tags { "LightMode"="HS2NextFullscreen" } ColorMask R BlendOp Max Blend One One Cull Off ZTest LEqual ZWrite Off Offset 0, -1 HLSLPROGRAM
             #pragma vertex MaskVert
             #pragma fragment MaskDepthFragR
             ENDHLSL }
-        Pass { Name "MaskDepthG" Tags { "LightMode"="HS2NextFullscreen" } ColorMask G Cull Off ZTest LEqual ZWrite Off Offset 0, -1 HLSLPROGRAM
+        Pass { Name "MaskDepthG" Tags { "LightMode"="HS2NextFullscreen" } ColorMask G BlendOp Max Blend One One Cull Off ZTest LEqual ZWrite Off Offset 0, -1 HLSLPROGRAM
             #pragma vertex MaskVert
             #pragma fragment MaskDepthFragG
             ENDHLSL }
-        Pass { Name "MaskDepthB" Tags { "LightMode"="HS2NextFullscreen" } ColorMask B Cull Off ZTest LEqual ZWrite Off Offset 0, -1 HLSLPROGRAM
+        Pass { Name "MaskDepthB" Tags { "LightMode"="HS2NextFullscreen" } ColorMask B BlendOp Max Blend One One Cull Off ZTest LEqual ZWrite Off Offset 0, -1 HLSLPROGRAM
             #pragma vertex MaskVert
             #pragma fragment MaskDepthFragB
             ENDHLSL }
-        Pass { Name "MaskDepthA" Tags { "LightMode"="HS2NextFullscreen" } ColorMask A Cull Off ZTest LEqual ZWrite Off Offset 0, -1 HLSLPROGRAM
+        Pass { Name "MaskDepthA" Tags { "LightMode"="HS2NextFullscreen" } ColorMask A BlendOp Max Blend One One Cull Off ZTest LEqual ZWrite Off Offset 0, -1 HLSLPROGRAM
             #pragma vertex MaskVert
             #pragma fragment MaskDepthFragA
+            ENDHLSL }
+        Pass { Name "FootR" Tags { "LightMode"="HS2NextFullscreen" } ColorMask R BlendOp Max Blend One One Cull Off ZTest Always ZWrite Off HLSLPROGRAM
+            #pragma vertex MaskVert
+            #pragma fragment FootFragR
+            ENDHLSL }
+        Pass { Name "FootG" Tags { "LightMode"="HS2NextFullscreen" } ColorMask G BlendOp Max Blend One One Cull Off ZTest Always ZWrite Off HLSLPROGRAM
+            #pragma vertex MaskVert
+            #pragma fragment FootFragG
+            ENDHLSL }
+        Pass { Name "FootB" Tags { "LightMode"="HS2NextFullscreen" } ColorMask B BlendOp Max Blend One One Cull Off ZTest Always ZWrite Off HLSLPROGRAM
+            #pragma vertex MaskVert
+            #pragma fragment FootFragB
+            ENDHLSL }
+        Pass { Name "FootA" Tags { "LightMode"="HS2NextFullscreen" } ColorMask A BlendOp Max Blend One One Cull Off ZTest Always ZWrite Off HLSLPROGRAM
+            #pragma vertex MaskVert
+            #pragma fragment FootFragA
+            ENDHLSL }
+        Pass { Name "Layer" Tags { "LightMode"="HS2NextFullscreen" } HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment FragLayer
             ENDHLSL }
     }
 }

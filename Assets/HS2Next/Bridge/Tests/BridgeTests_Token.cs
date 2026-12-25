@@ -22,21 +22,29 @@ namespace HS2Next.Bridge.Tests
             using (var s = Kit.NewServer(o => o.RequireToken = true))
             {
                 string tok = s.Token;
+                var refusals = new List<string>();
                 t.Check(tok != null && Regex.IsMatch(tok, "^[0-9a-f]{32}$"), "a random token: 32 lower-case hex digits");
                 foreach (var body in new[] { "{\"cmd\":\"ping\"}", "", "{\"cmd\":\"bridge.version\"}" })
                 {
                     var r = Http.Post(s.Port, body);
+                    refusals.Add(r.Body ?? "");
                     t.Equal(401, r.Status, "no token -> 401: " + (body.Length == 0 ? "(empty body = ping)" : body));
                     t.Equal(Refusal, (r.Body ?? "").Trim(), "the 401 is the documented plain text");
                     t.Check(r.Headers.TryGetValue("Content-Type", out var ct) && ct.StartsWith("text/plain"), "the 401 is text/plain");
                 }
                 var wrong = Http.Post(s.Port, "{\"cmd\":\"ping\"}", new Dictionary<string, string> { [BridgeProtocol.TokenHeader] = tok.Substring(0, 31) + (tok[31] == '0' ? "1" : "0") });
                 t.Equal(401, wrong.Status, "a wrong token (last digit) -> 401");
+                refusals.Add(wrong.Body ?? "");
                 var ok = Http.Post(s.Port, "{\"cmd\":\"ping\"}", new Dictionary<string, string> { [BridgeProtocol.TokenHeader] = tok });
                 t.Check(ok.Status == 200 && Kit.Ok(ok.Json), "the right token -> the reply");
                 var browser = Http.Post(s.Port, "{\"cmd\":\"ping\"}", new Dictionary<string, string> { [BridgeProtocol.TokenHeader] = tok, ["Origin"] = "http://evil.example" });
                 t.Equal(403, browser.Status, "a browser request with the right token is still 403 first");
-                t.Check(!Regex.IsMatch(Refusal, @"[A-Za-z]:[\\/]|[\\/](?:Users|home)[\\/]", RegexOptions.IgnoreCase), "the refusal names no path");
+                // the refusals as received (not the constant), with the pattern's control: it finds a made-up path
+                var pathRx = new Regex(@"[A-Za-z]:[\\/]|[\\/](?:Users|home)[\\/]", RegexOptions.IgnoreCase);
+                bool control = pathRx.IsMatch("unauthorized: see " + "Z" + ":/data/token") && pathRx.IsMatch("unauthorized: see /home/someone/token");
+                var named = refusals.FindAll(b => pathRx.IsMatch(b));
+                t.Check(control && refusals.Count == 4 && named.Count == 0,
+                    "the refusals name no path (" + refusals.Count + " bodies read" + (named.Count > 0 ? ", one names a path: " + named[0] : "") + "; the pattern finds a made-up path: " + control + ")");
             }
 
             // the token file: written before endpoint.json, a new value at each start, kept after stop
@@ -126,9 +134,19 @@ namespace HS2Next.Bridge.Tests
                 { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
                 using (var p = Process.Start(psi))
                 {
-                    p.StandardOutput.ReadToEnd();
-                    p.StandardError.ReadToEnd();
-                    if (!p.WaitForExit(10000) || p.ExitCode != 0) { t.Check(false, "icacls /save exit " + (p.HasExited ? p.ExitCode.ToString() : "timeout")); return null; }
+                    // drain both pipes asynchronously so that the 10 s limit applies to icacls itself
+                    p.OutputDataReceived += (s, e) => { };
+                    p.ErrorDataReceived += (s, e) => { };
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                    if (!p.WaitForExit(10000))
+                    {
+                        try { p.Kill(); } catch (Exception) { }
+                        t.Check(false, "icacls /save exit timeout");
+                        return null;
+                    }
+                    p.WaitForExit();   // lets the asynchronous readers finish
+                    if (p.ExitCode != 0) { t.Check(false, "icacls /save exit " + p.ExitCode); return null; }
                 }
                 string text = File.ReadAllText(Path.GetFullPath(save), Encoding.Unicode);
                 int i = text.IndexOf("D:", StringComparison.Ordinal);

@@ -37,12 +37,12 @@ namespace HS2Next.Chara.Ext
         public static void ApplyOverlay(RenderTexture target, Texture overlay, bool overrideTarget, int mode)
         {
             if (!HasGpu || !target) return;
+            var m = Mat;
             var d = target.descriptor;
             d.useMipMap = false; d.autoGenerateMips = false; d.msaaSamples = 1; d.depthBufferBits = 0;
             var tmp = RenderTexture.GetTemporary(d);
             if (SystemInfo.copyTextureSupport != CopyTextureSupport.None) Graphics.CopyTexture(target, 0, 0, tmp, 0, 0);
             else Graphics.Blit(target, tmp);
-            var m = Mat;
             bool linear = mode == ModeLinearAlpha;
             m.SetTexture("_Overlay", overlay ? overlay : Texture2D.blackTexture);
             m.SetFloat("_Override", overrideTarget ? 1 : 0);
@@ -92,18 +92,21 @@ namespace HS2Next.Chara.Ext
             int drawn = 0;
             Texture src = main ? main : Texture2D.whiteTexture;   // Create/skin color: _MainTex default white
             RenderTexture tmp = null;
-            if (under != null && under.Count > 0)
+            try
             {
-                if (HasGpu)
+                if (under != null && under.Count > 0)
                 {
-                    tmp = RenderTexture.GetTemporary(src.width, src.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-                    Graphics.Blit(src, tmp);
+                    if (HasGpu)
+                    {
+                        tmp = RenderTexture.GetTemporary(src.width, src.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+                        Graphics.Blit(src, tmp);
+                    }
+                    foreach (var l in under) if (WithLayer(l, t => ApplyOverlay(tmp, t, false, ModeDefault))) drawn++;
+                    if (tmp) src = tmp;
                 }
-                foreach (var l in under) if (WithLayer(l, t => ApplyOverlay(tmp, t, false, ModeDefault))) drawn++;
-                if (tmp) src = tmp;
+                Graphics.Blit(src, rt, pass, 0);
             }
-            Graphics.Blit(src, rt, pass, 0);
-            if (tmp) RenderTexture.ReleaseTemporary(tmp);
+            finally { if (tmp) RenderTexture.ReleaseTemporary(tmp); }
             if (over != null)
                 foreach (var l in over) if (WithLayer(l, t => ApplyOverlay(rt, t, false, ModeDefault))) drawn++;
             return drawn;

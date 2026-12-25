@@ -148,8 +148,6 @@ namespace HS2Next.UI.Panels.Maker
         /// <summary>Why rows got the error tile: "no columns", "no bundle", "no asset", "load threw", "png unreadable".</summary>
         public readonly Dictionary<string, int> FailReasons = new Dictionary<string, int>(StringComparer.Ordinal);
         public int Pending => waiting.Count + inFlight.Count + opening.Count + checking.Count + disk.Pending;
-        /// <summary>Header reads in flight (before the asset load).</summary>
-        public int HeaderChecksInFlight => checking.Count;
         /// <summary>UnityWebRequests of the disk loader in flight, and loose reads in flight (4.2; quit checks).</summary>
         public int DiskInFlight => disk.InFlight;
         public int LooseInFlight { get { int n = 0; foreach (var s in inFlight) if (s.Loose != null) n++; return n; } }
@@ -217,7 +215,8 @@ namespace HS2Next.UI.Panels.Maker
         public void Update(double budgetMs = 2)
         {
             if (stopped) return;   // released for the quit: nothing is scheduled any more
-            var sw = Stopwatch.StartNew();
+            long start = Stopwatch.GetTimestamp();
+            double Ms() => (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
             catalog.PumpOpens();
             for (int i = opening.Count - 1; i >= 0; i--)
             {
@@ -242,7 +241,7 @@ namespace HS2Next.UI.Panels.Maker
                 if (s.Owners.Count == 0 && s.Texture == null) { DropUnstarted(s); continue; }   // nobody shows it any more
                 if (HeaderAllows(s, e, h)) StartLoad(s, e);
             }
-            while (inFlight.Count + opening.Count < MaxInFlight && waiting.Count > 0 && sw.Elapsed.TotalMilliseconds < budgetMs)
+            while (inFlight.Count + opening.Count < MaxInFlight && waiting.Count > 0 && Ms() < budgetMs)
             {
                 var s = waiting.Dequeue();
                 s.Queued = false;
@@ -250,7 +249,7 @@ namespace HS2Next.UI.Panels.Maker
                 if (s.Owners.Count == 0) { s.Latency = null; continue; }   // nobody shows it any more
                 Start(s);
             }
-            for (int i = inFlight.Count - 1; i >= 0 && sw.Elapsed.TotalMilliseconds < budgetMs; i--)
+            for (int i = inFlight.Count - 1; i >= 0 && Ms() < budgetMs; i--)
             {
                 var s = inFlight[i];
                 if (s.Loose != null)
@@ -265,7 +264,7 @@ namespace HS2Next.UI.Panels.Maker
                     s.LooseTexture = true;
                     Accept(s, lt, false);
                     AcceptMs.Add(tl.Elapsed.TotalMilliseconds);
-                    if (WriteDisk && s.DiskPath != null && !File.Exists(s.DiskPath)) WritePng(s.DiskPath, lt);
+                    if (WriteDisk && ReferenceEquals(s.Texture, lt) && s.DiskPath != null && !File.Exists(s.DiskPath)) WritePng(s.DiskPath, lt);
                     continue;
                 }
                 if (!s.Request.isDone) continue;
@@ -285,15 +284,17 @@ namespace HS2Next.UI.Panels.Maker
                     // a 2018 texture with m_MipCount 0 (the guard's bad-mip case): never shown, recorded like a guard incident
                     BadMipRejected++;
                     RecordBad(catalog.GetEntry(s.Category, s.Key), s.Column, tex);
+                    // the bundle stays open on purpose: unloading it right after the load of a texture with no mip risks
+                    // closing the archive under a pending upload; the catalog closes it at the quit
                     s.Bundle = null;
                     Fail(s, "bad mips");
                     continue;
                 }
                 Accept(s, tex, false);
                 AcceptMs.Add(t0.Elapsed.TotalMilliseconds);
-                if (WriteDisk && s.DiskPath != null && !File.Exists(s.DiskPath)) WritePng(s.DiskPath, tex);
+                if (WriteDisk && ReferenceEquals(s.Texture, tex) && s.DiskPath != null && !File.Exists(s.DiskPath)) WritePng(s.DiskPath, tex);
             }
-            disk.Update(Math.Max(0.5, budgetMs - sw.Elapsed.TotalMilliseconds));
+            disk.Update(Math.Max(0.5, budgetMs - Ms()));
         }
 
         void Start(Slot s)
@@ -395,7 +396,7 @@ namespace HS2Next.UI.Panels.Maker
             catch (Exception) { req = null; }
             Note(t0.Elapsed.TotalMilliseconds, e);
             s.HeaderFile = null;
-            if (req == null) { Fail(s, "no bundle"); return; }
+            if (req == null) { var b = s.Bundle; s.Bundle = null; UnloadIfUnused(b); Fail(s, "no bundle"); return; }
             if (HeaderCheck && checkedFile != null && s.Bundle && catalog.BundleFileOf(s.Bundle) is BundleFileRef now && now.Key != checkedFile.Key)
                 UnityEngine.Debug.LogWarning("[thumbs] the bundle changed between the header check and the load: " + checkedFile.Key + " -> " + now.Key);
             s.Request = req;
@@ -426,7 +427,7 @@ namespace HS2Next.UI.Panels.Maker
         // True when the texture may be loaded; false: refused (error tile, logged once, recorded in the guard's list).
         bool HeaderAllows(Slot s, ListEntry e, BundleTextureHeaders h)
         {
-            if (e == null) { Fail(s, "no columns"); return false; }
+            if (e == null) { var b0 = s.Bundle; s.Bundle = null; s.HeaderFile = null; UnloadIfUnused(b0); Fail(s, "no columns"); return false; }
             string name = e[s.Column];
             TextureHeader th = default;
             string defect;
@@ -499,6 +500,7 @@ namespace HS2Next.UI.Panels.Maker
         void ReadDisk_Fallback(Slot s)
         {
             try { if (s.DiskPath != null) File.Delete(s.DiskPath); } catch (Exception) { }
+            if (s.DiskPath != null) disk.Forget(s.DiskPath);   // the disk loader's failed slot would refuse the rewritten PNG
             FailReasons.TryGetValue("png unreadable", out int n);
             FailReasons["png unreadable"] = n + 1;
             var e = catalog.GetEntry(s.Category, s.Key);
@@ -683,11 +685,13 @@ namespace HS2Next.UI.Panels.Maker
         void WritePng(string path, Texture src)
         {
             RenderTexture rt = null;
+            bool counted = false;
             try
             {
                 rt = RenderTexture.GetTemporary(DiskSize, DiskSize, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
                 Graphics.Blit(src, rt);
                 lock (diskLock) diskWritesPending++;
+                counted = true;
                 var target = rt;
                 AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32, r =>
                 {
@@ -710,8 +714,13 @@ namespace HS2Next.UI.Panels.Maker
                     });
                 });
                 rt = null;
+                counted = false;   // the read-back callback takes the count back from here on
             }
-            catch (Exception) { if (rt != null) RenderTexture.ReleaseTemporary(rt); }
+            catch (Exception)
+            {
+                if (rt != null) RenderTexture.ReleaseTemporary(rt);
+                if (counted) lock (diskLock) diskWritesPending--;
+            }
         }
 
         /// <summary>Drops every texture no cell shows (and unloads thumbnail-only bundles that held only those).</summary>
@@ -726,7 +735,9 @@ namespace HS2Next.UI.Panels.Maker
             }
         }
 
-        /// <summary>Drops every texture and request (thumbnail-only bundles are unloaded).</summary>
+        /// <summary>Drops every texture and request. A thumbnail-only bundle of a dropped texture is unloaded; the bundles of
+        /// loads, opens and header reads still in flight (and unloads deferred for them) are left to the catalog, which keeps
+        /// them under its thumbnail ledger and closes them at the quit.</summary>
         public void Clear()
         {
             foreach (var s in slots.Values) s.Owners.Clear();

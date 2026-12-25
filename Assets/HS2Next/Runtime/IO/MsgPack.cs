@@ -1,6 +1,8 @@
 // Minimal MessagePack reader producing plain objects:
 // null, bool, long, ulong, float, double, string, byte[], List<object>, Dictionary<object, object>,
 // and MsgPackExt for ext values (type code + payload; e.g. LZ4 type 99, see HS2Next.Data.Ext.NestedMsgPack).
+// Nesting is limited to 64 levels and every length or count to the bytes left; malformed input raises FormatException
+// (or IndexOutOfRangeException when a fixed-size value is cut off at the end of the data).
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -11,13 +13,18 @@ namespace HS2Next.IO
     {
         public static object Read(byte[] data) { int p = 0; return Read(data, ref p); }
 
-        public static object Read(byte[] d, ref int p)
+        const int MaxDepth = 64;
+
+        public static object Read(byte[] d, ref int p) => Read(d, ref p, 0);
+
+        static object Read(byte[] d, ref int p, int depth)
         {
+            if (depth > MaxDepth) throw new FormatException($"msgpack: nesting deeper than {MaxDepth} at {p}");
             byte b = d[p++];
             if (b <= 0x7f) return (long)b;
             if (b >= 0xe0) return (long)(sbyte)b;
-            if ((b & 0xf0) == 0x80) return Map(d, ref p, b & 0x0f);
-            if ((b & 0xf0) == 0x90) return Arr(d, ref p, b & 0x0f);
+            if ((b & 0xf0) == 0x80) return Map(d, ref p, b & 0x0f, depth);
+            if ((b & 0xf0) == 0x90) return Arr(d, ref p, b & 0x0f, depth);
             if ((b & 0xe0) == 0xa0) return Str(d, ref p, b & 0x1f);
             switch (b)
             {
@@ -48,31 +55,34 @@ namespace HS2Next.IO
                 case 0xd9: return Str(d, ref p, d[p++]);
                 case 0xda: return Str(d, ref p, U16(d, ref p));
                 case 0xdb: return Str(d, ref p, (int)U32(d, ref p));
-                case 0xdc: return Arr(d, ref p, U16(d, ref p));
-                case 0xdd: return Arr(d, ref p, (int)U32(d, ref p));
-                case 0xde: return Map(d, ref p, U16(d, ref p));
-                case 0xdf: return Map(d, ref p, (int)U32(d, ref p));
+                case 0xdc: return Arr(d, ref p, U16(d, ref p), depth);
+                case 0xdd: return Arr(d, ref p, (int)U32(d, ref p), depth);
+                case 0xde: return Map(d, ref p, U16(d, ref p), depth);
+                case 0xdf: return Map(d, ref p, (int)U32(d, ref p), depth);
             }
             throw new FormatException($"msgpack: unknown byte 0x{b:x2} at {p - 1}");
         }
 
         /// <summary>Advances <paramref name="p"/> past one value without building objects.</summary>
-        public static void Skip(byte[] d, ref int p)
+        public static void Skip(byte[] d, ref int p) => Skip(d, ref p, 0);
+
+        static void Skip(byte[] d, ref int p, int depth)
         {
+            if (depth > MaxDepth) throw new FormatException($"msgpack: nesting deeper than {MaxDepth} at {p}");
             byte b = d[p++];
             if (b <= 0x7f || b >= 0xe0) return;
-            if ((b & 0xf0) == 0x80) { SkipN(d, ref p, 2 * (b & 0x0f)); return; }
-            if ((b & 0xf0) == 0x90) { SkipN(d, ref p, b & 0x0f); return; }
-            if ((b & 0xe0) == 0xa0) { p += b & 0x1f; return; }
+            if ((b & 0xf0) == 0x80) { SkipN(d, ref p, 2 * (b & 0x0f), depth); return; }
+            if ((b & 0xf0) == 0x90) { SkipN(d, ref p, b & 0x0f, depth); return; }
+            if ((b & 0xe0) == 0xa0) { Advance(d, ref p, 0, b & 0x1f); return; }
             switch (b)
             {
                 case 0xc0: case 0xc2: case 0xc3: return;
-                case 0xc4: case 0xd9: p += 1 + d[p]; return;
-                case 0xc5: case 0xda: p += 2 + U16(d, p); return;
-                case 0xc6: case 0xdb: p += 4 + (int)U32(d, p); return;
-                case 0xc7: p += 2 + d[p]; return;
-                case 0xc8: p += 3 + U16(d, p); return;
-                case 0xc9: p += 5 + (int)U32(d, p); return;
+                case 0xc4: case 0xd9: Advance(d, ref p, 1, d[p]); return;
+                case 0xc5: case 0xda: Advance(d, ref p, 2, U16(d, p)); return;
+                case 0xc6: case 0xdb: Advance(d, ref p, 4, U32(d, p)); return;
+                case 0xc7: Advance(d, ref p, 2, d[p]); return;
+                case 0xc8: Advance(d, ref p, 3, U16(d, p)); return;
+                case 0xc9: Advance(d, ref p, 5, U32(d, p)); return;
                 case 0xca: p += 4; return;
                 case 0xcb: p += 8; return;
                 case 0xcc: case 0xd0: p += 1; return;
@@ -84,15 +94,28 @@ namespace HS2Next.IO
                 case 0xd6: p += 5; return;
                 case 0xd7: p += 9; return;
                 case 0xd8: p += 17; return;
-                case 0xdc: { int n = U16(d, p); p += 2; SkipN(d, ref p, n); return; }
-                case 0xdd: { int n = (int)U32(d, p); p += 4; SkipN(d, ref p, n); return; }
-                case 0xde: { int n = U16(d, p); p += 2; SkipN(d, ref p, 2 * n); return; }
-                case 0xdf: { int n = (int)U32(d, p); p += 4; SkipN(d, ref p, 2 * n); return; }
+                case 0xdc: { int n = U16(d, p); p += 2; SkipN(d, ref p, n, depth); return; }
+                case 0xdd: { long n = U32(d, p); p += 4; SkipN(d, ref p, n, depth); return; }
+                case 0xde: { int n = U16(d, p); p += 2; SkipN(d, ref p, 2 * n, depth); return; }
+                case 0xdf: { long n = U32(d, p); p += 4; SkipN(d, ref p, 2 * n, depth); return; }
             }
             throw new FormatException($"msgpack: unknown byte 0x{b:x2} at {p - 1}");
         }
 
-        static void SkipN(byte[] d, ref int p, int n) { for (int i = 0; i < n; i++) Skip(d, ref p); }
+        // Moves past a header of `hdr` bytes and a payload of `n` bytes; a payload past the end of the data is a format error.
+        static void Advance(byte[] d, ref int p, int hdr, long n)
+        {
+            p += hdr;
+            if (n < 0 || n > d.Length - p) throw new FormatException($"msgpack: length {n} past the end at {p}");
+            p += (int)n;
+        }
+
+        // Skips n values one level deeper; each takes at least one byte, so a count beyond the bytes left is a format error.
+        static void SkipN(byte[] d, ref int p, long n, int depth)
+        {
+            if (n > d.Length - p) throw new FormatException($"msgpack: {n} values past the end at {p}");
+            for (long i = 0; i < n; i++) Skip(d, ref p, depth + 1);
+        }
         static int U16(byte[] d, int p) => (d[p] << 8) | d[p + 1];
         static uint U32(byte[] d, int p) => ((uint)d[p] << 24) | ((uint)d[p + 1] << 16) | ((uint)d[p + 2] << 8) | d[p + 3];
         static MsgPackExt Ext(byte[] d, ref int p, int n) { sbyte t = (sbyte)d[p++]; return new MsgPackExt(t, Bin(d, ref p, n)); }
@@ -106,13 +129,26 @@ namespace HS2Next.IO
         }
         static int U16(byte[] d, ref int p) { int v = (d[p] << 8) | d[p + 1]; p += 2; return v; }
         static uint U32(byte[] d, ref int p) { uint v = ((uint)d[p] << 24) | ((uint)d[p + 1] << 16) | ((uint)d[p + 2] << 8) | d[p + 3]; p += 4; return v; }
-        static string Str(byte[] d, ref int p, int n) { var s = Encoding.UTF8.GetString(d, p, n); p += n; return s; }
-        static byte[] Bin(byte[] d, ref int p, int n) { var r = new byte[n]; Buffer.BlockCopy(d, p, r, 0, n); p += n; return r; }
-        static List<object> Arr(byte[] d, ref int p, int n) { var l = new List<object>(n); for (int i = 0; i < n; i++) l.Add(Read(d, ref p)); return l; }
-        static Dictionary<object, object> Map(byte[] d, ref int p, int n)
+        static void CheckLength(byte[] d, int p, int n)
         {
+            if (n < 0 || n > d.Length - p) throw new FormatException($"msgpack: length {n} past the end at {p}");
+        }
+        static string Str(byte[] d, ref int p, int n) { CheckLength(d, p, n); var s = Encoding.UTF8.GetString(d, p, n); p += n; return s; }
+        static byte[] Bin(byte[] d, ref int p, int n) { CheckLength(d, p, n); var r = new byte[n]; Buffer.BlockCopy(d, p, r, 0, n); p += n; return r; }
+        // Each element takes at least one byte (a map entry two), so a count beyond the bytes left is a format error and is
+        // rejected before anything is allocated; elements, keys and values are read one level deeper.
+        static List<object> Arr(byte[] d, ref int p, int n, int depth)
+        {
+            if (n < 0 || n > d.Length - p) throw new FormatException($"msgpack: {n} values past the end at {p}");
+            var l = new List<object>(n);
+            for (int i = 0; i < n; i++) l.Add(Read(d, ref p, depth + 1));
+            return l;
+        }
+        static Dictionary<object, object> Map(byte[] d, ref int p, int n, int depth)
+        {
+            if (n < 0 || n > (d.Length - p) / 2) throw new FormatException($"msgpack: {n} entries past the end at {p}");
             var m = new Dictionary<object, object>(n);
-            for (int i = 0; i < n; i++) { var k = Read(d, ref p); m[k ?? "<nil>"] = Read(d, ref p); }
+            for (int i = 0; i < n; i++) { var k = Read(d, ref p, depth + 1); m[k ?? "<nil>"] = Read(d, ref p, depth + 1); }
             return m;
         }
     }
@@ -148,18 +184,6 @@ namespace HS2Next.IO
         public static bool Bool(this object o, bool def = false) => o is bool b ? b : def;
         public static string Str(this object o, string def = null) => o as string ?? def;
         public static IEnumerable<object> Items(this object o) => o as List<object> ?? (IEnumerable<object>)Array.Empty<object>();
-        public static UnityEngine.Color Color(this object o)
-        {
-            var l = o as List<object>;
-            if (l == null || l.Count < 3) return UnityEngine.Color.white;
-            return new UnityEngine.Color(l[0].Float(), l[1].Float(), l[2].Float(), l.Count > 3 ? l[3].Float() : 1);
-        }
-        public static UnityEngine.Vector4 Vec4(this object o)
-        {
-            var l = o as List<object>;
-            if (l == null) return UnityEngine.Vector4.zero;
-            return new UnityEngine.Vector4(l.Count > 0 ? l[0].Float() : 0, l.Count > 1 ? l[1].Float() : 0, l.Count > 2 ? l[2].Float() : 0, l.Count > 3 ? l[3].Float() : 0);
-        }
         public static float[] Floats(this object o)
         {
             var l = o as List<object>;

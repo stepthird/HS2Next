@@ -62,13 +62,14 @@ namespace HS2Next.Bridge
                 string stem = seg.IndexOf('.') >= 0 ? seg.Substring(0, seg.IndexOf('.')) : seg;
                 foreach (var d in Devices) if (string.Equals(stem.TrimEnd(' '), d, StringComparison.OrdinalIgnoreCase)) throw Denied(relativePath, arg, "a device name");
             }
+            // combine with the separator: a drive root is kept as "D:", and "D:" + "x" would be relative to drive D's current folder
+            string rootWithSep = Root + Path.DirectorySeparatorChar;
             string full;
-            try { full = Path.GetFullPath(Path.Combine(Root, p.Replace('/', Path.DirectorySeparatorChar))); }
+            try { full = Path.GetFullPath(Path.Combine(rootWithSep, p.Replace('/', Path.DirectorySeparatorChar))); }
             catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException)
             {
                 throw Denied(relativePath, arg, e.Message);
             }
-            string rootWithSep = Root + Path.DirectorySeparatorChar;
             if (!full.StartsWith(rootWithSep, StringComparison.OrdinalIgnoreCase)) throw Denied(relativePath, arg, "outside the output folder");
             return full;
         }

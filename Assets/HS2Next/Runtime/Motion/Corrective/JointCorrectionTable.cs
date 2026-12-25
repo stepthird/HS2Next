@@ -75,13 +75,6 @@ namespace HS2Next.Motion.Corrective
         /// <summary>The fixed row -> category list the game assigns after parsing. Rows beyond it keep the file's column 0.</summary>
         public static readonly int[] CategoryOfRow = { 0, 0, 4, 0, 0, 0, 0, 1, 1, 5, 1, 1, 1, 1, 6, 6, 6, 2, 2, 6, 7, 7, 7, 3, 3, 7 };
 
-        /// <summary>Descriptive category names (the in-game captions are unverified).</summary>
-        public static readonly string[] CategoryNames =
-        {
-            "left upper arm / elbow / wrist", "right upper arm / elbow / wrist", "left knee", "right knee",
-            "left forearm twist", "right forearm twist", "left thigh / buttock", "right thigh / buttock",
-        };
-
         /// <summary>Bundle and asset of the table. Both sexes use the female asset in Studio.</summary>
         public const string Bundle = "list/expression.unity3d", FemaleAsset = "cf_expression", MaleAsset = "cm_expression";
 

@@ -26,7 +26,8 @@ Usage:
   python -I Tools/shape_fit.py [--data DIR] [--out DIR] [--sets female_body,female_face,...]
                                [--card-female PNG] [--card-male PNG] [--game-root DIR]
 Defaults: data <repo>/Cache/shapemeasure, out <repo>/Tools/survey/shape, game root from
-Config/settings.local.json (hs2Root), cards as in the Unity tests (BR-Chan; first male card).
+Config/settings.local.json (hs2Root), cards as in the Unity tests (BR-Chan; first male card); head ids
+from <data>/meta.json (the measured cards) when present, else from the cards.
 Outputs: shape_body_map.fitted.txt, shape_face_map.fitted.txt, [shape_face_map_male.fitted.txt],
 [shape_body_map.approx.txt / shape_face_map.approx.txt: fitted rows + approximations of the unexplained
 channels], shape_remaps.fitted.txt (per-set slider value remaps), fit_report.md.
@@ -67,7 +68,7 @@ def game_root_from_settings():
     for name in ("settings.local.json", "settings.json"):
         p = os.path.join(REPO, "Config", name)
         if os.path.exists(p):
-            with open(p, encoding="utf-8") as f:
+            with open(p, encoding="utf-8-sig") as f:
                 s = json.load(f)
             r = s.get("hs2Root") or ""
             if r:
@@ -178,8 +179,9 @@ def default_cards(game_root):
     return female, (males[0][1] if males else None)
 
 
-def load_shape_data(gd, set_name, card):
-    """(keys, info rows, description) for a set, as CharaAssembler loads them."""
+def load_shape_data(gd, set_name, card, head=None):
+    """(keys, info rows, description) for a set, as CharaAssembler loads them. A face set uses `head` when it is
+    given (the measured character's head id), else the card's."""
     cs = gd.text_assets("list/customshape.unity3d")
     sex, part = set_name.split("_")
     if part == "body":
@@ -187,7 +189,7 @@ def load_shape_data(gd, set_name, card):
         return parse_keys(cs["cf_anmShapeBody"]), parse_info(cs["cf_custombody"].decode("utf-8")), \
             "keys cf_anmShapeBody, info cf_custombody"
     cat = 210 if sex == "female" else 110
-    head = card_head_id(card) if card else (1 if sex == "female" else 0)
+    head = head if head is not None else (card_head_id(card) if card else (1 if sex == "female" else 0))
     e = gd.list_entry(cat, head)
     if e is None:
         raise SystemExit(f"{set_name}: head {head} (category {cat}) is not a vanilla list row")
@@ -1491,7 +1493,8 @@ class SetFit:
                 self.remaps[s] = best
             if len(tried) > 1:
                 self.remap_trials[s] = [(float(sc), str(h)) for sc, h in tried[:6]] + [(-1, f"of {len(chans)} channels")]
-            self.log(f"  slider {s}: {len(chans)} channels, identity failures {sc_id:.0f}, chosen {best}", flush=True) if not best.is_id or special else None
+            if not best.is_id or special:
+                self.log(f"  slider {s}: {len(chans)} channels, identity failures {sc_id:.0f}, chosen {best}")
 
     def run(self):
         t0 = time.time()
@@ -1710,6 +1713,15 @@ def main():
     gd = GameData(root)
     cf, cm = default_cards(root)
     cards = {"female": a.card_female or cf, "male": a.card_male or cm}
+    heads = {}
+    mp = os.path.join(a.data, "meta.json")
+    if os.path.isfile(mp):
+        with open(mp, encoding="utf-8") as f:
+            meta = json.load(f)
+        for sex, explicit in (("female", a.card_female), ("male", a.card_male)):
+            if not explicit and (meta.get(sex) or {}).get("headId") is not None:
+                heads[sex] = int(meta[sex]["headId"])
+        print(f"head ids from {mp}: {heads}", flush=True)
     tol = {"pos": a.tol_pos, "scl": a.tol_scl, "rot": a.tol_rot}
     os.makedirs(a.out, exist_ok=True)
     fits = {}
@@ -1720,7 +1732,7 @@ def main():
         if not meas.ok:
             log(f"{name}: no measurement files, skipped")
             continue
-        keys, info, desc = load_shape_data(gd, name, cards[name.split("_")[0]])
+        keys, info, desc = load_shape_data(gd, name, cards[name.split("_")[0]], heads.get(name.split("_")[0]))
         srcm = SrcModel(keys, info)
         sf = SetFit(name, meas, srcm, desc, tol, log)
         log(f"{name}: {meas.N} samples, {len(meas.data)} bones; fitting")

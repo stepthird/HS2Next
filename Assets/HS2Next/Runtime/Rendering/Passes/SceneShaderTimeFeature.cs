@@ -36,11 +36,6 @@ namespace HS2Next
         /// <summary>Which cameras take the scene time (R11 default All).</summary>
         public static SceneShaderTimeScope Scope = SceneShaderTimeScope.All;
 
-        /// <summary>Cameras whose render overrode the time (tests, diagnostics).</summary>
-        public static int AppliedCount { get; internal set; }
-        /// <summary>The last time written (seconds), NaN before the first.</summary>
-        public static float LastTime { get; internal set; } = float.NaN;
-
         public static string ScopeName(SceneShaderTimeScope s) => s == SceneShaderTimeScope.All ? "all" : s == SceneShaderTimeScope.Captures ? "captures" : "off";
 
         public static bool TryParseScope(string s, out SceneShaderTimeScope scope)
@@ -68,7 +63,7 @@ namespace HS2Next
         /// <summary>"asset" (the renderer asset has the feature), "runtime" (added by Install), "none".</summary>
         public static string Installed => feature ? (runtimeFeature ? "runtime" : "asset") : "none";
 
-        /// <summary>Adds a run-time feature to every renderer of the active URP asset that has none (idempotent).</summary>
+        /// <summary>Adds a run-time feature to the active URP asset's first (default) renderer when it has none (idempotent).</summary>
         public static string Install()
         {
             if (!(GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset asset) || asset.rendererDataList.Length == 0) return "no URP renderer";
@@ -126,8 +121,6 @@ namespace HS2Next
             renderer.EnqueuePass(shadows);
             renderer.EnqueuePass(afterShadows);
             renderer.EnqueuePass(afterPrepasses);
-            SceneShaderTime.AppliedCount++;
-            SceneShaderTime.LastTime = t;
         }
     }
 

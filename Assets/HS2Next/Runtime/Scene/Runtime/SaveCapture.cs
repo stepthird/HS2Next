@@ -128,19 +128,13 @@ namespace HS2Next.Scenes.Runtime
 
         static void CollectItem(ItemRealization it, List<(string, string, object, Action)> writes)
         {
-            if (it.Motion is ItemMotion m)
-            {
-                var a = m.Animation;
-                if (a == null || !a.Advanced) return;
-                float at = a.NormalizedTime;
-                if (float.IsNaN(at) || float.IsInfinity(at)) return;
-                writes.Add((it.NodeId, "item.anime.time", at, a.MarkApplied));
-                return;
-            }
-            // no item motion (handlers not registered): the item Animator's own time
-            float t = it.CurrentAnimeTime();
-            if (float.IsNaN(t) || t == it.appliedAnimeTime) return;
-            writes.Add((it.NodeId, "item.anime.time", t, () => it.appliedAnimeTime = t));
+            // an item without motion has its Animator disabled: nothing advanced
+            if (!(it.Motion is ItemMotion m)) return;
+            var a = m.Animation;
+            if (a == null || !a.Advanced) return;
+            float at = a.NormalizedTime;
+            if (float.IsNaN(at) || float.IsInfinity(at)) return;
+            writes.Add((it.NodeId, "item.anime.time", at, a.MarkApplied));
         }
     }
 }

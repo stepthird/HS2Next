@@ -26,9 +26,6 @@ namespace HS2Next.Scenes.Runtime
         public bool Suspended { get; private set; }
         /// <summary>fk.enabled as last read.</summary>
         public bool Enabled { get; private set; }
-        public float HipsOffset { get; private set; }
-        /// <summary>fk.hipsPosition as last read (3.4), or null.</summary>
-        public Vector3? HipsPosition { get; private set; }
         public readonly List<string> Log = new List<string>();
 
         readonly CharaMotion motion;
@@ -104,7 +101,6 @@ namespace HS2Next.Scenes.Runtime
             if (fk == null) return;
             ReadValues(fk);
             UpdateApplied(fk, build);
-            UpdateHips(fk);
             WriteNow();
         }
 
@@ -182,9 +178,7 @@ namespace HS2Next.Scenes.Runtime
         /// </summary>
         internal void UpdateHips(CharaFkState fk)
         {
-            HipsOffset = fk.HipsOffset;
             Vector3? pos = fk.HipsPosition.HasValue ? new Vector3(fk.HipsPosition.Value.X, fk.HipsPosition.Value.Y, fk.HipsPosition.Value.Z) : (Vector3?)null;
-            HipsPosition = pos;
             bool offset = FkOptions.HipsOffset && fk.HipsOffset != 0f;
             bool active = fk.Enabled && fk.Groups != null && fk.Groups.Body && (pos.HasValue || offset);
             Hips.SetActive(active, FkOptions.HipsOffset ? fk.HipsOffset : 0f, pos);

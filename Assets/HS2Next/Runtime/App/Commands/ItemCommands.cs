@@ -46,7 +46,7 @@ namespace HS2Next.App.Commands
                 .Arg("props", ArgTypes.ArrayOf(ArgTypes.String), "extra property names to report")
                 .Arg("slotsOnly", ArgTypes.Bool, "only slots with a MaterialInfo flag", defaultValue: false)
                 .Arg("allProps", ArgTypes.Bool, "props holds every property the shader declares, in chara.edit.materials' forms", defaultValue: false)
-                .Return("renderers", ArgTypes.ArrayOf(ArgTypes.Object), "{path, type, enabled, hidden, active, slots: [{index, flags (letters 123abcEAG, \"\" unflagged MaterialInfo, null none), material, shaderOriginal, shader, fallback, queue, keywords (recorded originals, sorted), keywordsCurrent, props, textures, textureSize}]}")
+                .Return("renderers", ArgTypes.ArrayOf(ArgTypes.Object), "{path, key (the renderer address of item.materials.set / .items / .clear: \".\" for the instance, [k] on repeated siblings), type, enabled, hidden, active, slots: [{index, flags (letters 123abcEAG, \"\" unflagged MaterialInfo, null none), material, shaderOriginal, shader, fallback, queue, keywords (recorded originals, sorted), keywordsCurrent, props, textures, textureSize}]}")
                 .WithFlags(CommandFlags.ReadOnly).WithTimeout(60), Materials);
 
             CommandKit.Register(r, app, CommandKit.Spec("obj.visible", "Sets a node's own visibility (one undo entry \"Visibility\"); descendants follow as effective visibility.", "items")
@@ -58,7 +58,7 @@ namespace HS2Next.App.Commands
 
         // ------------------------------------------------------------ helpers
 
-        static TreeNode Item(CoreContext c, string arg, TreeNode n) => CommandKit.KeyKind.Item.Check(n, arg);
+        static TreeNode Item(string arg, TreeNode n) => CommandKit.KeyKind.Item.Check(n, arg);
 
         static double[] V4(Vec4 v) => new double[] { v.X, v.Y, v.Z, v.W };
         static List<object> L(bool[] a) { var l = new List<object>(); foreach (var x in a) l.Add(x); return l; }
@@ -67,7 +67,7 @@ namespace HS2Next.App.Commands
 
         static object State(CoreContext c)
         {
-            var n = Item(c, "key", CommandKit.Node(c, "key"));
+            var n = Item("key", CommandKit.Node(c, "key"));
             c.Runtime.ApplyNow();
             var st = n.State as ItemNodeState;
             var real = c.Runtime.FindItem(n.Id);
@@ -190,6 +190,7 @@ namespace HS2Next.App.Commands
                 string full = StudioOps.ItemPath(name);
                 if (full == null) throw CommandKit.BadArgs("set." + name, "an item-section path", "\"" + name + "\" is not a field path");
                 if (StudioOps.IsItemMaterialPath(full)) throw CommandKit.BadArgs("set." + name, "an item-section path", StudioOps.ItemMaterialRefusal);
+                if (StudioOps.IsItemBakePath(full)) throw CommandKit.BadArgs("set." + name, "an item-section path", StudioOps.ItemBakeRefusal);
                 string raw = set.RawJson(name);
                 foreach (var n in nodes)
                 {
@@ -216,7 +217,7 @@ namespace HS2Next.App.Commands
 
         static object Materials(CoreContext c)
         {
-            var n = Item(c, "key", CommandKit.Node(c, "key"));
+            var n = Item("key", CommandKit.Node(c, "key"));
             c.Runtime.ApplyNow();
             var real = c.Runtime.FindItem(n.Id);
             if (real == null || real.State != RealizationState.Built || real.InGraveyard || !real.Instance)
@@ -267,7 +268,8 @@ namespace HS2Next.App.Commands
                         .With("props", props).With("textures", texs).With("textureSize", sizes));
                 }
                 if (slotsOnly && slots.Count == 0) continue;
-                list.Add(new BridgeReply().With("path", e.Path).With("type", e.Renderer.GetType().Name).With("enabled", e.Renderer.enabled)
+                list.Add(new BridgeReply().With("path", e.Path).With("key", ItemMaterialEdits.PathIn(real.Instance.transform, e.Renderer.transform))
+                    .With("type", e.Renderer.GetType().Name).With("enabled", e.Renderer.enabled)
                     .With("hidden", e.Renderer.forceRenderingOff).With("active", e.Renderer.gameObject.activeInHierarchy).With("slots", slots));
             }
             return new BridgeReply().With("renderers", list);

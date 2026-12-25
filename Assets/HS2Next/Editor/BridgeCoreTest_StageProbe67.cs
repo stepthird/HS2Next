@@ -5,7 +5,6 @@
 // the fault threshold, a disable and an enable. Every row that compares counts prints the count that shows the stage ran.
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using HS2Next.Api.Unity;
@@ -68,7 +67,7 @@ public static partial class BridgeCoreTest
         var r = rt.FindChara(key);
         c.Check(CharaStageHost.Of(rt) == null, "C48: a scene that adds no stage has no host", rt.Parts.Count + " parts");
         var guard = new PluginGuard(StGuid, l => plugin.Add(l), 100000);
-        var s = new PluginEngineServices(StGuid, guard, l => plugin.Add(l), l => plugin.Add(l), () => c.App?.Runtime, null);
+        var s = new PluginEngineServices(StGuid, guard, l => plugin.Add(l), () => c.App?.Runtime, null);
         var stages = s.Stages;
         c.Check(stages != null && ReferenceEquals(stages, s.Stages), "C48: Stages is never null and is one view", "");
         C48Args(c, stages, key);
@@ -152,8 +151,8 @@ public static partial class BridgeCoreTest
         C48Throw(c, m, stages, guard, key, rt);
         C48Probe(c, m, stages, key, host);
         C48Pass(c, r, stages, key, rt);
-        C48Delete(c, stages, host, s, key);
-        C48Scene(c, s, stages, log);
+        C48Delete(c, stages, host, key);
+        C48Scene(c, stages);
         C48Plugin(c);
     }
 
@@ -244,7 +243,7 @@ public static partial class BridgeCoreTest
         // the threshold: the fault that reaches it unloads the plugin from inside the walk of the list
         var log = new List<string>();
         var g2 = new PluginGuard(StGuid + ".f", l => log.Add(l), 3);
-        var s2 = new PluginEngineServices(StGuid + ".f", g2, l => log.Add(l), l => log.Add(l), () => c.App?.Runtime, null);
+        var s2 = new PluginEngineServices(StGuid + ".f", g2, l => log.Add(l), () => c.App?.Runtime, null);
         g2.BecameFaulted += s2.Unload;
         var bad2 = new LogStage(433, "throws", null) { Throw = true };
         var next2 = new LogStage(434, "after", null);
@@ -299,7 +298,7 @@ public static partial class BridgeCoreTest
         e.Dispose();
     }
 
-    static void C48Delete(Ctx c, ICharaStages stages, CharaStageHost host, PluginEngineServices s, string key)
+    static void C48Delete(Ctx c, ICharaStages stages, CharaStageHost host, string key)
     {
         var rt = c.App.Runtime;
         var r = rt.FindChara(key);
@@ -332,7 +331,7 @@ public static partial class BridgeCoreTest
     }
 
     /// <summary>A load drops what the old scene had; a plugin adds again in SceneLoaded, before the character is built.</summary>
-    static void C48Scene(Ctx c, PluginEngineServices s, ICharaStages stages, List<string> log)
+    static void C48Scene(Ctx c, ICharaStages stages)
     {
         var rt = c.App.Runtime;
         var host = CharaStageHost.Of(rt);
@@ -341,7 +340,7 @@ public static partial class BridgeCoreTest
         rt.ApplyNow();
         var old = stages.Add(key, root => new LogStage(420, "old", null));
         c.Check(host.Count > 0 && host.Listening, "RY4: the entry is there before the save", "entries " + host.Count);
-        c.Ok(new { cmd = "scene.save", name = "c48_scene", overwrite = true }, "RY4: scene.save");
+        var saved = c.Ok(new { cmd = "scene.save", name = "c48_scene", overwrite = true }, "RY4: scene.save");
         int makes = 0;
         GameObject seen = null;
         IDisposable again = null;
@@ -353,6 +352,7 @@ public static partial class BridgeCoreTest
         c.App.Session.Events.Loaded += onLoaded;
         c.Ok(new { cmd = "scene.load", name = "c48_scene" }, "RY4: scene.load");
         c.App.Session.Events.Loaded -= onLoaded;
+        DropSavedScene(saved);
         rt.ApplyNow();
         var r = rt.FindChara(key);
         c.Check(r != null && makes == 1 && seen == r.Root && StOn(r.Motion, StFull("again")) && !StOn(r.Motion, StFull("old")),
@@ -367,28 +367,11 @@ public static partial class BridgeCoreTest
 
     // ---------------------------------------------------------------- the plugin as a plugin is
 
-    /// <summary>Builds and stages the stage probe alone into the C37 folder, as C46 does the tool probe.</summary>
-    static bool C48StageProbe(Ctx c)
-    {
-        string tool = Path.Combine(ContentSettings.ProjectRoot, "Tools", "plugins.ps1");
-        var psi = new ProcessStartInfo("pwsh", "-NoProfile -File \"" + tool + "\" -Build \"" + Path.Combine("Tests", "Plugins", "StageProbe") + "\" -Stage \"" + C37Dir + "\"")
-        {
-            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = ContentSettings.ProjectRoot,
-        };
-        using (var p = Process.Start(psi))
-        {
-            string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-            bool exited = p.WaitForExit(300000);
-            return c.Check(exited && p.ExitCode == 0, "C48: the stage probe is built and staged", Ctx.Short(o));
-        }
-    }
-
     static JObject C48Entry(Ctx c) => (c.Call(new { cmd = "plugin.list" })["plugins"] as JArray)?.OfType<JObject>().FirstOrDefault(x => (string)x["guid"] == StageProbeGuid);
 
     static void C48Plugin(Ctx c)
     {
         if (!C37Stage(c)) return;
-        if (!File.Exists(Path.Combine(C37Dir, StageProbeGuid, "manifest.json")) && !C48StageProbe(c)) return;
         var (app, _) = C37Host(c);
         const string stage = StageProbeGuid + "/probe";
         try

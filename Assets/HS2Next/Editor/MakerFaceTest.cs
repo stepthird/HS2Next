@@ -20,8 +20,8 @@
 //   RunTiming (graphics): targets (WARN above the target, FAIL above 2× without a recorded reason) and UF1, UF2, UF5, UF6.
 // Run: -executeMethod MakerFaceTest.Run [-only FT1,FT3]; MakerFaceTest.RunRender; MakerFaceTest.RunTiming [-reps N].
 // Reports: Spike/out/maker/maker_face_report.txt, maker_face_render_report.txt, maker_face_timing_report.txt; first line
-// "SUMMARY: N PASS, M FAIL"; EditorApplication.Exit(1) on any FAIL. Numbers only (nothing is rendered or viewed); SFW
-// visual targets; the W10 card of UF7 is read for shader names and numbers only.
+// "SUMMARY: N PASS, M FAIL"; exit code 1 on any FAIL (under MakerTestKit.RunSuite -suite the suite counts it). Numbers
+// only (nothing is rendered or viewed); SFW visual targets; the W10 card of UF7 is read for shader names and numbers only.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -65,32 +65,11 @@ public static class MakerFaceTest
         Directory.CreateDirectory(OutDir);
         File.WriteAllText(Path.Combine(OutDir, file), rep.ToString(), new UTF8Encoding(false));
         Debug.Log($"MAKER FACE TEST DONE ({file}): {passes} PASS, {fails} FAIL, {warns} WARN");
-        if (fails > 0 && !inSuite) TestExit.Exit(1);
-        suiteFails += fails;
+        MakerTestKit.AddSuiteFails(fails);
+        // under -suite (MakerTestKit.RunSuite) the suite runner ends Unity and counts this FAIL
+        if (fails > 0 && !MakerTestKit.Flag("-suite")) TestExit.Exit(1);
     }
 
-    static bool inSuite;
-    static int suiteFails;
-
-    /// <summary>Runs several test methods in one Unity session (fewer runner sessions while other packages wait for the
-    /// mutex): -suite "MakerFaceTest.Run,MakerUnitTest.RunU,..." (static, parameterless; methods of other classes end Unity on
-    /// their own failure). Exit code 1 when any MakerFaceTest method failed.</summary>
-    public static void RunSuite()
-    {
-        inSuite = true; suiteFails = 0;
-        foreach (var name in (Arg("-suite") ?? "").Split(',').Select(s => s.Trim()).Where(s => s.Length > 0))
-        {
-            int dot = name.LastIndexOf('.');
-            var type = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(name.Substring(0, dot))).FirstOrDefault(t => t != null);
-            var m = type?.GetMethod(name.Substring(dot + 1), System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, Type.EmptyTypes, null);
-            Debug.Log("MakerFaceTest.RunSuite: " + name + (m == null ? " (not found)" : ""));
-            if (m == null) { suiteFails++; continue; }
-            try { m.Invoke(null, null); }
-            catch (Exception e) { suiteFails++; Debug.LogError("MakerFaceTest.RunSuite: " + name + " threw " + (e.InnerException ?? e)); }
-        }
-        inSuite = false;
-        TestExit.Exit(suiteFails > 0 ? 1 : 0);
-    }
     static string Arg(string name, string def = null)
     {
         var a = TestArgs.Get();
@@ -785,7 +764,7 @@ public static class MakerFaceTest
             var oHead = ctx.Head ? ctx.Head.GetComponentsInChildren<SkinnedMeshRenderer>(true).FirstOrDefault(r => r.name == "o_head") : null;
             var slot0 = oHead ? oHead.sharedMaterials.FirstOrDefault() : null;
             Info("o_head slot 0 shader: " + (slot0 && slot0.shader ? slot0.shader.name : "none") + "; face draw shader: " + (ctx.FaceDraw && ctx.FaceDraw.shader ? ctx.FaceDraw.shader.name : "none"));
-            Check("UF7: o_head slot 0 = the face draw (MatData copy)", slot0 && (slot0 == ctx.FaceDraw || slot0.name.StartsWith(ctx.FaceDraw.name.Replace(" (Instance)", ""), StringComparison.Ordinal)), slot0 ? slot0.name : "none");
+            Check("UF7: o_head slot 0 = the face draw (MatData copy)", slot0 && ctx.FaceDraw && (slot0 == ctx.FaceDraw || slot0.name.StartsWith(ctx.FaceDraw.name.Replace(" (Instance)", ""), StringComparison.Ordinal)), slot0 ? slot0.name : "none");
             int translucency = 0, lit = 0, total = 0, notDrawn = 0;
             foreach (var r in FaceDigest.RenderersOf(ctx, "face"))
             {

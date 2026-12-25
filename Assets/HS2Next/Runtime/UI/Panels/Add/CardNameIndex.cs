@@ -132,6 +132,8 @@ namespace HS2Next.UI.Panels
         public int Pending => queue.Count;
         /// <summary>Milliseconds the worker spent reading (for the notes).</summary>
         public double WorkerMs { get; private set; }
+        /// <summary>The worker has ended (after Dispose; tests).</summary>
+        public bool Stopped => !worker.IsAlive;
 
         public CardNameIndex()
         {

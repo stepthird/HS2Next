@@ -357,10 +357,10 @@ public static partial class RagdollTest
     static void RP8()
     {
         double on = RP8Run(true, "a hold", out double peak, out float wobble);
-        RP8Run(false, "no hold", out double off, out _);
+        double off = RP8Run(false, "no hold", out double offPeak, out _);
         Check("a hold on a limp body stands at most 3 degrees off at rest, frame 240", on <= 3.0, $"{on:F3}, the impact's peak {peak:F3}");
         Check("no held joint oscillates above 2 rad/s median at rest", wobble <= 2f, wobble.ToString("F4"));
-        Check("Present: without a hold at least 20", off >= 20.0, off.ToString("F3"));
+        Check("Present: without a hold at least 20 at rest, frame 240", off >= 20.0, $"{off:F3}, the impact's peak {offPeak:F3}");
     }
 
     // the fall of V12, by the owner's script, in seconds from the build: a tie, a shot that goes limp, pushes in the root's frame, a settle
@@ -457,7 +457,8 @@ public static partial class RagdollTest
 
     static void RP10()
     {
-        float on = RP10Run(true, "tied", out float peak, out float late), off = RP10Run(false, "untied", out _, out _);
+        RP10Run(true, "tied", out float peak, out float late);
+        float off = RP10Run(false, "untied", out _, out _);
         Check("tied, at rest (the last 60 frames) the hands' distance stays within .05", late <= 0.05f, $"{late:F4}, the peak {peak:F4}");
         if (peak > 0.3f) Warn($"RP10W the peak of a tie {peak:F3} at impact");
         Check("Present: untied it moves by at least 1", off >= 1f, off.ToString("F3"));

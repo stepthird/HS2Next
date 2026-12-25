@@ -57,7 +57,7 @@ namespace HS2Next.UI.Panels
             ctx.SceneChanged += b => Refresh();
             ctx.SceneLoaded += _ => Refresh(true);
             ctx.SceneCleared += () => Refresh(true);
-            ctx.SubSelectionChanged += s => Chara?.Highlight(s);
+            ctx.SubSelectionChanged += s => { CharaInspector.SubSelectionMoved(); Chara?.Highlight(s); };
             ctx.SubSelectionChanged += _ => { if (Kind == NodeKind.Route) Refresh(); };   // Phase 3.6 package R: the Route point section
             ctx.ViewStateChanged += w => { if (w == "language") Refresh(true); };
             if (ctx.Runtime != null) ctx.Runtime.CharaBuilt += _ => Refresh();

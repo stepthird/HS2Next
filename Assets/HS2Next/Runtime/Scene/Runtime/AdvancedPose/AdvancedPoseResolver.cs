@@ -140,7 +140,7 @@ namespace HS2Next.Scenes.Runtime
                 string here = parent;
                 int d = depth;
                 var a = PoseAddress.Bone(t.name);
-                if (Resolve(r, a) == t)
+                if (Resolve(r, a) == t && PoseAddress.IsCanonical(HS2Next.Save.PoseAddressForm.Bone, a.Text))   // a name that holds a '/' or starts like a part cannot be addressed
                 {
                     rows.Add(new PoseBoneRow { Address = a.Text, Bone = t, Part = part, Parent = parent, Depth = depth });
                     here = a.Text;
@@ -160,11 +160,13 @@ namespace HS2Next.Scenes.Runtime
                 seen[t.name] = n + 1;
                 var a = PoseAddress.Bone(kind, slot, id, t.name, n);
                 string text = a.Text;
-                rows.Add(new PoseBoneRow { Address = text, Bone = t, Part = part, Parent = parent, Depth = depth });
+                // a name that holds a '/' (or is empty) cannot be addressed: its children hang on the nearest listed ancestor
+                bool ok = PoseAddress.IsCanonical(HS2Next.Save.PoseAddressForm.Bone, text);
+                if (ok) rows.Add(new PoseBoneRow { Address = text, Bone = t, Part = part, Parent = parent, Depth = depth });
                 for (int i = 0; i < t.childCount; i++)
                 {
                     var c = t.GetChild(i);
-                    if (!SceneNodeHolder.IsHolder(c)) Go(c, text, depth + 1);
+                    if (!SceneNodeHolder.IsHolder(c)) Go(c, ok ? text : parent, ok ? depth + 1 : depth);
                 }
             }
             Go(top, null, 0);

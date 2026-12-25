@@ -12,6 +12,9 @@ namespace HS2Next.Save
         readonly long start, length;
         long pos;
 
+        /// <summary>True once a read of the underlying stream has thrown an IOException.</summary>
+        public bool InnerFailed;
+
         public SubReadStream(Stream inner, long start, long length)
         {
             this.inner = inner;
@@ -35,8 +38,13 @@ namespace HS2Next.Save
             long left = length - pos;
             if (left <= 0) return 0;
             if (count > left) count = (int)left;
-            inner.Position = start + pos;
-            int n = inner.Read(buffer, offset, count);
+            int n;
+            try
+            {
+                inner.Position = start + pos;
+                n = inner.Read(buffer, offset, count);
+            }
+            catch (IOException) { InnerFailed = true; throw; }
             pos += n;
             return n;
         }

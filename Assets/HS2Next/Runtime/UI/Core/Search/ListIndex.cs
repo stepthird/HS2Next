@@ -100,6 +100,7 @@ namespace HS2Next.UI.Core
             refIds = new string[rows.Count];
             for (int i = 0; i < rows.Count; i++) ComputeKey(i);
             dirty = true;
+            previousCount = -1;   // new rows: the next Refresh reports Changed even when the same positions pass
         }
 
         void ComputeKey(int i)
@@ -122,8 +123,6 @@ namespace HS2Next.UI.Core
             dirty = true;
         }
 
-        public string SearchKey(int row) => keys[row];
-
         public void AddFacet(string name, Func<T, string> value)
         {
             var f = new Facet { Name = name, Value = value };
@@ -142,8 +141,6 @@ namespace HS2Next.UI.Core
             f.Selected = v;
             dirty = true;
         }
-
-        public string FacetValue(string name) => facets[name].Selected;
 
         public void AddSort(string name, Comparison<T> compare)
         {

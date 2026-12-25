@@ -75,12 +75,7 @@ namespace HS2Next.App.Commands
         }
 
         /// <summary>An item node (wrong_kind otherwise).</summary>
-        public static TreeNode ItemNode(CoreContext c, string arg = "key")
-        {
-            var n = CommandKit.Node(c, arg);
-            if (n.Kind != NodeKind.Item) throw new BridgeException(BridgeError.WrongKind("node " + n.Id + " is a " + CommandKit.KindName(n) + ", not an item", arg, "item"));
-            return n;
-        }
+        public static TreeNode ItemNode(CoreContext c, string arg = "key") => CommandKit.KeyKind.Item.Check(CommandKit.Node(c, arg), arg);
 
         public static ItemNodeState StateOf(TreeNode n) => n.State as ItemNodeState ?? throw new BridgeException(BridgeCodes.Internal, "item node without item state");
 

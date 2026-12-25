@@ -402,6 +402,11 @@ public static partial class RagdollTest
         Check(kind + (mesh ? ": a mesh collider per readable mesh, no box" : ": one box from the bounds, no mesh collider"), mesh ? o.Meshes >= 1 && o.Box == null : o.Meshes == 0 && o.Box != null, o.Meshes + " meshes, box " + (o.Box != null));
         Check(kind + ": with it the body stops on the item", on > past + 5f && on > bounds.min.y, $"pelvis {on:F2} against {past:F2}");
         Check(kind + ": an obstacle is a static collider", o.Root.GetComponentsInChildren<Rigidbody>().Length == 0 && o.Root.GetComponentsInChildren<Collider>().All(c => w.IsStatic(c)));
+        // a bullet from under the item up to the body on it: the item's lower face looks away from the room's centre, and an obstacle stops a bullet from every side
+        var target = body.Parts[0].Rb.worldCenterOfMass;
+        var from = new Vector3(target.x, (bounds.min.y + w.FloorY) * .5f, target.z);
+        var sr = RagdollShots.For(h.Rt).Fire(from, (target - from).normalized, from, 181f, false);
+        Check(kind + ": a bullet from under the obstacle stops on it", sr.Hits == 0 && sr.OnWall && sr.End.y <= bounds.min.y + 0.05f, $"{sr.Hits} bodies hit, on a wall {sr.OnWall}, the end at {sr.End.y:F2}, the item from {bounds.min.y:F2}");
         if (!mesh)
         {
             var world = o.Box.bounds;
@@ -417,7 +422,7 @@ public static partial class RagdollTest
         Info($"{kind}: {covered} of 25 rays over the middle stop on the item");
         var over = new Vector3(0f, bounds.max.y + 3f, 0f);
         var moved = new Vector3(40f, 0f, 0f);
-        Place(h, item, UnityObjects3(h.Rt.HolderOf(item).localPosition) + moved);
+        Place(h, item, h.Rt.HolderOf(item).localPosition + moved);
         h.Frames(2);
         bool old = w.Physics.Raycast(over, Vector3.down, out var rh, 10f, ~0, QueryTriggerInteraction.Ignore) && !rh.rigidbody;
         bool next = w.Physics.Raycast(over + moved, Vector3.down, out rh, 10f, ~0, QueryTriggerInteraction.Ignore) && !rh.rigidbody;
@@ -438,8 +443,6 @@ public static partial class RagdollTest
         h.Part.Release(k, false, ExecuteOptions.NotRecorded);
         Check(kind + ": an obstacle holds no world", h.Part.World == null);
     }
-
-    static Vector3 UnityObjects3(Vector3 v) => v;
 
     // ------------------------------------------------------------ RP15
 
@@ -725,12 +728,31 @@ public static partial class RagdollTest
         Check("the floor is at the body's feet", w.FloorSource == RagdollFloorSources.Feet && Mathf.Abs(w.FloorY - (b.Lowest() - 0.1f)) < 1e-5f, w.FloorY + " " + w.FloorSource + ", lowest " + b.Lowest());
         Check("no patch", w.Floor.Patches.Count == 0);
         Check("one finding", NoGroundCount(rt) == 1, NoGroundCount(rt).ToString());
+        // a body at rest on a feet floor: edits of the world's block leave the floor where it was measured
+        GLimp(rt, gKey);
+        rt.Step(120, Dt);
+        float f0 = w.FloorY;
+        for (int i = 0; i < 3; i++)
+        {
+            float g = 90f + i;
+            GWorld(rt, x => x.Values.Gravity = g);
+            rt.Step(5, Dt);
+        }
+        Check("world edits keep a feet floor", w.FloorSource == RagdollFloorSources.Feet && w.FloorY == f0, f0.ToString("G7") + " to " + w.FloorY.ToString("G7") + " " + w.FloorSource);
         yield return PCall(app, new { cmd = "chara.load", path = maleRel, sex = "male" });
         string m = Key(pLast);
         yield return PCall(app, new { cmd = "chara.motion", key = m, physics = false });
         var other = GBody(rt, m);
         rt.Step(2, Dt);
         Check("a second body says nothing more", other != null && NoGroundCount(rt) == 1, NoGroundCount(rt).ToString());
+        float f2 = w.FloorY;
+        GWorld(rt, x => x.Values.Gravity = 98.1f);
+        Check("with two bodies a world edit keeps the floor", w.FloorY == f2, f2.ToString("G7") + " to " + w.FloorY.ToString("G7"));
+        GWorld(rt, x => { x.Floor.Mode = RagdollFloorValues.ModeFixed; x.Floor.Height = -50f; });
+        GWorld(rt, x => x.Floor.Mode = RagdollFloorValues.ModeFeet);
+        float lowest = Mathf.Min(b.Lowest(), other.Lowest()) - 0.1f;
+        Check("a switch to feet measures the lowest of all bodies", w.FloorSource == RagdollFloorSources.Feet && Mathf.Abs(w.FloorY - lowest) < 1e-5f, $"{w.FloorY:G7} {w.FloorSource}, the lowest body less the margin {lowest:G7}");
+        GWorld(rt, x => x.Floor.Mode = RagdollFloorValues.ModeMap);
         part.Release(gKey, false, ExecuteOptions.NotRecorded);
         part.Release(m, false, ExecuteOptions.NotRecorded);
         Check("the world went with its last body", part.World == null);
@@ -742,7 +764,9 @@ public static partial class RagdollTest
     static IEnumerator GRl1(AppCore app)
     {
         if (!Want("RL1") && !Want("RL2") && !Want("RL3")) yield break;
-        POpen("RL1", "the patch against the query");
+        bool rl1 = POpen("RL1", "the patch against the query");
+        // without RL1 the shared set-up is booked under the first later group that runs
+        if (!rl1) current = Want("RL2") ? "RL2" : "RL3";
         yield return GScene(app, GFlatMap);
         var rt = app.Runtime;
         var part = rt.GetPart<RagdollPart>();
@@ -752,57 +776,60 @@ public static partial class RagdollTest
         var p = f?.PatchOf(b);
         if (!Check("a body with a patch", p != null)) yield break;
         const int S = RagdollPatch.Side;
-        var pts = new Vector3[S * S];
-        for (int i = 0; i < S; i++) for (int c = 0; c < S; c++) { var at = p.Point(i, c); pts[i * S + c] = new Vector3(at.x, p.Top, at.z); }
-        var hits = new MapSurfaceHit[S * S];
-        int found = MapSurface.Of(rt).Surfaces(pts, hits, 0f, RagdollFloor.PatchBelow);
-        int wrong = 0;
-        double worst = 0;
-        for (int i = 0; i < S; i++)
-            for (int c = 0; c < S; c++)
-            {
-                var h = hits[i * S + c];
-                if ((h.Source != null) != p.Answered(i, c)) { wrong++; continue; }
-                if (h.Source == null) continue;
-                double d = Math.Abs(h.Height - p.Point(i, c).y);
-                worst = Math.Max(worst, d);
-                if (d > 1e-4) wrong++;
-            }
-        Check("Present: the query found at least 90 % of the points", found >= 0.9 * S * S && found == p.Found, $"{found} of {S * S}, the patch {p.Found}");
-        Check("every vertex equals the query", wrong == 0, $"{wrong} differ, largest {worst:G4}");
-        Check("the source is the device", p.FromGpu + p.FromTerrain == p.Found && p.FromGpu > 0 && p.FromMesh == 0 && p.FromCollider == 0, $"gpu {p.FromGpu}, terrain {p.FromTerrain}, mesh {p.FromMesh}, collider {p.FromCollider}");
-        var mesh = p.Collider.sharedMesh;
-        var v = mesh.vertices;
-        var origin = p.Collider.transform.position;
-        int off = 0;
-        for (int i = 0; i < S; i++) for (int c = 0; c < S; c++) if ((v[i * S + c] + origin - p.Point(i, c)).sqrMagnitude > 1e-8f) off++;
-        Check("the collider's mesh holds those heights", off == 0 && v.Length == S * S && mesh.triangles.Length == p.Quads * 6, $"{off} of {v.Length} off, {p.Quads} quads");
-        Physics.SyncTransforms();
-        int rays = 0, onPatch = 0, onOther = 0, atHeight = 0, atFloor = 0, none = 0;
-        double worstHeight = 0;
-        var others = new HashSet<string>();
-        for (int i = 8; i < S; i += 8)
-            for (int c = 8; c < S; c += 8)
-            {
-                if (!p.Answered(i, c)) continue;
-                var at = p.Point(i, c);
-                rays++;
-                if (w.Physics.Raycast(new Vector3(at.x, at.y + 3f, at.z), Vector3.down, out var rh, 6f, ~0, QueryTriggerInteraction.Ignore))
+        if (rl1)
+        {
+            var pts = new Vector3[S * S];
+            for (int i = 0; i < S; i++) for (int c = 0; c < S; c++) { var at = p.Point(i, c); pts[i * S + c] = new Vector3(at.x, p.Top, at.z); }
+            var hits = new MapSurfaceHit[S * S];
+            int found = MapSurface.Of(rt).Surfaces(pts, hits, 0f, RagdollFloor.PatchBelow);
+            int wrong = 0;
+            double worst = 0;
+            for (int i = 0; i < S; i++)
+                for (int c = 0; c < S; c++)
                 {
-                    double dy = Math.Abs(rh.point.y - at.y);
-                    worstHeight = Math.Max(worstHeight, dy);
-                    if (dy < 0.01) atHeight++;
-                    if (Mathf.Abs(at.y - w.FloorY) < 1e-3f) atFloor++;
-                    if (rh.collider == p.Collider && dy < 0.01) onPatch++;
-                    if (rh.collider != p.Collider) { onOther++; others.Add(rh.collider.name); }
+                    var h = hits[i * S + c];
+                    if ((h.Source != null) != p.Answered(i, c)) { wrong++; continue; }
+                    if (h.Source == null) continue;
+                    double d = Math.Abs(h.Height - p.Point(i, c).y);
+                    worst = Math.Max(worst, d);
+                    if (d > 1e-4) wrong++;
                 }
-                else none++;
-            }
-        Info($"rays: {rays}, stopped at the vertex's height {atHeight} (worst {worstHeight:G4}), on the patch {onPatch}, on another collider {onOther} ({string.Join(", ", others)}), vertices at the room's floor {atFloor}, no hit {none}");
-        // where the patch lies at the room's floor the two surfaces are one: the floor may answer there, and nowhere else
-        Check("rays stop at the heights of its vertices in the world's physics", rays >= 20 && atHeight == rays && none == 0, $"{atHeight} of {rays}, worst {worstHeight:G4}");
-        Check("Present: above the room's floor they stop on the patch", onPatch >= rays - atFloor && rays - atFloor >= 1 && onOther <= atFloor, $"{onPatch} on the patch, {rays - atFloor} over the floor, {onOther} on the room's floor of {atFloor} there");
-        Measure($"RL1 {GFlatMap}: {found} of {S * S} points, query {p.QueryMs:F2} ms, mesh and collider {p.MeshMs:F2} ms, {p.Quads} quads (Editor)");
+            Check("Present: the query found at least 90 % of the points", found >= 0.9 * S * S && found == p.Found, $"{found} of {S * S}, the patch {p.Found}");
+            Check("every vertex equals the query", wrong == 0, $"{wrong} differ, largest {worst:G4}");
+            Check("the source is the device", p.FromGpu + p.FromTerrain == p.Found && p.FromGpu > 0 && p.FromMesh == 0 && p.FromCollider == 0, $"gpu {p.FromGpu}, terrain {p.FromTerrain}, mesh {p.FromMesh}, collider {p.FromCollider}");
+            var mesh = p.Collider.sharedMesh;
+            var v = mesh.vertices;
+            var origin = p.Collider.transform.position;
+            int off = 0;
+            for (int i = 0; i < S; i++) for (int c = 0; c < S; c++) if ((v[i * S + c] + origin - p.Point(i, c)).sqrMagnitude > 1e-8f) off++;
+            Check("the collider's mesh holds those heights", off == 0 && v.Length == S * S && mesh.triangles.Length == p.Quads * 6, $"{off} of {v.Length} off, {p.Quads} quads");
+            Physics.SyncTransforms();
+            int rays = 0, onPatch = 0, onOther = 0, atHeight = 0, atFloor = 0, none = 0;
+            double worstHeight = 0;
+            var others = new HashSet<string>();
+            for (int i = 8; i < S; i += 8)
+                for (int c = 8; c < S; c += 8)
+                {
+                    if (!p.Answered(i, c)) continue;
+                    var at = p.Point(i, c);
+                    rays++;
+                    if (w.Physics.Raycast(new Vector3(at.x, at.y + 3f, at.z), Vector3.down, out var rh, 6f, ~0, QueryTriggerInteraction.Ignore))
+                    {
+                        double dy = Math.Abs(rh.point.y - at.y);
+                        worstHeight = Math.Max(worstHeight, dy);
+                        if (dy < 0.01) atHeight++;
+                        if (Mathf.Abs(at.y - w.FloorY) < 1e-3f) atFloor++;
+                        if (rh.collider == p.Collider && dy < 0.01) onPatch++;
+                        if (rh.collider != p.Collider) { onOther++; others.Add(rh.collider.name); }
+                    }
+                    else none++;
+                }
+            Info($"rays: {rays}, stopped at the vertex's height {atHeight} (worst {worstHeight:G4}), on the patch {onPatch}, on another collider {onOther} ({string.Join(", ", others)}), vertices at the room's floor {atFloor}, no hit {none}");
+            // where the patch lies at the room's floor the two surfaces are one: the floor may answer there, and nowhere else
+            Check("rays stop at the heights of its vertices in the world's physics", rays >= 20 && atHeight == rays && none == 0, $"{atHeight} of {rays}, worst {worstHeight:G4}");
+            Check("Present: above the room's floor they stop on the patch", onPatch >= rays - atFloor && rays - atFloor >= 1 && onOther <= atFloor, $"{onPatch} on the patch, {rays - atFloor} over the floor, {onOther} on the room's floor of {atFloor} there");
+            Measure($"RL1 {GFlatMap}: {found} of {S * S} points, query {p.QueryMs:F2} ms, mesh and collider {p.MeshMs:F2} ms, {p.Quads} quads (Editor)");
+        }
 
         if (POpen("RL2", "floor mode map"))
         {
@@ -1084,6 +1111,35 @@ public static partial class RagdollTest
         }
     }
 
+    // a colour paler than this has no hue to judge; a mean farther than this from every prop's hue is no prop's colour
+    const float GMinSaturation = 0.05f, GMaxHueOff = 45f;
+
+    /// <summary>The hue of <paramref name="c"/> in degrees, NaN when it is too pale to have one.</summary>
+    static float GHue(Color c)
+    {
+        Color.RGBToHSV(c, out float h, out float s, out _);
+        return s < GMinSaturation ? float.NaN : h * 360f;
+    }
+
+    /// <summary>
+    /// The prop kind whose colour's hue lies nearest to the hue of <paramref name="mean"/>, null when the mean has no hue
+    /// or no prop's hue lies within <see cref="GMaxHueOff"/>. The hue, not the RGB distance: the view's map grades the
+    /// whole frame (contrast, saturation, tint), which moves every channel of a prop's colour far more than its hue.
+    /// </summary>
+    static string GNearestKind(Color mean)
+    {
+        float hue = GHue(mean);
+        if (float.IsNaN(hue)) return null;
+        string best = null;
+        float bestD = float.PositiveInfinity;
+        foreach (var k in RagdollWorldValues.PropKinds)
+        {
+            float d = Mathf.Abs(Mathf.DeltaAngle(hue, GHue(RagdollProps.ColorOf(k))));
+            if (d < bestD) { bestD = d; best = k; }
+        }
+        return bestD <= GMaxHueOff ? best : null;
+    }
+
     static IEnumerator GDrawn(AppCore app)
     {
         if (!POpen("RP15d", "a prop shows in a capture")) yield break;
@@ -1105,8 +1161,9 @@ public static partial class RagdollTest
             var with = HS2Next.App.Commands.ViewCapture.Render(cam, 320, 180, HS2Next.App.Commands.ViewCapture.None);
             var (count, mean) = GDiffer(none, with);
             var want = RagdollProps.ColorOf(kind);
-            bool shade = kind == RagdollWorldValues.PropHeavy ? mean.r < 0.6f && mean.g < 0.6f : mean.r > mean.g && mean.g > mean.b;
-            Check(kind + ": the capture shows it, in its colour", count >= 100 && shade, $"{count} px, mean {mean}, the colour {want}");
+            string nearest = GNearestKind(mean);
+            bool shade = nearest == kind;
+            Check(kind + ": the capture shows it, in its colour", count >= 100 && shade, $"{count} px, mean {mean} hue {GHue(mean):F1}, the colour {want} hue {GHue(want):F1}, nearest {nearest ?? "none"}");
             w.Props.Clear();
             yield return null;
         }

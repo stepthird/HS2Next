@@ -119,12 +119,14 @@ namespace HS2Next.Content
 
         /// <summary>
         /// Catalog for the given settings: the HS2 install first, then the extra mods folders. The texture guard's folder
-        /// follows the settings' cache directory (<see cref="HS2Next.Chara.TextureGuard.CacheRoot"/>).
+        /// follows the settings' cache directory (<see cref="HS2Next.Chara.TextureGuard.CacheRoot"/>), and its repaired copies
+        /// are compared with this catalog's source files (<see cref="HS2Next.Chara.TextureGuard.SourceStampOf"/>).
         /// </summary>
         public static ContentCatalog FromSettings(ContentSettings s)
         {
             var c = new ContentCatalog(s.ResolvedCacheDir);
             HS2Next.Chara.TextureGuard.CacheRoot = s.ResolvedCacheDir;
+            HS2Next.Chara.TextureGuard.SourceStampOf = c.RepairSourceStampOf;
             SideloaderZipmodSet = s.sideloaderZipmodSet;
             SideloaderAssetRedirect = s.sideloaderAssetRedirect;
             if (s.content != null)
@@ -227,11 +229,12 @@ namespace HS2Next.Content
             migrations = null;
             shippedBy = null;
             inSources.Clear();
+            abdataDeps.Clear();
             declaredManifests = null;
             depManifests.Clear();
             loose?.Reindex();
             foreach (var kv in LoadedByGuid(results)) ZipmodsByGuid[kv.Key] = kv.Value;
-            loadedInOrder = ZipmodsByGuid.Values.OrderBy(z => z.Guid, StudioCsv.LoadOrder).ToList();
+            loadedInOrder = ZipmodsByGuid.Values.OrderBy(z => z.Guid, StudioCsv.GuidOrder).ToList();
             scanned_ = results.SelectMany(r => r.Zipmods).ToList();
             int n = 0, same0 = SameListDuplicates, diff0 = SameListDuplicatesDiffering;
             for (int i = 0; i < sources.Count; i++)
@@ -262,7 +265,7 @@ namespace HS2Next.Content
         HashSet<string> abdataBundles;
         static bool zipmodSetLogged;
 
-        /// <summary>The loaded zipmods (<see cref="ZipmodsByGuid"/>) in GUID load order (lower-case ordinal).</summary>
+        /// <summary>The loaded zipmods (<see cref="ZipmodsByGuid"/>) in GUID load order (<see cref="StudioCsv.GuidOrder"/>).</summary>
         public IReadOnlyList<ZipmodInfo> ZipmodsInLoadOrder => loadedInOrder;
 
         /// <summary>Every zipmod file of the last scan, also those the zipmod loader skips (<see cref="ZipmodInfo.SkippedBy"/>).</summary>
@@ -323,7 +326,7 @@ namespace HS2Next.Content
             var ab = ListAbdataBundles();
             abdataBundles = ab;
             rep.AbdataMs = t.Elapsed.TotalMilliseconds; t.Restart();
-            var order = LoadedByGuid(results).Values.OrderBy(z => z.Guid, StudioCsv.LoadOrder).ToList();
+            var order = LoadedByGuid(results).Values.OrderBy(z => z.Guid, StudioCsv.GuidOrder).ToList();
             var idx = AssetRedirect.Build(order, ab.Contains);
             rep.IndexMs = t.Elapsed.TotalMilliseconds; t.Restart();
             rep.CacheFile = NamesCacheFile();
@@ -400,6 +403,10 @@ namespace HS2Next.Content
             bool open = bundles.TryGetValue(key, out var b) && b;
             if (!open) b = z.OpenBundle(path, this);
             if (!b) return new BundleNames { Status = BundleNames.Kind.Unreadable, Error = "the bundle did not open" };
+            // Unity refused this copy and the open was served by another open copy (CAB rule (c)): its names are not this
+            // copy's, and that copy is in use, so it is neither read nor unloaded.
+            if (!open && !string.Equals(KeyOf(b), key, StringComparison.OrdinalIgnoreCase))
+                return new BundleNames { Status = BundleNames.Kind.Unreadable, Error = "served by another open copy (content.cabClash)" };
             var r = new BundleNames { Status = BundleNames.Kind.Ok, Names = new HashSet<string>(b.GetAllAssetNames().Select(BundleNames.ShortName), StringComparer.Ordinal) };
             var prior = z.NamesOf(path);
             r.Compression = prior?.Compression; r.SerializedFiles = prior?.SerializedFiles; r.ResourceFiles = prior?.ResourceFiles; r.Externals = prior?.Externals;
@@ -500,7 +507,7 @@ namespace HS2Next.Content
             {
                 if (migrations != null) return migrations;
                 migrations = new List<ZipmodMigration>();
-                foreach (var z in ZipmodsByGuid.Values.OrderBy(z => z.Guid, StudioCsv.LoadOrder)) migrations.AddRange(z.Migrations);
+                foreach (var z in loadedInOrder) migrations.AddRange(z.Migrations);
                 return migrations;
             }
         }
@@ -593,11 +600,20 @@ namespace HS2Next.Content
         // ---------- bundles ----------
 
         /// <summary>Opens a bundle by abdata-relative path from the first source that has it. A path no source has is
-        /// remembered as missing (logged once); a file that exists but did not open is retried at the next request.</summary>
+        /// remembered as missing (logged once); a file that exists but did not open is retried at the next request.
+        /// A reuse of the open bundle records its manifest dependencies under the current owner (else they could be evicted
+        /// while it stays open).</summary>
         public AssetBundle LoadAbdataBundle(string rel)
         {
             rel = rel.Replace('\\', '/');
-            if (byPath.TryGetValue(rel, out var b) && (b || !HasRealBundle(rel))) { NoteBundleUse(null, b, false); return b; }
+            if (byPath.TryGetValue(rel, out var b) && (b || !HasRealBundle(rel)))
+            {
+                // the manifest dependencies are recorded under the current owner too (and reopened when evicted), as
+                // Hs2InstallSource.OpenBundle does at the first open
+                if (b) PreloadAbdataDependencies(rel);
+                NoteBundleUse(null, b, false);
+                return b;
+            }
             b = null;
             bool found = false;
             foreach (var s in sources)
@@ -778,7 +794,7 @@ namespace HS2Next.Content
             string key = bundle ? KeyOf(bundle) : null;
             if (key != null)
             {
-                int bang = key.IndexOf('!');
+                int bang = CrashQuarantine.ZipSplit(key);
                 if (bang < 0) return AbdataServed;
                 string zip = key.Substring(0, bang);
                 if (owner != null && string.Equals(owner.Path, zip, StringComparison.OrdinalIgnoreCase)) return Zip(owner);
@@ -790,9 +806,21 @@ namespace HS2Next.Content
         }
 
         // The abdata manifest's dependencies of a path, loaded as the install source loads them (same cache keys), without
-        // opening the path's own abdata file: a zipmod copy of an abdata path may reference them.
+        // opening the path's own abdata file: a zipmod copy of an abdata path may reference them, and a reuse of the open
+        // abdata bundle (LoadAbdataBundle) records them under the current owner. The dependency list of a path is read once
+        // (AbdataDependenciesOf); every call then only uses each dependency through the bundle cache, which records it under
+        // the current owner and reopens it when it was evicted.
         void PreloadAbdataDependencies(string rel)
         {
+            if (!abdataDeps.TryGetValue(rel, out var deps)) abdataDeps[rel] = deps = AbdataDependenciesOf(rel);
+            foreach (var (key, open) in deps) ((IBundleCache)this).GetOrLoad(key, open);
+        }
+
+        // The cache keys and openers of a path's abdata manifest dependencies in the first install source that has the path
+        // (that source's file check and manifest query); empty when no install source has it or its manifest did not load.
+        (string Key, Func<AssetBundle> Open)[] AbdataDependenciesOf(string rel)
+        {
+            AbdataDependencyReads++;
             foreach (var h in sources.OfType<Hs2InstallSource>())
             {
                 if (!h.HasBundle(rel)) continue;
@@ -802,15 +830,26 @@ namespace HS2Next.Content
                     m = mb ? mb.LoadAsset<AssetBundleManifest>("AssetBundleManifest") : null;
                     abdataManifests[h] = m;
                 }
-                if (m)
-                    foreach (var d in m.GetAllDependencies(rel))
-                    {
-                        string dep = d;
-                        ((IBundleCache)this).GetOrLoad(h.Id + ":" + dep, () => AssetBundle.LoadFromFile(Path.Combine(h.Abdata, dep)));
-                    }
-                return;
+                if (!m) return NoAbdataDeps;
+                var names = m.GetAllDependencies(rel);
+                var deps = new (string Key, Func<AssetBundle> Open)[names.Length];
+                for (int i = 0; i < names.Length; i++)
+                {
+                    string dep = names[i];
+                    var src = h;
+                    deps[i] = (src.Id + ":" + dep, () => AssetBundle.LoadFromFile(Path.Combine(src.Abdata, dep)));
+                }
+                return deps;
             }
+            return NoAbdataDeps;
         }
+
+        /// <summary>Dependency lists of abdata paths read from an install source's files and manifest (one per path until the
+        /// next scan or UnloadAll; a test hook).</summary>
+        public int AbdataDependencyReads { get; private set; }
+
+        static readonly (string Key, Func<AssetBundle> Open)[] NoAbdataDeps = new (string Key, Func<AssetBundle> Open)[0];
+        readonly Dictionary<string, (string Key, Func<AssetBundle> Open)[]> abdataDeps = new Dictionary<string, (string Key, Func<AssetBundle> Open)[]>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<Hs2InstallSource, AssetBundleManifest> abdataManifests = new Dictionary<Hs2InstallSource, AssetBundleManifest>();
 
         /// <summary>
@@ -863,7 +902,7 @@ namespace HS2Next.Content
             if (declaredManifests == null)
             {
                 declaredManifests = new Dictionary<string, List<ZipmodInfo>>(StringComparer.OrdinalIgnoreCase);
-                foreach (var z in ZipmodsByGuid.Values.OrderBy(z => z.Guid, StudioCsv.LoadOrder))
+                foreach (var z in loadedInOrder)
                     foreach (var d in z.SceneDependencies)
                     {
                         if (!declaredManifests.TryGetValue(d.Manifest, out var l)) declaredManifests[d.Manifest] = l = new List<ZipmodInfo>();
@@ -1003,7 +1042,7 @@ namespace HS2Next.Content
             if (key == null) return null;
             string repairedCopy = HS2Next.Chara.TextureGuard.RepairedPath(key);
             if (repairedCopy != null) return FileRef(key, repairedCopy, 0, -1);
-            int bang = key.IndexOf('!');
+            int bang = CrashQuarantine.ZipSplit(key);
             if (bang >= 0)
             {
                 string zip = key.Substring(0, bang), inner = key.Substring(bang + 1);
@@ -1049,6 +1088,7 @@ namespace HS2Next.Content
             internal long MemoryBytes;   // > 0: created from a byte array of this length
             internal bool Refused;       // the open point refused the bytes
             internal BundleOwner Owner;  // the owner when the open started (the thumbnails' for thumbnail opens)
+            internal string Error;       // why the asynchronous read failed (null when it did not)
         }
 
         readonly Dictionary<string, BundleOpen> pendingOpens = new Dictionary<string, BundleOpen>(StringComparer.OrdinalIgnoreCase);
@@ -1155,7 +1195,7 @@ namespace HS2Next.Content
 
         static string PathOfKey(string key)
         {
-            int bang = key.IndexOf('!');
+            int bang = CrashQuarantine.ZipSplit(key);
             if (bang >= 0) return key.Substring(bang + 1);
             int colon = key.IndexOf(':');
             return colon >= 0 ? key.Substring(colon + 1) : key;
@@ -1185,6 +1225,8 @@ namespace HS2Next.Content
                 if (p.Create == null)
                 {
                     if (!p.Read.IsCompleted) continue;
+                    if (p.Read.IsFaulted) p.Error = p.Read.Exception?.GetBaseException().Message;
+                    else if (p.Read.IsCanceled) p.Error = "read cancelled";
                     var bytes = p.Read.IsFaulted || p.Read.IsCanceled ? null : p.Read.Result;
                     if (bytes != null) { OnBundleBytes(p.Key, ref bytes); p.Refused = bytes == null; }
                     if (bytes == null) { Complete(p, null); (done ??= new List<string>()).Add(p.Key); continue; }
@@ -1210,7 +1252,7 @@ namespace HS2Next.Content
                 if (b) { p.Bundle = b; if (!bundles.ContainsKey(p.Key)) RegisterAsync(p, b); }
                 else NoteClash(p.Key, null, "asynchronous open refused");
             }
-            if (!b) Log.Add($"bundle not readable: {p.Key}");
+            if (!b) Log.Add(p.Error != null ? $"bundle not readable: {p.Key} ({p.Error})" : $"bundle not readable: {p.Key}");
         }
 
         // A completed asynchronous open: cached and recorded under the owner captured at its start (thumbnail-only when that
@@ -1236,7 +1278,7 @@ namespace HS2Next.Content
             else
             {
                 byte[] bytes = null;
-                try { bytes = p.Read.Result; } catch (Exception) { }
+                try { bytes = p.Read.Result; } catch (Exception ex) { p.Error = ex.GetBaseException().Message; }
                 if (bytes != null) { OnBundleBytes(p.Key, ref bytes); p.Refused = bytes == null; }
                 if (bytes != null) p.MemoryBytes = bytes.LongLength;
                 b = bytes != null ? AssetBundle.LoadFromMemory(bytes) : null;
@@ -1650,10 +1692,12 @@ namespace HS2Next.Content
         /// release between cases); with false they stay until the process ends or the scene teardown and the next
         /// UnloadUnusedAssets free them. The app's quit and the end of an Editor play session close the bundles with false:
         /// destroying a video clip whose data lives in a resource file outside its bundle corrupted the Editor's native heap.
+        /// Pending opens and the prefetches' asset requests are completed first.
         /// </summary>
         public int UnloadAll(bool destroyLoadedObjects)
         {
             foreach (var k in pendingOpens.Keys.ToList()) FinishPending(k);
+            CompletePrefetchRequests();   // an opt-in prefetch's asset requests settle before their bundles close
             int closed = 0;
             foreach (var b in bundles.Values) if (b) { b.Unload(destroyLoadedObjects); closed++; }
             if (LogBundles) BundleLog($"unloadAll({(destroyLoadedObjects ? "true" : "false")}) {closed} bundles");
@@ -1668,10 +1712,13 @@ namespace HS2Next.Content
             byPath.Clear();
             depManifests.Clear();
             abdataManifests.Clear();
+            abdataDeps.Clear();
             logged.Clear();
             loose?.ReleaseAll();   // the loose PNG textures go with the bundles (GB10)
             HS2Next.Chara.TextureGuard.ForgetLoaded();
             MaterialCopies.Forget();
+            HeelsData.Clear();
+            HS2Next.Content.Maker.HeadBundleRedirect.Clear();   // the per-zipmod manifest parses go with the catalog's bundles
             HS2Next.Chara.Mosaic.MosaicUvTransfer.ReleaseAll();   // the mosaic's body-UV mesh copies go with the bundles
             return closed;
         }

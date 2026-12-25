@@ -41,7 +41,11 @@ namespace HS2Next.UI.Setup
     /// <summary>The result of a copy, as page 1 shows it.</summary>
     public sealed class MigrationResultInfo
     {
-        public int Copied, Same, Conflicts, Refused;
+        public int Copied, Same, Conflicts;
+        /// <summary>Links that were not followed.</summary>
+        public int Refused;
+        /// <summary>Files that could not be read or written and folders that could not be listed.</summary>
+        public int Failed;
         public long Bytes;
         /// <summary>Set when nothing could be copied (for example too little free space).</summary>
         public string Error;
@@ -52,7 +56,7 @@ namespace HS2Next.UI.Setup
     {
         /// <summary>editor | portable | override | perUser.</summary>
         public string Mode = "editor";
-        public string DataRoot, ExeDir, UserData, SettingsFile, DefaultCacheDir;
+        public string DataRoot, UserData, SettingsFile, DefaultCacheDir;
         public string CurrentHs2Root, CurrentCacheDir;
         public string[] CurrentModsFolders = Array.Empty<string>();
         public string Version;
@@ -66,6 +70,9 @@ namespace HS2Next.UI.Setup
         public Func<string, Action<int, int>, MigrationResultInfo> RunMigration;
         /// <summary>A progress page only (a long catalog scan without the guide).</summary>
         public bool ProgressOnly;
+        /// <summary>Ends the app from the guide once the boot no longer waits for the guide's outcome (the index page, the
+        /// progress-only page, after a failed start); null in tests.</summary>
+        public Action QuitRequested;
         /// <summary>The bridge token file (shown on the ready page), or null.</summary>
         public string TokenFile;
     }
@@ -169,6 +176,7 @@ namespace HS2Next.UI.Setup
         void OnUiReload(PanelRenderer r, VisualElement rootElement, int version)
         {
             if (version == uiVersion || Context == null) return;
+            if (uiVersion >= 0) Debug.Log("[setup] panel root version " + uiVersion + " -> " + version + ": the guide moved to the new root");
             uiVersion = version;
             Root = rootElement;
             Root.Clear();
@@ -206,7 +214,9 @@ namespace HS2Next.UI.Setup
             if (Dialogs != null && Dialogs.IsModalOpen)
             {
                 if (e.keyCode == KeyCode.Escape) { Dialogs.Cancel(); e.StopPropagation(); }
-                else if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) { if (!(e.target is TextField)) { Dialogs.Accept(); e.StopPropagation(); } }
+                // Enter accepts the default button also from a text field, as in the Studio; a delayed field commits at its
+                // target before this bubbling handler, so the folder picker takes the typed path
+                else if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) { Dialogs.Accept(); e.StopPropagation(); }
                 return;
             }
             if (e.keyCode == KeyCode.Escape) { Guide?.Back(); e.StopPropagation(); }
@@ -257,6 +267,7 @@ namespace HS2Next.UI.Setup
         {
             HS2Next.UI.Bridge.UiCommands.DetachSetup(this);
             if (Settings != null) Destroy(Settings);
+            Fonts?.Dispose();   // this host's own run-time fonts (deferred destroys, with the panel)
             if (Current == this) Current = null;
             Closed = true;
         }

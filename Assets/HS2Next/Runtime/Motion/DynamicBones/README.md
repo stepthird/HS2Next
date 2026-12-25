@@ -75,10 +75,11 @@ Global defaults for new characters live in `DynamicBoneSetup.Options` and `Dynam
 Studio switches:
 
 - `DynamicBoneStage.HairFkActive` and `SkirtFkActive` (FK groups Hair / Skirt).
-- `SetAccessoryShake(slot, on)` and `SetHairBundleShake(kind, bundle, on)`.
+- Card `noShake` (accessory slot, hair bundle): applied by the DynBone rebuild (`DynamicBoneSetup.AddParts` sets `NoShake` on the new chains).
 - Per chain: `Chains[i].Enabled`.
 - Extra switches that the game does not have: `ClothesEnabled`, `AccessoriesEnabled`, `OtherEnabled`.
-- `BustStage.FkBreastActive`, `AnimeBustL/R`, `HipL/R`.
+- `BustStage.FkBreastActive`, `AnimeBustL/R`, `HipL/R`. The H-animation shake table sets `AnimeBustL/R` and `HipL/R`
+  from the animation layer (`CharaAnimation`'s sway table, through `BustStage.SetAnimeSwitches`).
 - `DynamicBoneChain.Override` + `ApplyOverride()`, `BustChain.SetOverride`: the scene values of advanced pose, read in front of the component's fields and the live values; nothing writes those.
 
 All switches are applied at the start of each step with enable / disable semantics: disabling restores the start pose (Ver02:
@@ -94,11 +95,15 @@ API notes:
 
 ## Deviations and choices
 
-- **Zero-step frames in fixed-rate mode** (and paused frames, `Dt = 0`) run the asset's skip update: object motion is carried
-  with inertia, the root follows its bone, then the stiffness cone and the hard length are applied. The game has this
-  routine only for Ver02; using it here keeps chains attached to moving or animated bones on display frames between two
-  60 Hz steps. In frame-locked mode a paused frame does the same, which differs from HS2: there hair keeps simulating at
-  `timeScale` 0, but paused stages must hold. The test measures `Step(0)` as a 1e-7 change.
+- **Zero-step frames in fixed-rate mode** (time passed, but no 60 Hz step is due) run the asset's skip update: object motion
+  is carried with inertia, the root follows its bone, then the stiffness cone and the hard length are applied. The game has
+  this routine only for Ver02; using it here keeps chains attached to moving or animated bones on display frames between two
+  60 Hz steps.
+- **Frames with no time** (`Dt <= 0`, a paused stage, in either time mode) hold: a dynamic bone chain repeats its last
+  write-back (`DynamicBoneChain.Hold`); a bust chain carries its particles rigidly with the chain frame when the body moved
+  (`BustChain.CarryHeld`) and, with `BustOptions.HoldOnSkipFrames`, skips the skip update. This differs from HS2: there hair
+  keeps simulating at `timeScale` 0, but paused stages must hold. The test checks that `Step(0)` changes particles and bones
+  by less than 1e-4.
 - **Order relative to the other stages.** `MotionPhase.BustPhysics` (750) runs after the joint correction (700) and the FK
   phase (400), not in the game's slot before IK / FK. Consequence: FK / IK posing of the chest can make the bust jiggle
   through the root's motion, which the game avoids. The FK Breast group still turns the breast chains off.
@@ -129,6 +134,5 @@ allocation-free).
   `DynamicBoneStage.Rebuild`.
 - Studio items: the stage can host item chains through `Add(component, Other, colliderList: null)` (the item's own
   `m_Colliders`); item motion uses its own `CharaMotion` per item.
-- The Studio's H-animation shake table is not implemented. The flags exist on `BustStage`.
 - The maker-only bust inertia change is not implemented, by design.
 - Plane colliders and FreezeAxis only work with `IntendedBehaviour` and are not covered by the test.

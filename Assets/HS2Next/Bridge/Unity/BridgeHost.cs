@@ -51,7 +51,6 @@ namespace HS2Next.Bridge
         public BridgeOptions ToServerOptions()
         {
             var o = Server != null ? Server.Clone() : new BridgeOptions();
-            o.Enabled = true;
             o.Port = Port;
             o.RequireToken = TokenRequired;
             o.Token = Token;

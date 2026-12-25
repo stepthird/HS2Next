@@ -31,6 +31,9 @@ public static partial class SceneTexturesTest
 {
     static string PlayReport => Path.Combine(OutDir, "scene_textures_play_report.txt");
     static readonly string[] Refracting = { "HS2Next/Compatible/Water", "HS2Next/Effects/SlimeCutOut", "HS2Next/Compatible/KriptoFX/ME/Distortion", "HS2Next/Effects/Ice/IceFront" };
+    const string IceFront = "HS2Next/Effects/Ice/IceFront";
+    // a water / slime / distortion material: refracting, and not the ice (which draws as before)
+    static bool RefractsNotIce(Material m) => m && m.shader && m.shader.name != IceFront && Refracting.Contains(m.shader.name);
 
     public static void RunPlay()
     {
@@ -89,14 +92,6 @@ public static partial class SceneTexturesTest
         new ViewSetup().ApplyTo(cam, true);
         cam.enabled = false;
         return cam;
-    }
-
-    static void Frame(Camera cam, Bounds b, float distScale = 2.2f)
-    {
-        float r = Mathf.Max(b.extents.magnitude, 0.2f);
-        var dir = new Vector3(0.0f, 0.45f, -1f).normalized;
-        cam.transform.position = b.center + dir * (r * distScale);
-        cam.transform.LookAt(b.center);
     }
 
     static IEnumerator PlayBody(RuntimeServices s, SceneSession rs, SceneRuntime rr)
@@ -168,7 +163,6 @@ public static partial class SceneTexturesTest
             // look at the distortion particles from four sides with a checker backdrop behind them; keep the best view
             foreach (var dir in new[] { new Vector3(0, 0.2f, -1), new Vector3(0, 0.2f, 1), new Vector3(1, 0.2f, 0), new Vector3(-1, 0.2f, 0) })
             {
-                Frame(cam, b, 3f);
                 cam.transform.position = b.center + dir.normalized * Mathf.Max(b.extents.magnitude, 0.2f) * 3f;
                 cam.transform.LookAt(b.center);
                 var back = Keep(GameObject.CreatePrimitive(PrimitiveType.Quad));
@@ -203,6 +197,7 @@ public static partial class SceneTexturesTest
         // P4 maps
         var mapIds = (Arg("-maps", null) ?? "0,14,32,34").Split(',').Select(x => int.Parse(x.Trim())).ToArray();
         var map = rr.GetPart<MapRealization>();
+        int compared = 0;
         foreach (int n in mapIds)
         {
             rs.Set(null, "map.ref", ContentId.Vanilla(n).ToString());
@@ -216,7 +211,7 @@ public static partial class SceneTexturesTest
                 .Select(g => $"{g.Key.Replace("HS2Next/", "")} x{g.Count()}");
             Info($"map {n}: refracting renderers {rends.Count} ({string.Join(", ", byShader)})");
             if (rends.Count == 0) { Check($"P4.map{n}", true, "no refracting renderer on this map (nothing to compare)"); continue; }
-            var target = rends.Where(r => r.sharedMaterials.Any(m => m && m.shader && m.shader.name != "HS2Next/Effects/Ice/IceFront")).OrderByDescending(r => r.bounds.size.sqrMagnitude).FirstOrDefault()
+            var target = rends.Where(r => r.sharedMaterials.Any(RefractsNotIce)).OrderByDescending(r => r.bounds.size.sqrMagnitude).FirstOrDefault()
                          ?? rends.OrderByDescending(r => r.bounds.size.sqrMagnitude).First();
             var tb = target.bounds;
             float ext = Mathf.Min(tb.extents.magnitude, 40f);
@@ -239,9 +234,11 @@ public static partial class SceneTexturesTest
             urp.requiresDepthOption = CameraOverrideOption.UsePipelineSettings; urp.requiresColorOption = CameraOverrideOption.UsePipelineSettings;
             cam.transform.SetPositionAndRotation(pose.position, pose.rotation);
             cam.fieldOfView = pose.fieldOfView;
-            bool refracting = target.sharedMaterials.Any(m => m && m.shader && m.shader.name != "HS2Next/Effects/Ice/IceFront");
+            bool refracting = target.sharedMaterials.Any(RefractsNotIce);
+            if (refracting) compared++;
             Check($"P4.map{n}", !AnyNaN(on) && (!refracting || d > 0f),
                 $"{target.name} ({string.Join(", ", target.sharedMaterials.Where(m => m && m.shader).Select(m => m.shader.name).Distinct())}) at {tb.center}: textures on vs off mean |d| {d * 255:F2} / 255 over the frame");
         }
+        Check("P4.compared", compared > 0, $"{compared} of {mapIds.Length} map(s) compared a refracting surface with the scene textures on and off");
     }
 }

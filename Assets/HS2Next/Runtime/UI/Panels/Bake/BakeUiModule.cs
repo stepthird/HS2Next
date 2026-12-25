@@ -41,14 +41,8 @@ namespace HS2Next.UI.Panels
             if (sheet != null && !el.styleSheets.Contains(sheet)) el.styleSheets.Add(sheet);
         }
 
-        /// <summary>Registers the panel when it is not registered yet.</summary>
-        public static void EnsurePanel(UiContext ctx) => lazy.Ensure(ctx);
-
         /// <summary>The panel is the shown tab of an open region.</summary>
         public static bool PanelShown(UiContext ctx) => lazy.Shown(ctx);
-
-        /// <summary>bake.panel: shows the panel, or collapses the region when the panel is its shown tab. True when the panel is shown afterwards.</summary>
-        public static bool TogglePanel(UiContext ctx) => lazy.Toggle(ctx);
 
         /// <summary>Shows the panel and returns it (null without a shell).</summary>
         public static BakePanel Show(UiContext ctx) => lazy.Show(ctx)?.Q<BakePanel>();

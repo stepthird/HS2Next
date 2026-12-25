@@ -72,11 +72,11 @@ namespace HS2Next.Data.Ext
             {
                 if (!(n is XmlElement e) || e.Name != "accessory") continue;
                 var part = new AccessoryPart { Slot = FirstSlot + i++ };
-                part.Type = Int(e, "type", EmptyType, part, true);
-                if (e.HasAttribute("show")) part.Show = Bool(e, "show", true, part, false);
+                part.Type = Int(e, "type", EmptyType, part);
+                if (e.HasAttribute("show")) part.Show = Bool(e, "show", true, part);
                 if (part.Type != EmptyType)
                 {
-                    part.Id = Int(e, "id", 0, part, true);
+                    part.Id = Int(e, "id", 0, part);
                     if (e.HasAttribute("parentKey")) part.ParentKey = e.GetAttribute("parentKey"); else part.MissingAttributes++;
                     for (int j = 0; j < 2; j++)
                         for (int k = 0; k < 3; k++)
@@ -94,9 +94,9 @@ namespace HS2Next.Data.Ext
                         part.MetallicPower[l] = Float(e, "metallicPower" + l, 0, part);
                         part.SmoothnessPower[l] = Float(e, "smoothnessPower" + l, 0, part);
                     }
-                    part.HideCategory = Int(e, "hideCategory", 0, part, true);
-                    part.HideTiming = Int(e, "hideTiming", 1, part, true);
-                    part.NoShake = Bool(e, "noShake", false, part, true);
+                    part.HideCategory = Int(e, "hideCategory", 0, part);
+                    part.HideTiming = Int(e, "hideTiming", 1, part);
+                    part.NoShake = Bool(e, "noShake", false, part);
                     if (part.MissingAttributes > 0) ctx.Count("moreAccessories.missingAttributes", part.MissingAttributes);
                 }
                 r.Parts.Add(part);
@@ -110,15 +110,15 @@ namespace HS2Next.Data.Ext
             try { return XmlConvert.ToSingle(e.GetAttribute(name)); } catch (Exception) { p.MissingAttributes++; return def; }
         }
 
-        static int Int(XmlElement e, string name, int def, AccessoryPart p, bool required)
+        static int Int(XmlElement e, string name, int def, AccessoryPart p)
         {
-            if (!e.HasAttribute(name)) { if (required) p.MissingAttributes++; return def; }
+            if (!e.HasAttribute(name)) { p.MissingAttributes++; return def; }
             try { return XmlConvert.ToInt32(e.GetAttribute(name)); } catch (Exception) { p.MissingAttributes++; return def; }
         }
 
-        static bool Bool(XmlElement e, string name, bool def, AccessoryPart p, bool required)
+        static bool Bool(XmlElement e, string name, bool def, AccessoryPart p)
         {
-            if (!e.HasAttribute(name)) { if (required) p.MissingAttributes++; return def; }
+            if (!e.HasAttribute(name)) { p.MissingAttributes++; return def; }
             try { return XmlConvert.ToBoolean(e.GetAttribute(name)); } catch (Exception) { p.MissingAttributes++; return def; }
         }
     }

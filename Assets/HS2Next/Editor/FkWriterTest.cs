@@ -2,8 +2,8 @@
 // Run: -executeMethod FkWriterTest.Run [-only F1,F5] (headless, -nographics, edit mode, ManualStepping).
 // Cards: the SFW visual targets of Tools/targets.json (BR-Chan female, HERO107 male); F13 registers test FK node providers
 // and a test build hook for the run (removed afterwards). Characters are added through SceneOps.AddCharaFromCard into a session + runtime without drivers; the FK
-// driver is attached by the test (CharaPoseDrivers.Fk, StudioDefaultPoseScope.SuspendPoseDrivers) when it is not the
-// default yet. Report: Spike/out/pose/fk_report.txt, first line "SUMMARY: N PASS, M FAIL"; EditorApplication.Exit(1)
+// driver is the default (attached by the test when missing; IkDriverTest D1 checks the registration); the scope seam
+// StudioDefaultPoseScope.SuspendPoseDrivers is left at its default. Report: Spike/out/pose/fk_report.txt, first line "SUMMARY: N PASS, M FAIL"; EditorApplication.Exit(1)
 // on any FAIL.
 using System;
 using System.Collections.Generic;
@@ -36,7 +36,7 @@ public static class FkWriterTest
     static int passes, fails;
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perTest = new Dictionary<string, (int, int)>();
-    static string[] only;
+    static TestOnly only;
     static RuntimeServices services;
     static string femaleCard, maleCard;
     static readonly AnimeRef Idle = new AnimeRef(ContentIds.Vanilla, 19, 0, 0);
@@ -72,7 +72,7 @@ public static class FkWriterTest
     {
         rep = new StringBuilder(); passes = fails = 0; perTest.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
         var sw = Stopwatch.StartNew();
         var oldFk = CharaPoseDrivers.Fk;
@@ -81,12 +81,11 @@ public static class FkWriterTest
         try
         {
             if (!(CharaPoseDrivers.Fk is FkDriver)) CharaPoseDrivers.Fk = FkDriver.Instance;
-            if (StudioDefaultPoseScope.SuspendPoseDrivers == null) StudioDefaultPoseScope.SuspendPoseDrivers = CharaPoseDrivers.SuspendAll;
             services = SceneRuntimeTest.NewServices(head);
             var t = TestTargets.Load();
             femaleCard = TestTargets.Abs(t.visual.female);
             maleCard = TestTargets.Abs(t.visual.male);
-            rep.AppendLine($"FK writer test (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}); driver {(oldFk == null ? "attached by the test" : "registered by default")}, scope seam {(oldSuspend == null ? "attached by the test" : "default")}");
+            rep.AppendLine($"FK writer test (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}); driver {(oldFk is FkDriver ? "registered by default" : "attached by the test")}, scope seam {(oldSuspend == null ? "default" : "replaced before the run")}");
             rep.Append(head);
             Guard("F1", F1);
             Guard("F2", F2);
@@ -111,6 +110,7 @@ public static class FkWriterTest
             if (probe) Object.DestroyImmediate(probe.gameObject);
             LookTargets.DefaultCamera = null;
         }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -156,7 +156,6 @@ public static class FkWriterTest
         public void Dispose() => Rt.Dispose();
     }
 
-    static Vec3 V(Vector3 v) => new Vec3(v.x, v.y, v.z);
     static Vector3 U(Vec3 v) => new Vector3(v.X, v.Y, v.Z);
     static bool Bits(Quaternion a, Quaternion b) => a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w;
     static Transform probe;
@@ -195,17 +194,30 @@ public static class FkWriterTest
 
     static IEnumerable<FkBone> Group(FkCharacter c, params FkGroup[] g) => g.SelectMany(x => c.Table.Of(x));
 
-    /// <summary>Applied bones whose rotation (and partner) is not bit-equal to Euler(value).</summary>
-    static List<string> NotWritten(FkCharacter c, IEnumerable<FkBone> bones)
+    /// <summary>Used bones whose rotation (and partner) is not bit-equal to Euler(the value the test wrote,
+    /// <paramref name="expected"/>, by primary key or else partner key); also reports bones without a driver value, bones
+    /// without an expected value and an empty population, so an empty result means every used bone was compared.</summary>
+    static List<string> NotWritten(FkCharacter c, IEnumerable<FkBone> bones, IReadOnlyDictionary<string, Vec3> expected)
     {
         var bad = new List<string>();
+        int population = 0, compared = 0;
         foreach (var b in bones)
         {
-            if (!b.HasValue || !b.Used || !b.Bone) continue;
-            var q = Stored(Quaternion.Euler(b.Value));
+            if (!b.Used || !b.Bone) continue;
+            population++;
+            if (!expected.TryGetValue(b.Key, out var exp) && (b.PartnerKey == null || !expected.TryGetValue(b.PartnerKey, out exp)))
+            {
+                bad.Add($"{b.Key} no expected value");
+                continue;
+            }
+            if (!b.HasValue) { bad.Add($"{b.Key} no driver value"); continue; }
+            compared++;
+            var q = Stored(Quaternion.Euler(U(exp)));
             if (!Bits(b.Bone.localRotation, q)) bad.Add($"{b.Key} {Angle(b.Bone.localRotation, q):G3}°");
             else if (b.Partner && !Bits(b.Partner.localRotation, q)) bad.Add($"{b.Key} partner {b.Partner.name}");
         }
+        if (population == 0) bad.Add("no used bone compared");
+        else if (compared != population) bad.Add($"compared {compared} of {population} used bones");
         return bad;
     }
 
@@ -365,13 +377,13 @@ public static class FkWriterTest
             e.Set(a, "chara.fk.enabled", true);
             e.Rt.ApplyNow();
             var applied = Group(ca, FkGroup.Neck, FkGroup.Body).ToList();
-            var notWrittenAtOnce = NotWritten(ca, applied);
+            var notWrittenAtOnce = NotWritten(ca, applied, vals);
             Check("written at once after ApplyNow (no step)", notWrittenAtOnce.Count == 0, Few(notWrittenAtOnce));
             int badSteps = 0; var first = new List<string>(); int handDiff = 0; var handFirst = new List<string>();
             for (int i = 0; i < 30; i++)
             {
                 e.Step();
-                var bad = NotWritten(ca, applied);
+                var bad = NotWritten(ca, applied, vals);
                 if (bad.Count > 0) { badSteps++; if (first.Count == 0) first = bad; }
                 var hd = Differ(ca, cb, Group(ca, FkGroup.RightHand, FkGroup.LeftHand));
                 if (hd.Count > 0) { handDiff++; if (handFirst.Count == 0) handFirst = hd; }
@@ -402,17 +414,18 @@ public static class FkWriterTest
             e.Rt.ApplyNow();
             var ca = e.Fk(a); var cb = e.Fk(b);
             e.Set(a, "chara.fk.enabled", true);
-            e.Set(a, "chara.fk.bones", Values(Group(ca, FkGroup.RightHand)));
+            var rh = Values(Group(ca, FkGroup.RightHand));
+            e.Set(a, "chara.fk.bones", rh);
             e.Rt.ApplyNow();
             e.Step(3);
             var d = Differ(ca, cb, Group(ca, FkGroup.RightHand));
             Check("RightHand values kept in the model but not written while the group is off", d.Count == 0 && ca.Table.Of(FkGroup.RightHand).All(x => x.HasValue), Few(d));
             e.Set(a, "chara.fk.groups.rightHand", true);
             e.Rt.ApplyNow();
-            var bad = NotWritten(ca, Group(ca, FkGroup.RightHand));
+            var bad = NotWritten(ca, Group(ca, FkGroup.RightHand), rh);
             Check("switching the group on applies the kept values at once", bad.Count == 0, Few(bad));
             e.Step(2);
-            bad = NotWritten(ca, Group(ca, FkGroup.RightHand));
+            bad = NotWritten(ca, Group(ca, FkGroup.RightHand), rh);
             Check("... and in the following steps", bad.Count == 0, Few(bad));
         }
     }
@@ -461,13 +474,14 @@ public static class FkWriterTest
             var dyn = r.Motion.Get<DynamicBoneStage>();
             var hairChains = dyn?.Chains.Where(x => x.Category == DynamicBoneCategory.Hair).ToList() ?? new List<DynamicBoneChain>();
             int hairActive0 = hairChains.Count(x => x.Active);
-            e.Set(a, "chara.fk.bones", Values(Group(ca, FkGroup.Hair, FkGroup.Skirt)));
+            var hs = Values(Group(ca, FkGroup.Hair, FkGroup.Skirt));
+            e.Set(a, "chara.fk.bones", hs);
             e.Step(2);
             e.Set(a, "chara.fk.groups.hair", true);
             e.Rt.ApplyNow();
             int hairActive = hairChains.Count(x => x.Active);
             e.Step();
-            var badHair = NotWritten(ca, Group(ca, FkGroup.Hair));
+            var badHair = NotWritten(ca, Group(ca, FkGroup.Hair), hs);
             Check("Hair: hair chains inactive at once and the first step shows the FK values", hairActive == 0 && badHair.Count == 0 && ca.Table.Of(FkGroup.Hair).Count > 0,
                   $"hair chains {hairChains.Count} (active before {hairActive0}, after the switch {hairActive}); FK hair bones {ca.Table.Of(FkGroup.Hair).Count}; not written {Few(badHair)}");
             e.Set(a, "chara.fk.groups.hair", false);
@@ -479,7 +493,7 @@ public static class FkWriterTest
             e.Rt.ApplyNow();
             int skirtActive = skirtChains.Count(x => x.Active);
             e.Step();
-            var badSkirt = NotWritten(ca, Group(ca, FkGroup.Skirt));
+            var badSkirt = NotWritten(ca, Group(ca, FkGroup.Skirt), hs);
             Check("Skirt: skirt chains inactive at once and the first step shows the FK values (used bones)", skirtActive == 0 && badSkirt.Count == 0,
                   $"skirt chains {skirtChains.Count}, active after the switch {skirtActive}; used skirt bones {ca.Table.Of(FkGroup.Skirt).Count(x => x.Used)}; not written {Few(badSkirt)}");
             e.Set(a, "chara.fk.groups.skirt", false);
@@ -655,7 +669,8 @@ public static class FkWriterTest
             var a = e.Add(femaleCard);
             e.Rt.ApplyNow();
             var ca = e.Fk(a);
-            e.Set(a, "chara.fk.bones", Values(Group(ca, FkGroup.Body)));
+            var bodyVals = Values(Group(ca, FkGroup.Body));
+            e.Set(a, "chara.fk.bones", bodyVals);
             e.Set(a, "chara.fk.enabled", true);
             e.Rt.ApplyNow();
             var x = ca.Table.Find("cf_J_ArmUp00_L"); var y = ca.Table.Find("cf_J_ArmUp00_R");
@@ -669,7 +684,8 @@ public static class FkWriterTest
             fk.Bones["cf_J_ArmUp00_R"] = new Vec3(5f, 6f, 7f);
             e.Set(a, "chara.fk", fk);
             e.Rt.ApplyNow();
-            var bad = NotWritten(ca, Group(ca, FkGroup.Body));
+            var expect = new SortedDictionary<string, Vec3>(bodyVals, StringComparer.Ordinal) { ["cf_J_ArmUp00_L"] = nv, ["cf_J_ArmUp00_R"] = new Vec3(5f, 6f, 7f) };
+            var bad = NotWritten(ca, Group(ca, FkGroup.Body), expect);
             Check("replacing chara.fk updates every bone", Bits(y.Bone.localRotation, Stored(Quaternion.Euler(5f, 6f, 7f))) && bad.Count == 0, Few(bad));
             e.S.Commands.Undo();
             e.Rt.ApplyNow();
@@ -706,14 +722,13 @@ public static class FkWriterTest
             var a1 = e1.Add(femaleCard); var a2 = e2.Add(femaleCard);
             var c1 = e1.Fk(a1); var c2 = e2.Fk(a2);
             var t1 = AllBones(c1); var t2 = AllBones(c2);
-            int badSteps = 0, compared = 0; string first = null;
+            int badSteps = 0; string first = null;
             for (int s = 0; s < 30; s++)
             {
                 Commands(e1, a1, s, c1); Commands(e2, a2, s, c2);
                 e1.Step(); e2.Step();
                 for (int i = 0; i < t1.Count && i < t2.Count; i++)
                 {
-                    compared++;
                     if (!Bits(t1[i].localRotation, t2[i].localRotation) || !Bits(t1[i].localPosition, t2[i].localPosition))
                     {
                         if (first == null) first = $"step {s} {t1[i].name}";
@@ -869,7 +884,9 @@ public static class FkWriterTest
             var a = e.Add(femaleCard);
             e.Rt.ApplyNow();
             var ca = e.Fk(a);
-            e.Set(a, "chara.fk.bones", Values(Group(ca, FkGroup.Neck, FkGroup.Body, FkGroup.LeftHand, FkGroup.Skirt), 3));
+            var withValues = new[] { FkGroup.Neck, FkGroup.Body, FkGroup.LeftHand, FkGroup.Skirt };
+            var v3 = Values(Group(ca, withValues), 3);
+            e.Set(a, "chara.fk.bones", v3);
             e.Set(a, "chara.fk.enabled", true);
             e.Set(a, "chara.fk.groups.leftHand", true);
             e.Set(a, "chara.fk.groups.skirt", true);
@@ -884,7 +901,7 @@ public static class FkWriterTest
                 var c2 = e2.Fk(a);
                 var fk2 = DocClone.Bytes(e2.St(a).Fk);
                 Check("fk block bytes identical after save → load", load.Ok && fkBytes.SequenceEqual(fk2), Encoding.UTF8.GetString(fk2).Substring(0, Math.Min(200, fk2.Length)));
-                var bad = c2 == null ? new List<string> { "no FkCharacter" } : NotWritten(c2, c2.Table.Bones.Where(x => c2.Stage.IsApplied(x.Group)));
+                var bad = c2 == null ? new List<string> { "no FkCharacter" } : NotWritten(c2, c2.Table.Bones.Where(x => c2.Stage.IsApplied(x.Group) && withValues.Contains(x.Group)), v3);
                 Check("applied bones equal the values after ApplyNow (no step)", bad.Count == 0, Few(bad));
                 var h1 = Find(e.C(a), "cf_J_Hips").localPosition; var h2 = Find(e2.C(a), "cf_J_Hips").localPosition;
                 Check("hips offset applied after the load without stepping", Bits(h1, h2), $"{F(h1)} vs {F(h2)}");
@@ -967,7 +984,7 @@ public static class FkWriterTest
             // a card's position modifier on cf_J_Hips and the offset (D11, the real order: the modifiers' stage, then the offset)
             foreach (var id in new[] { a, b }) e.S.SetAnimation(id, Idle);
             e.Rt.ApplyNow();
-            var ma = AddHipsModifier(e.C(a), ha); var mb = AddHipsModifier(e.C(b), hb);
+            AddHipsModifier(e.C(a), ha); AddHipsModifier(e.C(b), hb);
             float maxErr = 0, drift = 0; Vector3 first = default;
             for (int i = 0; i < 10; i++)
             {
@@ -990,12 +1007,11 @@ public static class FkWriterTest
         }
     }
 
-    static BoneModifierApplier AddHipsModifier(CharaRealization r, Transform hips)
+    static void AddHipsModifier(CharaRealization r, Transform hips)
     {
         var m = r.Context.Bones ? r.Context.Bones : (r.Context.Bones = r.Root.AddComponent<BoneModifierApplier>());
         m.Add(new BoneModifierApplier.Modifier { Target = hips, Bone = "cf_J_Hips", Source = "test", Position = new Vector3(0f, 0.3f, 0f) });
         HS2Next.Motion.Modifiers.BoneModifierSetup.Sync(r.Context);
-        return m;
     }
 
     // ================================================================ F13 FK node rows of the build hooks
@@ -1054,12 +1070,13 @@ public static class FkWriterTest
                       $"joined {ca.Table.NodesJoined}, nodes {ca.Table.Additional.Count} ({string.Join(", ", ca.Table.Additional.Select(x => x.Key + " " + x.Group))}); {ca.Table.Stats}");
                 if (node != null)
                 {
-                    e.Set(a, "chara.fk.bones", Values(new[] { node }));
+                    var nodeVals = Values(new[] { node });
+                    e.Set(a, "chara.fk.bones", nodeVals);
                     e.Set(a, "chara.fk.enabled", true);
                     e.Set(a, "chara.fk.groups.rightHand", true);
                     e.Rt.ApplyNow();
                     e.Step(2);
-                    var bad = NotWritten(ca, new[] { node });
+                    var bad = NotWritten(ca, new[] { node }, nodeVals);
                     Check("the node bone is written while its group is applied", bad.Count == 0, Few(bad));
                     e.Set(a, "chara.fk.groups.rightHand", false);
                     e.Rt.ApplyNow();

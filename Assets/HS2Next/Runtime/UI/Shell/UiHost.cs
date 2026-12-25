@@ -15,7 +15,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using HS2Next.App;
-using HS2Next.Scenes;
 using HS2Next.UI.Core;
 using HS2Next.UI.Input;
 using HS2Next.UI.Viewport;
@@ -60,6 +59,8 @@ namespace HS2Next.UI
         Stopwatch startWatch;
         int uiVersion = -1;
         int lastW, lastH;
+        Action<string, string> onL10nMissing;
+        Material ownGizmoMaterial;   // the fallback gizmo material made here (not the Resources asset)
 
         /// <summary>Starts the UI of an app (one call in AppCore's scene stage). Never throws; null when the UI is off.</summary>
         public static UiHost Start(AppCore app, Transform parent)
@@ -128,7 +129,8 @@ namespace HS2Next.UI
             var ta = Resources.Load<TextAsset>(StringsResource);
             if (ta != null) L10n.LoadText(ta.text);
             else ctx.Findings.Error("ui.l10nMissing", null, "Resources/" + StringsResource + " not found (strings.tsv importer)");
-            L10n.Default.Missing += (key, lang) => ctx.Findings.Info("ui.l10nMissing", null, "missing text " + key + " (" + lang + ")");
+            onL10nMissing = (key, lang) => ctx.Findings.Info("ui.l10nMissing", null, "missing text " + key + " (" + lang + ")");
+            L10n.Default.Missing += onL10nMissing;
             ColorPicker.ColorsFile = System.IO.Path.Combine(ctx.Options.ConfigDir, "colors.json");
             // language, fonts, keys
             ctx.Fonts = UiFonts.Load();
@@ -136,7 +138,6 @@ namespace HS2Next.UI
             L10n.SetLanguage(ctx.Options.String(OptionDefs.Language));
             ctx.Keys.Use(ctx.Options.String(OptionDefs.KeyPreset));
             ctx.Options.Changed += OnOption;
-            ApplyPlacement();
             // viewport (before the actions: camera actions use it), actions, modules
             ctx.Viewport = new ViewportHost(ctx);
             ctx.Viewport.Gizmo = new Gizmos.TransformTool(ctx);
@@ -178,7 +179,7 @@ namespace HS2Next.UI
             if (gm == null)
             {
                 var sh = Shader.Find("HS2Next/UI/Gizmo");
-                if (sh != null) gm = new Material(sh);
+                if (sh != null) gm = ownGizmoMaterial = new Material(sh);
                 else ctx.Findings.Warning("ui.gizmoShaderMissing", null, "HS2Next/UI/Gizmo shader not found: no gizmos");
             }
             GizmoPass = new Gizmos.GizmoPass { Always = gm, Depth = gm };
@@ -200,9 +201,9 @@ namespace HS2Next.UI
             if (cam.targetTexture != null && !GizmosIntoTargets) return;
             try
             {
-                var sw = Stopwatch.StartNew();
+                long t0 = Stopwatch.GetTimestamp();
                 ctx.Viewport.Gizmo.Build(GizmoPass, cam);
-                LastGizmoMs = sw.Elapsed.TotalMilliseconds;
+                LastGizmoMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
                 if (GizmoPass.Count > 0)
                 {
                     var data = UnityEngine.Rendering.Universal.CameraExtensions.GetUniversalAdditionalCameraData(cam);
@@ -242,11 +243,21 @@ namespace HS2Next.UI
         void OnUiReload(PanelRenderer r, VisualElement rootElement, int version)
         {
             if (version == uiVersion || Context == null) return;
+            int prev = uiVersion;
             uiVersion = version;
             Root = rootElement;
             var ctx = Context;
-            ctx.Shell = new UiShell(ctx, rootElement);
-            ctx.Shell.Build();
+            if (ctx.Shell == null)
+            {
+                ctx.Shell = new UiShell(ctx, rootElement);
+                ctx.Shell.Build();
+            }
+            else
+            {
+                // a later root version: the built shell moves to it (a second shell would leave the first one's panels subscribed)
+                Debug.Log("[ui] panel root version " + prev + " -> " + version + ": the shell moved to the new root");
+                ctx.Shell.Reattach(rootElement);
+            }
             ctx.Fonts.Apply(rootElement, ctx.L10n.Language);
             Router.Attach(rootElement);
             ImeCommitFix.Attach(rootElement);   // the caret after an IME conversion (the committed text before the composition ends)
@@ -257,7 +268,7 @@ namespace HS2Next.UI
                 FirstFrameMs = startWatch?.Elapsed.TotalMilliseconds ?? -1;
                 Debug.Log("[ui] ready in " + FirstFrameMs.ToString("0") + " ms (language " + ctx.L10n.Language + ", preset " + ctx.Keys.PresetName +
                           ", " + ctx.Registry.Panels.All.Count + " panels, " + System.Linq.Enumerable.Count(ctx.Registry.Actions.All) + " actions, fonts " + (ctx.Fonts.Loaded ? "bundled" : "OS") + ")");
-                UiContext.Guard(() => Ready?.Invoke(this));
+                UiContext.Guard(Ready, this);
             }
         }
 
@@ -268,12 +279,6 @@ namespace HS2Next.UI
             if (key == OptionDefs.Language) SetLanguage(Context.Options.String(OptionDefs.Language), save: false);
             else if (key == OptionDefs.UiScale) ApplyScale();
             else if (key == OptionDefs.KeyPreset) Context.Keys.Use(Context.Options.String(OptionDefs.KeyPreset));
-            else if (key == OptionDefs.AddPlacement) ApplyPlacement();
-        }
-
-        void ApplyPlacement()
-        {
-            Context.Session.Options.NewNodePlacement = Context.Options.String(OptionDefs.AddPlacement) == "origin" ? NewNodePlacement.Origin : NewNodePlacement.CameraPivot;
         }
 
         /// <summary>Switches the language at run time (strings, fonts); with save the option is written.</summary>
@@ -335,7 +340,6 @@ namespace HS2Next.UI
                 ctx.Viewport.Update(dt);
                 ctx.Shell.Tick();
                 ctx.Options.Tick();
-                Bridge.UiCommands.Tick(this);
             }
             catch (Exception e) { LogOnce("update", e); }
         }
@@ -372,7 +376,7 @@ namespace HS2Next.UI
             {
                 ctx.Shell.Toolbar.Item(ActionIds.CameraFrame), ctx.Shell.Toolbar.Item(ActionIds.CameraReset), MenuItem.Sep(),
                 ctx.Shell.Toolbar.Item(ActionIds.Duplicate), ctx.Shell.Toolbar.Item(ActionIds.Delete), ctx.Shell.Toolbar.Item(ActionIds.ViewHideSelected),
-                ctx.Shell.Toolbar.Item(ActionIds.ViewShowAll), MenuItem.Sep(), ctx.Shell.Toolbar.Item(ActionIds.ViewPhysics),
+                ctx.Shell.Toolbar.Item(ActionIds.ViewShowAll), MenuItem.Sep(), ctx.Shell.Toolbar.PhysicsItem(),   // 7.4a: «Physics on / off» of the selection
             };
             ctx.Shell.Menus.Show(items, null, at, "viewport-menu");
         }
@@ -390,9 +394,13 @@ namespace HS2Next.UI
             Flush();
             Bridge.UiCommands.Detach(this);
             UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= OnBeginCamera;
+            if (onL10nMissing != null) { L10n.Default.Missing -= onL10nMissing; onL10nMissing = null; }
+            if (ownGizmoMaterial != null) Destroy(ownGizmoMaterial);
+            Context?.Shell?.Release();
             Context?.Viewport?.Dispose();
             Context?.Dispose();
             if (Settings != null) Destroy(Settings);
+            Context?.Fonts?.Dispose();   // this host's own run-time fonts (deferred destroys, with the panel)
             if (Current == this) Current = null;
         }
     }

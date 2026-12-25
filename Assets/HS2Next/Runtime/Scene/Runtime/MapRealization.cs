@@ -3,7 +3,7 @@
 // exception becomes the finding map.stepFailed {step} and the next step runs) and timed (StepMs):
 //    2 structure  MapStructure.Build (roots in GetRootGameObjects order, renderers, lights, scripts, the MapComponent by
 //                 rule M2), the roots' poses recorded, static-batched renderers counted
-//    3 audio      MapAudio.Silence (every AudioSource stopped and disabled until 3.6), map cameras / listeners disabled
+//    3 audio      MapAudio.Silence (every AudioSource stopped and disabled; playback deferred), map cameras / listeners disabled
 //    4 materials  MapMaterials.Apply: one owned copy per distinct bundle material, ShaderMap swap, rendering layers
 //    5 lighting   MapLighting.Apply: BundleLights.Prepare(fold: true) per root (URP data, colour × intensity, rendering layers)
 //    6 lightmaps  MapLightmaps.Apply: LightmapPrefab entries, ShaderMap.RouteLightmapped per lightmapped renderer, Bakery
@@ -24,7 +24,8 @@
 //
 // Play mode or a player only: in Editor edit mode the state becomes Unsupported (`map.editMode`). The load is a job
 // advanced by Apply() once per frame. Scene loads cannot be cancelled: a request that supersedes a load in flight
-// makes that load stale, and a stale scene is unloaded as soon as it arrives (its completion callback). Roots stay
+// makes that load stale, and a stale scene's roots are deactivated and the scene unloaded as soon as it arrives (its
+// completion callback). Roots stay
 // in the map scene (never reparented), so unloading it destroys them.
 //
 // As a part of a SceneRuntime (ISceneRuntimePart) it follows `scene.map` (`ref`, `pos`, `rot`, `options`, `lights`) of the
@@ -208,8 +209,6 @@ namespace HS2Next.Scenes.Runtime
         public MapLighting.Result Lighting { get; private set; }
         public MapLightmaps.Result Lightmaps { get; private set; }
         public MapAudio.Result Audio { get; private set; }
-        /// <summary>Package B's mirror handle is attached.</summary>
-        public bool MirrorsAttached => mirrors != null;
         /// <summary>The probes' tetrahedralization after the last load / unload has completed (or timed out).</summary>
         public bool ProbesTetrahedralized { get; private set; } = true;
         /// <summary>Milliseconds per post-load step of the last load, in pipeline order.</summary>
@@ -232,8 +231,6 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>Milliseconds from starting the load to Loaded (bundle open, scene load, mapping); and the bundle open part.</summary>
         public long LoadMs { get; private set; }
         public long BundleMs { get; private set; }
-        /// <summary>The findings count when the current change started.</summary>
-        public int FindingsMark { get; private set; }
         /// <summary>The map findings of the current change (the session's SceneFindings merge repeated codes into one entry with a
         /// count, so a second map's findings would not show there as new entries).</summary>
         public IReadOnlyList<SceneFinding> MapFindingsOfLoad => loadFindings;
@@ -295,13 +292,6 @@ namespace HS2Next.Scenes.Runtime
             flagsDirty = true;
         }
 
-        /// <summary>Waits (one frame at a time) until the requested map is loaded or has failed. The scene runtime's
-        /// driver (or a caller of <see cref="Apply"/>) must keep advancing the job.</summary>
-        public async Awaitable WaitLoaded()
-        {
-            while (IsBusy) await Awaitable.NextFrameAsync();
-        }
-
         /// <summary>Advances the job: starts a requested change, finishes a load, re-applies the pose and the flags, the sea
         /// one frame after the load, the probes' wait.</summary>
         public void Apply()
@@ -360,7 +350,6 @@ namespace HS2Next.Scenes.Runtime
             refDirty = false;
             Generation++;
             DropCurrent();
-            FindingsMark = findings?.Count ?? 0;
             loadFindings.Clear();
             string mapRef = targetRef;
             if (mapRef == null) { SetState(MapState.None, null, null); return; }
@@ -387,12 +376,23 @@ namespace HS2Next.Scenes.Runtime
             loadWatch.Restart();
             AssetBundle bundle = null;
             var owner = catalog?.NewOwner("map");
-            if (catalog != null && !string.IsNullOrEmpty(row.BundlePath) && OpenAsynchronously)
+            if (catalog != null && !string.IsNullOrEmpty(row.BundlePath))
             {
                 // a zipmod map bundle opens off the main thread; the scene load goes on when it is open (PumpOpening)
                 ContentCatalog.BundleOpen open = null;
                 try { using (catalog.Own(owner)) open = catalog.LoadBundleAsync(row.Zipmod, row.BundlePath, row.Manifest, owner); }
                 catch (Exception e) { Debug.LogWarning($"map {mapRef}: bundle {row.BundlePath} threw {e.GetType().Name}: {e.Message}"); }
+                if (open != null)
+                    for (int i = staleOpens.Count - 1; i >= 0; i--)
+                        if (ReferenceEquals(staleOpens[i].Open, open))
+                        {
+                            // the same open is still in flight for a replaced request: this request takes it over with its
+                            // owner (the catalog records the bundle under that one), so the stale entry does not unload it
+                            var s = staleOpens[i];
+                            staleOpens.RemoveAt(i);
+                            if (s.Owner != null && !ReferenceEquals(s.Owner, owner)) { catalog.Release(owner); owner = s.Owner; }
+                            break;
+                        }
                 if (open != null && !open.IsDone)
                 {
                     opening = new Opening { Open = open, Row = row, MapRef = mapRef, Owner = owner };
@@ -401,16 +401,8 @@ namespace HS2Next.Scenes.Runtime
                 }
                 bundle = open?.Bundle;
             }
-            else
-            {
-                try { using (catalog != null ? catalog.Own(owner) : default) bundle = string.IsNullOrEmpty(row.BundlePath) ? null : catalog?.LoadBundle(row.Zipmod, row.BundlePath, row.Manifest); }
-                catch (Exception e) { Debug.LogWarning($"map {mapRef}: bundle {row.BundlePath} threw {e.GetType().Name}: {e.Message}"); }
-            }
             ContinueLoad(bundle, row, mapRef, owner);
         }
-
-        /// <summary>A zipmod map bundle opens asynchronously (default true; false = the earlier synchronous open, for comparisons).</summary>
-        public static bool OpenAsynchronously = true;
 
         // the asynchronous open of the current request done: the load goes on; done opens of replaced requests are released
         void PumpOpening()
@@ -433,7 +425,13 @@ namespace HS2Next.Scenes.Runtime
         void ContinueLoad(AssetBundle bundle, StudioMap row, string mapRef, BundleOwner owner)
         {
             BundleMs = loadWatch.ElapsedMilliseconds;
-            if (bundle && owner != null) loadOwners[bundle] = owner;
+            if (bundle && owner != null)
+            {
+                // the bundle may still be open for a replaced request whose unload is pending: its owner is released here,
+                // since that unload leaves the bundle (and the owner) to this request
+                if (loadOwners.TryGetValue(bundle, out var prev) && prev != null && !ReferenceEquals(prev, owner)) catalog?.Release(prev);
+                loadOwners[bundle] = owner;
+            }
             else catalog?.Release(owner);
             if (!bundle)
             {
@@ -828,7 +826,16 @@ namespace HS2Next.Scenes.Runtime
                 stale.Add(j);
                 j.Op.completed += _ =>
                 {
-                    if (stale.Remove(j)) BeginUnload(SceneOf(j), j.Bundle, null);
+                    if (!stale.Remove(j)) return;
+                    // the stale scene arrives active (play-on-awake audio, map cameras and lights, unmapped materials) and its
+                    // asynchronous unload may complete only after the next map: its roots go inactive at once
+                    var sc = SceneOf(j);
+                    if (sc.IsValid() && sc.isLoaded)
+                    {
+                        try { foreach (var r in sc.GetRootGameObjects()) if (r) r.SetActive(false); }
+                        catch (Exception e) { Debug.LogWarning("map: deactivating a superseded scene threw: " + e.Message); }
+                    }
+                    BeginUnload(sc, j.Bundle, null);
                 };
             }
             if (Scene.IsValid())

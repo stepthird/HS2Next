@@ -25,12 +25,6 @@ namespace HS2Next.App
         static int waiting, startFrame;
         static Stopwatch watch;
 
-        /// <summary>Materials the warm-up of the current catalog loaded and keeps.</summary>
-        public static int Kept => kept.Count;
-
-        /// <summary>Loads of the current catalog's warm-up still in flight.</summary>
-        public static int Pending => waiting;
-
         /// <summary>
         /// Starts the warm-up loads for <paramref name="catalog"/> (once per catalog; main thread). The loads complete on their
         /// own; one log line reports the materials kept and the time when the last one completes. Never throws.

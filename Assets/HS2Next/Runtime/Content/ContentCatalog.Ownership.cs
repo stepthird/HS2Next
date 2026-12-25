@@ -187,7 +187,7 @@ namespace HS2Next.Content
             }
         }
 
-        /// <summary>Asynchronous asset requests the catalog started that are still in flight.</summary>
+        /// <summary>Asynchronous asset requests the catalog started that are still in flight (a test hook).</summary>
         public int PendingAssetRequests { get { PruneRequests(); return requests.Count; } }
 
         // ---------- byte accounting ----------
@@ -257,7 +257,7 @@ namespace HS2Next.Content
                 memoryBacked.Remove(key);
                 if (!(b is null)) keyOfBundle.Remove(b);
                 string rel = PathOfKey(key);
-                if (key.IndexOf('!') < 0 && byPath.TryGetValue(rel, out var bp) && bp == b) byPath.Remove(rel);
+                if (CrashQuarantine.ZipSplit(key) < 0 && byPath.TryGetValue(rel, out var bp) && bp == b) byPath.Remove(rel);
                 if (b)
                 {
                     if (LogBundles) BundleLog($"evict {key} '{b.name}' requests in flight {RequestsInFlight(key)}");
@@ -291,7 +291,7 @@ namespace HS2Next.Content
                 EvictNow();
             }
             Ledger.NextTick();
-            if (allowUnloadUnused && quiet && unloadOp == null && pendingOpens.Count == 0 && requests.Count == 0 && UnloadUnusedDue(now))
+            if (allowUnloadUnused && quiet && unloadOps.Count == 0 && pendingOpens.Count == 0 && requests.Count == 0 && UnloadUnusedDue(now))
                 StartUnloadUnused(now);
         }
 
@@ -300,12 +300,12 @@ namespace HS2Next.Content
         /// <summary>Minimum seconds between two implicit UnloadUnusedAssets calls (settings key content.unloadUnusedMinSec).</summary>
         public double UnloadUnusedMinSec = 30;
 
-        AsyncOperation unloadOp;
-        Stopwatch unloadWatch;
+        readonly List<(AsyncOperation Op, Stopwatch Watch)> unloadOps = new List<(AsyncOperation, Stopwatch)>();   // calls in flight, in start order
         double lastUnloadAt = double.NegativeInfinity;
         readonly List<double> unloadMs = new List<double>();
 
-        /// <summary>UnloadUnusedAssets calls the catalog made or saw, and their durations (ms, from the call to its end).</summary>
+        /// <summary>UnloadUnusedAssets calls the catalog made, counted when each ends (overlapping calls count each), and
+        /// their durations (ms, from the call to its end).</summary>
         public int UnloadUnusedCalls => unloadMs.Count;
         /// <summary>UnloadUnusedAssets calls the catalog started (counted at the start; <see cref="UnloadUnusedCalls"/> counts
         /// them when they end, a frame or more later): leak checks read it to tell a freed object from a missing one.</summary>
@@ -334,23 +334,28 @@ namespace HS2Next.Content
             lastUnloadAt = now;
             destroyedSinceUnload = evictedSinceUnload = 0;
             releasedObjectBytesAtUnload = Ledger.ReleasedObjectBytes;
-            unloadWatch = Stopwatch.StartNew();
+            var w = Stopwatch.StartNew();
             UnloadUnusedStarted++;
             if (LogBundles) BundleLog($"UnloadUnusedAssets (tick) requests tracked {requests.Count}, pending opens {pendingOpens.Count}, prefetches {prefetches.Count}");
-            unloadOp = Resources.UnloadUnusedAssets();
+            unloadOps.Add((Resources.UnloadUnusedAssets(), w));
         }
 
+        // Counts every call in flight that has ended (in start order, so UnloadUnusedLastMs is the latest ended call).
         void FinishUnloadUnused()
         {
-            if (unloadOp == null || !unloadOp.isDone) return;
-            unloadMs.Add(unloadWatch.Elapsed.TotalMilliseconds);
-            unloadOp = null;
-            unloadWatch = null;
+            for (int i = 0; i < unloadOps.Count;)
+            {
+                var (op, w) = unloadOps[i];
+                if (op != null && !op.isDone) { i++; continue; }
+                unloadMs.Add(w.Elapsed.TotalMilliseconds);
+                unloadOps.RemoveAt(i);
+            }
         }
 
         /// <summary>
         /// Resources.UnloadUnusedAssets now, for tests and the map's unload (counted like an implicit call; resets the triggers).
-        /// The returned operation completes over the next frames (play mode) or at the editor's next update.
+        /// The returned operation completes over the next frames (play mode) or at the editor's next update; a call still in
+        /// flight is kept and counted when it ends.
         /// </summary>
         public AsyncOperation ReleaseUnused(double now = double.NaN)
         {
@@ -358,19 +363,12 @@ namespace HS2Next.Content
             lastUnloadAt = double.IsNaN(now) ? Time.realtimeSinceStartupAsDouble : now;
             destroyedSinceUnload = evictedSinceUnload = 0;
             releasedObjectBytesAtUnload = Ledger.ReleasedObjectBytes;
-            unloadWatch = Stopwatch.StartNew();
+            var w = Stopwatch.StartNew();
             UnloadUnusedStarted++;
             if (LogBundles) BundleLog($"UnloadUnusedAssets (ReleaseUnused) requests tracked {requests.Count}");
-            return unloadOp = Resources.UnloadUnusedAssets();
-        }
-
-        /// <summary>A call to UnloadUnusedAssets made elsewhere (the map's unload), counted with its duration in ms.</summary>
-        public void NoteUnloadUnused(double ms, double now)
-        {
-            unloadMs.Add(ms);
-            lastUnloadAt = now;
-            destroyedSinceUnload = evictedSinceUnload = 0;
-            releasedObjectBytesAtUnload = Ledger.ReleasedObjectBytes;
+            var op = Resources.UnloadUnusedAssets();
+            unloadOps.Add((op, w));
+            return op;
         }
     }
 }

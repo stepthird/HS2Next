@@ -1,10 +1,9 @@
-// Configuration of the automation bridge: a plain options object that the
-// Core bootstrap fills from its settings (`bridge {enabled, port, token, outputDir, allowQuit}`) and the command line
-// (ApplyCommandLine). The bridge knows no Core types; everything it needs arrives here. The defaults are the protocol
-// defaults; the limits and timings below them exist for tests.
+// Configuration of the automation bridge: a plain options object. In the app it
+// comes from BridgeHostOptions.ToServerOptions, which the app fills from its settings
+// (`bridge {enabled, port, token, outputDir, allowQuit}`); the app parses its own command line
+// and decides whether a server starts. The bridge knows no Core types; everything it needs arrives here. The defaults
+// are the protocol defaults; the limits and timings below them exist for tests.
 using System;
-using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using HS2Next.Api.Bridge;
 
@@ -14,8 +13,6 @@ namespace HS2Next.Bridge
 
     public sealed class BridgeOptions
     {
-        /// <summary>On by default in every build.</summary>
-        public bool Enabled = true;
         /// <summary>Listening port on 127.0.0.1; 0 picks a free port (tests).</summary>
         public int Port = BridgeProtocol.DefaultPort;
         /// <summary>
@@ -93,34 +90,6 @@ namespace HS2Next.Bridge
         public string DiscoveryDir() =>
             !string.IsNullOrEmpty(BridgeDir) ? Path.GetFullPath(BridgeDir)
             : string.IsNullOrEmpty(UserDataRoot) ? null : Path.GetFullPath(Path.Combine(UserDataRoot, "Bridge"));
-
-        /// <summary>
-        /// Applies the bridge's command-line switches: <c>-bridge</c> (enable), <c>-noBridge</c> (disable),
-        /// <c>-bridgePort N</c>, <c>-bridgeToken [value]</c> (require a token; a value that does not start with '-'
-        /// is the token). Unknown arguments are ignored. Returns this.
-        /// </summary>
-        public BridgeOptions ApplyCommandLine(IReadOnlyList<string> args)
-        {
-            if (args == null) return this;
-            for (int i = 0; i < args.Count; i++)
-            {
-                string a = args[i];
-                if (string.Equals(a, "-bridge", StringComparison.OrdinalIgnoreCase)) Enabled = true;
-                else if (string.Equals(a, "-noBridge", StringComparison.OrdinalIgnoreCase)) Enabled = false;
-                else if (string.Equals(a, "-bridgePort", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Count &&
-                         int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int p) && p >= 0 && p <= 65535)
-                {
-                    Port = p;
-                    i++;
-                }
-                else if (string.Equals(a, "-bridgeToken", StringComparison.OrdinalIgnoreCase))
-                {
-                    RequireToken = true;
-                    if (i + 1 < args.Count && args[i + 1].Length > 0 && args[i + 1][0] != '-') Token = args[++i];
-                }
-            }
-            return this;
-        }
     }
 
     /// <summary>Version of the HS2Next.Bridge implementation (reply header X-HS2Next-Bridge, bridge.version).</summary>

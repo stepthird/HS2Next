@@ -28,9 +28,9 @@ namespace HS2Next.Chara
         public float[] Smoothness = { 0.5f, 0.5f, 0.5f, 0.5f };
         public int HideCategory, HideTiming = 1;
         public bool NoShake;
-        /// <summary>Studio "show" flag of the slot as read (MoreAccessories `show`, default true). Read data only: the import
-        /// folds it into the scene's state.accessories, the build does not hide the object for it.</summary>
-        public bool Show = true;
+        /// <summary>The signature (Signature.Of) of the accessory entry's dynamicBones the slot object was loaded with; "" =
+        /// none or an empty slot. A change of it reloads the slot (the DynamicBone editor keeps no original values).</summary>
+        public string DynamicBonesSig = "";
         /// <summary>The hair shader type (hair.shaderType 0 / 1) the materials of a hair-type slot got from the loader or the
         /// accessory unit; −1 = no hair shader pass (not hair-type, or not loaded).</summary>
         public int HairShaderType = -1;
@@ -145,8 +145,9 @@ namespace HS2Next.Chara
 
     public sealed class CharaContext
     {
-        public Card Card;
-        /// <summary>What the build read (card, typed plugin data, part resolver, accessory ids).</summary>
+        /// <summary>What the build read (documents, typed plugin data, part resolver, accessory ids).
+        /// The documents are live; Slots and AccessoryIds follow in-place edits of the accessory list; Ext stays the build's
+        /// (the edits keep <see cref="Ext"/> current).</summary>
         public CharaBuildInput Input;
         public ContentCatalog Catalog;
         /// <summary>The assembler's log (one line per step).</summary>
@@ -157,7 +158,7 @@ namespace HS2Next.Chara
         public CharaExtOptions Options;
 
         /// <summary>The character documents the build read: the node's stored documents (live
-        /// objects: an edit changes them and marks the units), or for a card build the documents converted from the card.</summary>
+        /// objects: an edit changes them and marks the units).</summary>
         public HS2Next.Save.CharaDocument Chara;
         public HS2Next.Save.CoordDocument Coord;
         /// <summary>The setter layer of this character: MarkDirty(path) after a document change, Flush() once per frame.</summary>
@@ -223,13 +224,15 @@ namespace HS2Next.Chara
         /// vanilla body's p_cf_body_00_Nml).</summary>
         public BodyNormalsSource BodyNormals;
 
-        /// <summary>Destroys the owned meshes (<see cref="OwnedMeshes"/>); returns how many were destroyed.</summary>
+        /// <summary>Destroys the owned meshes (<see cref="OwnedMeshes"/>) and the MaterialEditor RecalculateNormals copies; returns
+        /// how many owned meshes were destroyed.</summary>
         public int ReleaseOwnedMeshes()
         {
             int n = 0;
             foreach (var m in OwnedMeshes) if (m) { Object.DestroyImmediate(m); n++; }
             OwnedMeshes.Clear();
             BustNormals?.Released();
+            MaterialEditorCache?.ReleaseMeshCopies();
             return n;
         }
         /// <summary>Skin compositing passes (create_skin_body, create_skin detail_body, create_skin_face, create_skin detail_face);
@@ -239,9 +242,6 @@ namespace HS2Next.Chara
         /// <summary>Every accessory slot by absolute slot number (index = slot); empty slots included, entries never null.</summary>
         public List<AccessorySlot> Accessories = new List<AccessorySlot>();
         public ShapeEngine BodyShape, FaceShape;
-
-        /// <summary>Loads one accessory slot through the assembler's own path (lookup, prefab, parent, moves, colours).</summary>
-        public System.Func<AccessorySlot, GameObject> LoadAccessory;
 
         // ---- produced by the extension stage
         /// <summary>Skin layers composited by the texture stage (card KSOX layers first, then the layers build hooks registered

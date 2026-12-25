@@ -28,7 +28,7 @@ namespace HS2Next.Import
             }
             else Abmx(x, ext.Abmx, null, isCoordinate);
             MaterialEditor(x, ext.MaterialEditor, chara, coord);
-            Kcox(x, ext.ClothesOverlays, chara, coord, isCoordinate);
+            Kcox(x, ext.ClothesOverlays, chara, coord);
             PushUp(x, ext.PushUp, coord);
             Dbe(x, ext.DynamicBoneEditor);
             Aac(x, ext.AdditionalAccessoryControls, coord);
@@ -272,7 +272,7 @@ namespace HS2Next.Import
         static Vec2? V2(ImportContext x, UnityEngine.Vector2? v, string p) => v.HasValue ? new Vec2(x.Raw.Plugin(v.Value.x, p), x.Raw.Plugin(v.Value.y, p)) : (Vec2?)null;
 
         // ------------------------------------------------------------------ KCOX
-        static void Kcox(ImportContext x, ClothesOverlayData k, CharaDocument chara, CoordDocument coord, bool isCoordinate)
+        static void Kcox(ImportContext x, ClothesOverlayData k, CharaDocument chara, CoordDocument coord)
         {
             if (k == null) return;
             if (chara != null) chara.StudioOverlays.Clothes = k.EnableInStudio;

@@ -72,15 +72,16 @@ namespace HS2Next.Scenes.Runtime
             if (Time.frameCount - lastScanFrame >= ScanFrames || !Application.isPlaying)
             {
                 lastScanFrame = Time.frameCount;
+                int lightmapCount = LightmapSettings.lightmaps.Length;
                 foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Exclude))
-                    if (!entries.ContainsKey(r) && Eligible(r))
+                    if (!entries.ContainsKey(r) && Eligible(r, lightmapCount))
                         entries[r] = new Entry { Pos = new Vector3(float.NaN, 0, 0), Static = mapScene.IsValid() && r.gameObject.scene == mapScene };
             }
             scratch.Clear();
             foreach (var kv in entries)
             {
                 var r = kv.Key;
-                if (!r) { scratch.Add(r); continue; }
+                if (!r) { if (kv.Value.Outside) Overridden--; scratch.Add(r); continue; }
                 if (kv.Value.Static && kv.Value.Checked) continue;
                 kv.Value.Checked = true;
                 var p = ProbePosition(r);
@@ -93,8 +94,8 @@ namespace HS2Next.Scenes.Runtime
             foreach (var r in scratch) entries.Remove(r);
         }
 
-        static bool Eligible(Renderer r) =>
-            r && r.enabled && (r.lightProbeUsage == LightProbeUsage.BlendProbes || r.lightProbeUsage == LightProbeUsage.CustomProvided) && !ShaderMap.IsLightmapped(r);
+        static bool Eligible(Renderer r, int lightmapCount) =>
+            r && r.enabled && (r.lightProbeUsage == LightProbeUsage.BlendProbes || r.lightProbeUsage == LightProbeUsage.CustomProvided) && !ShaderMap.IsLightmapped(r, lightmapCount);
 
         static Vector3 ProbePosition(Renderer r) => r.probeAnchor ? r.probeAnchor.position : r.bounds.center;
 

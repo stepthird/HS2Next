@@ -9,12 +9,13 @@
 //              before its FK): per joint in the game's order (ankle and foot left, ankle and foot right, toes left, toes
 //              right): "fixed" = the parent's world rotation; position += move; scale = the heel's scale; then rolls about
 //              the joint's own right, up and forward axes (each angle clamped to [min, max] when min or max is not zero).
-//              The rolls are relative to this step's pose: a joint that still holds this stage's last write goes back to its
-//              previous base first, so a still pose does not accumulate. When the heels end, the joints that still hold that
-//              write go back to their base once.
+//              The rolls are relative to this step's pose: each channel of a joint (position, rotation, scale) that still
+//              holds this stage's last write goes back to its previous base first, another channel is taken as the new base,
+//              so a still pose does not accumulate. When the heels end, the channels that still hold that write go back to
+//              their base once. A motion reset keeps this latch.
 //              A card's bone modifiers run before this stage. A channel of a joint that has a modifier's value was just written
-//              by their pass, so it is fresh; the latch above then works per channel. The joint's scale is the heel's scale times
-//              the modifier's while IK is off, and the heel's alone while IK is on, as the game's two orders give.
+//              by their pass, so it is fresh. The joint's scale is the heel's scale times the modifier's while IK is off, and
+//              the heel's alone while IK is on, as the game's two orders give.
 using System.Collections.Generic;
 using HS2Next.Chara;
 using HS2Next.Content;
@@ -124,7 +125,7 @@ namespace HS2Next.Motion.Heels
         readonly Vector3[] bp = new Vector3[6], bs = new Vector3[6], wp = new Vector3[6], ws = new Vector3[6];
         readonly Quaternion[] br = new Quaternion[6], wr = new Quaternion[6];
         // the channels of each joint that have a card modifier's value, and its scale
-        readonly bool[] hasMod = new bool[6], hadMod = new bool[6], modP = new bool[6], modR = new bool[6], modS = new bool[6];
+        readonly bool[] hasMod = new bool[6], modP = new bool[6], modR = new bool[6], modS = new bool[6];
         readonly Vector3[] modScale = new Vector3[6];
         bool written;
 
@@ -144,15 +145,6 @@ namespace HS2Next.Motion.Heels
                 if (!t) continue;
                 ReadModifier(i, t);
                 anyScale |= modS[i];
-                // a joint that just lost its value: the channels it had went back to their base, the others still hold this stage's write, so per channel this once
-                bool perChannel = hasMod[i] || hadMod[i];
-                hadMod[i] = hasMod[i];
-                if (!perChannel)
-                {
-                    if (written && Near(t, wp[i], wr[i], ws[i])) { t.localPosition = bp[i]; t.localRotation = br[i]; t.localScale = bs[i]; }
-                    else { bp[i] = t.localPosition; br[i] = t.localRotation; bs[i] = t.localScale; }
-                    continue;
-                }
                 var lp = t.localPosition; var lr = t.localRotation; var ls = t.localScale;
                 if (!modP[i] && written && Near(lp, wp[i])) t.localPosition = bp[i]; else bp[i] = lp;
                 if (!modR[i] && written && Near(lr, wr[i])) t.localRotation = br[i]; else br[i] = lr;
@@ -207,8 +199,6 @@ namespace HS2Next.Motion.Heels
 
         const float E = 1e-6f;
 
-        static bool Near(Transform t, Vector3 p, Quaternion r, Vector3 s) => Near(t.localPosition, p) && Near(t.localScale, s) && Near(t.localRotation, r);
-
         static bool Near(in Vector3 a, in Vector3 b) => Mathf.Abs(a.x - b.x) <= E && Mathf.Abs(a.y - b.y) <= E && Mathf.Abs(a.z - b.z) <= E;
 
         static bool Near(in Quaternion a, in Quaternion b)
@@ -227,13 +217,6 @@ namespace HS2Next.Motion.Heels
                 var t = Joints[i];
                 if (!t) continue;
                 ReadModifier(i, t);
-                bool perChannel = hasMod[i] || hadMod[i];
-                hadMod[i] = hasMod[i];
-                if (!perChannel)
-                {
-                    if (Near(t, wp[i], wr[i], ws[i])) { t.localPosition = bp[i]; t.localRotation = br[i]; t.localScale = bs[i]; }
-                    continue;
-                }
                 // a channel the pass writes is left: it holds the pass's result
                 if (!modP[i] && Near(t.localPosition, wp[i])) t.localPosition = bp[i];
                 if (!modR[i] && Near(t.localRotation, wr[i])) t.localRotation = br[i];
@@ -258,6 +241,8 @@ namespace HS2Next.Motion.Heels
             written = false;
         }
 
-        public void Reset() => written = false;
+        /// <summary>Keeps the latch, as HeelsLift and the FK hips stage do: the joints may still hold this stage's write, and the
+        /// next step must find it to go back to the base first. No inertia is kept.</summary>
+        public void Reset() { }
     }
 }

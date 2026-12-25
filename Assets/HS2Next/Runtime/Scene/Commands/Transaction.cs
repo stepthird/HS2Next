@@ -8,6 +8,7 @@
 // are steps of the open one, their Commit records nothing (the outer Commit records one entry for everything),
 // their Cancel reverts and removes only the steps added through them. A join is a collapse barrier: no step added
 // after it merges into a step before it, so its revert is exact. Joins nest; closing the outer closes them all.
+// A revert that fails part way delivers the changes of the steps it reverted before the bus's internal handling.
 using System;
 using System.Collections.Generic;
 
@@ -107,6 +108,12 @@ namespace HS2Next.Scenes
             return bus.Execute(cmd, new ExecuteOptions { Record = HistoryMode.Record, Source = Options.Source });
         }
 
+        /// <summary>Adds the nodes its steps hold to <paramref name="into"/>.</summary>
+        internal void CollectHeld(List<TreeNode> into)
+        {
+            foreach (var s in steps) into.AddRange(s.HeldNodes);
+        }
+
         internal bool Holds(TreeNode n)
         {
             foreach (var s in steps)
@@ -157,7 +164,7 @@ namespace HS2Next.Scenes
         public CommandResult Commit()
         {
             if (!IsOpen) return Closed();
-            bus.CheckThreadFor(this);
+            bus.CheckThreadFor();
             if (bus.Busy) return CommandResult.Error(CommandCodes.Busy, "the bus is busy");
             if (root != null)
             {
@@ -210,15 +217,23 @@ namespace HS2Next.Scenes
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var r = new List<SceneChange>();
             foreach (var c in changes)
-                if (seen.Add((int)c.Kind + "\u0000" + c.NodeId + "\u0000" + c.Path)) r.Add(c);
+                if (seen.Add(DedupeKey(c))) r.Add(c);
             return r;
         }
+
+        /// <summary>
+        /// The key under which a commit counts field changes as repeats: kind, node and path, U+0001 between them (diagnostics;
+        /// read by tests). Not NUL: Unity's Mono stops a string's hash at a NUL, so every change of one kind fell into one bucket
+        /// and a commit of n changes took n^2 time in the Editor and the player. The kind is digits, and node ids and field
+        /// paths hold no U+0001, so two keys are equal exactly when kind, node and path are.
+        /// </summary>
+        public static string DedupeKey(SceneChange c) => (int)c.Kind + "\u0001" + c.NodeId + "\u0001" + c.Path;
 
         /// <summary>Reverts every step in reverse order (a joined handle: only the steps added through it).</summary>
         public void Cancel()
         {
             if (!IsOpen) return;
-            bus.CheckThreadFor(this);
+            bus.CheckThreadFor();
             if (root != null)
             {
                 root.RevertJoin(this);
@@ -237,7 +252,9 @@ namespace HS2Next.Scenes
             }
             catch (Exception e)
             {
-                bus.Internal(null, e);
+                // The steps reverted before the failure: the runtime follows the partly reverted model; Internal then forgets the held nodes.
+                bus.Deliver(ChangeOrigin.Cancel, Options.Source, sink.Changes, null, null, null, false);
+                bus.Internal(null, e, held);
                 return;
             }
             if (steps.Count > 0) bus.Version++;
@@ -266,7 +283,9 @@ namespace HS2Next.Scenes
             }
             catch (Exception e)
             {
-                bus.Internal(null, e);
+                // The steps reverted before the failure: the runtime follows the partly reverted model; Internal then forgets the held nodes.
+                bus.Deliver(ChangeOrigin.Cancel, Options.Source, sink.Changes, null, null, null, false);
+                bus.Internal(null, e, held);
                 return;
             }
             if (n > 0) bus.Version++;

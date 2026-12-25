@@ -91,7 +91,6 @@ namespace HS2Next.Save
                 var slots = r.Array("slots", v => v.AsObjN(), null);
                 Slots = slots.ConvertAll(ReadNew<CameraView>);
             }
-            else r.Consume("slots");
         }
 
         internal override void WriteMembers(CanonicalJsonWriter w)

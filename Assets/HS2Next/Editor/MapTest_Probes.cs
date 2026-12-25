@@ -53,8 +53,6 @@ public static partial class MapTest
         return s;
     }
 
-    /// <summary>Renders matte white spheres (every light switched off for the render) at the origin (below the probe hull)
-    /// and at (0, 10, 0) (inside it) and returns their centre pixels: the SH the renderer really gets.</summary>
     /// <summary>The linear centre pixel of a matte white sphere at <paramref name="p"/> lit by no light (URP must be current):
     /// the ambient / probe SH a renderer there really gets.</summary>
     public static Color RenderedAmbientAt(Vector3 p, bool fallback = true)
@@ -63,6 +61,8 @@ public static partial class MapTest
         return cs[0];
     }
 
+    /// <summary>Renders matte white spheres (every light switched off for the render) at the origin (below the probe hull)
+    /// and at (0, 10, 0) (inside it) and returns their centre pixels: the SH the renderer really gets.</summary>
     static string RenderedSh(string what, bool fallback = false) => RenderedSh(what, new[] { Vector3.zero, new Vector3(0, 10, 0) }, out _, fallback);
 
     /// <param name="fallback">apply MapProbeFallback to the sphere first (what the map realization does each frame)</param>

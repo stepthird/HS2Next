@@ -102,11 +102,10 @@ Unity advance a controller on its own, so edit mode, tests and play mode behave 
 | Switch | Default | Effect |
 | --- | --- | --- |
 | `Engine` | `Playable` | `Animator` = fallback engine. Both give identical poses and times (test: 0 difference over 465 bones after 300 steps). |
-| `RestoreShapeBones` | true | After every sample, the 89 body shape-engine targets (the destinations of `Resources/shape_body_map`) are written back to their post-build values. Only differing channels are written, so the "unchanged since I wrote it" checks of the dynamic-bone and ABMX writers keep working. Call `RecaptureShapeBones()` / `OnCardChanged()` after a shape edit. |
+| `RestoreShapeBones` | true | After every sample, the 89 body shape-engine targets (the destinations of `Resources/shape_body_map`) are written back to their post-build values. Only differing channels are written, so the "unchanged since I wrote it" checks of the dynamic-bone and ABMX writers keep working. A shape edit re-captures them through `RefreshBodyShape` (the `anim.refresh` unit). |
 | `ResampleOnSetTime` | true | Load, set time and restart sample again at once, also at speed 0. false: the change shows at the next step. In the game it never shows at speed 0; that variant is not reproduced. |
-| `ReapplyHeightOnCardChange` | true | `OnCardChanged()` applies `height` again. |
 | `SetMotionOnSyncedItemsAtLoad` | true | Synced items get `motion` = pattern at load. |
-| `SkipMissingOptionParents` | true | A missing parent bone skips that entry and logs it. false = abort the remaining blocks. |
+| `SkipMissingOptionParents` | true | A missing parent bone skips that entry and logs it; a block none of whose entries could be placed is destroyed ("block skipped"). false = abort the remaining blocks (the game). |
 | `PlayRootMotionInPlace` | true | The Animator applies root motion as the game's does (`applyRootMotion` on: with it off, Unity 6 puts a clip's root-node orientation offset, for example the 180° of some male H controllers, on `cf_J_Root` instead of `cf_J_Hips`); `p_cf_anim` is put back to its rest after every evaluation, so it never moves. Vanilla clips are baked. A non-zero `Animator.deltaPosition` logs one "unbaked root motion" line per controller. false = the game's drift. |
 | `ClearStaleHOverride` | true | H playback only. |
 | `GameFrameDelay` | false | Forced-loop restart and synced-item jump are queued for the next step, as the game does. |
@@ -158,8 +157,9 @@ default.
 - **URP shaders of option items:** the URP shader mapping (`ShaderMap.ApplyUrp`) is applied to the character by the caller;
   option items are instantiated later by `Load`. The Studio layer maps them in its `OptionItemsLoaded` handler, as the render
   test does.
-- **Card change:** the Studio layer calls `OnCardChanged()` after a card change and `OnCharacterScaleChanged()` after the
-  guide scale changes.
+- **Card change:** a card change rebuilds the character (a new `CharaAnimation`), so `height`, the option items and the
+  shape-bone values come from the new build; the Studio layer calls `OnCharacterScaleChanged()` after the guide scale
+  changes.
 - **Not wired:** the PV copy (`PvFlags` are stored only); timeline-style keyed time and speed (`NormalizedTime` / `Speed`
   are the hooks).
 - **Write defaults across controller swaps:** the defaults are captured from the pose at bind time. After a swap, bones

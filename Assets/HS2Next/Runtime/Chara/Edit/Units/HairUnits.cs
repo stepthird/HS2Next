@@ -131,7 +131,7 @@ namespace HS2Next.Chara.Edit.Units
             return i >= 0 ? hairShader.GetPropertyDefaultFloatValue(i) : v;
         }
 
-        public HairUnit(int kind) : base(UnitMap.HairUnits[kind], EditStep.Parts, 10 + kind, "hair." + UnitMap.HairParts[kind], "hair.shaderType") { k = kind; }
+        public HairUnit(int kind) : base(UnitMap.HairUnits[kind], EditStep.Parts, 10 + kind) { k = kind; }
 
         /// <summary>The list row the unit built last (the item, or the sex's default row when the item does not resolve); null
         /// before the first run.</summary>
@@ -166,7 +166,18 @@ namespace HS2Next.Chara.Edit.Units
                 x.MeLoaded(array, p.MaterialOverrides);
                 appliedShader = null;
                 prefabMesh.Clear();
-                if (!go) { if (x.Report != null && !x.InBuild) x.Report.HairSwapped[k] = true; x.Swapped(EditObject.Hair(k)); return; }
+                if (!go)
+                {
+                    // the old part is gone: its chains and its final-stage state go too, as in a successful swap
+                    if (!x.InBuild)
+                    {
+                        if (x.Report != null) x.Report.HairSwapped[k] = true;
+                        x.MarkDynBone(true);
+                        x.Editor.MarkUnit(UnitMap.ExtFinal);
+                    }
+                    x.Swapped(EditObject.Hair(k));
+                    return;
+                }
                 if (sibling >= 0) go.transform.SetSiblingIndex(sibling);
                 else if (!x.InBuild) EditContext.Place(go, k, Enumerable.Range(0, 4).Select(j => (j, x.Ctx.Hair[j])));
                 x.Ctx.Hair[k] = go;
@@ -329,19 +340,6 @@ namespace HS2Next.Chara.Edit.Units
         /// </summary>
         public static bool ChainRootBundlesAsHS2;
 
-        /// <summary>True when <paramref name="t"/> is the root of, or a transform inside, a dynamic-bone chain of the part
-        /// (a DynamicBone under <paramref name="part"/> whose m_Root is <paramref name="t"/> or an ancestor of it).</summary>
-        public static bool IsChainTransform(GameObject part, Transform t)
-        {
-            if (!part || !t) return false;
-            foreach (var db in part.GetComponentsInChildren<global::DynamicBone>(true))
-            {
-                var root = db ? db.m_Root : null;
-                if (root && (root == t || t.IsChildOf(root))) return true;
-            }
-            return false;
-        }
-
         /// <summary>The unit writes the mesh values of a part (and the Maker shows its mesh rows): a CmpHair with a live rendHair
         /// renderer and useMesh (or <see cref="MeshOnEveryHair"/>).</summary>
         public static bool MeshDrawn(CmpHair cmp, int liveHairRenderers) => cmp != null && liveHairRenderers > 0 && (cmp.useMesh != 0 || MeshOnEveryHair);
@@ -439,9 +437,6 @@ namespace HS2Next.Chara.Edit.Units
             }
             return r;
         }
-
-        /// <summary>The effective bundles of a realized part object (its CmpHair) for the part's document.</summary>
-        public static Effective[] EffectiveBundles(GameObject part, HairPart doc) => EffectiveBundles(part ? part.GetComponent<CmpHair>() : null, doc);
 
         /// <summary>The effective noShake of bundle <paramref name="index"/> (false without a valid stored list).</summary>
         public static bool EffectiveNoShake(CmpHair cmp, HairPart part, int index)

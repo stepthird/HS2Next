@@ -79,6 +79,7 @@ namespace HS2Next.UI.Panels
         double lastTime = double.NaN;
         float nextMarks;
         bool ticking;
+        bool? playTipPlaying;
 
         public TimelinePanel(UiContext ctx)
         {
@@ -140,6 +141,10 @@ namespace HS2Next.UI.Panels
             ctx.SelectionChanged -= OnSelection;
             ctx.SubSelectionChanged -= OnSub;
             if (ticking) { PanelTicker.Remove(Tick); ticking = false; }
+            // a drag still running ends as with Esc: nothing is recorded
+            CancelKeyDrag();
+            CancelRowDrag();
+            scrubbing = false;
         }
 
         /// <summary>The document's own edits replace its objects (the stamp sees them); nodes added, removed, moved or renamed
@@ -332,7 +337,13 @@ namespace HS2Next.UI.Panels
             var st = svc.State;
             bool pb = svc.PlaybackAvailable;
             playButton.text = st == TimelinePlayState.Playing ? "❚❚" : "▶";
-            Loc.Tooltip(playButton, st == TimelinePlayState.Playing ? "timeline.pause" : "timeline.play");
+            // rebound only when the play / pause state changes (Tick calls this every frame while playing)
+            bool playing = st == TimelinePlayState.Playing;
+            if (playTipPlaying != playing)
+            {
+                playTipPlaying = playing;
+                Loc.Tooltip(playButton, playing ? "timeline.pause" : "timeline.play");
+            }
             playButton.EnableInClassList("hs-tl__btn--on", st == TimelinePlayState.Playing);
             playButton.SetEnabled(pb);
             stopButton.SetEnabled(pb && st != TimelinePlayState.Stopped);
@@ -376,7 +387,7 @@ namespace HS2Next.UI.Panels
         /// <summary>Shows a failed result as an error toast; returns its Ok.</summary>
         public bool Show(TimelineResult r)
         {
-            if (!r.Ok) ctx.Toasts?.Show(L10n.Format("msg.opFailed", r.Code, r.Message), ToastKind.Error);
+            if (!r.Ok) ctx.Toasts?.Show(UiContext.FailureText(r.Code, r.Message), ToastKind.Error, Toasts.DefaultSeconds, r.Code ?? "error", null);
             return r.Ok;
         }
 
@@ -509,9 +520,10 @@ namespace HS2Next.UI.Panels
         void OnKeyDown(KeyDownEvent e)
         {
             if (ShortcutRouterIsText(e.target as VisualElement)) return;
-            if ((e.keyCode == KeyCode.Delete || e.keyCode == KeyCode.Backspace) && e.modifiers == EventModifiers.None && SelectedKeys.Count > 0)
+            if ((e.keyCode == KeyCode.Delete || e.keyCode == KeyCode.Backspace) && HS2Next.UI.Input.ShortcutRouter.Mods(e.modifiers) == KeyMods.None)
             {
-                DeleteSelectedKeys();
+                // Consume repeats as well: the first press may already have cleared the key selection.
+                if (SelectedKeys.Count > 0) DeleteSelectedKeys();
                 e.StopPropagation();
                 panel?.focusController?.IgnoreEvent(e);
             }
@@ -575,14 +587,11 @@ namespace HS2Next.UI.Panels
             return TimelineText.Time(ev.T) + "  " + cmd + (EventClears(ev) ? "  ⚠" : "") + (string.IsNullOrEmpty(ev.Note) ? "" : "  — " + ev.Note);
         }
 
-        /// <summary>Commands that change the scene's tree: run with undo false (an event's default) they empty the history.</summary>
-        static readonly HashSet<string> Structural = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "chara.load", "item.add", "light.add", "camera.add", "route.add", "route.addPoint", "route.deletePoint", "item.parent",
-            "delete", "obj.reorder", "scene.import", "scene.new", "scene.load",
-        };
+        /// <summary>Commands that clear the history when run with undo false (an event's default): the measured list
+        /// ScriptCommands.StructuralCommands (ScriptTest's YH2).</summary>
+        static readonly HashSet<string> Structural = new HashSet<string>(HS2Next.App.Commands.ScriptCommands.StructuralCommands, StringComparer.Ordinal);
 
-        /// <summary>The event's command changes the tree and does not ask for undo (it clears the undo history when it runs).</summary>
+        /// <summary>The event's command is one of the structural commands and does not ask for undo (it clears the undo history when it runs).</summary>
         public static bool EventClears(TimelineEvent ev)
         {
             var d = ev?.Do;

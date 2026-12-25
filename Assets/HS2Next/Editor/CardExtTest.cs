@@ -66,25 +66,33 @@ public static class CardExtTest
         }
         groups.Add((new Group { Name = "coord", Coord = true }, Arg("-coords", Path.Combine(user, "coordinate"))));
 
+        s_spot.Clear();
         CardExtensions.ProfileTicks = new Dictionary<string, long>(StringComparer.Ordinal);
         var total = Stopwatch.StartNew();
-        foreach (var (g, dir) in groups)
+        try
         {
-            if (!Directory.Exists(dir)) { sb.AppendLine($"MISSING folder for {g.Name}: {dir}"); continue; }
-            var files = Directory.GetFiles(dir, "*.png", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal).Take(limit).ToList();
-            foreach (var f in files) One(g, f, dir);
+            foreach (var (g, dir) in groups)
+            {
+                if (!Directory.Exists(dir)) { sb.AppendLine($"MISSING folder for {g.Name}: {dir}"); continue; }
+                var files = Directory.GetFiles(dir, "*.png", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal).Take(limit).ToList();
+                foreach (var f in files) One(g, f, dir);
+            }
+            total.Stop();
         }
-        total.Stop();
-        s_profile = CardExtensions.ProfileTicks;
-        CardExtensions.ProfileTicks = null;
+        finally
+        {
+            s_profile = CardExtensions.ProfileTicks;
+            CardExtensions.ProfileTicks = null;
+        }
 
         Report(sb, groups.Select(x => x.g).ToList(), total.Elapsed.TotalMilliseconds);
-        SelfChecks(sb);
+        int bad = SelfChecks(sb);
         var outDir = Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "content");
         Directory.CreateDirectory(outDir);
         File.WriteAllText(Path.Combine(outDir, "card_ext.txt"), sb.ToString().Replace("\r\n", "\n"));
         Debug.Log("CARD EXT TEST DONE");
-        if (Application.isBatchMode) TestExit.Exit(0);
+        if (bad > 0) Debug.LogError($"CardExtTest: {bad} self / spot checks FAIL (see '# self checks' in card_ext.txt)");
+        if (Application.isBatchMode) TestExit.Exit(bad == 0 ? 0 : 1);
     }
 
     static void One(Group g, string file, string root)
@@ -367,8 +375,9 @@ public static class CardExtTest
 
     static bool IsPng(byte[] b) => b != null && b.Length > 8 && b[0] == 0x89 && b[1] == (byte)'P';
 
-    // ---- synthetic checks of the LZ4 / ext handling and the property helpers
-    static void SelfChecks(StringBuilder sb)
+    // ---- synthetic checks of the LZ4 / ext handling, the MessagePack reader's limits and the property helpers;
+    // returns the number of failed self and spot checks (any failure fails the run)
+    static int SelfChecks(StringBuilder sb)
     {
         var list = new List<string>();
         void C(string what, bool ok) => list.Add($"{(ok ? "ok  " : "FAIL")} {what}");
@@ -383,6 +392,13 @@ public static class CardExtTest
         bool threw = false;
         try { Lz4.DecodeBlock(new byte[] { 0x00, 9, 0 }, 0, 3, 4); } catch (InvalidDataException) { threw = true; }
         C("lz4 rejects a bad match offset", threw);
+        // a literal length of 8,500,000 x 0xFF bytes passes int.MaxValue: rejected as a run past the block, not wrapped
+        var longLit = new byte[8500002];
+        longLit[0] = 0xF0;
+        for (int i = 1; i < longLit.Length - 1; i++) longLit[i] = 0xFF;
+        threw = false;
+        try { Lz4.DecodeBlock(longLit, 0, longLit.Length, new byte[16], 0, 16); } catch (InvalidDataException) { threw = true; }
+        C("lz4 rejects a literal length past the block", threw);
         // document ["abcabcabcx"] stored as a literal-only LZ4 block
         var doc = new List<byte> { 0x91, 0xaa }; doc.AddRange(Encoding.ASCII.GetBytes("abcabcabcx"));
         var lz = new List<byte> { (byte)(doc.Count << 4) }; lz.AddRange(doc); // 12 literals, no match
@@ -392,6 +408,18 @@ public static class CardExtTest
         C("ext 98 (Lz4BlockArray) document", NestedMsgPack.Read(ext98.ToArray(), out var e2) is List<object> l2 && e2 == NestedEncoding.Lz4BlockArray && (string)l2[0] == "abcabcabcx");
         C("plain document passes through", NestedMsgPack.Read(doc.ToArray(), out var e3) is List<object> && e3 == NestedEncoding.Plain);
         C("msgpack ext value is MsgPackExt", MsgPack.Read(new byte[] { 0xd4, 5, 7 }) is MsgPackExt x1 && x1.Type == 5 && x1.Data.Length == 1);
+        // True when the action raises FormatException (any other exception, or none, is false).
+        bool Fmt(Action a) { try { a(); return false; } catch (FormatException) { return true; } catch (Exception) { return false; } }
+        byte[] Nest(int levels, bool leaf) { var n = new List<byte>(Enumerable.Repeat((byte)0x91, levels)); if (leaf) n.Add(0x01); return n.ToArray(); }
+        var n64 = Nest(64, true);
+        int q64 = 0, s64 = 0;
+        C("msgpack reads and skips 64 nested arrays", MsgPack.Read(n64, ref q64) is List<object> && q64 == n64.Length && !Fmt(() => MsgPack.Skip(n64, ref s64)) && s64 == n64.Length);
+        var n65 = Nest(65, true);
+        C("msgpack rejects 65 nested arrays (read and skip)", Fmt(() => MsgPack.Read(n65)) && Fmt(() => { int q = 0; MsgPack.Skip(n65, ref q); }));
+        var deep = Nest(100000, false);
+        C("msgpack rejects 100000 nested arrays (read and skip)", Fmt(() => MsgPack.Read(deep)) && Fmt(() => { int q = 0; MsgPack.Skip(deep, ref q); }));
+        C("msgpack rejects an array32 / map32 count past the end", Fmt(() => MsgPack.Read(new byte[] { 0xdd, 0x7f, 0xff, 0xff, 0xff, 0x01 })) &&
+            Fmt(() => MsgPack.Read(new byte[] { 0xdf, 0x7f, 0xff, 0xff, 0xff, 0x01 })));
         C("accessory property parse (outfit., slot 63)", Card.ResolveInfo.TryParseAccessorySlot("outfit.accessory63.ChaFileAccessory.PartsInfo.id", out int s1, out bool p1) && s1 == 63 && p1);
         C("accessory property parse (coordinate, slot 0)", Card.ResolveInfo.TryParseAccessorySlot("accessory0.ChaFileAccessory.PartsInfo.id", out int s2, out bool p2) && s2 == 0 && !p2);
         C("non-accessory properties are rejected", !Card.ResolveInfo.TryParseAccessorySlot("outfit.ChaFileClothes.ClothesTop", out _, out _) &&
@@ -401,7 +429,9 @@ public static class CardExtTest
         sb.AppendLine($"# self checks: {list.Count(l => l.StartsWith("ok"))} of {list.Count} ok; spot checks: {s_spot.Count(l => l.StartsWith("ok"))} of {s_spot.Count} ok");
         foreach (var l in list) sb.AppendLine(l);
         foreach (var l in s_spot) sb.AppendLine(l);
+        int bad = list.Count(l => l.StartsWith("FAIL", StringComparison.Ordinal)) + s_spot.Count(l => l.StartsWith("FAIL", StringComparison.Ordinal));
         s_spot.Clear();
+        return bad;
     }
 
     // Exact component comparison (Unity's Vector3 == is approximate and hides tiny deviations).

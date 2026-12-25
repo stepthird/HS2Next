@@ -5,9 +5,8 @@
 //   not_found, wrong_kind, unavailable, unsupported, busy) and message, and nothing changes. Times are seconds as float32 (the
 //   stored form); a key is matched by its stored time.
 //   Playback: Play, Pause, Stop (with bake: the shown values written into the scene first, one history entry), Seek.
-//   Reads: State, Time, Duration, Loop, Autoplay, ScenePaused, Tracks() (per track the compiled state, whether its target
-//   exists, whether it shows a value, whether it is suspended, a missing bone, FK off for the bone), ShownValue (what a key made
-//   now would store).
+//   Reads: State, Time, Duration, Loop, Autoplay, ScenePaused, Tracks() (per track whether it shows a value and whether it is
+//   suspended), ShownValue (what a key made now would store).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -42,24 +41,12 @@ namespace HS2Next.Scenes.Runtime
     /// <summary>One track as the panel shows it.</summary>
     public sealed class TimelineTrackView
     {
-        /// <summary>The track's index in the document.</summary>
-        public int Index;
         /// <summary>The stored track (do not change it: edits go through the service).</summary>
         public TimelineTrack Track;
-        /// <summary>The track as compiled for playback, or null (the scene has no compiled Timeline).</summary>
-        public CompiledTrack Compiled;
-        /// <summary>Active, Disabled, UnknownType, BadTarget, DuplicateChannel (the compiled track's state).</summary>
-        public TimelineTrackState State;
-        /// <summary>The track's node is in the scene (always true for camera and dof).</summary>
-        public bool TargetExists;
         /// <summary>The track shows a value now.</summary>
         public bool HasValue;
         /// <summary>An edit made while paused shows instead of the track until the play head moves.</summary>
         public bool Suspended;
-        /// <summary>A bone track whose character is built without that bone.</summary>
-        public bool BoneMissing;
-        /// <summary>A bone track whose bone the FK pose does not write now (FK off, or the bone's group off).</summary>
-        public bool FkOff;
     }
 
     /// <summary>The result of <see cref="TimelineService.KeySet"/>.</summary>
@@ -137,7 +124,7 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>The global pause holds the scene clock (a playing Timeline stays playing and does not move).</summary>
         public bool ScenePaused => pb.Runtime?.Paused ?? false;
 
-        /// <summary>Every track of the document in order, with its playback marks.</summary>
+        /// <summary>Every track of the document in order, with whether it shows a value and whether it is suspended.</summary>
         public List<TimelineTrackView> Tracks()
         {
             pb.Sync();
@@ -149,23 +136,13 @@ namespace HS2Next.Scenes.Runtime
             {
                 var t = doc.Tracks[i];
                 var ct = compiled != null && i < compiled.Tracks.Count && compiled.Tracks[i].Id == t.Id ? compiled.Tracks[i] : null;
-                var v = new TimelineTrackView { Index = i, Track = t, Compiled = ct, State = ct?.State ?? TimelineTrackState.UnknownType };
-                v.TargetExists = t.Key == null || Model.Find(t.Key) != null;
+                var v = new TimelineTrackView { Track = t };
                 var ch = ct?.Channel;
                 v.HasValue = ch != null && ch.HasValue;
                 v.Suspended = ch != null && ch.Suspended;
-                if (t.IsKnownType && t.Type == TimelineTypes.Rot && t.Bone != null && t.Key != null)
-                    pb.BoneMarks(t.Key, t.Bone, out v.BoneMissing, out v.FkOff);
                 list.Add(v);
             }
             return list;
-        }
-
-        /// <summary>The view of the track with this id, or null.</summary>
-        public TimelineTrackView Track(string trackId)
-        {
-            foreach (var v in Tracks()) if (v.Track.Id == trackId) return v;
-            return null;
         }
 
         /// <summary>
@@ -262,6 +239,13 @@ namespace HS2Next.Scenes.Runtime
         public void SetDocument(TimelineDocument after, string label = TimelineEditCommand.LabelTimeline, string mergeKey = null, TimelineCallOptions o = null) =>
             Execute(TimelineEditCommand.ReplaceDocument(after, label), label, mergeKey, o);
 
+        /// <summary>
+        /// Replaces the track whose id is <paramref name="after"/>'s with <paramref name="after"/>, one history entry labelled
+        /// <paramref name="label"/>. The service takes the object: build a fresh one (the track's Clone(), change it).
+        /// </summary>
+        public void SetTrack(TimelineTrack after, string label = TimelineEditCommand.LabelTrack, string mergeKey = null, TimelineCallOptions o = null) =>
+            Execute(TimelineEditCommand.ReplaceTrack(after, label), label, mergeKey, o);
+
         /// <summary>A new, empty Timeline of <paramref name="duration"/> seconds (replacing any), one entry «Timeline».</summary>
         public void New(float duration = DefaultDuration, TimelineCallOptions o = null)
         {
@@ -313,7 +297,6 @@ namespace HS2Next.Scenes.Runtime
         {
             if (Document == null) return false;
             pb.Sync();
-            pb.Player.Stop();
             Execute(TimelineEditCommand.Clear(), TimelineEditCommand.LabelClear, null, o);
             return true;
         }

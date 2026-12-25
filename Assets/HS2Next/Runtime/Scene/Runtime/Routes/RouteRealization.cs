@@ -29,6 +29,8 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>Incremented on every path rebuild (line caches follow it).</summary>
         public int PathVersion { get; internal set; }
         internal bool PathDirty = true;
+        /// <summary>The timing option <see cref="Path"/> was built with.</summary>
+        internal RouteTiming PathTiming;
         public RoutePlayState PlayState { get; internal set; }
         /// <summary>The route time τ in scene seconds since Play (0 while stopped).</summary>
         public double Time { get; internal set; }

@@ -47,7 +47,7 @@ namespace HS2Next.Motion.Face
             var mats = new FaceMaterials(ctx.Head, ctx.FaceDraw, ctx.OwnedMaterials);
             var lists = ExpressionLists.For(ctx.Catalog, ctx.IsMale);
             var expr = new CharaExpression(stage, mats, lists, ctx);
-            var status = Mode == StartMode.StudioDefaults ? new FaceStatus() : FaceStatus.FromCard(ctx.Card?.Status);
+            var status = new FaceStatus();   // documents hold no card status: every start mode begins from the defaults
             if (Mode == StartMode.GameCardStatus) expr.ApplyHeadLoad(status);
             else expr.StartStudio(status);
 

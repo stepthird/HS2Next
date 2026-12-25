@@ -36,11 +36,12 @@ namespace HS2Next.Data.Ext
                     {
                         if (s >= sEnd) throw new InvalidDataException("lz4: truncated literal length");
                         b = src[s++]; lit += b;
+                        if (lit > sEnd - s) throw new InvalidDataException("lz4: literal run out of range");
                     } while (b == 255);
                 }
                 if (lit > 0)
                 {
-                    if (s + lit > sEnd || o + lit > oEnd) throw new InvalidDataException("lz4: literal run out of range");
+                    if (lit > sEnd - s || lit > oEnd - o) throw new InvalidDataException("lz4: literal run out of range");
                     Buffer.BlockCopy(src, s, dst, o, lit);
                     s += lit; o += lit;
                 }
@@ -58,10 +59,11 @@ namespace HS2Next.Data.Ext
                     {
                         if (s >= sEnd) throw new InvalidDataException("lz4: truncated match length");
                         b = src[s++]; len += b;
+                        if (len > oEnd - o) throw new InvalidDataException("lz4: match out of range");
                     } while (b == 255);
                 }
                 len += 4;
-                if (o + len > oEnd) throw new InvalidDataException("lz4: match out of range");
+                if (len > oEnd - o) throw new InvalidDataException("lz4: match out of range");
                 int m = o - offset;
                 if (offset >= len) { Buffer.BlockCopy(dst, m, dst, o, len); o += len; }
                 else for (int i = 0; i < len; i++) dst[o++] = dst[m++]; // overlapping copy

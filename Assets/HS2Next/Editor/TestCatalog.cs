@@ -1,6 +1,5 @@
 // TestCatalog: the warm catalog the members of a HeadlessBatch share (the vanilla and the zipmod lists read once).
-// Get(sb, build): outside a batch, or for a member that asks for its own catalog (BatchMember.FreshCatalog or the plan's
-// option fresh), build(sb) as before. Inside a batch the first member that asks builds the catalog with build(sb); later
+// Get(sb, build): outside a batch, build(sb) as before. Inside a batch the first member that asks builds the catalog with build(sb); later
 // members with the same settings get the same catalog and the same lines in their report (the first build's numbers).
 // Settings that differ (the settings file, the command-line overrides, the switches the build reads) build a new one.
 // Between members ResetShared() unloads its bundles (UnloadAll) and puts back what members may change on it: the byte
@@ -32,7 +31,7 @@ public static class TestCatalog
     /// <summary>A test's catalog (see the file header).</summary>
     public static ContentCatalog Get(StringBuilder sb, Func<StringBuilder, ContentCatalog> build)
     {
-        if (!HeadlessBatch.InMember || HeadlessBatch.CurrentFreshCatalog) return build(sb);
+        if (!HeadlessBatch.InMember) return build(sb);
         var s = ContentSettings.LoadDefault(TestArgs.Get());
         string key = Key(s);
         if (shared != null && key == sharedKey)

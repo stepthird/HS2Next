@@ -23,6 +23,8 @@ namespace Stp3.Test.ImeProbe
         string lastSig;
         VisualElement hooked;
         bool imeHooked;
+        Delegate imeCb;
+        MethodInfo imeUnreg;
         GameObject go;
         static readonly Type ImeEventType = typeof(VisualElement).Assembly.GetType("UnityEngine.UIElements.IMEEvent");
 
@@ -91,6 +93,7 @@ namespace Stp3.Test.ImeProbe
 
         public void Unload()
         {
+            Unhook();
             if (go) UnityEngine.Object.Destroy(go);
         }
 
@@ -100,22 +103,35 @@ namespace Stp3.Test.ImeProbe
 
         // ---------------------------------------------------------------- the panel
 
+        static readonly Dictionary<string, Type> HostTypes = new Dictionary<string, Type>();
+
+        /// <summary>The host type of that name from the first loaded assembly holding it; only a found type is kept, so a
+        /// type that is not loaded yet is looked up again on the next call.</summary>
+        static Type HostType(string tn)
+        {
+            if (HostTypes.TryGetValue(tn, out var t)) return t;
+            foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                t = a.GetType(tn, false);
+                if (t == null) continue;
+                HostTypes[tn] = t;
+                return t;
+            }
+            return null;
+        }
+
         static VisualElement Root()
         {
             foreach (var tn in new[] { "HS2Next.UI.Setup.SetupHost", "HS2Next.UI.UiHost" })
             {
-                foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
-                {
-                    var t = a.GetType(tn, false);
-                    if (t == null) continue;
-                    var cur = t.GetProperty("Current", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-                    if (cur == null) break;
-                    if (cur is UnityEngine.Object uo && !uo) break;
-                    if (t.GetProperty("Closed")?.GetValue(cur) is bool closed && closed) break;
-                    var r = t.GetProperty("Root")?.GetValue(cur) as VisualElement;
-                    if (r != null && r.panel != null) return r;
-                    break;
-                }
+                var t = HostType(tn);
+                if (t == null) continue;
+                var cur = t.GetProperty("Current", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+                if (cur == null) continue;
+                if (cur is UnityEngine.Object uo && !uo) continue;
+                if (t.GetProperty("Closed")?.GetValue(cur) is bool closed && closed) continue;
+                var r = t.GetProperty("Root")?.GetValue(cur) as VisualElement;
+                if (r != null && r.panel != null) return r;
             }
             return null;
         }
@@ -137,11 +153,7 @@ namespace Stp3.Test.ImeProbe
         {
             var vt = Root()?.panel?.visualTree;
             if (vt == null || vt == hooked) return;
-            if (hooked != null)
-            {
-                hooked.UnregisterCallback<KeyDownEvent>(OnKey, TrickleDown.TrickleDown);
-                hooked.UnregisterCallback<ChangeEvent<string>>(OnChange, TrickleDown.TrickleDown);
-            }
+            Unhook();
             hooked = vt;
             vt.RegisterCallback<KeyDownEvent>(OnKey, TrickleDown.TrickleDown);
             vt.RegisterCallback<ChangeEvent<string>>(OnChange, TrickleDown.TrickleDown);
@@ -157,9 +169,30 @@ namespace Stp3.Test.ImeProbe
                         .MakeGenericMethod(ImeEventType);
                     reg.Invoke(vt, new object[] { cb, TrickleDown.TrickleDown });
                     imeHooked = true;
+                    imeCb = cb;
+                    imeUnreg = typeof(CallbackEventHandler).GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                        .FirstOrDefault(m => m.Name == "UnregisterCallback" && m.IsGenericMethodDefinition && m.GetGenericArguments().Length == 1 && m.GetParameters().Length == 2)
+                        ?.MakeGenericMethod(ImeEventType);
                 }
                 catch (Exception e) { ctx?.Log.Warning("imeprobe: IME event hook failed: " + e.Message); }
             }
+        }
+
+        /// <summary>Removes the callbacks put on the hooked tree (the host removes only what was registered through the API).</summary>
+        void Unhook()
+        {
+            if (hooked == null) return;
+            hooked.UnregisterCallback<KeyDownEvent>(OnKey, TrickleDown.TrickleDown);
+            hooked.UnregisterCallback<ChangeEvent<string>>(OnChange, TrickleDown.TrickleDown);
+            if (imeCb != null && imeUnreg != null)
+            {
+                try { imeUnreg.Invoke(hooked, new object[] { imeCb, TrickleDown.TrickleDown }); }
+                catch (Exception e) { ctx?.Log.Warning("imeprobe: IME event unhook failed: " + e.Message); }
+            }
+            hooked = null;
+            imeCb = null;
+            imeUnreg = null;
+            imeHooked = false;
         }
 
         void OnKey(KeyDownEvent e)

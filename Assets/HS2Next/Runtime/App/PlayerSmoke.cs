@@ -193,7 +193,7 @@ namespace HS2Next.App
             var fallback = new List<string>(); var missing = new List<string>();
             foreach (var kv in byShader)
             {
-                if (kv.Key.StartsWith("Universal Render Pipeline/") || kv.Key.StartsWith("HS2Next/")) { kept += kv.Value; continue; }
+                if (kv.Key.StartsWith("Universal Render Pipeline/", StringComparison.Ordinal) || kv.Key.StartsWith("HS2Next/", StringComparison.Ordinal)) { kept += kv.Value; continue; }
                 if (ShaderMap.TryResolve(kv.Key, shaderOf.TryGetValue(kv.Key, out var ks) ? ks : null, out var fn))
                 {
                     if (Shader.Find(fn)) fitted += kv.Value; else missing.Add($"{kv.Key} -> {fn} x{kv.Value}");
@@ -223,23 +223,6 @@ namespace HS2Next.App
             Line($"URP: swapped {swapped} materials in {tUrp} ms; now " + string.Join(", ", after.Select(kv => $"{kv.Key} x{kv.Value}")));
             foreach (var kv in after)
                 if (kv.Key.Contains("UNSUPPORTED") || kv.Key.Contains("InternalErrorShader") || kv.Key == "(no shader)") Fail($"bad shader after ApplyUrp: {kv.Key} x{kv.Value}");
-
-            PluginLoadProbe();
-        }
-
-        // Phase 5.1 plugins need Assembly.Load in the player (Mono). Load a copy of a small managed assembly of this
-        // player from bytes; informational, never fails the run.
-        void PluginLoadProbe()
-        {
-            try
-            {
-                string f = Path.Combine(Application.dataPath, "Managed", "DebugComponents.dll");
-                if (!File.Exists(f)) { Line("assembly load probe: Managed/DebugComponents.dll not present, skipped"); return; }
-                var sw = Stopwatch.StartNew();
-                var a = System.Reflection.Assembly.Load(File.ReadAllBytes(f));
-                Line($"assembly load probe: Assembly.Load(byte[]) of Managed/DebugComponents.dll -> {a.GetName().Name}, {a.GetTypes().Length} types, {sw.ElapsedMilliseconds} ms");
-            }
-            catch (Exception e) { Line($"assembly load probe: FAILED {e.GetType().Name}: {e.Message}"); }
         }
 
         void PlaceCamera()

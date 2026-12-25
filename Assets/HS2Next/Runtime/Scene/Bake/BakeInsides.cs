@@ -10,6 +10,7 @@
 // prototype is built (not stored).
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -50,7 +51,7 @@ namespace HS2Next.Scenes.Bake
         static bool IsSkin(BakeData.MatData m) => m.Shader != null && m.Shader.IndexOf("Skin", StringComparison.Ordinal) >= 0;
 
         static bool OwnFabric(BakeData b, BakeData.RendData r) =>
-            b.Insides.OwnInside && r.Part != null && (r.Part.StartsWith("clothes", StringComparison.Ordinal) || r.Part.StartsWith("hair", StringComparison.Ordinal));
+            HS2Next.Scenes.Cut.CutRules.SectionOwnMaterial(r.Part, b.Insides.OwnInside);
 
         // ------------------------------------------------------------ the copy's mesh (Unity-free arithmetic on the data)
 
@@ -190,7 +191,7 @@ namespace HS2Next.Scenes.Bake
 
         static Material Flat(Vector3 rgb, bool unlit, string name, Dictionary<string, Material> cache, List<UnityEngine.Object> owned)
         {
-            string key = (unlit ? "u" : "l") + rgb.x.ToString("R") + "," + rgb.y.ToString("R") + "," + rgb.z.ToString("R");
+            string key = (unlit ? "u" : "l") + rgb.x.ToString("R", CultureInfo.InvariantCulture) + "," + rgb.y.ToString("R", CultureInfo.InvariantCulture) + "," + rgb.z.ToString("R", CultureInfo.InvariantCulture);
             if (cache.TryGetValue(key, out var m) && m) return m;
             m = BakeMaterials.Flat(rgb, unlit, name);
             owned.Add(m);

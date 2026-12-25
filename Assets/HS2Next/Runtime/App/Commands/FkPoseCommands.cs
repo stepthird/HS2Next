@@ -48,7 +48,6 @@ namespace HS2Next.App.Commands
         static readonly string[] GroupNames = { "Hair", "Neck", "Breast", "Body", "RightHand", "LeftHand", "Skirt" };
         /// <summary>The limb names of the automation vocabulary that fk.enable takes as the Body group (with a warning).</summary>
         public static readonly string[] LimbNames = { "RightArm", "LeftArm", "RightLeg", "LeftLeg" };
-        static readonly string[] IkGroupNames = { "body", "rightLeg", "leftLeg", "rightArm", "leftArm" };
 
         public static void Register(ICommandRegistry r, AppCore app)
         {
@@ -181,11 +180,11 @@ namespace HS2Next.App.Commands
             var r = CommandKit.Built(c);
             string grp = c.Args.Get("group", "") ?? "";
             bool exact = c.Args.Get("exact", false);
-            return FkList(c.App, r, grp, exact);
+            return FkList(r, grp, exact);
         }
 
-        /// <summary>The fk.list reply of a built character (also used by the tests).</summary>
-        public static BridgeReply FkList(AppCore app, CharaRealization r, string grp, bool exact)
+        /// <summary>The fk.list reply of a built character.</summary>
+        public static BridgeReply FkList(CharaRealization r, string grp, bool exact)
         {
             var st = StateOf(r.Node);
             var fk = st.Fk ?? new CharaFkState();
@@ -197,7 +196,7 @@ namespace HS2Next.App.Commands
                 foreach (var b in table.Bones)
                 {
                     if (b == null || !b.Bone) continue;
-                    AddEntry(entries, b, b.Row, b.Bone, b.Key, b.PartnerKey, fk, grp, exact);
+                    AddEntry(entries, b, fk, grp, exact);
                 }
             entries.Sort((x, y) => x.key != y.key ? x.key.CompareTo(y.key) : x.order.CompareTo(y.order));
             var bones = new List<object>(entries.Count);
@@ -220,9 +219,11 @@ namespace HS2Next.App.Commands
             };
         }
 
-        static void AddEntry(List<(int, int, BridgeReply)> entries, FkBone b, FkRow row, Transform t, string ownKey, string otherKey, CharaFkState fk,
-            string grp, bool exact)
+        static void AddEntry(List<(int, int, BridgeReply)> entries, FkBone b, CharaFkState fk, string grp, bool exact)
         {
+            var row = b.Row;
+            var t = b.Bone;
+            string ownKey = b.Key, otherKey = b.PartnerKey;
             string text = GroupText(row.GroupColumn);
             if (grp.Length > 0 && text.IndexOf(grp, StringComparison.OrdinalIgnoreCase) < 0) return;
             Vec3 rot;
@@ -400,8 +401,8 @@ namespace HS2Next.App.Commands
             var groups = IkGroupsArg(c, "groups");
             var ops = new IkOps(c.Runtime);
             var o = CommandKit.Exec(c, "IK");
-            if (groups != null) CheckOp(c, ops.SetGroups(n.Id, groups, on, o), "groups");
-            else CheckOp(c, ops.SetEnabled(n.Id, on, o), "on");
+            if (groups != null) CheckOp(ops.SetGroups(n.Id, groups, on, o), "groups");
+            else CheckOp(ops.SetEnabled(n.Id, on, o), "on");
             c.Runtime.ApplyNow();
             var st = StateOf(n);
             return new BridgeReply
@@ -520,7 +521,7 @@ namespace HS2Next.App.Commands
         /// Checks an operation result of package B: errors become bridge errors; "unavailable: …" (a character that is not built,
         /// reported by the operations as unsupported) becomes <c>unavailable</c>.
         /// </summary>
-        static CommandResult CheckOp(CoreContext c, CommandResult r, string arg)
+        static CommandResult CheckOp(CommandResult r, string arg)
         {
             if (r != null && r.Status == CommandStatus.Error && r.Message != null && r.Message.StartsWith("unavailable", StringComparison.Ordinal))
                 throw CommandKit.NotRealized(r.Message, "key", "NotBuilt");
@@ -541,7 +542,7 @@ namespace HS2Next.App.Commands
             return IkList(StateOf(n), built ? r : null, exact, world);
         }
 
-        /// <summary>The ik.list reply (also used by the tests): HS2's members first, then HS2Next's additions.</summary>
+        /// <summary>The ik.list reply: HS2's members first, then HS2Next's additions.</summary>
         public static BridgeReply IkList(CharaNodeState st, CharaRealization built, bool exact, bool world)
         {
             var ik = st.Ik ?? new CharaIkState();
@@ -675,7 +676,7 @@ namespace HS2Next.App.Commands
             var sp = space == "world" ? IkSpace.World : IkSpace.Local;
             if (sp == IkSpace.World) CommandKit.Built(c);
             var ops = new IkOps(c.Runtime);
-            CheckOp(c, ops.SetTargets(n.Id, edits, sp, CommandKit.Exec(c, "IK targets")), "targets");
+            CheckOp(ops.SetTargets(n.Id, edits, sp, CommandKit.Exec(c, "IK targets")), "targets");
             c.Runtime.ApplyNow();
             var rep = new BridgeReply { ["set"] = edits.Count };
             if (missing.Count > 0) rep["missing"] = missing;
@@ -710,7 +711,7 @@ namespace HS2Next.App.Commands
                 case "current": kr = kc.IkFromCurrent(r.NodeId, groups, enable, CommandKit.Exec(c, "IK from pose")); break;
                 default: kr = kc.IkFromImport(r.NodeId, CommandKit.Exec(c, "Convert IK")); break;
             }
-            CheckOp(c, kr.Command, from == "import" ? "key" : "from");
+            CheckOp(kr.Command, from == "import" ? "key" : "from");
             c.Runtime.ApplyNow();
             var st = StateOf(r.Node);
             var rep = new BridgeReply { ["copied"] = new List<object>(kr.Copied), ["from"] = from, ["ikEnabled"] = st.Ik.Enabled, ["fkEnabled"] = st.Fk.Enabled };
@@ -741,7 +742,7 @@ namespace HS2Next.App.Commands
             var kr = from == "anime"
                 ? kc.FkFromAnimation(r.NodeId, groups, enable, CommandKit.Exec(c, "FK from animation"))
                 : kc.FkFromCurrent(r.NodeId, groups, enable, CommandKit.Exec(c, "FK from pose"));
-            CheckOp(c, kr.Command, "groups");
+            CheckOp(kr.Command, "groups");
             c.Runtime.ApplyNow();
             var st = StateOf(r.Node);
             return new BridgeReply { ["copied"] = kr.Copied.Count, ["from"] = from, ["fkEnabled"] = st.Fk.Enabled, ["ikEnabled"] = st.Ik.Enabled };
@@ -751,7 +752,7 @@ namespace HS2Next.App.Commands
         {
             var r = CommandKit.Built(c);
             var kr = new KinematicCopies(c.Runtime).Bake(r.NodeId, CommandKit.Exec(c, "Bake IK"));
-            CheckOp(c, kr.Command, "key");
+            CheckOp(kr.Command, "key");
             c.Runtime.ApplyNow();
             var st = StateOf(r.Node);
             return new BridgeReply
@@ -805,7 +806,7 @@ namespace HS2Next.App.Commands
 
         static object ItemFkList(CoreContext c, TreeNode n, string grp, bool exact) => ItemFkList(ItemMotionCommands.BuiltItem(c, n), grp, exact);
 
-        /// <summary>The fk.list reply of a built item (also used by the tests): found bones, their values, the switches.</summary>
+        /// <summary>The fk.list reply of a built item: found bones, their values, the switches.</summary>
         public static BridgeReply ItemFkList(ItemRealization r, string grp, bool exact)
         {
             var st = ItemMotionCommands.StateOf(r.Node);
@@ -927,7 +928,7 @@ namespace HS2Next.App.Commands
         {
             var r = CommandKit.Built(c);
             string text = c.Args.Require<string>("path");
-            bool relFragment = text.EndsWith(SaveFormats.PoseExtension, StringComparison.OrdinalIgnoreCase) && !IsAbsolute(text);
+            bool relFragment = text.EndsWith(SaveFormats.PoseExtension, StringComparison.OrdinalIgnoreCase) && !FileRoots.IsAbsolute(text);
             string full = relFragment
                 ? FileRoots.ForRead(c, "path", text, c.Paths.PoseDir, new[] { SaveFormats.PoseExtension }, null)
                 : FileRoots.ForRead(c, "path", text, c.Paths.Hs2PoseDir, new[] { ".dat", ".png", SaveFormats.PoseExtension }, null);
@@ -967,9 +968,6 @@ namespace HS2Next.App.Commands
                 ["findings"] = CommandKit.Findings(rep.Findings),
             };
         }
-
-        static bool IsAbsolute(string text) =>
-            Path.IsPathRooted(text) && !text.StartsWith("\\", StringComparison.Ordinal) && !text.StartsWith("/", StringComparison.Ordinal);
 
         // pose.load of an HS2Next pose file: PoseFragmentOps.Load, one entry "Load pose"
         static object FragmentLoad(CoreContext c, CharaRealization r, string full)
@@ -1019,12 +1017,14 @@ namespace HS2Next.App.Commands
             catch (Exception) { return (null, null); }
         }
 
-        // PoseImport.Apply errors read "not_found: …", "wrong_kind: …", "not built", "pose file: …" or a bus failure
+        // PoseImport.Apply errors read "not_found: …", "wrong_kind: …", "not built", "pose file: …" or a bus failure;
+        // file errors are tested before the bus text because they may contain any word of the path
         static BridgeException PoseError(string error, CharaRealization r)
         {
             if (error.StartsWith(BridgeCodes.NotFound, StringComparison.Ordinal)) return new BridgeException(BridgeCodes.NotFound, error);
             if (error.StartsWith(BridgeCodes.WrongKind, StringComparison.Ordinal)) return new BridgeException(BridgeCodes.WrongKind, error);
             if (error.StartsWith("not built", StringComparison.Ordinal)) return CommandKit.NotRealized("character " + r.NodeId + " is not built", "key", r.State.ToString());
+            if (error.StartsWith("pose file:", StringComparison.Ordinal)) return new BridgeException(BridgeCodes.BadArgs, error, new BridgeErrorDetail { Arg = "path" });
             if (error.IndexOf(BridgeCodes.Busy, StringComparison.Ordinal) >= 0) return new BridgeException(BridgeCodes.Busy, error);
             return new BridgeException(BridgeCodes.BadArgs, error, new BridgeErrorDetail { Arg = "path" });
         }
@@ -1083,7 +1083,6 @@ namespace HS2Next.App.Commands
                 string scanRoot = ownFull;
                 if (dir.Trim().Length > 0)
                 {
-                    Directory.CreateDirectory(ownFull);
                     scanRoot = PoseDir(c, ownFull, dir).TrimEnd('\\', '/');
                 }
                 if (Directory.Exists(scanRoot))

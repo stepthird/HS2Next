@@ -1,7 +1,8 @@
 // Sets or removes one inline ext value of a node: the only writer of the core
 // node-scope blocks that are scene data (hs2.pose, the provenance of the last pose import). Core namespaces only
 // (hs2.* and hs2next.*, not hs2.kkex); plugin namespaces keep the rule "ext changes are not undoable".
-// Undo restores the previous value; the change is reported as NodeChanged("ext"), which the realization ignores.
+// Undo restores the previous value whatever its size; the change is reported as NodeChanged("ext"), which the
+// realization ignores.
 using System;
 using System.Collections.Generic;
 using HS2Next.Save;
@@ -66,7 +67,7 @@ namespace HS2Next.Scenes
         {
             if (!changed) return;
             var n = m.Find(id);
-            n.Doc.Ext.Set(ns, old);
+            n.Doc.Ext.SetWithoutSizeCheck(ns, old);
             s.NodeChanged(id, ChangePath);
         }
 

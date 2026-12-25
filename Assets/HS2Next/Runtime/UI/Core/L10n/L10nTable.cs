@@ -33,7 +33,7 @@ namespace HS2Next.UI.Core
         readonly List<string> languages = new List<string>();
         readonly Dictionary<string, int> column = new Dictionary<string, int>(StringComparer.Ordinal);
 
-        /// <summary>Parse problems (line numbers 1-based): duplicates, short rows, bad header.</summary>
+        /// <summary>Parse problems (line numbers 1-based): duplicate keys and columns, empty keys, a missing or bad header.</summary>
         public readonly List<string> Problems = new List<string>();
 
         /// <summary>Language columns in file order (en first in the core file).</summary>

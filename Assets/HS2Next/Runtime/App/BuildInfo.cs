@@ -13,8 +13,5 @@ namespace HS2Next.App
 
         /// <summary>The facts of this process (read on first use; main thread).</summary>
         public static BuildFacts Current => current ??= BuildFacts.Read(Application.streamingAssetsPath, Application.isEditor, Application.version);
-
-        /// <summary>Tests: replaces the facts of this process; null reads them again on next use.</summary>
-        public static void Override(BuildFacts facts) => current = facts;
     }
 }

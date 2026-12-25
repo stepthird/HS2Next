@@ -40,9 +40,10 @@ namespace HS2Next.Motion.Corrective
         /// HS2Next addition (not a game behaviour by itself): when a row is switched off, put its driven bone
         /// back to the rotation it had before the correction, unless something rewrote the bone since the
         /// last correction. In the game the Animator rewrites every corrected bone each frame, so switching a
-        /// category off shows the clip value at once; HS2Next has no per-frame clip writer yet (the Animator is
-        /// off, rest pose), and without this the bones would keep the last corrected value. When a writer
-        /// rewrites the bones every frame this flag changes nothing. Default true.
+        /// category off shows the clip value at once; without a clip (pose-only scenes) nothing rewrites these
+        /// bones each frame, and without this they would keep the last corrected value. When a writer
+        /// rewrites the bones every frame this flag changes nothing. Only row / category switches restore; the
+        /// master switch (Enabled = false) skips the stage and leaves the bones as they are. Default true.
         /// </summary>
         public bool RestoreOnDisable = true;
 
@@ -162,14 +163,6 @@ namespace HS2Next.Motion.Corrective
 
         /// <summary>The last state set by EnableCategory (Studio OICharInfo.expression[c]).</summary>
         public bool IsCategoryEnabled(int category) => category >= 0 && category < categories.Length && categories[category];
-
-        /// <summary>EnableIndex(i, on): one row (does not change the category state).</summary>
-        public void EnableIndex(int row, bool on)
-        {
-            if (row < 0 || row >= rows.Length) return;
-            rows[row].Enabled = on;
-            UpdateActive();
-        }
 
         public bool IsRowEnabled(int row) => row >= 0 && row < rows.Length && rows[row].Enabled;
 

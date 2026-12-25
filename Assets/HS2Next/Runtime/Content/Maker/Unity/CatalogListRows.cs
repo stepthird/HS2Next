@@ -126,9 +126,6 @@ namespace HS2Next.Content.Maker
         public ZipMakerInfo InfoOf(string zipPath) => zipPath != null && infos.TryGetValue(zipPath, out var z) ? z : null;
 
         public IReadOnlyList<ZipMakerInfo> InfosInLoadOrder => loadOrder;
-
-        /// <summary>The catalog row behind a list row (for bundle and asset loads), or null.</summary>
-        public ListEntry EntryOf(ListRow r) => r == null ? null : catalog.GetEntry(r.Category, r.Key);
     }
 
     /// <summary>One <see cref="MakerLists"/> per catalog, rebuilt after the catalog's lists were reloaded.</summary>

@@ -206,7 +206,7 @@ namespace HS2Next.Content.Tests
                 ("C:/mods/c.zipmod", "12:22", "chara/e.unity3d", new BundleNames { Status = BundleNames.Kind.Ok, Names = new HashSet<string>(), Externals = "" }),
             };
             t.Check(BundleNamesCache.Write(cache, entries) == null, "names cache written");
-            t.Check(!File.Exists(cache + ".tmp"), "no temporary file left");
+            t.Check(!Directory.GetFiles(Path.GetDirectoryName(cache), Path.GetFileName(cache) + ".tmp*").Any(), "no temporary file left");
             var back = BundleNamesCache.Read(cache, out var err);
             t.Check(err == null && back.Count == 3, "names cache read back (" + err + ")");
             t.Check(back.TryGetValue(("C:/mods/a.zipmod", "chara/p.unity3d"), out var ea) && ea.stamp == "10:20" && ea.names.Contains("y") && ea.names.Count == 2
@@ -363,7 +363,7 @@ namespace HS2Next.Content.Tests
             Zip(Path.Combine(mods, "a.zipmod"), "test.a", "1.0", null, 3, "<pluginBlock kind=\"x\"><item value=\"1\" /><item value=\"2\" /></pluginBlock><pluginBlock kind=\"y\" />");
             Zip(Path.Combine(mods, "ai.zipmod"), "test.ai", "1.0", new[] { "AI Girl" }, 2);
             Zip(Path.Combine(mods, "both.zipmod"), "test.both", "2", new[] { "AI Girl", "HS2" }, 1);
-            File.WriteAllText(Path.Combine(mods, "noguid.zip"), "not a zip");
+            using (var nz = ZipFile.Open(Path.Combine(mods, "noguid.zip"), ZipArchiveMode.Create)) Text(nz, "readme.txt", "no manifest");
             string cache = Path.Combine(t.TempDir, "modlists-test.tsv");
             var src = new DirSource(mods);
 
@@ -387,7 +387,7 @@ namespace HS2Next.Content.Tests
                     && text.EndsWith("#end\t4\n", StringComparison.Ordinal), "the cache has the version 8 header and its end line");
             t.Check(text.Contains("\nW\tAI Girl\n") && text.Contains("\nW\tAI Girl\tHS2\n"), "the cache has the <game> lines");
             t.Check(text.Contains("\nT\tguid\tname\tversion\tpluginBlock\n") && text.Contains("\nT\tguid\tname\tversion\tgame\n"), "the cache has the element lines");
-            t.Check(!File.Exists(cache + ".tmp"), "no temporary file left");
+            t.Check(!Directory.GetFiles(Path.GetDirectoryName(cache), Path.GetFileName(cache) + ".tmp*").Any(), "no temporary file left");
 
             var warm = src.ScanZipmods(cache);
             t.Check(warm.Scanned == 0 && !warm.CacheDiscarded && Shape(warm) == reference, "a cached scan reads nothing and gives the same zipmods");
@@ -447,6 +447,24 @@ namespace HS2Next.Content.Tests
             File.WriteAllText(cache, text.Replace("\nE\t240\t101\t", "\nE\tx240\t101\t"));
             var broken = src.ScanZipmods(cache);
             t.Check(broken.CacheDiscarded && broken.Scanned == 4 && Shape(broken) == reference, "a line with a bad number: the cache is ignored, a cold scan");
+
+            // a file whose scan throws is not cached: every start scans it again and reports it again
+            string badDir = Path.Combine(t.TempDir, "scan_bad");
+            Directory.CreateDirectory(badDir);
+            Zip(Path.Combine(badDir, "good.zipmod"), "test.good", "1.0", null, 1);
+            File.WriteAllText(Path.Combine(badDir, "bad.zipmod"), "not a zip");
+            string badCache = Path.Combine(t.TempDir, "modlists-bad.tsv");
+            var badSrc = new DirSource(badDir);
+            var bad1 = badSrc.ScanZipmods(badCache);
+            string badText = File.Exists(badCache) ? File.ReadAllText(badCache) : "";
+            t.Check(bad1.Unreadable == 1 && bad1.Errors.Any(x => x.StartsWith("zip error", StringComparison.Ordinal) && x.Contains("bad.zipmod")),
+                    $"a file that is not a zip: unreadable, a zip error line (unreadable {bad1.Unreadable})");
+            t.Check(!badText.Contains("bad.zipmod") && badText.EndsWith("#end\t1\n", StringComparison.Ordinal), "the failed file has no block in the cache; the end line counts the blocks");
+            var bad2 = badSrc.ScanZipmods(badCache);
+            var good = bad2.Zipmods.FirstOrDefault(z => z.Guid == "test.good");
+            t.Check(bad2.Scanned == 1 && bad2.Unreadable == 1 && bad2.Errors.Any(x => x.StartsWith("zip error", StringComparison.Ordinal) && x.Contains("bad.zipmod"))
+                    && good != null && good.SkippedBy == null && good.Entries.Count == 1,
+                    $"the next scan reads the failed file again and reports it again; the good zipmod loads from the cache (scanned {bad2.Scanned}, unreadable {bad2.Unreadable})");
 
             // several files of one GUID: the file the loader keeps (GUIDs grouped without regard to case)
             string dups = Path.Combine(t.TempDir, "scan_dups");

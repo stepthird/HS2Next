@@ -7,6 +7,10 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Transparent"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         [NoScaleOffset] _MainTex ("MainTex", 2D) = "white" {}
         [NoScaleOffset] _DetailMainTex ("DetailMainTex", 2D) = "gray" {}
         [NoScaleOffset] _ColorMask ("ColorMask", 2D) = "black" {}
@@ -102,6 +106,8 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Transparent"
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
             #define HS2_HANMEN_CUTOFF
             #define HS2_HANMEN_BLEND
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
         }
@@ -117,6 +123,8 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Transparent"
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #define HS2_HANMEN_CUTOFF
             #define HS2_HANMEN_BLEND
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
         }

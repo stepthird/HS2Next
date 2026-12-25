@@ -2,6 +2,8 @@
 // opens a popup with a search field (P's SearchText normalisation) over a virtualised ListView of (value, label) rows
 // (content refs: LUT, probe, sky, BGM, pattern; nodes). FilePicker = the current file name + "…": Browse is the in-app
 // browser (package C sets FilePicker.DefaultBrowser; images: panel, background, frame, pattern) and "×" clears.
+// 7.4a: Esc closes the popup also while its search field has the focus (the button takes the focus back); Down / Up in the
+// search field highlight a row, Enter picks it (else the first row shown).
 using System;
 using System.Collections.Generic;
 using HS2Next.UI.Core;
@@ -82,7 +84,43 @@ namespace HS2Next.UI.Widgets
             blocker.style.position = Position.Absolute;
             blocker.style.left = 0; blocker.style.top = 0; blocker.style.right = 0; blocker.style.bottom = 0;
             blocker.RegisterCallback<PointerDownEvent>(e => { blocker.RemoveFromHierarchy(); box.RemoveFromHierarchy(); e.StopPropagation(); });
-            box.RegisterCallback<KeyDownEvent>(e => { if (e.keyCode == KeyCode.Escape) { blocker.RemoveFromHierarchy(); box.RemoveFromHierarchy(); e.StopPropagation(); } });
+            // keys (7.4a): the search field keeps Esc from the router, and the field must not eat it, so the popup takes it on the
+            // way down: Esc closes the popup and gives the focus back to the button. In the search field Down / Up move a
+            // highlighted row without picking it and Enter picks the highlighted row (else the first one shown).
+            search.AddToClassList(HS2Next.UI.Input.ShortcutRouter.OwnEscapeClass);
+            int cursor = -1;
+            void Highlight(int i)
+            {
+                cursor = i;
+                list.SetSelectionWithoutNotify(i >= 0 ? new[] { i } : Array.Empty<int>());
+                if (i >= 0) list.ScrollToItem(i);
+            }
+            search.RegisterValueChangedCallback(_ => Highlight(-1));
+            box.RegisterCallback<KeyDownEvent>(e =>
+            {
+                if (HS2Next.UI.Input.ShortcutRouter.Mods(e.modifiers) != KeyMods.None || ImeComposing()) return;
+                bool inSearch = e.target is VisualElement t && (t == search || search.Contains(t));
+                switch (e.keyCode)
+                {
+                    case KeyCode.Escape:
+                        Close(box, true);
+                        break;
+                    case KeyCode.DownArrow when inSearch:
+                        if (shown.Count > 0) Highlight(Math.Min(cursor + 1, shown.Count - 1));
+                        break;
+                    case KeyCode.UpArrow when inSearch:
+                        if (shown.Count > 0) Highlight(Math.Max(cursor - 1, 0));
+                        break;
+                    case KeyCode.Return when inSearch:
+                    case KeyCode.KeypadEnter when inSearch:
+                        if (shown.Count > 0) Choose(box, shown[cursor >= 0 && cursor < shown.Count ? cursor : 0].value, true);
+                        break;
+                    default:
+                        return;
+                }
+                e.StopPropagation();
+                box.panel?.focusController?.IgnoreEvent(e);
+            }, TrickleDown.TrickleDown);
             layer.Add(blocker);
             layer.Add(box);
             // keep the popup inside the layer once laid out (below the button, else above it; Phase 3.6, UI2: a picker near the
@@ -100,11 +138,25 @@ namespace HS2Next.UI.Widgets
             UiDefer.Frames(2, () => { if (search.panel != null) search.Focus(); });
         }
 
-        void Choose(VisualElement box, string value)
+        void Choose(VisualElement box, string value, bool refocus = false)
+        {
+            Close(box, refocus);
+            Picked?.Invoke(value);
+        }
+
+        /// <summary>Closes the popup; <paramref name="refocus"/>: a key closed it, the button takes the focus back (a frame later, so
+        /// that the key's own later events do not reach the button).</summary>
+        void Close(VisualElement box, bool refocus)
         {
             box.parent?.Q("ref-blocker")?.RemoveFromHierarchy();
             box.RemoveFromHierarchy();
-            Picked?.Invoke(value);
+            if (refocus) UiDefer.Frames(1, () => { if (Button.panel != null) Button.Focus(); });
+        }
+
+        static bool ImeComposing()
+        {
+            try { return !string.IsNullOrEmpty(UnityEngine.Input.compositionString); }
+            catch (InvalidOperationException) { return false; }
         }
     }
 

@@ -403,7 +403,7 @@ namespace Stp3.Test.ScriptProbe
             var r = run.Result;
             return new Dictionary<string, object>
             {
-                ["ms"] = R4(ms), ["done"] = run.IsDone, ["ok"] = r?.Error == null, ["error"] = r?.Error?.ToString(), ["setupSent"] = r?.SetupSent ?? 0, ["prepareSent"] = r?.PrepareSent ?? 0,
+                ["ms"] = R4(ms), ["done"] = run.IsDone, ["playOk"] = r?.Error == null, ["playError"] = r?.Error?.ToString(), ["setupSent"] = r?.SetupSent ?? 0, ["prepareSent"] = r?.PrepareSent ?? 0,
                 ["failures"] = r == null ? 0 : r.Failures.Count,
             };
         }

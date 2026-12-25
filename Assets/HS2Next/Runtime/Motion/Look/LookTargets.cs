@@ -13,21 +13,12 @@ using UnityEngine;
 namespace HS2Next.Motion.Look
 {
     /// <summary>The ChaFileStatus look fields with their MemberInit defaults.</summary>
-    [Serializable]
     public sealed class LookStatus
     {
         public int eyesLookPtn, eyesTargetType;
         public float eyesTargetAngle, eyesTargetRange = 1f, eyesTargetRate = 1f;
         public int neckLookPtn, neckTargetType;
         public float neckTargetAngle, neckTargetRange = 1f, neckTargetRate = 1f;
-
-        public void CopyFrom(LookStatus s)
-        {
-            eyesLookPtn = s.eyesLookPtn; eyesTargetType = s.eyesTargetType; eyesTargetAngle = s.eyesTargetAngle;
-            eyesTargetRange = s.eyesTargetRange; eyesTargetRate = s.eyesTargetRate;
-            neckLookPtn = s.neckLookPtn; neckTargetType = s.neckTargetType; neckTargetAngle = s.neckTargetAngle;
-            neckTargetRange = s.neckTargetRange; neckTargetRate = s.neckTargetRate;
-        }
     }
 
     public sealed class LookTargets

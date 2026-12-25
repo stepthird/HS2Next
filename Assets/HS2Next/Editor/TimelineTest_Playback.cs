@@ -60,23 +60,32 @@ public static partial class TimelineTest
     static PFix NewFix(ulong seed)
     {
         var f = new PFix { H = NewHost(seed) };
-        var h = f.H;
-        f.A = h.Ok(new { cmd = "chara.load", path = femaleRel, sex = "female" }, "fixture: chara.load BR-Chan").Key();
-        f.B = h.Ok(new { cmd = "chara.load", path = maleRel, sex = "male" }, "fixture: chara.load HERO107").Key();
-        f.P = h.Ok(new { cmd = "item.add", no = 399 }, "fixture: item.add 399").Key();
-        f.L = h.Ok(new { cmd = "light.add", no = 0, pos = new[] { 0, 12, 3 } }, "fixture: light.add 0").Key();
-        if (f.A == null || f.B == null || f.P == null || f.L == null) throw new InvalidOperationException("the fixture's nodes were not added");
-        h.Ok(new { cmd = "obj.transform", key = f.B, pos = new[] { 5, 0, 0 } }, "fixture: HERO107 at (5, 0, 0)");
-        h.Ok(new { cmd = "chara.anime", key = f.A, group = 19, category = 0, no = 0, speed = 0 }, "fixture: BR-Chan's row at speed 0");
-        h.Ok(new { cmd = "chara.anime", key = f.B, group = 11, category = 5, no = 0, speed = 0 }, "fixture: HERO107's row at speed 0");
-        foreach (var c in new[] { f.A, f.B })
+        try
         {
-            h.Ok(new { cmd = "fk.enable", key = c, on = true }, "fixture: FK on");
-            h.Ok(new { cmd = "fk.enable", key = c, groups = new[] { "Body", "Neck" }, on = true }, "fixture: FK groups Body and Neck");
+            var h = f.H;
+            f.A = h.Ok(new { cmd = "chara.load", path = femaleRel, sex = "female" }, "fixture: chara.load BR-Chan").Key();
+            f.B = h.Ok(new { cmd = "chara.load", path = maleRel, sex = "male" }, "fixture: chara.load HERO107").Key();
+            f.P = h.Ok(new { cmd = "item.add", no = 399 }, "fixture: item.add 399").Key();
+            f.L = h.Ok(new { cmd = "light.add", no = 0, pos = new[] { 0, 12, 3 } }, "fixture: light.add 0").Key();
+            if (f.A == null || f.B == null || f.P == null || f.L == null) throw new InvalidOperationException("the fixture's nodes were not added");
+            h.Ok(new { cmd = "obj.transform", key = f.B, pos = new[] { 5, 0, 0 } }, "fixture: HERO107 at (5, 0, 0)");
+            h.Ok(new { cmd = "chara.anime", key = f.A, group = 19, category = 0, no = 0, speed = 0 }, "fixture: BR-Chan's row at speed 0");
+            h.Ok(new { cmd = "chara.anime", key = f.B, group = 11, category = 5, no = 0, speed = 0 }, "fixture: HERO107's row at speed 0");
+            foreach (var c in new[] { f.A, f.B })
+            {
+                h.Ok(new { cmd = "fk.enable", key = c, on = true }, "fixture: FK on");
+                h.Ok(new { cmd = "fk.enable", key = c, groups = new[] { "Body", "Neck" }, on = true }, "fixture: FK groups Body and Neck");
+            }
+            h.Frames(3);
+            Check("fixture: the Timeline playback part exists", f.Pb != null);
+            return f;
         }
-        h.Frames(3);
-        Check("fixture: the Timeline playback part exists", f.Pb != null);
-        return f;
+        catch
+        {
+            // the caller's try/finally starts only after the fixture is returned: dispose the host here
+            f.Dispose();
+            throw;
+        }
     }
 
     /// <summary>A composition of Tests/Timeline/compositions with its placeholders replaced by the fixture's node ids.</summary>
@@ -312,7 +321,7 @@ public static partial class TimelineTest
             var rr = h.Ok(new { cmd = "timeline.track.add", type = "rot", key = f.A }, "track.add rot of a character without a bone");
             var rt = h.Session.Model.Timeline.FindTrack((string)rr["track"]);
             Check("track.add rot without a bone: the node's own rotation", rt != null && rt.Bone == null && rt.Key == f.A, Short(h.LastText));
-            var lb = h.Ok(new { cmd = "timeline.track.set", track = camId, label = "View" }, "track.set label");
+            h.Ok(new { cmd = "timeline.track.set", track = camId, label = "View" }, "track.set label");
             var lb0 = h.Ok(new { cmd = "timeline.track.set", track = camId, label = (string)null }, "track.set label null");
             Check("track.set label, then label null (generated again)", (lb0["changed"] as JArray)?.Select(x => (string)x).SequenceEqual(new[] { "label" }) == true
                 && h.Session.Model.Timeline.FindTrack(camId).Label == null, Short(h.LastText));
@@ -408,7 +417,7 @@ public static partial class TimelineTest
         try
         {
             var h = f.H;
-            var b = h.Ok(new { cmd = "timeline.build", duration = 4, play = false, tracks = new object[] { new { type = "pos", key = f.P, ease = "linear", keys = new object[] { new { t = 0, v = new[] { 0, 0, 0 } }, new { t = 2, v = new[] { 2, 0, 0 } } } } } }, "a pos track on the item");
+            h.Ok(new { cmd = "timeline.build", duration = 4, play = false, tracks = new object[] { new { type = "pos", key = f.P, ease = "linear", keys = new object[] { new { t = 0, v = new[] { 0, 0, 0 } }, new { t = 2, v = new[] { 2, 0, 0 } } } } } }, "a pos track on the item");
             h.Ok(new { cmd = "timeline.seek", t = 1 }, "seek 1");
             Check("paused at 1: the item shows (1, 0, 0)", Near(HolderPos(h, f.P), 1, 0, 0), V3(HolderPos(h, f.P)));
             h.Ok(new { cmd = "obj.transform", key = f.P, pos = new[] { 5, 5, 5 } }, "move the item while paused");
@@ -495,7 +504,7 @@ public static partial class TimelineTest
                     before.Add(ShownValues(f));
                 }
                 string doc = TimelineJson(h);
-                var sv = h.Ok(new { cmd = "scene.save", name = "ta1_" + name, overwrite = true, thumb = "placeholder", clock = Clock }, name + ": scene.save");
+                h.Ok(new { cmd = "scene.save", name = "ta1_" + name, overwrite = true, thumb = "placeholder", clock = Clock }, name + ": scene.save");
                 h.Ok(new { cmd = "scene.new" }, name + ": scene.new");
                 Check(name + ": scene.new leaves no Timeline", h.Session.Model.Timeline == null && f.S.State == TimelinePlayState.None);
                 h.Ok(new { cmd = "scene.load", name = "ta1_" + name }, name + ": scene.load");
@@ -626,14 +635,14 @@ public static partial class TimelineTest
             Check("bake: one history entry «Bake Timeline pose»", labels1.Count == labels0.Count + 1 && labels1[0] == "Bake Timeline pose", string.Join(", ", labels1.Take(3)));
             h.Frames(2);
             Check("bake: the item's holder shows the baked pose (1e-5, 0.01 deg)", (holder.localPosition - pos).magnitude <= 1e-5f && RotationCompare.Deg(holder.localRotation, rot) <= 0.01f,
-                V3(holder.localPosition) + " vs " + V3(pos) + ", " + Quaternion.Angle(holder.localRotation, rot) + " deg");
+                V3(holder.localPosition) + " vs " + V3(pos) + ", " + RotationCompare.Deg(holder.localRotation, rot).ToString("G6", System.Globalization.CultureInfo.InvariantCulture) + " deg");
             double worst = 0;
             string worstName = null;
             foreach (var (chara, bone, q) in bones)
             {
                 var tr = Bone(h, chara, bone);
                 double a = tr ? RotationCompare.Deg(tr.localRotation, q) : 999;
-                if (a > worst) { worst = a; worstName = bone; }
+                if (!(a <= worst)) { worst = double.IsNaN(a) ? 999 : a; worstName = bone; }
             }
             Check("bake: the FK bones show the baked rotations (0.01 deg)", worst <= 0.01, worst + " deg at " + worstName);
             Check("bake: no Timeline value is shown after the stop", f.Pb.Player.ValuesShown == 0);

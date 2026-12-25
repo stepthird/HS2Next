@@ -4,9 +4,9 @@
 // and applies the dirty blocks in HS2's order in Apply (before rendering, so effects.set then capture in one frame shows
 // the new values). Blocks 11–12 (environment colours, sky) are package S's SceneSky; this part routes 1–10:
 //    1 colour grading   ColorGradingBake (CPU strip, BaseGrade from the user's HS2) → EffectVolume ColorLookup
-//    2 AO               AmbientOcclusionControl (URP SSAO feature of the renderer; colour not black → effects.aoColorIgnored)
+//    2 AO               AmbientOcclusionControl (HS2Next's HS2AoFeature; URP's SSAO switched off; colour not black → effects.aoColorIgnored)
 //    3 bloom            BloomMapping → EffectVolume Bloom
-//    4 DOF              stored; focus point resolved every LateApply → Dof (package C's HS2DofFeature reads it)
+//    4 DOF              stored; focus point resolved every LateApply → Dof, pushed to HS2DofFeature.Inputs (the pass reads those)
 //    5 vignette         EffectVolume Vignette (black, centre, smoothness 0.15, not rounded; intensity)
 //    6 SSR              SsrControl drives the template profile's SSR override: drawn only with render.ssr on and the
 //                       block on (off by default: effects.ssrNotDrawn; no SSR in the build: effects.ssrUnavailable)
@@ -59,8 +59,6 @@ namespace HS2Next.Scenes.Runtime
         public float A => Aperture >= 1f ? float.PositiveInfinity : 1f / (1f - Aperture) - 1f;
         /// <summary>The largest blur radius on a 1080-line frame from a runtime override; 0 = the renderer's own.</summary>
         public float MaxBlur1080;
-        /// <summary>The owner of the winning depth-of-field slot whose value is shown, or null (the model block).</summary>
-        public string Overridden;
     }
 
     public sealed class SceneEffects : ISceneRuntimePart, IDisposable
@@ -76,6 +74,8 @@ namespace HS2Next.Scenes.Runtime
         SceneRuntime runtime;
         readonly bool[] dirty = new bool[BlockNames.Length];
         bool hooked, disposed;
+        // set once fog.urpNativeTransparent was reported: the runtime reports it once per realization, so the scan is skipped
+        bool fogUrpNativeReported;
         EffectVolume volume;
         readonly CameraProbe probe = new CameraProbe();
         readonly AmbientOcclusionControl ao = new AmbientOcclusionControl();
@@ -93,7 +93,7 @@ namespace HS2Next.Scenes.Runtime
         public EffectVolume Volume => volume;
         public CameraProbe Probe => probe;
         public AmbientOcclusionControl AmbientOcclusion => ao;
-        /// <summary>The baked strip in use (null in the hdr grading mode).</summary>
+        /// <summary>The baked strip (kept but not used, contribution 0, in the hdr grading mode).</summary>
         public Texture2D Strip => strip;
         public float[] StripData => stripData;
         public string StripHash { get; private set; }
@@ -106,7 +106,7 @@ namespace HS2Next.Scenes.Runtime
         public bool LutFound { get; private set; }
         public string ProbeRef { get; private set; }
         public DofInputs Dof { get; private set; }
-        /// <summary>The DOF inputs of the most recently updated runtime (package C's HS2DofFeature reads this).</summary>
+        /// <summary>A copy of the DOF inputs of the most recently updated runtime, for diagnostics and tests (the pass reads HS2DofFeature.Inputs, written at the same time by PushDof).</summary>
         public static DofInputs CurrentDof { get; private set; }
         public string CasterKey { get; private set; }
         /// <summary>World position of the sun-shaft caster, null = none (the screen centre).</summary>
@@ -123,6 +123,8 @@ namespace HS2Next.Scenes.Runtime
         static bool baseGradeWarned;
         static readonly Dictionary<string, float[]> strips = new Dictionary<string, float[]>(StringComparer.Ordinal);
         static readonly HashSet<string> stripsMissing = new HashSet<string>(StringComparer.Ordinal);
+        // the refs in stripsMissing that name a Filter row whose texture did not load or is not a strip
+        static readonly HashSet<string> stripsUnreadable = new HashSet<string>(StringComparer.Ordinal);
         static readonly Dictionary<string, Texture> cubemaps = new Dictionary<string, Texture>(StringComparer.Ordinal);
 
         /// <summary>The base grade of an install (read once per root; never throws).</summary>
@@ -143,27 +145,38 @@ namespace HS2Next.Scenes.Runtime
             baseGradeWarned = false;
             strips.Clear();
             stripsMissing.Clear();
+            stripsUnreadable.Clear();
             cubemaps.Clear();
         }
 
         BaseGrade CurrentBaseGrade => BaseGradeOverride ?? BaseGradeOf(runtime?.Services?.Hs2Root);
 
         /// <summary>The strip of a Filter row (null = not found / not readable); cached per ref.</summary>
-        public static float[] FilterStrip(RuntimeServices s, string lutRef, out bool found)
+        public static float[] FilterStrip(RuntimeServices s, string lutRef, out bool found) => FilterStrip(s, lutRef, out found, out _);
+
+        /// <summary>The strip of a Filter row (null = not found / not readable); cached per ref.
+        /// rowFound: the ref names a Filter row (false = no row).</summary>
+        public static float[] FilterStrip(RuntimeServices s, string lutRef, out bool found, out bool rowFound)
         {
             found = false;
+            rowFound = false;
             if (string.IsNullOrEmpty(lutRef) || s?.Db == null || s.Catalog == null) return null;
-            if (strips.TryGetValue(lutRef, out var c)) { found = true; return c; }
-            if (stripsMissing.Contains(lutRef)) return null;
+            if (strips.TryGetValue(lutRef, out var c)) { found = true; rowFound = true; return c; }
+            if (stripsMissing.Contains(lutRef)) { rowFound = stripsUnreadable.Contains(lutRef); return null; }
             float[] data = null;
             if (ContentId.TryParse(lutRef, out var id) && s.Db.TryGetFilter(id, out var row) && row != null)
             {
+                rowFound = true;
                 var tex = s.Catalog.LoadAsset<Texture2D>(row);
                 data = ColorGradingBake.ReadStrip(tex);
             }
             if (data == null)
             {
-                if (ColorGradingBake.CanReadStrips) stripsMissing.Add(lutRef);
+                if (ColorGradingBake.CanReadStrips)
+                {
+                    stripsMissing.Add(lutRef);
+                    if (rowFound) stripsUnreadable.Add(lutRef);
+                }
                 return null;
             }
             strips[lutRef] = data;
@@ -187,6 +200,7 @@ namespace HS2Next.Scenes.Runtime
         public void Attach(SceneRuntime r)
         {
             runtime = r;
+            fogUrpNativeReported = false;
             if (volume == null) volume = new EffectVolume(r.ViewRoot ? r.ViewRoot : r.Root.transform);
             if (!hooked)
             {
@@ -231,6 +245,13 @@ namespace HS2Next.Scenes.Runtime
         public void Apply()
         {
             if (runtime == null || disposed) return;
+            if (!dirty[2] && volume != null)
+            {
+                var vcam = runtime.GetPart<SceneViewCamera>()?.Camera;
+                if (vcam && vcam.pixelHeight > 0
+                    && BloomMapping.Levels(vcam.pixelWidth, vcam.pixelHeight, runtime.Model.Settings.Effects.Bloom.Diffusion) != Bloom.Levels)
+                    dirty[2] = true;   // the view's size crossed a level boundary: remap bloom for the view's size
+            }
             bool any = false;
             for (int i = 0; i < RoutedBlocks; i++) any |= dirty[i];
             // blocks 11–12 belong to SceneSky (package S): their dirty flags are dropped here
@@ -284,10 +305,14 @@ namespace HS2Next.Scenes.Runtime
                 case 6: ApplyProbe(fx.ReflectionProbe); break;
                 case 7:
                     StudioFog.Apply(fx.Fog);
-                    if (fx.Fog.Enabled)
+                    if (fx.Fog.Enabled && !fogUrpNativeReported)
                     {
                         int n = UrpNativeTransparentSlots();
-                        if (n > 0) runtime.ReportOnce(FindingSeverity.Info, "fog.urpNativeTransparent", null, n + " material slots use a URP shader in the transparent queues: they are drawn without the height fog");
+                        if (n > 0)
+                        {
+                            runtime.ReportOnce(FindingSeverity.Info, "fog.urpNativeTransparent", null, n + " material slots use a URP shader in the transparent queues: they are drawn without the height fog");
+                            fogUrpNativeReported = true;
+                        }
                     }
                     break;
                 case 8:
@@ -354,9 +379,14 @@ namespace HS2Next.Scenes.Runtime
             bool found = true;
             if (lut != defaultRef)
             {
-                filter = FilterStrip(s, lut, out found);
+                filter = FilterStrip(s, lut, out found, out bool rowFound);
                 if (!found && ColorGradingBake.CanReadStrips)
-                    runtime.ReportOnce(FindingSeverity.Warning, "effects.lutMissing", null, "the Filter row " + lut + " was not found: no filter (Lut_Default)");
+                {
+                    if (rowFound)
+                        runtime.ReportOnce(FindingSeverity.Warning, "effects.lutUnreadable", null, "the Filter row " + lut + "'s texture did not load or is not a 1024 x 32 strip: no filter (Lut_Default)");
+                    else
+                        runtime.ReportOnce(FindingSeverity.Warning, "effects.lutMissing", null, "the Filter row " + lut + " was not found: no filter (Lut_Default)");
+                }
             }
             LutRef = lut;
             LutFound = found;
@@ -372,6 +402,7 @@ namespace HS2Next.Scenes.Runtime
                 StripHash = ColorGradingBake.Hash(stripData);
                 bakeKey = key;
             }
+            else if (StripHash == null && stripData != null) StripHash = ColorGradingBake.Hash(stripData);
             volume.Lookup.texture.Override(strip);
             volume.Lookup.contribution.Override(1f);
         }
@@ -409,7 +440,7 @@ namespace HS2Next.Scenes.Runtime
             var p = AmbientOcclusionControl.Map(a.Enabled, a.Intensity, a.Thickness);
             ao.Apply(p);
             if (a.Enabled && (a.Color.R != 0f || a.Color.G != 0f || a.Color.B != 0f))
-                runtime.ReportOnce(FindingSeverity.Info, "effects.aoColorIgnored", null, "the AO colour is not black: URP's SSAO darkens towards black (E8)");
+                runtime.ReportOnce(FindingSeverity.Info, "effects.aoColorIgnored", null, "the AO colour is not black: the AO pass darkens towards black (E8)");
         }
 
         void ApplyBloom(BloomEffect b)
@@ -484,7 +515,7 @@ namespace HS2Next.Scenes.Runtime
             if (n == null || r == null || !r.HasHolder || r.InGraveyard) return (null, "missing");
             if (r is CharaRealization c && c.Root)
             {
-                if (!eyeCache.TryGetValue(id, out var e) || e.root != c.Root)
+                if (!eyeCache.TryGetValue(id, out var e) || e.root != c.Root || Gone(e.l) || Gone(e.r) || Gone(e.head))
                 {
                     Transform l = null, rr = null, head = null;
                     foreach (var t in c.Root.GetComponentsInChildren<Transform>(true))
@@ -505,10 +536,19 @@ namespace HS2Next.Scenes.Runtime
         readonly Dictionary<string, (GameObject root, Transform l, Transform r, Transform head)> eyeCache =
             new Dictionary<string, (GameObject, Transform, Transform, Transform)>(StringComparer.Ordinal);
 
+        // True only for a transform that was found and later destroyed (a head swap under the same root), so a character
+        // without eye bones is not scanned again every frame.
+        static bool Gone(Transform t) => !ReferenceEquals(t, null) && !t;
+
         /// <summary>False when the last late apply's winning depth-of-field slot had a focus that did not resolve (it acted as the pivot).</summary>
         public bool DofOverrideResolved { get; private set; } = true;
 
-        readonly Dictionary<string, (GameObject root, Transform t)> boneCache = new Dictionary<string, (GameObject, Transform)>(StringComparer.Ordinal);
+        readonly Dictionary<(string id, string bone), (GameObject root, Transform t, int frame)> boneCache =
+            new Dictionary<(string, string), (GameObject, Transform, int)>();
+
+        // A bone that was not found is looked up again at most every this many frames: a bone added later under the same
+        // root (an accessory) is still found, and a missing one does not rescan the hierarchy every frame.
+        const int BoneMissRetryFrames = 30;
 
         /// <summary>A focus form of the override layer as a world point; false when its node or bone does not resolve (then the pivot).</summary>
         bool FocusPoint(OverrideFocus f, out Vector3 point, out string kind)
@@ -564,12 +604,18 @@ namespace HS2Next.Scenes.Runtime
             var r = runtime.Find(id);
             if (n == null || r == null || !r.HasHolder || r.InGraveyard || string.IsNullOrEmpty(bone)) return null;
             var root = r is CharaRealization c && c.Root ? c.Root : r.HolderObject;
-            string key = id + "/" + bone;
-            if (boneCache.TryGetValue(key, out var e) && e.root == root && e.t) return e.t;
+            var key = (id, bone);
+            int now = Time.frameCount;
+            if (boneCache.TryGetValue(key, out var e) && e.root == root)
+            {
+                if (e.t) return e.t;
+                // a cached miss (not a found transform that was destroyed since) is trusted for BoneMissRetryFrames
+                if (ReferenceEquals(e.t, null) && now >= e.frame && now - e.frame < BoneMissRetryFrames) return null;
+            }
             Transform found = null;
             foreach (var t in root.GetComponentsInChildren<Transform>(true))
                 if (t.name == bone) { found = t; break; }
-            boneCache[key] = (root, found);
+            boneCache[key] = (root, found, now);
             return found;
         }
 
@@ -596,7 +642,6 @@ namespace HS2Next.Scenes.Runtime
                 FocusKey = v.Focus.Kind == OverrideFocusKind.Node || v.Focus.Kind == OverrideFocusKind.NodeBone ? v.Focus.Node : null,
                 FocusKind = ok ? kind : "missing",
                 MaxBlur1080 = v.Blur > 0 ? (float)v.Blur : 0f,
-                Overridden = w.Owner,
             };
             Dof = inputs;
             PushDof(inputs);
@@ -711,6 +756,7 @@ namespace HS2Next.Scenes.Runtime
         public void Clear()
         {
             MarkAll();
+            fogUrpNativeReported = false;
             eyeCache.Clear();
             boneCache.Clear();
             DofOverrideResolved = true;

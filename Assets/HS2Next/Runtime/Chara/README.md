@@ -81,7 +81,7 @@ The path is shared; `CharaSex` holds the per-sex categories and assets, and a fe
 | Height (body slider 0) | card value | card value by default (as with the HS2_UnlockPlayerHeight plugin, under which the shape measurements were taken); `CharaAssembler.MaleHeightPin075 = true` restores the vanilla 0.75 pin |
 | Bust / hip physics | prefab state | the `CmpBoneBody.dbcBust` colliders disabled; the four `DynamicBone_Ver02` (`Mune_L/R`, `Siri_L/R`) keep running with the card's values, because the game never reads its disable flags (`DynamicBoneSetup.Bust.MaleBustPhysics` turns them off) |
 | `N_dan` | untouched | set inactive (the Studio's "add from card" default) |
-| Range check | per-part fallbacks only | an id missing from its list falls back to the default (0; front hair 2), shape values are clamped to 0..1, face values cut to 59 entries |
+| Range check | per-part fallbacks only | an id missing from its list falls back to the default (0; front hair 2); decided by the reference: any reference that does not resolve (absent mod, hs2.unresolved) falls back unless it is the base-game default row itself, shape values are clamped to 0..1, face values cut to 59 entries |
 
 Body shape data and the shape evaluator are the female ones for both sexes; the male head rest pose comes from the male
 head prefab through the same name-based copy.

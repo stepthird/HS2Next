@@ -279,17 +279,29 @@ namespace HS2Next.Scenes.Scripts
         static void ReplaceFile(string final, byte[] bytes)
         {
             string temp = final + TempMark + Guid.NewGuid().ToString("N");
-            System.IO.File.WriteAllBytes(temp, bytes);
-            if (System.IO.File.Exists(final))
+            bool had = System.IO.File.Exists(final);
+            try
             {
-                try { System.IO.File.Replace(temp, final, null); }
-                catch (PlatformNotSupportedException)
+                System.IO.File.WriteAllBytes(temp, bytes);
+                if (System.IO.File.Exists(final))
                 {
-                    System.IO.File.Delete(final);
-                    System.IO.File.Move(temp, final);
+                    try { System.IO.File.Replace(temp, final, null); }
+                    catch (PlatformNotSupportedException)
+                    {
+                        System.IO.File.Delete(final);
+                        System.IO.File.Move(temp, final);
+                    }
                 }
+                else System.IO.File.Move(temp, final);
             }
-            else System.IO.File.Move(temp, final);
+            catch
+            {
+                // A failed write removes its temporary file, unless the target is already gone and the temporary file is the only copy.
+                try { if (System.IO.File.Exists(temp) && !(had && !System.IO.File.Exists(final))) System.IO.File.Delete(temp); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                throw;
+            }
         }
 
         /// <summary>Writes <paramref name="bytes"/> to <paramref name="path"/> through a temporary file and a replace (an export).</summary>

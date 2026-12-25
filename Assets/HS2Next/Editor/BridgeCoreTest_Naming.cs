@@ -22,13 +22,13 @@ using Newtonsoft.Json.Linq;
 public static partial class BridgeCoreTest
 {
     /// <summary>The Core commands whose handlers may answer later than they return.</summary>
-    static readonly string[] CkDeferring = { "app.setup", "capture", "map.load", "record.stop", "scene.load", "screenshot", "script.play", "ui.input", "ui.screenshot" };   // app.setup: Phase 5.3; record.stop: Phase 6.2; script.play: Phase 6.9
+    static readonly string[] CkDeferring = { "app.setup", "capture", "cloth.bake", "cloth.cut", "cloth.damage", "cloth.drag", "cloth.flaps", "cloth.follow", "cloth.grab.move", "cloth.resettle", "cloth.settle", "cloth.slide", "cloth.stroke", "cloth.takeoff", "cloth.tear", "map.load", "record.stop", "scene.load", "screenshot", "script.play", "ui.input", "ui.screenshot" };   // app.setup: Phase 5.3; record.stop: Phase 6.2; script.play: Phase 6.9; cloth.bake, cloth.settle: Phase 7.1; cloth.drag, cloth.flaps, cloth.resettle, cloth.stroke: Phase 7.2; cloth.cut, cloth.follow, cloth.grab.move, cloth.slide, cloth.takeoff, cloth.tear: Phase 7.3; cloth.damage: Phase 7.3a
 
     /// <summary>The groups of the naming convention (the subject of a name's first part; chara.edit is the Maker).</summary>
     static readonly string[] CkGroups =
     {
         "scene", "obj", "chara", "item", "map", "camera", "light", "route", "fk", "ik", "pose", "anime", "effects", "sound",
-        "content", "app", "ui", "plugin", "bridge", "log", "timeline", "overrides", "record", "materials", "constraint", "wet", "ragdoll", "bake", "cut", "script",
+        "content", "app", "ui", "plugin", "bridge", "log", "timeline", "overrides", "record", "materials", "constraint", "wet", "ragdoll", "bake", "cut", "script", "cloth", "hair",
     };
 
     /// <summary>The one-word names registered before the convention was written down (kept as they are).</summary>
@@ -110,7 +110,7 @@ public static partial class BridgeCoreTest
     }
 
     /// <summary>
-    /// CK4: the Core specs flagged Defers are exactly the seven commands whose handlers may defer (app.setup since Phase 5.3); help lists "defers" for them;
+    /// CK4: the Core specs flagged Defers are exactly the commands whose handlers may defer (app.setup since Phase 5.3; cloth.bake, cloth.settle since 7.1); help lists "defers" for them;
     /// every place in the Core sources that defers a reply sits in the handler of a flagged registration; the inline call
     /// refuses each of them (unsupported) before it runs. The requests carry arguments the handlers would refuse, so even a
     /// refusal that failed could not render or load anything.
@@ -143,6 +143,19 @@ public static partial class BridgeCoreTest
         {
             ["app.setup"] = new JObject { ["cmd"] = "app.setup", ["op"] = "zz" },
             ["capture"] = new JObject { ["cmd"] = "capture", ["width"] = 1 },
+            ["cloth.bake"] = new JObject { ["cmd"] = "cloth.bake", ["key"] = "zz" },
+            ["cloth.cut"] = new JObject { ["cmd"] = "cloth.cut", ["key"] = "zz" },
+            ["cloth.damage"] = new JObject { ["cmd"] = "cloth.damage", ["key"] = "zz" },
+            ["cloth.drag"] = new JObject { ["cmd"] = "cloth.drag", ["key"] = "zz" },
+            ["cloth.flaps"] = new JObject { ["cmd"] = "cloth.flaps", ["key"] = "zz" },
+            ["cloth.follow"] = new JObject { ["cmd"] = "cloth.follow", ["key"] = "zz" },
+            ["cloth.grab.move"] = new JObject { ["cmd"] = "cloth.grab.move", ["key"] = "zz" },
+            ["cloth.resettle"] = new JObject { ["cmd"] = "cloth.resettle", ["key"] = "zz" },
+            ["cloth.settle"] = new JObject { ["cmd"] = "cloth.settle", ["key"] = "zz" },
+            ["cloth.slide"] = new JObject { ["cmd"] = "cloth.slide", ["key"] = "zz" },
+            ["cloth.stroke"] = new JObject { ["cmd"] = "cloth.stroke", ["key"] = "zz" },
+            ["cloth.takeoff"] = new JObject { ["cmd"] = "cloth.takeoff", ["key"] = "zz" },
+            ["cloth.tear"] = new JObject { ["cmd"] = "cloth.tear", ["key"] = "zz" },
             ["map.load"] = new JObject { ["cmd"] = "map.load", ["ref"] = "zz" },
             ["record.stop"] = new JObject { ["cmd"] = "record.stop" },
             ["scene.load"] = new JObject { ["cmd"] = "scene.load", ["path"] = "zz_missing.hs2nscene" },

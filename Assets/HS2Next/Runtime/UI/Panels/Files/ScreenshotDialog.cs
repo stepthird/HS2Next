@@ -34,7 +34,6 @@ namespace HS2Next.UI.Panels
             CaptureSettings.KeyFrame, CaptureSettings.KeyMaxPixels, CaptureSettings.KeyEmbed,
         };
 
-        static UiContext current;
         static bool hooked;
 
         /// <summary>The last screenshot file written from the UI (the dialog shows it), or null.</summary>
@@ -42,7 +41,6 @@ namespace HS2Next.UI.Panels
 
         public void Register(UiContext ctx)
         {
-            current = ctx;
             if (ctx.Runtime != null) SceneImages.Ensure(ctx.Runtime);
             if (ctx.Options != null)
             {
@@ -110,6 +108,7 @@ namespace HS2Next.UI.Panels
             this.ctx = ctx;
             name = "screenshot-dialog";
             AddToClassList("hs-screenshot");
+            PanelKit.Style(this);   // the warning's hs-hint is the browsers' sheet's (before 73f it applied only after a drag)
             foreach (var s in InspectorSchemas.Capture)
                 InspectorUi.AddSection(ctx, s, TargetSelector.Scene, this, f => f.Kind == FieldKind.Button ? Array.Empty<VisualElement>() : null);
             sizeLabel = new Label { name = "capture-size" };

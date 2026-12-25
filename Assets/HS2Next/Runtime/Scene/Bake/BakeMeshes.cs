@@ -35,7 +35,7 @@ namespace HS2Next.Scenes.Bake
         public Matrix4x4[] Bp;
         public int[][] Idx = Array.Empty<int[]>();
         public MeshTopology[] Topo = Array.Empty<MeshTopology>();
-        /// <summary>The capture's route (report only): own, api, bake+api, bake+posed, gpu, gpu+skin, posed.</summary>
+        /// <summary>The capture's route (report only): own, api, bake+api, bake+posed+api, gpu, gpu+skin, posed, inside, blob.</summary>
         public string Route;
         /// <summary>The posed world positions at the capture (centroid, tests); not stored.</summary>
         public Vector3[] World;
@@ -92,7 +92,7 @@ namespace HS2Next.Scenes.Bake
             var g = FromGpu(mesh, res, out string why);
             if (g == null)
             {
-                res?.Findings.Warning("bake.meshUnreadable", r.name, "the mesh " + mesh.name + " cannot be read (" + why + "): left out");
+                res?.Findings.Warning(BakeFindings.MeshUnreadable, r.name, "the mesh " + mesh.name + " cannot be read (" + why + "): left out");
                 return null;
             }
             g.Route = "gpu";
@@ -105,17 +105,14 @@ namespace HS2Next.Scenes.Bake
             skinned = false;
             BoneWeight[] w = null;
             Matrix4x4[] bp = null;
-            string route;
             if (mesh.isReadable)
             {
                 w = Weights4(mesh, res);
                 bp = mesh.bindposes;
-                route = "bake+api";
             }
             else
             {
                 res?.Inc("mesh.skinned.unreadable");
-                route = "bake+gpu";
                 GpuSkin(mesh, out w, out bp, res);
             }
             bool hasSkin = w != null && w.Length == mesh.vertexCount && bp != null && bp.Length > 0;
@@ -154,8 +151,8 @@ namespace HS2Next.Scenes.Bake
                     }
                     // else the posed mesh as an unskinned mesh hung on the renderer's root bone
                     var posed = Posed(smr, mesh);
-                    if (posed == null) { res?.Findings.Warning("bake.meshUnreadable", smr.name, "the skinned mesh " + mesh.name + " cannot be read (" + why + "): left out"); return null; }
-                    res?.Findings.Warning("bake.meshPosed", smr.name, "the skinned mesh " + mesh.name + " cannot be read with its weights (" + why + "): stored posed, hung on its root bone");
+                    if (posed == null) { res?.Findings.Warning(BakeFindings.MeshUnreadable, smr.name, "the skinned mesh " + mesh.name + " cannot be read (" + why + "): left out"); return null; }
+                    res?.Findings.Warning(BakeFindings.MeshPosed, smr.name, "the skinned mesh " + mesh.name + " cannot be read with its weights (" + why + "): stored posed, hung on its root bone");
                     res?.Inc("mesh.skinned.posed");
                     return posed;
                 }
@@ -169,7 +166,7 @@ namespace HS2Next.Scenes.Bake
                     var toLocal = smr.transform.worldToLocalMatrix * trs;
                     md.World = WorldOf(md.V, trs);
                     ToSpace(md, toLocal);
-                    md.Route = route.Replace("bake+", "bake+posed+");
+                    md.Route = "bake+posed+api";
                     res?.Inc("mesh.skinned.noWeights");
                     return md;
                 }
@@ -178,9 +175,9 @@ namespace HS2Next.Scenes.Bake
                 var bones = BoneMatrices(smr, bp.Length);
                 int far = Unskin(md.V, md.N, md.T, w, bones, bp);
                 if (far > 0) res?.Inc("mesh.unskin.singular", far);
-                md.W = w; md.Bp = bp; md.Route = route;
+                md.W = w; md.Bp = bp; md.Route = "bake+api";
                 skinned = true;
-                res?.Inc(mesh.isReadable ? "mesh.skinned.readable" : "mesh.skinned.gpu");
+                res?.Inc("mesh.skinned.readable");
                 return md;
             }
             finally { if (baked) Object.DestroyImmediate(baked); }
@@ -453,8 +450,8 @@ namespace HS2Next.Scenes.Bake
             }
             if (cut > 0 && res != null)
             {
-                res.Inc("bake.weightsCut", cut);
-                res.Findings.Info("bake.weightsCut", m.name, cut + " vertices had more than 4 influences: the 4 largest kept, renormalized");
+                res.Inc(BakeFindings.WeightsCut, cut);
+                res.Findings.Info(BakeFindings.WeightsCut, m.name, cut + " vertices had more than 4 influences: the 4 largest kept, renormalized");
             }
             return w;
         }
@@ -579,7 +576,7 @@ namespace HS2Next.Scenes.Bake
                     }
                 }
             }
-            catch (Exception e) { res?.Findings.Info("bake.meshUnreadable", m.name, "bone weights: " + e.GetType().Name); w = null; }
+            catch (Exception e) { res?.Findings.Info(BakeFindings.MeshUnreadable, m.name, "bone weights: " + e.GetType().Name); w = null; }
         }
 
         static byte[] ReadBuffer(GraphicsBuffer gb)
@@ -720,7 +717,7 @@ namespace HS2Next.Scenes.Bake
         // ------------------------------------------------------------ the centroid (V21)
 
         /// <summary>The area-weighted centroid of the posed surface of a capture (triangle centroids weighted by area, world space).</summary>
-        public static bool Centroid(BakeData b, BakeCaptureResult res, out Vector3 c)
+        public static bool Centroid(BakeData b, out Vector3 c)
         {
             double sx = 0, sy = 0, sz = 0, sa = 0;
             foreach (var mr in b.Meshes)

@@ -1,4 +1,4 @@
-// The advanced-pose block of a character node: the scene.json member `chara.advancedPose`, the last known member of the
+// The advanced-pose block of a character node: the scene.json member `chara.advancedPose`, after `voice` in the
 // section, written only when it holds something (such a scene is format revision 4). Bone corrections by address, per-chain
 // and bust jiggle values, blend-shape weights by renderer and shape name. Unity-free save-layer classes: the node keeps one
 // instance (never null, empty by default) and field paths reach every member (`chara.advancedPose.bones["a"].pos`).

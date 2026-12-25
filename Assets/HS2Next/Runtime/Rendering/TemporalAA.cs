@@ -5,8 +5,10 @@
 // TAA needs motion vectors: the fitted opaque / cutout shaders have a MotionVectors pass (and a DepthNormals pass) through
 // Shaders/HS2NextPasses.hlsl. The hair's 2 × 2 screen door would otherwise stand still under the jitter: the global
 // _HS2NextDitherFrame (HS2NextHair.hlsl) is Time.frameCount & 3 for a camera that renders with TAA and 0 for every other
-// camera (the pattern of the fits), set before each camera renders.
+// camera (the pattern of the fits), set before each camera renders (beginCameraRendering; the mirrors' nested renders
+// through Enter / Leave).
 // The class is not called TemporalAA so that URP's UnityEngine.Rendering.Universal.TemporalAA stays visible in HS2Next code.
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -71,6 +73,22 @@ namespace HS2Next
         }
 
         static void OnBeginCamera(ScriptableRenderContext ctx, Camera cam) => Shader.SetGlobalFloat(DitherFrameId, DitherFrameFor(cam));
+
+        static readonly Stack<float> ditherStack = new Stack<float>();
+
+        /// <summary>Before a nested render of <paramref name="cam"/> that raises no camera event: saves the current dither
+        /// frame and sets the camera's own.</summary>
+        public static void Enter(Camera cam)
+        {
+            ditherStack.Push(Shader.GetGlobalFloat(DitherFrameId));
+            Shader.SetGlobalFloat(DitherFrameId, DitherFrameFor(cam));
+        }
+
+        /// <summary>After the nested render begun with <see cref="Enter"/>: restores the outer camera's dither frame.</summary>
+        public static void Leave()
+        {
+            if (ditherStack.Count > 0) Shader.SetGlobalFloat(DitherFrameId, ditherStack.Pop());
+        }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void InitPlayer() => Hook();

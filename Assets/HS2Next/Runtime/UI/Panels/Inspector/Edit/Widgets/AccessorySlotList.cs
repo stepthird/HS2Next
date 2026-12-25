@@ -178,7 +178,7 @@ namespace HS2Next.UI.Panels
             if (r.Requested.HasValue && (!want.HasValue || !r.Requested.Value.Equals(want.Value))) Release(r);
             if (thumbs == null || !want.HasValue || panel == null && r.Root.panel == null) { ShowThumb(r, null); return; }
             if (!r.Requested.HasValue) r.Requested = want;
-            ShowThumb(r, thumbs.Request(want.Value.Item1, want.Value.Item2, this));
+            ShowThumb(r, thumbs.Request(want.Value.Item1, want.Value.Item2, r));
         }
 
         static void ShowThumb(Row r, Texture2D t)
@@ -196,7 +196,7 @@ namespace HS2Next.UI.Panels
         void Release(Row r)
         {
             if (!r.Requested.HasValue || thumbs == null) { r.Requested = null; return; }
-            thumbs.Release(r.Requested.Value.cat, r.Requested.Value.key, this);
+            thumbs.Release(r.Requested.Value.cat, r.Requested.Value.key, r);
             r.Requested = null;
             ShowThumb(r, null);
         }

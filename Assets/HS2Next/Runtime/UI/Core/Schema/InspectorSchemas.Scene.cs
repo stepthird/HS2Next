@@ -1,6 +1,7 @@
 // The scene panel: map, the 12 screen-effect blocks (
 // "whole" sliders; the default buttons reset to the model defaults), chara light, camera slots, sound;
-// background / frame are Phase 3.6 placeholders (no rows). Paths are scene paths (FieldTarget.Scene).
+// background / frame are the separate section SceneImages (InspectorSchemas.Route.cs, BuildSceneImages). Paths are
+// scene paths (FieldTarget.Scene).
 using System.Collections.Generic;
 
 namespace HS2Next.UI.Core
@@ -13,6 +14,8 @@ namespace HS2Next.UI.Core
 
         /// <summary>The map's Material edits, under the map.</summary>
         public const string MapMaterialsSection = "mapMaterials";
+        /// <summary>(7.4) The scene's wind, after the screen effects: the Scene panel draws its rows (SceneWindSection); no schema row.</summary>
+        public const string WindSection = "wind";
 
         static List<SchemaSection> BuildScene()
         {
@@ -42,12 +45,11 @@ namespace HS2Next.UI.Core
             l.Add(new SchemaSection(MapMaterialsSection, "inspector.scene.section.mapMaterials"));   // MaterialEditView draws it
 
             // Screen effects, one section per block (vanilla order)
-            SchemaSection Block(string id, out B b)
+            void Block(string id, out B b)
             {
                 var sec = new SchemaSection("effects." + id, "inspector.effects." + id);
                 b = new B(sec, "inspector.effects." + id + ".", OpLabels.Effects, S);
                 l.Add(sec);
-                return sec;
             }
             string P(string id, string member) => "effects." + id + "." + member;
 
@@ -124,6 +126,9 @@ namespace HS2Next.UI.Core
             foreach (var sec in l)
                 if (sec.Id.StartsWith("effects.", System.StringComparison.Ordinal))
                     new B(sec, "inspector.effects.", OpLabels.ResetEffects, S).Button("ops.ResetEffects:" + sec.Id.Substring(8), "reset", OpLabels.ResetEffects);
+
+            // (7.4) The wind: after the screen effects; its rows are drawn by the Scene panel (hair.wind's operation)
+            l.Add(new SchemaSection(WindSection, "chains.section.wind"));
 
             // Chara light (intensity 0.1–2 clamped, rot x / y 0–359 whole clamped, resets 1 / 0)
             var cl = new SchemaSection("charaLight", "inspector.scene.section.charaLight");

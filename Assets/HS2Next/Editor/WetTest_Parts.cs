@@ -39,12 +39,8 @@ public static partial class WetTest
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = ContentSettings.ProjectRoot,
         };
-        using (var p = Process.Start(psi))
-        {
-            string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-            bool exited = p.WaitForExit(300000);
-            if (!Check("the body probe is staged", exited && p.ExitCode == 0 && File.Exists(dll), Short(o))) return false;
-        }
+        bool exited = BridgeCoreTest.RunTool(psi, 300000, out int code, out string o);
+        if (!Check("the body probe is staged", exited && code == 0 && File.Exists(dll), (exited ? "" : "timeout (killed) ") + Short(o))) return false;
         return true;
     }
 
@@ -156,8 +152,9 @@ public static partial class WetTest
                     var slot = RigOf(h, key).Slots.Values.FirstOrDefault(s => s.Target.Kind == WetKinds.Skin);
                     if (sameUv) Check("a cut body of the body's UV0 shows the composite", cut.HasPropertyBlock(), "");
                     else Check("a cut body of other UVs stays dry", !cut.HasPropertyBlock(), "");
-                    Check("the body's own slot stays", slot == null || slot.Compose.Wet, "");
-                    Check("the body, off, gets no map from a bake", SkinMapsOf(h, key) == 0, SkinMapsOf(h, key).ToString());
+                    Check("the body's own slot stays", slot != null && slot.Compose.Wet, slot == null ? "no skin slot" : "");
+                    int bodyMaps = SkinMapsOf(h, key);
+                    Check("the body, off, gets no map from a bake", bodyMaps == 0, bodyMaps.ToString());
                 }
                 h.Session.Commands.Undo();
                 h.Rt.ApplyNow();
@@ -199,7 +196,6 @@ public static partial class WetTest
         var block = St(h, key).Wet.Clone();
         var s = block.Stains[0];
         Part(h).Bake(key, block, s);
-        var real = h.Rt.FindChara(key);
         return s.Maps.Count(m => m.Renderer.StartsWith("body/", StringComparison.Ordinal));
     }
 

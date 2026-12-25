@@ -34,8 +34,6 @@ namespace HS2Next.Bridge
             }
         }
 
-        internal JObject Object => obj;
-
         public IReadOnlyList<string> Names => names;
         public IReadOnlyList<string> Unknown => unknown;
         public string Json => obj.ToString(Formatting.None);

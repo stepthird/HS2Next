@@ -40,7 +40,7 @@ namespace HS2Next.App.Commands
                     .Return("parts", ArgTypes.ArrayOf(ArgTypes.Object), "{part, label, item, renderers}: item the name of the part's object, null for other; renderers how many would be baked")
                     .Example("{\"cmd\":\"bake.parts\",\"key\":\"<id>\"}"),
                 Parts);
-            CommandKit.Register(r, app, Spec("bake.make", "Bakes characters as drawn into items with FK, in one history entry: the whole character, the chosen parts as one item, or one item per part. Each bake goes into the scene and, with store, into the store of bakes; the characters are hidden, not deleted. Needs a graphics device.", CommandFlags.Mutates)
+            CommandKit.Register(r, app, Spec("bake.make", "Bakes characters as drawn into items with FK, in one history entry: the whole character, the chosen parts as one item, or one item per part. Each bake goes into the scene and, with store, into the store of bakes; the characters are hidden, not deleted. Needs a graphics device.", CommandFlags.Mutates | CommandFlags.Slow)
                     .Arg("key", ArgTypes.Node, "a character")
                     .Arg("keys", ArgTypes.ArrayOf(ArgTypes.Node), "several characters, in place of key")
                     .Arg("parts", ArgTypes.ArrayOf(ArgTypes.String), "part keys of bake.parts; empty: the whole character. A part a character lacks is skipped", false, new string[0])
@@ -54,7 +54,8 @@ namespace HS2Next.App.Commands
                     .Return("items", ArgTypes.ArrayOf(ArgTypes.String), "the new items' keys")
                     .Return("bakes", ArgTypes.ArrayOf(ArgTypes.Object), "{bake, no, main, bytes}: no the store row or null, main the main blob's resource, bytes of every blob")
                     .Return("ms", ArgTypes.Float, "milliseconds the bake took")
-                    .Example("{\"cmd\":\"bake.make\",\"key\":\"<id>\",\"parts\":[\"clothes0\",\"clothes7\"],\"split\":true}"),
+                    .Example("{\"cmd\":\"bake.make\",\"key\":\"<id>\",\"parts\":[\"clothes0\",\"clothes7\"],\"split\":true}")
+                    .WithTimeout(300),
                 Make);
             CommandKit.Register(r, app, Spec("bake.list", "The store's bakes.", CommandFlags.ReadOnly)
                     .Arg("q", ArgTypes.String, "text the name or the number holds (ignoring case); empty: every row", false, "")
@@ -111,11 +112,12 @@ namespace HS2Next.App.Commands
                     .Return("piece", ArgTypes.Object, "{steps, source}: for a piece the steps of its cut and its source bake; null otherwise")
                     .Example("{\"cmd\":\"bake.status\",\"key\":\"<id>\"}"),
                 Status);
-            CommandKit.Register(r, app, Spec("bake.import", "Imports the old bakes of a folder, read in place and never written, as new bakes in the store under their old numbers; a bake whose number the store holds is skipped, so a second run adds nothing. Needs a graphics device. No history.", CommandFlags.Mutates)
+            CommandKit.Register(r, app, Spec("bake.import", "Imports the old bakes of a folder, read in place and never written, as new bakes in the store under their old numbers; a bake whose number the store holds is skipped, so a second run adds nothing. Needs a graphics device. No history.", CommandFlags.Mutates | CommandFlags.Slow)
                     .Arg("path", ArgTypes.Path, "the folder of the old bakes, absolute or under the HS2 install's UserData; absent: UserData/CharaToItem there")
                     .Return("imported", ArgTypes.ArrayOf(ArgTypes.Object), "{no, name, renderers, textures, findings}: findings as {severity, code, path, message}")
                     .Return("skipped", ArgTypes.ArrayOf(ArgTypes.Object), "{no, file, code}: the old bakes not imported and why")
-                    .Example("{\"cmd\":\"bake.import\"}"),
+                    .Example("{\"cmd\":\"bake.import\"}")
+                    .WithTimeout(300),
                 Import);
         }
 

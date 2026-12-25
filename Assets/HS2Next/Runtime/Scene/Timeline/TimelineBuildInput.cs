@@ -50,10 +50,11 @@ namespace HS2Next.Scenes.Timeline
         /// The stored tracks of a <c>tracks</c> array, keys ascending. <paramref name="duration"/> bounds the key times;
         /// <paramref name="existing"/> (with <c>append</c>) holds tracks already in the Timeline: a channel they drive is
         /// refused, and the limits count them. Warnings go to <paramref name="warnings"/>; with <paramref name="strict"/>
-        /// an unknown member is refused.
+        /// an unknown member is refused. <paramref name="indexOf"/> (when given) maps each array position to the index that
+        /// errors and warnings name.
         /// </summary>
         public static List<TimelineTrack> ParseTracks(JToken tracks, float duration, ITimelineBuildHost host, IIdSource ids, bool strict,
-            List<string> warnings, IReadOnlyList<TimelineTrack> existing = null)
+            List<string> warnings, IReadOnlyList<TimelineTrack> existing = null, IReadOnlyList<int> indexOf = null)
         {
             if (host == null) throw new ArgumentNullException(nameof(host));
             if (ids == null) throw new ArgumentNullException(nameof(ids));
@@ -77,7 +78,7 @@ namespace HS2Next.Scenes.Timeline
             int keys = existingKeys;
             for (int i = 0; i < arr.Count; i++)
             {
-                string at = "tracks[" + I(i) + "]";
+                string at = "tracks[" + I(indexOf != null ? indexOf[i] : i) + "]";
                 var track = ParseTrack(arr[i], at, duration, host, ids, strict, warnings);
                 var ck = track.ChannelKey;
                 if (ck != null && !channels.Add(ck)) throw Bad(at, null, "the channel has a track (" + Describe(track) + ")");
@@ -196,7 +197,6 @@ namespace HS2Next.Scenes.Timeline
             public Carry() { FromRange(DefaultSharp, DefaultFull, out Size, out Aperture); }
         }
 
-        static readonly string[] CommonKeyMembers = { "t", "ease", "note" };
         static readonly string[] ValueKeyMembers = { "t", "ease", "note", "v" };
         static readonly string[] CameraKeyMembers = { "t", "ease", "note", "target", "rot", "dist", "fov" };
         static readonly string[] DofKeyMembers = { "t", "ease", "note", "on", "focus", "size", "aperture", "sharp", "full", "blur", "near" };
@@ -397,9 +397,11 @@ namespace HS2Next.Scenes.Timeline
         /// <summary>
         /// The stored events of an <c>events</c> array (<c>{t, do, note?, enabled?}</c>), new ids from <paramref name="ids"/>,
         /// sorted by time (stable). <paramref name="duration"/> (when given) bounds the times. A request that may not run as a
-        /// timed command is refused.
+        /// timed command is refused. <paramref name="indexOf"/> (when given) maps each array position to the index that errors
+        /// and warnings name.
         /// </summary>
-        public static List<TimelineEvent> ParseEvents(JToken events, float? duration, IIdSource ids, bool strict, List<string> warnings)
+        public static List<TimelineEvent> ParseEvents(JToken events, float? duration, IIdSource ids, bool strict, List<string> warnings,
+            IReadOnlyList<int> indexOf = null)
         {
             if (ids == null) throw new ArgumentNullException(nameof(ids));
             var result = new List<TimelineEvent>();
@@ -408,7 +410,7 @@ namespace HS2Next.Scenes.Timeline
             if (arr.Count > TimelineLimits.MaxEvents) throw Bad("events", null, "a Timeline holds at most " + TimelineLimits.MaxEvents + " events");
             for (int i = 0; i < arr.Count; i++)
             {
-                string at = "events[" + I(i) + "]";
+                string at = "events[" + I(indexOf != null ? indexOf[i] : i) + "]";
                 if (!(arr[i] is JObject o)) throw Bad(at, "an event object {t, do, note?, enabled?}");
                 Unknown(o, EventMembers, at, strict, warnings);
                 var tt = o["t"];

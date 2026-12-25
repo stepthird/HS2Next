@@ -48,9 +48,6 @@ CBUFFER_START(UnityPerMaterial)
 #endif
 CBUFFER_END
 
-// Fit switches (globals, debug only; 0 = the fitted values).
-float _HS2FitK, _HS2FitK2;
-
 struct HS2RmaAttributes { float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0; };
 struct HS2RmaVaryings
 {
@@ -142,7 +139,7 @@ HS2RmaSurface HS2RmaSurf(HS2RmaVaryings i)
     // both world normals to the surface-shader tangent frame, Unity's BlendNormals there, and back
     float3 t = i.t.xyz, b = i.b;
     float3 am = float3(dot(nm, t), dot(nm, b), dot(nm, i.n)), ad = float3(dot(nd, t), dot(nd, b), dot(nd, i.n));
-    float3 nTS = _HS2FitK == 1 ? normalize(am + ad - float3(0, 0, 1)) : normalize(float3(am.xy + ad.xy, am.z * ad.z));
+    float3 nTS = normalize(float3(am.xy + ad.xy, am.z * ad.z));
     s.normalWS = normalize(t * nTS.x + b * nTS.y + i.n * nTS.z);
 #else
     float2 uvm = HS2RmaUV(i.uv);

@@ -2,31 +2,37 @@
 // Every case goes card bytes → importer → character file bytes → load → document adapter (DocumentRoundTrip). The Phase 1
 // card path is retired (5.2): the part-key rows are compared with the S1 baselines (MakerCoreTest, built from the documents).
 //   P1 (headless, every card of Tools/targets.json `cards`): card trees vs adapter trees for every key the adapter writes
+//      (the adapter trees are built here by Editor/VanillaTrees.cs, the oracle; the product build does not build them)
 //      (floats ==, ±0 equal; arrays by length and element; references through their rows), CardExtensions.Decode(card) vs
 //      the adapter's decoder objects per plugin (counts, values, image bytes by SHA-256, ME float values by parsed value,
 //      TexIDs through the bytes they name), and the document row of every part key against the S1 baseline of the card
 //      (its "ctx|ref.<part key>" lines: category, ref, resolved row; a part only one side has is a difference). The tree
 //      differences are classified (memberInit, negativeZero, documentedDrop); a row difference is never classified (the
-//      baseline is the reference; a deliberate change re-takes it). PASS = 0 unclassified. Class counts in the report.
+//      baseline is the reference; a deliberate change re-takes it). PASS = 0 unclassified and at least one character card
+//      compared. Class counts in the report.
 //   P2 (headless, the visual targets + 20 sampled cards; -all every card): builds from the documents: the first (cold) and
 //      a later build equal (same list row per part key and slot, same accessory slots and objects, equal ExtStats.Summary(),
 //      every transform's local TRS equal (==) after the build and after one Step(0), same renderers, per material the shader
 //      and every float / colour / vector property equal, texture names and sizes equal); a build with the hs2.kkex stores
-//      emptied equals the document build.
+//      emptied equals the document build; at least one card must build reproducibly.
 //      Every build: no renderer keeps a material the build did not make (CharaContext.OwnedMaterials; shared bundle
 //      materials). Materials whose keywords disagree with their [Toggle] / [MaterialToggle] / [ToggleOff] values
 //      (what the Unity Editor's property drawers would switch, Runtime/Rendering/MaterialCopies.cs) are counted.
 //      State-leak regression: with the bundles kept loaded, the visual targets and up to 12 other cards (cards with such
-//      materials first, else spread over the run, or with -targets over the card folders; -leakcards <list file> adds cards)
+//      materials first, else spread over the run, or with -targets over the card folders; -leakcards <list file> adds cards,
+//      a named file that does not exist fails the run)
 //      are built from the documents, the others once more, every loaded material's properties are read (the Editor then runs
 //      its drawers on them; the keywords of materials the catalog did not record - the engine's Default-Material, run-time
-//      materials - are put back, as no player switches them), and all are built again: identical. A unit check: a copy of a
+//      materials - are put back, as no player switches them), and all are built again: identical (at least one). A unit check: a copy of a
 //      loaded bundle material keeps the loaded keywords. (-targets: P1 and P2 on the visual targets; the leak regression still builds other cards.)
+//      Male range check: the male visual target with its eyebrow referencing a mod that is not installed (#0 and #7) logs
+//      the range check to the base-game default row and records part.missingMod (decided by the reference).
 //      Timings: CharaDocumentInput.From median ≤ 5 ms (fails at 10 ms); the warm document build's median is reported
 //      (the card build it was measured against is retired).
 //   P3 (graphics, RunRender, the visual targets): Built-in renders (CharaRenderTest views: full, full34, face) of two
 //      document builds (two round trips) byte-identical; URP renders max channel difference ≤ 8/255; the import thumbnails
-//      of the visual targets written to Spike/out/import/thumbs/ (CharaFileImport, HS2's coordinate shot).
+//      of the visual targets written to Spike/out/import/thumbs/ (CharaFileImport, HS2's coordinate shot). At least one
+//      visual target must exist.
 // Run: -executeMethod CharaDocBuildTest.Run [-cards <dir>] [-limit N] [-all] [-targets] [-p1only] [-p2only] [-leakcards <file>]
 //      [-phase1materials]
 //      (-targets: P1 and P2 on the visual targets only; -phase1materials: the earlier material handling, i.e.
@@ -131,7 +137,6 @@ public static class CharaDocBuildTest
     }
 
     static string RowText(ListEntry e) => e == null ? "null" : e.Category + ":" + e.Key;
-    static bool SameRow(ListEntry a, ListEntry b) => a == null ? b == null : b != null && a.Category == b.Category && a.Key == b.Key;
 
     static void Cleanup(HashSet<GameObject> before)
     {
@@ -157,6 +162,12 @@ public static class CharaDocBuildTest
     {
         Reset();
         var sw = Stopwatch.StartNew();
+        if (Arg("-leakcards") is string leakList && !File.Exists(leakList))
+        {
+            Check("the -leakcards file exists", false, Path.GetFileName(leakList));
+            Finish("docbuild_report.txt", "build parity (P2)", sw);
+            return;
+        }
         var head = new StringBuilder();
         var gd = CardResolveTest.BuildDb(head);
         rep.AppendLine($"chara doc build test (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType})");
@@ -205,7 +216,7 @@ public static class CharaDocBuildTest
                 }
                 int fullCount = all ? sample.Count : int.MaxValue;
                 if (all && !targetsOnly) sample.AddRange(files.Select(f => f.file).Where(f => !sample.Contains(f, StringComparer.OrdinalIgnoreCase)));
-                P2(gd, importer, sample, p1, fullCount);
+                P2(gd, importer, sample, fullCount);
             }
         }
         catch (Exception e) { Check("run (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
@@ -256,7 +267,6 @@ public static class CharaDocBuildTest
                 if (f.Code == code && (pathEnd == null || (f.Path ?? "").EndsWith(pathEnd, StringComparison.Ordinal))) return true;
             return false;
         }
-        public bool HasPrefix(string prefix) => Import != null && Import.Any(f => f.Code.StartsWith(prefix, StringComparison.Ordinal));
     }
 
     static void P1(ContentCatalog gd, ICharaImporter importer, List<(string root, string file)> files, Dictionary<string, P1Card> results)
@@ -278,7 +288,7 @@ public static class CharaDocBuildTest
     /// <summary>The counts of a P1 pass (Run; AllCardsTest per card).</summary>
     internal sealed class P1Run
     {
-        public int Files, Ok, NotChara, ImportFailed, UnclassifiedCards, Leaves, RefKeys, Rows, RowDiffs;
+        public int Files, Ok, NotChara, ReferenceFailed, ImportFailed, UnclassifiedCards, Leaves, RefKeys, Rows, RowDiffs;
         public readonly SortedDictionary<string, int> Totals = new SortedDictionary<string, int>(StringComparer.Ordinal);
         public readonly List<double> AdapterMs = new List<double>();
         public readonly List<string> FailLines = new List<string>();
@@ -302,7 +312,7 @@ public static class CharaDocBuildTest
         if (Hs2Importer.Detect(bytes) != Hs2SourceKind.Chara) { r.NotChara++; return; }
         Card card;
         try { card = Card.Load(bytes, file); }
-        catch (Exception) { r.NotChara++; return; }
+        catch (Exception e) { r.ReferenceFailed++; r.FailLines.Add(rel + ": detected as a character card but the reference reader (Card.Load) threw " + e.GetType().Name + ": " + e.Message); return; }
         var rt = DocumentRoundTrip.Run(importer, bytes, file, gd);
         if (!rt.Ok) { r.ImportFailed++; r.FailLines.Add(rel + ": " + rt.Error); return; }
         r.AdapterMs.Add(rt.AdapterMs);
@@ -320,12 +330,13 @@ public static class CharaDocBuildTest
         else r.Ok++;
     }
 
-    /// <summary>The P1 lines and its three checks.</summary>
-    internal static void P1End(P1Run r)
+    /// <summary>The P1 lines and its checks; <paramref name="emptyWalkAllowed"/> (AllCards' deliberately empty walk, e.g. -coordsOnly)
+    /// accepts a run of no file without a compared card.</summary>
+    internal static void P1End(P1Run r, bool emptyWalkAllowed = false)
     {
         var results = r.Results;
         var totals = r.Totals;
-        Info($"cards {r.Files}: compared {results.Count}, not character cards {r.NotChara}, import failed {r.ImportFailed}; {r.Watch.Elapsed.TotalSeconds:F0} s");
+        Info($"cards {r.Files}: compared {results.Count}, not character cards {r.NotChara}, reference reader failed {r.ReferenceFailed}, import failed {r.ImportFailed}; {r.Watch.Elapsed.TotalSeconds:F0} s");
         Info($"tree leaves compared {r.Leaves}, reference keys (compared through rows) {r.RefKeys}, part-key rows compared {r.Rows}, rows that differ {r.RowDiffs}");
         Info("classified differences: " + (totals.Count == 0 ? "none" : string.Join(", ", totals.Select(kv => kv.Key + " " + kv.Value))));
         var reasons = new SortedDictionary<string, int>(StringComparer.Ordinal);
@@ -337,10 +348,12 @@ public static class CharaDocBuildTest
             Info("  " + cls + " e.g. " + string.Join(" || ", ex));
         }
         foreach (var l in r.FailLines) Info("FAILED " + l);
+        Check("every detected character card reads in the reference reader (Card.Load)", r.ReferenceFailed == 0, r.ReferenceFailed + " failed");
         Check("every character card imports and reloads", r.ImportFailed == 0, r.ImportFailed + " failed");
         Check("0 unclassified differences (trees, plugin data, part-key rows)", r.UnclassifiedCards == 0, r.UnclassifiedCards + " cards with unclassified differences");
         double med = Median(r.AdapterMs);
         Check("CharaDocumentInput.From median ≤ 5 ms (fails at 10 ms)", r.AdapterMs.Count == 0 || med <= 10, $"median {med:F2} ms, max {(r.AdapterMs.Count > 0 ? r.AdapterMs.Max() : 0):F1} ms over {r.AdapterMs.Count} cards");
+        Check("character cards compared > 0", results.Count > 0 || (emptyWalkAllowed && r.Files == 0), $"{results.Count} compared of {r.Files} files");
     }
 
     /// <summary>A fresh report (AllCardsTest: the P1 checks of its walk), its text and counts.</summary>
@@ -348,9 +361,15 @@ public static class CharaDocBuildTest
     internal static string ReportText => rep?.ToString() ?? "";
     internal static (int passed, int failed) ReportCounts => (passes, fails);
 
+    /// <summary>The adapter trees of a round trip's documents (Editor/VanillaTrees.cs, the P1 oracle): the product build no
+    /// longer makes them. Registers every part key with the input's resolver as CharaDocumentInput.From did before C1, so
+    /// that CompareRows sees the full part table without a build (a later build registers the same keys again).</summary>
+    static Card AdapterTrees(DocumentRoundTripResult rt) =>
+        VanillaTrees.Build(rt.Input.Chara ?? new CharaDocument(), rt.Input.Coord ?? new CoordDocument(), rt.Input.Slots, (DocumentPartResolver)rt.Input.Parts, rt.BuildFindings);
+
     static void CompareCard(ContentCatalog gd, Card card, DocumentRoundTripResult rt, P1Card pc)
     {
-        var a = rt.Input.Card;
+        var a = AdapterTrees(rt);
         CompareNode(a.Parameter, card.Parameter, "Parameter", pc);
         CompareNode(a.Face, card.Face, "Face", pc);
         CompareNode(a.Body, card.Body, "Body", pc);
@@ -360,7 +379,7 @@ public static class CharaDocBuildTest
         CardExtData ce = null;
         try { ce = CardExtensions.Decode(card); } catch (Exception e) { pc.Diff("card ext decode threw " + e.Message); }
         if (ce != null) CompareExt(ce, rt.Input.Ext, rt, pc);
-        CompareRows(gd, card, ce, rt, pc);
+        CompareRows(gd, card, rt, pc);
     }
 
     // ---------------------------------------------------------------- trees
@@ -822,7 +841,7 @@ public static class CharaDocBuildTest
     /// ref, resolved row), written from the same document path. A row that differs, a part the baseline lacks, or a baseline
     /// part the documents lack is an unclassified difference; a card without a baseline is one.
     /// </summary>
-    static void CompareRows(ContentCatalog gd, Card card, CardExtData ce, DocumentRoundTripResult rt, P1Card pc)
+    static void CompareRows(ContentCatalog gd, Card card, DocumentRoundTripResult rt, P1Card pc)
     {
         var docRes = (DocumentPartResolver)rt.Input.Parts;
         string sha = null;   // the baselines are named by the card file's full SHA-256
@@ -862,7 +881,8 @@ public static class CharaDocBuildTest
     public static string RowSummary(ContentCatalog gd, Card card, DocumentRoundTripResult rt, out int unclassified)
     {
         var pc = new P1Card { Import = rt.ImportFindings };
-        CompareRows(gd, card, null, rt, pc);
+        AdapterTrees(rt);   // the part table of the document references
+        CompareRows(gd, card, rt, pc);
         unclassified = pc.Unclassified.Count;
         if (pc.RowDiffs == 0 && pc.Unclassified.Count == 0) return null;
         return pc.RowDiffs + " rows differ from the S1 baseline"
@@ -933,9 +953,7 @@ public static class CharaDocBuildTest
         public string ExtSummary, Error;
         public double Ms;
         public int PartsLoaded;
-        // MaterialEditor totals (the documented-drop rule) and the material checks
-        public int MeItems, MeApplied;
-        public SortedDictionary<string, int> MeSkipped = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        // the material checks
         /// <summary>Renderer materials the build did not make (shared), by name.</summary>
         public List<string> Shared = new List<string>();
         /// <summary>Renderer materials whose keywords disagree with their toggle drawers (all / keyword declared by the shader).</summary>
@@ -1053,11 +1071,9 @@ public static class CharaDocBuildTest
             snap.Ms = sw.Elapsed.TotalMilliseconds;
             snap.PartsLoaded = asm.PartsLoaded;
             snap.Rows = rec.Calls;
-            snap.Slots = asm.Context.Accessories.Where(a => !a.IsEmpty).Select(a => $"{a.Slot} type {a.Type} row {RowText(a.Entry)} parent {a.ParentKey} object {(a.Object ? PathOf(a.Object.transform, root.transform) : "-")} show {a.Show}").ToList();
+            snap.Slots = asm.Context.Accessories.Where(a => !a.IsEmpty).Select(a => $"{a.Slot} type {a.Type} row {RowText(a.Entry)} parent {a.ParentKey} object {(a.Object ? PathOf(a.Object.transform, root.transform) : "-")}").ToList();
             var st = asm.Context.Stats;
             snap.ExtSummary = st.Summary();
-            snap.MeItems = st.MeItems; snap.MeApplied = st.MeApplied;
-            foreach (var kv in st.MeSkipped) snap.MeSkipped[kv.Key] = kv.Value;
             snap.Transforms = Transforms(root.transform);
             snap.Renderers = new List<string>(); snap.Materials = new List<string>();
             // First the material snapshot: reading a shared material's properties (below, and in MaterialsOf after its
@@ -1088,7 +1104,7 @@ public static class CharaDocBuildTest
         return a.Count == b.Count ? null : $"count {a.Count} vs {b.Count}";
     }
 
-    /// <summary>The first space-separated token (the path) and the tokens that differ, card vs documents.</summary>
+    /// <summary>The first space-separated token (the path) and the tokens that differ, first vs second snapshot.</summary>
     static string Tokens(string a, string b)
     {
         var ta = a.Split(' '); var tb = b.Split(' ');
@@ -1123,11 +1139,11 @@ public static class CharaDocBuildTest
         return l;
     }
 
-    // fullCount: the first fullCount cards get the full P2 (cold and warm card builds, timing); the rest (-all) get the lean
-    // P2: card, documents and documents without hs2.kkex, a second card build only when the first differs from the documents,
-    // no timing, bundles released every 10 cards. The full P2 over every card took more than three hours (six builds and a
-    // cold bundle load per card).
-    static void P2(ContentCatalog gd, ICharaImporter importer, List<string> cards, Dictionary<string, P1Card> p1, int fullCount = int.MaxValue)
+    // fullCount: the first fullCount cards get the full P2 (one more warm document build for the timing); the rest (-all) get
+    // the lean P2: the cold document build, the build with the hs2.kkex stores emptied and a warm document build, no timing,
+    // bundles released every 10 cards. The full P2 over every card took more than three hours (six builds and a cold bundle
+    // load per card).
+    static void P2(ContentCatalog gd, ICharaImporter importer, List<string> cards, int fullCount = int.MaxValue)
     {
         Section("P2", "document builds (" + cards.Count + " cards" + (fullCount < cards.Count ? $", the first {fullCount} in full, the rest lean" : "") + ")");
         var docMs = new List<double>();
@@ -1190,15 +1206,47 @@ public static class CharaDocBuildTest
                 GC.Collect();
             }
         }
-        Check("document builds reproducible (the first and a later build of the same card equal)", failed == 0,
+        Check("document builds reproducible (the first and a later build of the same card equal)", failed == 0 && equal > 0,
               $"{equal} equal, {failed} failing of {cards.Count}");
         Check("hs2.kkex is never applied (emptied stores build identically)", kkexFail == 0, kkexFail + " differ");
         Check("no renderer keeps a material the build did not make (shared bundle materials)", sharedBuilds == 0,
               $"{sharedBuilds} of {builds} builds{(sharedExamples.Count > 0 ? ": " + string.Join(" | ", sharedExamples) : "")}");
         Info($"materials whose keywords disagree with their toggle drawers (kept as loaded; the Unity Editor's drawers would switch them): {drawerMats} on {drawerCards.Count} cards, {drawerValid} with a keyword the shader declares (on {drawerValidCards} cards)");
         LeakCheck(gd, importer, cards, drawerCards);
+        MaleRangeCheck(gd);
         Info($"warm document build median {Median(docMs):F0} ms over {docMs.Count} cards (the card build it was compared with is retired)");
         Info($"P2 wall time {swAll.Elapsed.TotalSeconds:F0} s for {cards.Count} cards");
+    }
+
+    // The male range check decides by the reference: an eyebrow reference to a mod that is not installed
+    // falls back to the base-game default row, also when its own id equals the default id (0).
+    static void MaleRangeCheck(ContentCatalog gd)
+    {
+        string male = TestTargets.Load().visual?.male;
+        string file = string.IsNullOrEmpty(male) ? null : TestTargets.Abs(male);
+        if (file == null || !File.Exists(file)) { Info("male range check: no male visual target, skipped"); return; }
+        (string log, bool missing, string error) Probe(int id)
+        {
+            var before = new HashSet<GameObject>(SceneManager.GetActiveScene().GetRootGameObjects());
+            var asm = new CharaAssembler(gd);
+            try
+            {
+                asm.BuildFromDocuments(file, (c, _) => c.Face.Eyebrow.Item = "hs2next.test.absentmod#" + id.ToString(CultureInfo.InvariantCulture));
+                bool missing = asm.Context.Missing.Any(m => m.Kind == "part.missingMod" && (m.Detail ?? "").StartsWith(PartKeys.FaceEyebrow + " ", StringComparison.Ordinal));
+                return (asm.Log.FirstOrDefault(l => l.StartsWith("range check: cat 314 ", StringComparison.Ordinal)), missing, null);
+            }
+            catch (Exception e) { return (null, false, e.GetType().Name + ": " + e.Message); }
+            finally { Cleanup(before); }
+        }
+        var p0 = Probe(0);
+        Check("male range check by reference: an absent mod's #0 eyebrow falls back to the base-game default",
+              p0.error == null && p0.missing && p0.log == "range check: cat 314 id 0 -> 0",
+              p0.error ?? $"log \"{p0.log ?? "none"}\", part.missingMod recorded {p0.missing}");
+        var p7 = Probe(7);
+        Check("male range check by reference: an absent mod's #7 eyebrow falls back to the base-game default (control)",
+              p7.error == null && p7.missing && p7.log == "range check: cat 314 id 7 -> 0",
+              p7.error ?? $"log \"{p7.log ?? "none"}\", part.missingMod recorded {p7.missing}");
+        gd.UnloadAll();
     }
 
     // ================================================================ P2 state-leak regression
@@ -1232,7 +1280,7 @@ public static class CharaDocBuildTest
             if (others.Count >= 12 || targets.Contains(f, StringComparer.OrdinalIgnoreCase) || others.Contains(f, StringComparer.OrdinalIgnoreCase)) return;
             if (Hs2Importer.Detect(File.ReadAllBytes(f)) == Hs2SourceKind.Chara) others.Add(f);
         }
-        if (Arg("-leakcards") is string lf && File.Exists(lf))
+        if (Arg("-leakcards") is string lf)
             foreach (var l in File.ReadAllLines(lf, Encoding.UTF8).Select(x => x.Trim().TrimStart('\uFEFF')))
                 if (l.Length > 0 && !l.StartsWith("#", StringComparison.Ordinal) && File.Exists(l)) Add(l);
         foreach (var f in drawerCards.Take(6)) Add(f);
@@ -1299,7 +1347,7 @@ public static class CharaDocBuildTest
         }
         foreach (var b in bad) Info("leak check: " + b);
         Check("state-leak regression: characters built again after other builds and after reading every loaded material build identically (bundles kept loaded)",
-              bad.Count == 0, $"{same} of {again.Count} identical ({targets.Count} visual targets, {others.Count} other cards; {builds} builds and {read} materials read in between)");
+              bad.Count == 0 && again.Count > 0, $"{same} of {again.Count} identical ({targets.Count} visual targets, {others.Count} other cards; {builds} builds and {read} materials read in between)");
         gd.UnloadAll();
         EditorUtility.UnloadUnusedAssetsImmediate(true);
         GC.Collect();
@@ -1323,10 +1371,12 @@ public static class CharaDocBuildTest
         string thumbs = Path.Combine(OutDir, "thumbs");
         Directory.CreateDirectory(dir); Directory.CreateDirectory(thumbs);
         var asset = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(HS2Next.App.AppPipeline.MeasureAssetPath);
+        int targetsRun = 0;
         try
         {
             foreach (var file in targets.VisualCards.Where(File.Exists))
             {
+                targetsRun++;
                 string name = Safe(Path.GetFileNameWithoutExtension(file));
                 byte[] bytes = File.ReadAllBytes(file);
                 var rt = DocumentRoundTrip.Run(importer, bytes, file, gd);
@@ -1377,6 +1427,7 @@ public static class CharaDocBuildTest
         }
         catch (Exception e) { Check("run (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
         finally { GraphicsSettings.defaultRenderPipeline = null; QualitySettings.renderPipeline = null; }
+        Check("at least one visual target (Tools/targets.json) rendered", targetsRun > 0, targetsRun + " visual targets");
         Info("renders: Spike/out/import/render/, thumbnails: Spike/out/import/thumbs/");
         gd.UnloadAll();
         Finish("docbuild_render_report.txt", "build parity renders", sw);

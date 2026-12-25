@@ -116,7 +116,7 @@ namespace HS2Next.Scenes.Routes
         public Vec3d Interp(double s) => RouteSpline.Interp(Padded, s);
 
         /// <summary>s = clamp₀₁(ease(p)).</summary>
-        public double EaseAt(double p) => RouteEases.Clamp01(RouteEases.Evaluate(EaseType, p));
+        public double EaseAt(double p) => RouteEases.Clamped(EaseType, p);
 
         /// <summary>Where the segment leaves the root: C(clamp₀₁(ease(1))).</summary>
         public Vec3d End => Interp(EaseAt(1));
@@ -189,7 +189,7 @@ namespace HS2Next.Scenes.Routes
             }
             path.Mode = !route.Loop ? RoutePlayMode.Once : n == 2 ? RoutePlayMode.PingPong : RoutePlayMode.Loop;
 
-            var queue = BuildQueue(route, path);
+            var queue = BuildQueue(route);
             bool carry = o.Hs2EndCarry && o.Timing == RouteTiming.Hs2;
             // First pass: the first segment starts where Play put the root (the start point); each further one starts where
             // the previous one left it.
@@ -267,7 +267,7 @@ namespace HS2Next.Scenes.Routes
         static bool IsCurve(RoutePoint p) => p.ConnectionType == RouteConnection.Curve;
 
         /// <summary>segment building (HS2's queue order).</summary>
-        static List<QueuedSegment> BuildQueue(RouteNodeState route, RoutePath path)
+        static List<QueuedSegment> BuildQueue(RouteNodeState route)
         {
             var pts = route.Points;
             int n = pts.Count;

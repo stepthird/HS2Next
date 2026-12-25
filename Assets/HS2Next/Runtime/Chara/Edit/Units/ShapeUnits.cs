@@ -17,7 +17,7 @@ namespace HS2Next.Chara.Edit.Units
         internal static HS2Next.Chara.Ext.BoneModifierApplier Bones(EditContext x) =>
             x.Ctx.Bones ? x.Ctx.Bones : x.Root ? x.Root.GetComponent<HS2Next.Chara.Ext.BoneModifierApplier>() : null;
 
-        public ShapeBodyUnit() : base(UnitMap.ShapeBody, EditStep.Shapes, 0, "body.shape") { }
+        public ShapeBodyUnit() : base(UnitMap.ShapeBody, EditStep.Shapes, 0) { }
 
         public override void Apply(EditContext x)
         {
@@ -51,7 +51,7 @@ namespace HS2Next.Chara.Edit.Units
 
     public sealed class ShapeFaceUnit : UnitBase
     {
-        public ShapeFaceUnit() : base(UnitMap.ShapeFace, EditStep.Shapes, 10, "face.shape") { }
+        public ShapeFaceUnit() : base(UnitMap.ShapeFace, EditStep.Shapes, 10) { }
 
         public override void Apply(EditContext x)
         {
@@ -96,7 +96,7 @@ namespace HS2Next.Chara.Edit.Units
     /// <summary>Bust physics values (step 9; edits only: the build's MotionSetup creates the stage with them).</summary>
     public sealed class BustUnit : UnitBase
     {
-        public BustUnit() : base(UnitMap.Bust, EditStep.Motion, 0, "body.bust", "body.shape") { }
+        public BustUnit() : base(UnitMap.Bust, EditStep.Motion, 0) { }
 
         public override void Apply(EditContext x)
         {

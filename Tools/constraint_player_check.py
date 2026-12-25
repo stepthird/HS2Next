@@ -25,7 +25,7 @@ Checks (one report line each; a time over its bar is WARN, the lead decides):
   TRIP   an entry of each target kind, save, scene.new, load: the same list, the second save's scene.json equal, the target as before
   QUIT   app.quit answers quitting:true and the player exits with 0
   LOG    exceptions in player.log: FAIL with 0 allowed
-CW3 (no allocation) runs in the headless ConstraintTest, where the allocation of a thread can be read around the walk; CW6 and the time of CW5 there too.
+CW3 (no allocation) runs in the headless ConstraintTest, where the managed heap can be read around the walk; CW6 and the time of CW5 there too.
 
 Outputs:
   <out>\\constraint_player_report.txt  first and last line "SUMMARY: N PASS, M FAIL", second line "WARN: K (ids)", then one line per check
@@ -40,7 +40,10 @@ import http.client
 import json
 import math
 import os
+import re
+import shutil
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -48,6 +51,11 @@ import time
 import traceback
 import zipfile
 from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)  # python -I does not add the script's folder
+from player_checks import port_listeners  # noqa: E402,F401  (the listener-table version; importers of this module use it too)
 
 DEFAULT_PORT = 17828
 BAR_CW1_MEDIAN_US = 100.0
@@ -150,24 +158,11 @@ def free_gb():
     return None
 
 
-def port_listeners(port):
-    p = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
-    pids = set()
-    for line in p.stdout.decode("oem", "replace").splitlines():
-        t = line.split()
-        if len(t) >= 5 and t[0] == "TCP" and t[3] == "LISTENING" and t[1].rpartition(":")[2] == str(port):
-            try:
-                pids.add(int(t[-1]))
-            except ValueError:
-                pass
-    return pids
-
-
 def game_processes():
     """(process name prefixes of the game gate, warning or None) from Tools\\session_gate.json (a local file naming the
     machine owner's processes; never shipped). Missing or unreadable: no game gate, with a warning."""
     try:
-        with open(GATE_FILE, encoding="utf-8") as f:
+        with open(GATE_FILE, encoding="utf-8-sig") as f:
             names = [str(x).lower() for x in json.load(f).get("processes") or [] if str(x).strip()]
         return names, (None if names else "session_gate.json names no process: no game gate")
     except (OSError, ValueError, TypeError, AttributeError) as e:
@@ -239,14 +234,6 @@ class Ctx:
             self.alive()
             raise
 
-    def text(self, req, timeout=120):
-        self.alive()
-        try:
-            return self.br.text(req, timeout=timeout)
-        except (OSError, http.client.HTTPException):
-            self.alive()
-            raise
-
     def frames(self, n):
         """Waits n frames (a ping whose reply the bridge holds n frames)."""
         return self.call({"cmd": "ping", "waitFrames": int(n)}, timeout=300)
@@ -289,6 +276,78 @@ def preflight(C):
     C.info["freeGb"] = round(g, 1) if g is not None else None
     if g is not None and g < need:
         C.R.add("RAM", "WARN", "free RAM %.1f GB < %.1f GB; started anyway" % (g, need))
+
+
+def is_reparse(path):
+    try:
+        return bool(os.lstat(path).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    except (OSError, AttributeError):
+        return False
+
+
+def holds_reparse(path):
+    """True when path is a reparse point or holds one at any depth, or when a folder cannot be listed; the walk never enters a link."""
+    if is_reparse(path):
+        return True
+    stack = [path]
+    while stack:
+        try:
+            entries = list(os.scandir(stack.pop()))
+        except OSError:
+            return True
+        for e in entries:
+            if is_reparse(e.path):
+                return True
+            try:
+                if e.is_dir(follow_symlinks=False):
+                    stack.append(e.path)
+            except OSError:
+                return True
+    return False
+
+
+def move_aside(path, keep=1):
+    """Moves an earlier run's folder aside to <path>_prev_<yyyymmdd-HHMMSS> and removes older <path>_prev_* copies beyond the newest
+    `keep`; a copy that is or holds a reparse point is never removed (kept, logged); the walk never follows a link. A failure to remove
+    is logged, never raised. Returns (the new name or None, the removed names)."""
+    path = os.path.normpath(path)
+    new = None
+    if os.path.isdir(path):
+        new = "%s_prev_%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+        os.rename(path, new)
+    parent, base = os.path.split(path)
+    pat = re.compile(re.escape(base) + r"_prev_\d{8}-\d{6}$")
+    try:
+        olds = sorted(n for n in os.listdir(parent or ".") if pat.match(n))   # the names sort by time
+    except OSError:
+        return new, []
+    removed = []
+    for n in (olds[:-keep] if keep > 0 else olds):
+        full = os.path.join(parent, n)
+        if holds_reparse(full):
+            log("kept %s: it holds a reparse point" % full)
+            continue
+        try:
+            shutil.rmtree(full)
+            removed.append(full)
+        except OSError as e:
+            log("could not remove %s: %s" % (full, e))
+    return new, removed
+
+
+def endpoint_pid_check(C, ep):
+    """Raises SetupError unless <userdata>/Bridge/endpoint.json (ep, deleted before the launch) names the started player's PID: a
+    player that could not bind the port runs on silently while another process answers the pings."""
+    pid_seen = None
+    for _ in range(20):
+        try:
+            with open(ep, encoding="utf-8") as f:
+                pid_seen = json.load(f).get("pid")
+            break
+        except (OSError, ValueError):
+            time.sleep(0.25)
+    if pid_seen != C.pid:
+        raise SetupError("endpoint.json names PID %s, the started player is PID %s" % (pid_seen, C.pid))
 
 
 def start_player(C):
@@ -334,16 +393,7 @@ def start_player(C):
                              % (time.time() - t_start, json.dumps(last)[:300] if last else None, last_err))
         time.sleep(0.5)
     ready_s = time.time() - t_start
-    pid_seen = None
-    for _ in range(20):
-        try:
-            with open(ep, encoding="utf-8") as f:
-                pid_seen = json.load(f).get("pid")
-            break
-        except (OSError, ValueError):
-            time.sleep(0.25)
-    if pid_seen != C.pid:
-        raise SetupError("endpoint.json names PID %s, the started player is PID %s" % (pid_seen, C.pid))
+    endpoint_pid_check(C, ep)
     return ready_s
 
 
@@ -406,7 +456,7 @@ def kill_player(C):
 
 def check_log(C):
     path = os.path.join(C.out, "player.log")
-    if C.a.attach or not os.path.isfile(path):
+    if C.a.attach or C.proc is None or not os.path.isfile(path):
         return
     with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()

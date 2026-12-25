@@ -504,8 +504,17 @@ namespace HS2Next
         public static bool Supply(string original, string replacement, out string refusal)
         {
             if (!SupplyAllowed(original, replacement, out refusal)) return false;
+            Fitted.TryGetValue(original, out var was);
             Fitted[original] = replacement;
+            ListTouched(was, replacement);
             return true;
+        }
+
+        // A mapping changed from a to b: the material editor's shader list is built from the HS2Next/ names of the map, so it is
+        // built again when either name is one.
+        static void ListTouched(string a, string b)
+        {
+            if (MaterialShaders.IsDirectName(a) || MaterialShaders.IsDirectName(b)) MaterialShaders.Reset();
         }
 
         static bool SupplyAllowed(string original, string replacement, out string refusal)
@@ -548,7 +557,9 @@ namespace HS2Next
             }
             st.Entries.RemoveAll(e => e.owner == owner);
             st.Entries.Add((owner, replacement));
+            Fitted.TryGetValue(original, out var was);
             Fitted[original] = replacement;
+            ListTouched(was, replacement);
             return true;
         }
 
@@ -561,14 +572,20 @@ namespace HS2Next
             if (i < 0) return false;
             bool top = i == st.Entries.Count - 1;
             st.Entries.RemoveAt(i);
+            Fitted.TryGetValue(original, out var old);
             if (st.Entries.Count > 0)
             {
-                if (top) Fitted[original] = st.Entries[st.Entries.Count - 1].replacement;
+                if (top)
+                {
+                    Fitted[original] = st.Entries[st.Entries.Count - 1].replacement;
+                    ListTouched(old, Fitted[original]);
+                }
                 return true;
             }
             if (st.HadBase) Fitted[original] = st.Base;
             else Fitted.Remove(original);
             supplies.Remove(original);
+            ListTouched(old, Fitted.TryGetValue(original, out var now) ? now : null);
             return true;
         }
 
@@ -593,32 +610,43 @@ namespace HS2Next
 
         /// <summary>
         /// Maps every material under <paramref name="root"/> to its URP replacement. <paramref name="copy"/> true (default):
-        /// the renderers get copies first (bundle materials are shared); false: the materials already are the caller's own
-        /// (Studio items' per-slot copies) and are swapped in place. Also gives every
-        /// renderer under the root its rendering layers (RenderingLayers.ApplyToRenderers: 1 &lt;&lt; layer, Phase 3.2).
+        /// the renderers get copies first, one per distinct bundle material (bundle materials are shared); false: the materials
+        /// already are the caller's own (Studio items' per-slot copies) and are swapped in place.
+        /// Also gives every renderer under the root its rendering layers (RenderingLayers.ApplyToRenderers: 1 &lt;&lt; layer, Phase 3.2).
         /// </summary>
         public static int ApplyUrp(GameObject root, bool copy = true)
         {
             int n = 0;
             var lit = Shader.Find("Universal Render Pipeline/Lit");
             var done = new HashSet<Material>();
+            HashSet<Material> toMosaic = null;
             if (copy)
             {
+                // Work on copies, one per distinct material (as MapMaterials.Apply): bundle materials are shared by every
+                // character using the asset (MaterialCopies: the copies keep the loaded keywords).
+                var copyOf = new Dictionary<Material, Material>();
                 foreach (var r in root.GetComponentsInChildren<Renderer>(true))
                 {
-                    // Work on copies: bundle materials are shared by every character using the asset (MaterialCopies: the
-                    // copies keep the loaded keywords).
                     var mats = r.sharedMaterials;
                     for (int i = 0; i < mats.Length; i++)
-                        if (mats[i] && !done.Contains(mats[i])) { mats[i] = MaterialCopies.Copy(mats[i]); done.Add(mats[i]); }
+                    {
+                        if (!mats[i]) continue;
+                        if (!copyOf.TryGetValue(mats[i], out var c)) { c = MaterialCopies.Copy(mats[i]); copyOf[mats[i]] = c; }
+                        mats[i] = c;
+                    }
                     r.sharedMaterials = mats;
                 }
-                done.Clear();
             }
             foreach (var r in root.GetComponentsInChildren<Renderer>(true))
                 foreach (var m in r.sharedMaterials)
                 {
-                    if (!m || !m.shader || !done.Add(m)) continue;
+                    if (!m || !m.shader) continue;
+                    if (!done.Add(m))
+                    {
+                        // a copy shared by several renderers: each renderer that draws it with the mosaic is tracked
+                        if (copy && toMosaic != null && toMosaic.Contains(m)) HS2Next.Chara.Mosaic.MosaicSet.Track(r);
+                        continue;
+                    }
                     if (ResolveFor(m) is string rn && Shader.Find(rn) is Shader s)
                     {
                         // 3.7 F3: HS2Next/Compatible/Water takes generic inputs filled from the original's properties (WaterInputs, set by
@@ -628,11 +656,16 @@ namespace HS2Next
                         Swap(m, s); n++;
                         NoteMapped(m, was);
                         if (src) { WaterInputs(m, src); DestroyCopy(src); }
-                        if (rn == HS2Next.Chara.Mosaic.MosaicSet.ShaderName) HS2Next.Chara.Mosaic.MosaicSet.Track(r);   // per-camera cell, wide mosaic
+                        if (rn == HS2Next.Chara.Mosaic.MosaicSet.ShaderName)
+                        {
+                            HS2Next.Chara.Mosaic.MosaicSet.Track(r);   // per-camera cell, wide mosaic
+                            (toMosaic ??= new HashSet<Material>()).Add(m);
+                        }
                         continue;
                     }
-                    if (m.shader.name.StartsWith("Universal Render Pipeline/") || m.shader.name.StartsWith("HS2Next/")) continue;
-                    bool broken = m.shader.name == EngineErrorShader;
+                    string sn = m.shader.name;
+                    if (sn.StartsWith("Universal Render Pipeline/", StringComparison.Ordinal) || sn.StartsWith("HS2Next/", StringComparison.Ordinal)) continue;
+                    bool broken = sn == EngineErrorShader;
                     var before = m.shader;
                     Fallback(m, lit); n++;
                     NoteMapped(m, before);
@@ -685,6 +718,10 @@ namespace HS2Next
         /// <summary>True when the renderer samples a baked lightmap (lightmapIndex 0..65533 and that lightmap exists).</summary>
         public static bool IsLightmapped(Renderer r) =>
             r && r.lightmapIndex >= 0 && r.lightmapIndex < 0xFFFE && r.lightmapIndex < LightmapSettings.lightmaps.Length;
+
+        /// <summary>As <see cref="IsLightmapped(Renderer)"/>, with the count of LightmapSettings.lightmaps already read.</summary>
+        public static bool IsLightmapped(Renderer r, int lightmapCount) =>
+            r && r.lightmapIndex >= 0 && r.lightmapIndex < 0xFFFE && r.lightmapIndex < lightmapCount;
 
         /// <summary>
         /// The lightmap routing rule (Phase 3.2): on a lightmapped renderer a slot keeps
@@ -788,6 +825,20 @@ namespace HS2Next
         /// <summary>True when the fallback took _BaseColor from the original's _Color (the original declared no _BaseColor).</summary>
         public static bool FallbackColorFromColor(Material m) => IsFallback(m) && fallbacks.TryGetValue(m, out var v) && v == fallbackFromColor;
 
+        /// <summary>The URP/Lit keywords the fallback may carry: the player's shader set lists Lit with every combination of
+        /// these (PlayerBuild.LitFallbackKeywords).</summary>
+        public static readonly string[] FallbackKeywords = { "_NORMALMAP", "_ALPHATEST_ON", "_EMISSION" };
+
+        /// <summary>The keywords of <paramref name="kw"/> that are in <see cref="FallbackKeywords"/> (ordinal), in their order.</summary>
+        internal static string[] KeepFallbackKeywords(string[] kw)
+        {
+            if (kw == null) return Array.Empty<string>();
+            var keep = new List<string>(kw.Length);
+            foreach (var k in kw)
+                if (Array.IndexOf(FallbackKeywords, k) >= 0) keep.Add(k);
+            return keep.ToArray();
+        }
+
         static void Fallback(Material m, Shader lit)
         {
             fallbacks.Remove(m);
@@ -803,6 +854,9 @@ namespace HS2Next
             bool cutout = m.HasProperty("_Cutoff");
             var unreal = UnrealInputs(m);   // 3.7 F3: read before the shader switch (the original's Material_Texture2D_*)
             MaterialCopies.SetShader(m, lit);
+            // Lit's shader_feature keywords outside FallbackKeywords have no player variant: dropping them makes the Editor draw
+            // what the player draws.
+            m.shaderKeywords = KeepFallbackKeywords(m.shaderKeywords);
             m.SetTexture("_BaseMap", tex);
             m.SetTextureScale("_BaseMap", st);
             m.SetTextureOffset("_BaseMap", so);

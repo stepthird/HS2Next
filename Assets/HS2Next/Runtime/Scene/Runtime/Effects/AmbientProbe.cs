@@ -127,39 +127,41 @@ namespace HS2Next.Scenes.Runtime
         public const int ClassRenderSettings = 104;
         static readonly Dictionary<string, SavedRenderSettings> cache = new Dictionary<string, SavedRenderSettings>(StringComparer.OrdinalIgnoreCase);
 
-        public static void ForgetCache() => cache.Clear();
-
         /// <summary>The saved settings of a loaded map (never throws; Ok false with the reason).</summary>
         public static SavedRenderSettings Read(MapRealization m, RuntimeServices s)
         {
             var sw = Stopwatch.StartNew();
             SavedRenderSettings r;
-            string key = null;
+            string store = null;
             try
             {
                 var row = m?.Row;
                 if (row == null || string.IsNullOrEmpty(row.BundlePath)) return Fail("no map row / bundle", sw);
                 string scene = !string.IsNullOrEmpty(m.ScenePath) ? Path.GetFileNameWithoutExtension(m.ScenePath) : row.FileName;
-                var b = OpenBundle(row, s, out key);
-                if (b == null) return Fail("bundle file not found: " + row.BundlePath, sw);
+                var open = LocateBundle(row, s, out string key);
+                if (open == null) return Fail("bundle file not found: " + row.BundlePath, sw);
                 key += "|" + scene;
                 if (cache.TryGetValue(key, out var hit)) return hit;
+                var b = open();
+                store = key;
                 r = ReadBundle(b, scene);
                 r.BlocksRead = b.BlocksRead;
             }
             catch (Exception e) { r = new SavedRenderSettings { Error = e.GetType().Name + ": " + e.Message }; }
             r.Ms = sw.Elapsed.TotalMilliseconds;
-            if (key != null) cache[key] = r;
+            // A failed open is not cached (it is retried on the next load); a failed read of an opened bundle is.
+            if (store != null) cache[store] = r;
             return r;
         }
 
         static SavedRenderSettings Fail(string why, Stopwatch sw) => new SavedRenderSettings { Error = why, Ms = sw.Elapsed.TotalMilliseconds };
 
         /// <summary>
-        /// The bundle of a map row in the catalog's order (ContentCatalog.LoadBundle: an abdata file of the install first,
-        /// then the row's zipmod, then any zipmod shipping the path).
+        /// Locates the bundle of a map row in the catalog's order (ContentCatalog.LoadBundle: an abdata file of the install
+        /// first, then the row's zipmod, then any zipmod shipping the path) without opening it: returns the opener and the
+        /// source key, null when not found.
         /// </summary>
-        static Hs2BundleFile OpenBundle(StudioMap row, RuntimeServices s, out string key)
+        static Func<Hs2BundleFile> LocateBundle(StudioMap row, RuntimeServices s, out string key)
         {
             string path = row.BundlePath.Replace('\\', '/');
             var cat = s?.Catalog;
@@ -170,16 +172,17 @@ namespace HS2Next.Scenes.Runtime
                 if (File.Exists(f))
                 {
                     key = f;
-                    return Hs2BundleFile.OpenFile(f, 0, new FileInfo(f).Length, f);
+                    return () => Hs2BundleFile.OpenFile(f, 0, new FileInfo(f).Length, f);
                 }
             }
             var z = row.Zipmod != null && row.Zipmod.HasBundle(path) ? row.Zipmod : cat?.FindZipmodShipping(path);
             if (z != null && z.Index.Entries.TryGetValue("abdata/" + path, out var ze))
             {
-                key = z.Path + "!" + path;
+                string label = z.Path + "!" + path;
+                key = label;
                 return ze.Method == 0
-                    ? Hs2BundleFile.OpenFile(z.Path, ze.DataOffset, ze.Size, key)
-                    : Hs2BundleFile.FromBytes(z.Index.ReadAll(ze), key);
+                    ? (Func<Hs2BundleFile>)(() => Hs2BundleFile.OpenFile(z.Path, ze.DataOffset, ze.Size, label))
+                    : () => Hs2BundleFile.FromBytes(z.Index.ReadAll(ze), label);
             }
             key = path;
             return null;
@@ -263,7 +266,6 @@ namespace HS2Next.Scenes.Runtime
         public int Reasserted { get; private set; }
         /// <summary>The saved settings of the current map (null without a map).</summary>
         public SavedRenderSettings Saved { get; private set; }
-        public int Applied { get; private set; }
 
         /// <summary>The active scene holds light probes (a map that ships them; Phase 3.2 package A).</summary>
         public static bool MapHasLightProbes => LightmapSettings.lightProbes != null && LightmapSettings.lightProbes.count > 0;
@@ -279,7 +281,6 @@ namespace HS2Next.Scenes.Runtime
         public string Apply(string rule, Color sky, Color equator, Color ground)
         {
             Rule = rule == "environment" ? "environment" : "hs2";
-            Applied++;
             string finding = null;
             if (Rule == "environment")
             {

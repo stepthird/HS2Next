@@ -17,12 +17,60 @@ namespace HS2Next.Scenes.Tests
             Batches(t);
             Order(t);
             Origins(t);
+            SaveBoundaries(t);
             Delivery(t);
             Isolation(t);
             Reentrancy(t);
             Threads(t);
             Lifecycle(t);
             Filters(t);
+        }
+
+        static void SaveBoundaries(TestRunner t)
+        {
+            var s = new SceneSession();
+            s.NewScene();
+            s.Set(null, "title", "before");
+            s.Commands.MarkSaved();
+            long version = s.Commands.Version;
+            int history = s.Commands.UndoList.Count;
+            int changes = 0, saving = 0;
+            s.Events.Changed += _ => changes++;
+            s.Events.Saving += () => saving++;
+            var fault = new InvalidOperationException("injected");
+            SilentWriter held = null;
+            bool caught = false;
+            try
+            {
+                s.WriteSilently(ChangeOrigin.Capture, w =>
+                {
+                    held = w;
+                    w.Set(null, "title", "one");
+                    w.Set(null, "title", "two");
+                    t.Check(s.Model.Title == "two", "both silent steps really ran");
+                    throw fault;
+                });
+            }
+            catch (InvalidOperationException ex) { caught = ex == fault; }
+            t.Check(caught && s.Model.Title == "before" && changes == 0 && s.Commands.Version == version &&
+                !s.Commands.IsDirty && s.Commands.UndoList.Count == history, "failed silent writes roll back in reverse, preserving events, dirty and history");
+            bool closed = false;
+            try { held.Set(null, "title", "late"); }
+            catch (InvalidOperationException) { closed = true; }
+            t.Check(closed && s.Model.Title == "before", "a captured silent writer cannot mutate after returning");
+            string path = System.IO.Path.Combine(t.TempDir, "during-edit.hs2nscene");
+            var options = Kit.FixedSave(ThumbnailMode.Placeholder);
+            using (var tx = s.Commands.Begin("edit"))
+            {
+                tx.Set(null, "title", "preview");
+                var result = s.Save(path, options);
+                t.Check(!result.Ok && result.Error.Message.Contains("busy") && !System.IO.File.Exists(path) && saving == 0 &&
+                    s.Model.Title == "preview" && tx.IsOpen, "save refused before capture or IO during an edit");
+                tx.Cancel();
+            }
+            t.Check(s.Model.Title == "before" && s.Save(path, options).Ok && saving == 1, "save resumes after cancel");
+            var loaded = new SceneSession();
+            t.Check(loaded.Load(path).Ok && loaded.Model.Title == "before", "reopening never sees the preview");
         }
 
         static void Batches(TestRunner t)

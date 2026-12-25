@@ -7,6 +7,10 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Alpha (v2 copy)"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         [IntRange] _CullMode ("CullMode", Range(0, 2)) = 0
         [NoScaleOffset] _MainTex ("MainTex", 2D) = "white" {}
         [NoScaleOffset] _DetailMainTex ("DetailMainTex", 2D) = "gray" {}
@@ -125,6 +129,8 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Alpha (v2 copy)"
             #define HS2_HANMEN_V2
             #define HS2_HANMEN_BLEND
             #define HS2_HANMEN_TA
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
         }
@@ -142,6 +148,8 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Alpha (v2 copy)"
             #define HS2_HANMEN_V2
             #define HS2_HANMEN_BLEND
             #define HS2_HANMEN_TA
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
         }

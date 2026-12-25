@@ -50,7 +50,6 @@ namespace HS2Next.UI.Panels
         bool built;
         string structure;
         Label primaryOnly, notBuilt;
-        Foldout bonesFold, jiggleFold, blendFold;
 
         public string Primary { get; }
         /// <summary>Refreshes so far (tests: none while the tab is closed).</summary>
@@ -92,9 +91,9 @@ namespace HS2Next.UI.Panels
             notBuilt = InspectorUi.Note("inspector.notBuilt");
             notBuilt.name = "adv-not-built";
             Add(notBuilt);
-            bonesFold = Section("inspector.chara.adv.bones", view.BonesOpen, "adv-section-bones", BuildBones, v => view.BonesOpen = v);
-            jiggleFold = Section("inspector.chara.adv.jiggle", view.JiggleOpen, "adv-section-jiggle", BuildJiggle, v => view.JiggleOpen = v);
-            blendFold = Section("inspector.chara.adv.blend", view.BlendOpen, "adv-section-blend", BuildBlend, v => view.BlendOpen = v);
+            Section("inspector.chara.adv.bones", view.BonesOpen, "adv-section-bones", BuildBones, v => view.BonesOpen = v);
+            Section("inspector.chara.adv.jiggle", view.JiggleOpen, "adv-section-jiggle", BuildJiggle, v => view.JiggleOpen = v);
+            Section("inspector.chara.adv.blend", view.BlendOpen, "adv-section-blend", BuildBlend, v => view.BlendOpen = v);
             schedule.Execute(Refresh).Every(RefreshMs);
             ctx.Bindings.Bind(this, TargetSelector.Node(Primary), AdvancedPosePaths.Root, (el, v) => BlockChanged());
         }

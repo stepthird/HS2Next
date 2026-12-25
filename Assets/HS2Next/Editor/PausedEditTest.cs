@@ -13,6 +13,7 @@
 // Round 2 — W1 a running add at the camera pivot: the local poses equal the origin add's over the first 60 frames (no whip from
 //   the origin; before: > 1 unit on frame 1)   W2 a running gizmo drag bit-equal with the placement carry on and off
 //   M1 the character's own chara.motion pause / time scale 0: a bust edit and a move + turn settle as under the global pause
+//   M2 scene steps behind a moving obj.moveTo slot run no settle (the physics follow the step); the own pause still settles
 // Item 8 — the switch state.nippleThroughClothes:
 //   N1 the default changes nothing (bit-equal, the engine never touched)   N2 off with top and bra on: flat (mm toward the
 //   chest, none outward), = the card with the nipple sliders at 0, back on as before   N3 off and uncovered (off, half, the
@@ -47,7 +48,7 @@ public static partial class PausedEditTest
     static int passes, fails, warns;
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perTest = new Dictionary<string, (int, int)>();
-    static string[] only;
+    static TestOnly only;
     static RuntimeServices services;
     static string femaleCard, maleCard;
     static readonly ExecuteOptions User = new ExecuteOptions { Source = CommandSource.User };
@@ -87,7 +88,7 @@ public static partial class PausedEditTest
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perTest.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
         var sw = Stopwatch.StartNew();
         var head = new StringBuilder();
@@ -113,6 +114,7 @@ public static partial class PausedEditTest
             Guard("W2", "a running gizmo drag is unchanged", W2);
             Guard("W3", "an add at the pivot moved before its first frame (UiPanelsTest R2S's sequence)", W3);
             Guard("M1", "the character's own pause and time scale 0 settle too", M1);
+            Guard("M2", "a scene step behind a moving slot runs no settle; the character's own pause still settles", M2);
             Guard("N1", "nipples under clothes: the default (shown through) changes nothing", N1);
             Guard("N2", "switch off with a top and a bra on: flat nipples, the clothes follow", N2);
             Guard("N3", "switch off without a covering top or bra: the body's own nipples", N3);
@@ -123,6 +125,7 @@ public static partial class PausedEditTest
             Guard("P8", "probe: the nipple shape masks on the clothes", P8);
         }
         catch (Exception e) { current = "run"; Check("run (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -279,16 +282,17 @@ public static partial class PausedEditTest
     /// <summary>The bones the eye / neck look turns (time-based, not settled while paused: reported apart).</summary>
     static bool IsLook(string leaf) => leaf.Contains("_look_") || leaf.StartsWith("cf_J_Neck") || leaf.StartsWith("cm_J_Neck");
 
+    /// <summary>A chain bone's roll about its own axis follows the history (free in the simulation): a dynamic-bone row counts
+    /// by position (world and local within 1e-3 units, 0.1 mm), a roll up to 0.5 deg and its scale within tolScale.</summary>
+    static bool ChainOk((string name, double pos, double rot, double scl, double world, string cls) r, double tolScale) =>
+        r.cls.StartsWith("dyn.", StringComparison.Ordinal) && r.world <= 1e-3 && r.pos <= 1e-3 && r.rot <= 0.5 && r.scl <= tolScale;
+
     /// <summary>The settled pose vs a reference: every transform within tolerance except the look's; the look reported.</summary>
     static bool Matches(string what, Pose got, Pose reference, Func<string, string> cls, double tolPos = 1e-4, double tolRot = 0.01, double tolScale = 1e-4)
     {
         var d = Compare(got, reference, cls, tolPos, tolRot, tolScale);
-        // a chain bone's roll about its own axis follows the history (free in the simulation): chain bones count by position
-        // (0.1 mm) and a roll up to 0.5 deg
-        bool ChainOk((string name, double pos, double rot, double scl, double world, string cls) r) =>
-            r.cls.StartsWith("dyn.", StringComparison.Ordinal) && r.world <= 1e-3 && r.pos <= 1e-3 && r.rot <= 0.5 && r.scl <= tolScale;
-        var bad = d.Rows.Where(r => !IsLook(Leaf(r.name)) && !ChainOk(r)).ToList();
-        var rolls = d.Rows.Where(r => !IsLook(Leaf(r.name)) && ChainOk(r)).ToList();
+        var bad = d.Rows.Where(r => !IsLook(Leaf(r.name)) && !ChainOk(r, tolScale)).ToList();
+        var rolls = d.Rows.Where(r => !IsLook(Leaf(r.name)) && ChainOk(r, tolScale)).ToList();
         var look = d.Rows.Where(r => IsLook(Leaf(r.name))).ToList();
         string lookText = look.Count == 0 ? "" : $"; look bones apart: {look.Count}, max {look.Max(r => r.rot):F3} deg";
         if (rolls.Count > 0) lookText += $"; chain bones within 0.1 mm and 0.5 deg of roll: {rolls.Count} (max {rolls.Max(r => r.rot):F3} deg, {rolls.Max(r => r.world) * 100:F4} mm)";
@@ -466,7 +470,7 @@ public static partial class PausedEditTest
     static void E3()
     {
         PausedCase("E3 change character (female → male card) while paused", fx => AddCard(fx, femaleCard),
-            (fx, id) => { var r = fx.Ops.ChangeCharacter(new[] { id }, maleCard, null, User); Check("E3 ChangeCharacter ok", r.Ok, r.ToString()); return id; });
+            (fx, id) => { var r = fx.Ops.ChangeCharacter(new[] { id }, maleCard, User); Check("E3 ChangeCharacter ok", r.Ok, r.ToString()); return id; });
         PausedCase("E3 load the card into the node (all five parts) after a bust edit, while paused",
             fx => { var id = AddCard(fx, femaleCard); fx.Ops.EditAppearance(new[] { id }, new List<(string, object)> { ("appearance.chara.body.shape[1]", 0.95f) }, User); return id; },
             (fx, id) => { var r = fx.Ops.LoadCharacter(new[] { id }, femaleCard, LoadFlags.All, User); Check("E3 LoadCharacter ok", r.Ok, r.ToString()); return id; });
@@ -503,22 +507,20 @@ public static partial class PausedEditTest
         PausedCase("E5 heel shoes taken off (clothes state) while paused",
             fx => { var id = AddCard(fx, femaleCard); fx.Ops.EditAppearance(new[] { id }, new List<(string, object)> { (ShoesPath, row.Key.ToString()) }, User); return id; },
             (fx, id) => { var r = fx.Ops.SetClothes(new[] { id }, 7, 2, false, User); Check("E5 shoes off ok", r.Ok, r.ToString()); return id; });
-        // the coordinate: BR-Chan's outfit with the heel shoes, saved in the sandbox, worn while paused
+        // the coordinate: BR-Chan's outfit with the heel shoes, written to the sandbox on every run (overwriting), worn while paused
         string coord = Path.Combine(SandboxDir, "e5_heels.hs2ncoord");
-        PausedCase("E5 coordinate load (the outfit with heel shoes) while paused",
-            fx =>
-            {
-                var id = AddCard(fx, femaleCard);
-                if (!File.Exists(coord))
-                {
-                    fx.Ops.EditAppearance(new[] { id }, new List<(string, object)> { (ShoesPath, row.Key.ToString()) }, User);
-                    fx.Rt.Tick(Dt);
-                    var s = fx.Ops.SaveCoordinate(id, coord, "e5", false, () => new DateTime(2026, 11, 2, 0, 0, 0, DateTimeKind.Utc));
-                    Check("E5 coordinate saved in the sandbox", s.Ok && File.Exists(coord), s.ToString());
-                    fx.App.Session.Commands.Undo();
-                }
-                return id;
-            },
+        var s = Make(Seed);
+        try
+        {
+            var sid = AddCard(s, femaleCard);
+            s.Ops.EditAppearance(new[] { sid }, new List<(string, object)> { (ShoesPath, row.Key.ToString()) }, User);
+            s.Rt.Tick(Dt);
+            if (File.Exists(coord)) File.Delete(coord);   // a stale file must not satisfy the check after a failed save
+            var w = s.Ops.SaveCoordinate(sid, coord, "e5", false, () => new DateTime(2026, 11, 2, 0, 0, 0, DateTimeKind.Utc));
+            if (!Check("E5 coordinate saved in the sandbox (heel row " + row.Key + ")", w.Ok && File.Exists(coord), w.ToString())) return;
+        }
+        finally { s.Dispose(); }
+        PausedCase("E5 coordinate load (the outfit with heel shoes) while paused", fx => AddCard(fx, femaleCard),
             (fx, id) => { var r = fx.Ops.ApplyCoordinateFile(new[] { id }, coord, CoordinateApplyMode.All, User); Check("E5 coordinate applied", r.Ok, r.ToString()); return id; });
     }
 
@@ -596,10 +598,11 @@ public static partial class PausedEditTest
     static List<int> RunningScript(bool switches)
     {
         bool sw1 = CharaRealization.SettleWhilePaused, sw2 = BustChain.CarryWithoutTime;
-        CharaRealization.SettleWhilePaused = switches; BustChain.CarryWithoutTime = switches;
-        var f = Make(Seed, Pivot);
+        Fixture f = null;
         try
         {
+            CharaRealization.SettleWhilePaused = switches; BustChain.CarryWithoutTime = switches;
+            f = Make(Seed, Pivot);
             var id = AddCard(f, femaleCard, 1f);
             Frames(f, 40);
             f.Ops.SetTransform(new[] { id }, new Vector3(1f, 0f, 0f), new Vector3(0f, 30f, 0f), null, User);
@@ -613,7 +616,7 @@ public static partial class PausedEditTest
             bits.Add(c.Motion.Settles);
             return bits;
         }
-        finally { f.Dispose(); CharaRealization.SettleWhilePaused = sw1; BustChain.CarryWithoutTime = sw2; }
+        finally { f?.Dispose(); CharaRealization.SettleWhilePaused = sw1; BustChain.CarryWithoutTime = sw2; }
     }
 
     static void E9()
@@ -870,10 +873,48 @@ public static partial class PausedEditTest
                 var before = FrozenCase($"M1 {name}, {opName}, settles off", freeze, op, false, out var cls, out _);
                 Info($"M1 {name}, {opName} without a settle (round 1): " + Describe(before, 6));
                 var after = FrozenCase($"M1 {name}, {opName}", freeze, op, true, out cls, out int settles);
-                var bad = after.Rows.Where(r => !IsLook(Leaf(r.name)) && !(r.cls.StartsWith("dyn.", StringComparison.Ordinal) && r.world <= 1e-3 && r.rot <= 0.5)).ToList();
+                var bad = after.Rows.Where(r => !IsLook(Leaf(r.name)) && !ChainOk(r, 1e-4)).ToList();   // 1e-4: FrozenCase's Compare scale tolerance
                 Check($"M1 {name}, {opName}: one settle, = the changed character running and settled (round 1 without it: {before.Over} transforms off, bust {BustWorld(before) * 100:F1} mm)",
-                    settles == 1 && bad.Count == 0, $"settles {settles}; " + Describe(PoseDiffView(bad, after.Count), 6));
+                    settles == 1 && after.Count > 0 && bad.Count == 0, $"settles {settles}; " + Describe(PoseDiffView(bad, after.Count), 6));
             }
+    }
+
+    /// <summary>M2: scene steps (SceneRuntime.Step) behind a moving obj.moveTo slot run no settle (the step gives the character
+    /// time, SceneRuntime.QuietTick); a character standing still by its own chara.motion pause still settles.</summary>
+    static void M2()
+    {
+        var f = Make(Seed);
+        try
+        {
+            var id = AddCard(f, femaleCard);
+            Frames(f, 10);
+            f.Rt.SetPaused(true);
+            Frames(f, 2);
+            var c = f.Rt.FindChara(id);
+            var moves = ScriptedMoves.Of(f.Rt);
+            var from = ScriptedMoves.Shown(f.Rt, id) ?? Vector3.zero;
+            Check("M2 obj.moveTo started", moves.Start(id, from, from + new Vector3(1f, 0f, 0f), 0.5f));
+            Frames(f, 2);   // the start's own write (outside a step) settles once here
+            int s0 = c.Motion.Settles;
+            var p0 = c.Holder.position;
+            bool stepped = f.Rt.Step(10, Dt);
+            float moved = Vector3.Distance(c.Holder.position, p0);
+            Check("M2 ten steps behind obj.moveTo: no settle (present: the holder moved > 0.1)",
+                stepped && c.Motion.Settles == s0 && f.Rt.PendingSettles == 0 && moved > 0.1f,
+                $"stepped {stepped}, settles {s0} → {c.Motion.Settles}, pending {f.Rt.PendingSettles}, moved {moved:F3}");
+
+            var json = Newtonsoft.Json.Linq.JObject.FromObject(new { cmd = "chara.motion", paused = true });
+            json["key"] = id;
+            var r = new JObjectLite(f.App.Call(json.ToString(Newtonsoft.Json.Formatting.None)));
+            Check("M2 chara.motion {paused: true} ok", r.Ok, r.Ok ? "" : r.ToString());
+            from = ScriptedMoves.Shown(f.Rt, id) ?? Vector3.zero;
+            moves.Start(id, from, from + new Vector3(1f, 0f, 0f), 0.5f);
+            Frames(f, 2);
+            int s1 = c.Motion.Settles;
+            stepped = f.Rt.Step(5, Dt);
+            Check("M2 the character's own pause: a stepped move still settles", stepped && c.Motion.Settles > s1, $"settles {s1} → {c.Motion.Settles}");
+        }
+        finally { f.Dispose(); }
     }
 
     // ================================================================ item 8: nipples under clothes
@@ -1254,13 +1295,6 @@ public static partial class PausedEditTest
         }
     }
 
-    static string AddF(Fixture f, float? speed = null)
-    {
-        var id = f.Ops.AddChara(femaleCard, null, null, -1, null, User).NewIds.FirstOrDefault();
-        if (speed.HasValue) f.Ops.SetAnimeSpeed(new[] { id }, speed.Value, null, User);
-        return id;
-    }
-
     // ================================================================ P8 probe: the nipple shape mask
 
     static Vector3[] CpuSkin(SkinnedMeshRenderer r, out int lost)
@@ -1293,7 +1327,7 @@ public static partial class PausedEditTest
         try
         {
             Frames(f, 3);
-            var id = AddF(f, 0f);
+            var id = AddCard(f, femaleCard);
             var c = f.Rt.FindChara(id);
             var cls = Classifier(c);
             var ctx = c.Context;

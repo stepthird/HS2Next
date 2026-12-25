@@ -31,9 +31,10 @@ namespace HS2Next.UI
                 try { due[i].a(); }
                 catch (Exception e) { Debug.LogError("[ui] deferred call threw: " + e); }
             }
+            due.Clear();
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        static void Reset() => queue.Clear();
+        static void Reset() { queue.Clear(); due.Clear(); }
     }
 }

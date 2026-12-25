@@ -269,9 +269,6 @@ namespace HS2Next.Motion.Look
 
         // ---- other operations
 
-        /// <summary>GetAngleHRate(EYE_LR): indexed by array slot (slot 0 = left).</summary>
-        public float GetAngleHRate(int eyeLR) => AngleHRate(eyeLR);
-
         /// <summary>SaveAngle: copy the current eye local rotations into fixAngle and into dst (the eyesByteData payload, 2 quaternions).</summary>
         public void SaveAngles(Quaternion[] dst)
         {
@@ -290,13 +287,6 @@ namespace HS2Next.Motion.Look
                 Eyes[i].FixAngle = src[i];
                 if (Eyes[i].Transform != null) Eyes[i].Transform.localRotation = src[i];
             }
-        }
-
-        /// <summary>SetAngleHV: overwrite an eye's smoothed angles.</summary>
-        public void SetAngleHV(int index, float h, float v)
-        {
-            if (Eyes == null || index < 0 || index >= Eyes.Length) return;
-            Eyes[index].AngleH = h; Eyes[index].AngleV = v;
         }
     }
 }

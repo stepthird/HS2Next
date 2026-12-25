@@ -76,7 +76,7 @@ namespace HS2Next.Scenes.Runtime
                 else if (!c.Suspended) c.BlendStage.Apply();
             }
             NoteStale(c);
-            Note(c, FindingSeverity.Warning, AdvancedPoseFindings.MosaicProtected, c.ProtectedRenderers, "blend override");
+            NoteProtected(c);
         }
 
         partial void SuspendExtras(AdvancedPoseCharacter c, bool suspended)

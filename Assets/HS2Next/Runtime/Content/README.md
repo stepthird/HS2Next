@@ -36,7 +36,7 @@ The GUID compares case-insensitively (ordinal). The string form is `<guid>#<id>`
 
 ## List DB
 
-`LoadVanillaLists()` adds the sources' own rows, `LoadModLists()` scans the zipmods (`LoadLists()` does both). For the same (category, key), the row from the higher-priority source wins. Within one source, zipmod rows override the source's own rows, a later zipmod overrides an earlier one, and in one file a later row overrides an earlier one. Zipmods whose GUID is `illusion.hs2` are ignored (reserved namespace).
+`LoadVanillaLists()` adds the sources' own rows, `LoadModLists()` scans the zipmods (`LoadLists()` does both). For the same (category, key), the row from the higher-priority source wins. Within one source, zipmod rows override the source's own rows, a later zipmod overrides an earlier one, and within the source's own lists or within one zipmod the first row of a (category, key) is kept (the base game skips ids it already has, Sideloader resolves to the first row). Zipmods whose GUID is `illusion.hs2` are ignored (reserved namespace).
 
 - `TryGetEntry(category, key, out entry)` and `GetEntry(category, key)` (null if absent).
 - `EntriesOf(category)`: all rows of a category. Vanilla rows come first, then the others by source priority, then the source's own lists before its zipmods (in scan order), then file order.
@@ -68,9 +68,9 @@ The DB has two inputs:
 - the vanilla lists: every `*.unity3d` under `abdata/studio/info` of the first source that has any (`IContentSource.EnumerateStudioInfoBundles`). `ExcelData` and `Studio.ItemColorData` are read from them, then the bundles are unloaded again.
 - the zipmod lists: the Studio CSVs of the zipmods in `ZipmodsByGuid` (`ZipmodInfo.StudioCsvs`, GUID order). They are merged into Sideloader virtual bundles (`StudioCsvFile.VirtualBundle`).
 
-All bundles (and the zipmod GUIDs) are sorted with `StudioCsv.LoadOrder`, an ordinal comparison of the lower-cased strings, and parsed in the game's per-bundle kind order. That gives every definition a load-order number. A second pass then applies last wins per key, builds the global indexes, attaches categories, bone lists and colour flags, and computes visibility.
+All bundles are sorted with `StudioCsv.LoadOrder`, an ordinal comparison of the lower-cased strings, and the zipmod GUIDs with `StudioCsv.GuidOrder`, the invariant culture's order (Sideloader's, verified against the Maker lists); the bundles are parsed in the game's per-bundle kind order. That gives every definition a load-order number. A second pass then applies last wins per key, builds the global indexes, attaches categories, bone lists and colour flags, and computes visibility.
 
-`StudioCsv.LoadOrder` is used instead of .NET `OrdinalIgnoreCase` on purpose. `OrdinalIgnoreCase` upper-cases, which sorts `[` and `_` after letters. The culture order puts them before letters, and with `OrdinalIgnoreCase`, 99 categories of one merge mod would land before their groups.
+For bundle paths, `StudioCsv.LoadOrder` is used instead of .NET `OrdinalIgnoreCase` on purpose. `OrdinalIgnoreCase` upper-cases, which sorts `[` and `_` after letters. The culture order puts them before letters, and with `OrdinalIgnoreCase`, 99 categories of one merge mod would land before their groups.
 
 ```csharp
 var catalog = ContentCatalog.FromSettings(ContentSettings.LoadDefault());
@@ -107,7 +107,7 @@ var anime = db.FindAnime(11, 14, 0);                      // the game's global w
   - `CategoriesOf(group)` lists the categories of a group.
   - `ItemsIn(category)`, `AnimeIn(category)` (global winners only) and `VoicesIn(category)` list records by first insertion.
   - Hidden entries (empty, gated, orphaned) are skipped unless you pass `includeHidden: true`.
-- Lookups: `TryGetItem(ContentId)`, `TryGetItem(guid, group, category, id)`, `ResolveItem(ContentId)`, `TryGetAnime(guid, g, c, no)`, `FindAnime(g, c, no)`, `AnimeCandidates(g, c, no)`, `TryGetVoice` / `FindVoice`, `TryGetMap` / `Light` / `Bgm` / `Filter` / `Probe` / `Sky` / `Bone` / `AccessoryPointGroup`, `FindBone(no)`, `TryGetItemColor`, and `TryGetItemGroup` / `Category` (also for anime and voices).
+- Lookups: `TryGetItem(ContentId)`, `TryGetItem(guid, group, category, id)`, `ResolveItem(ContentId)`, `TryGetAnime(guid, g, c, no)`, `FindAnime(g, c, no)`, `AnimeCandidates(g, c, no)`, `TryGetVoice` / `FindVoice`, `TryGetMap` / `Light` / `Bgm` / `Filter` / `Probe` / `Sky` / `Bone` / `AccessoryPointGroup`, `FindBone(no)`, `ItemColors` (colour flags by (group, category, id)), and `TryGetItemGroup` / `Category` (also for anime and voices).
   - `ResolveItem` returns the scene fallback `StudioDb.FallbackItem` (illusion.hs2#399) when the item is missing, or when the item is AI-gated and the gate is on.
 - Each kind is a `StudioTable<T>` (`db.Items`, `db.Maps`, ...) with `All` (display order, hidden included), `Enumerate(includeHidden)`, `Count`, `VisibleCount` and `TryGet`/`Get`. Replaced definitions are in `db.Shadowed`.
 - Reporting:

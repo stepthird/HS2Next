@@ -346,7 +346,7 @@ namespace HS2Next.App.Commands
             bool hs2n = path.EndsWith(CharaCommands.CharaExtension, StringComparison.OrdinalIgnoreCase);
             string root = hs2n ? c.Paths.CharaDir : c.Paths.Hs2CharaDir(sex);
             string full = FileRoots.ForRead(c, "path", path, root, new[] { hs2n ? CharaCommands.CharaExtension : CharaCommands.CardExtension }, null);
-            var res = CommandKit.Check(c, CommandKit.Ops(c).ChangeCharacter(CommandKit.Ids(nodes), full, null, CommandKit.Exec(c, StudioOps.Labels.ChangeCharacter)), "path");
+            var res = CommandKit.Check(c, CommandKit.Ops(c).ChangeCharacter(CommandKit.Ids(nodes), full, CommandKit.Exec(c, StudioOps.Labels.ChangeCharacter)), "path");
             foreach (var n in nodes)
             {
                 var r = c.Runtime.FindChara(n.Id);

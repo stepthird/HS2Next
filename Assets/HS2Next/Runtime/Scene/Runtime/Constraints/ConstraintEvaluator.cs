@@ -50,7 +50,6 @@ namespace HS2Next.Scenes.Runtime
     /// <summary>One active constraint as the pass runs it.</summary>
     internal sealed class ConstraintLive
     {
-        public int Index;
         public ConstraintParts Parts;
         public ConstraintOffsetValue Offset;
         public double Weight;
@@ -110,6 +109,7 @@ namespace HS2Next.Scenes.Runtime
         {
             steps = newSteps;
             drives = newDrives;
+            faults.Clear();
         }
 
         // ------------------------------------------------------------ the walk

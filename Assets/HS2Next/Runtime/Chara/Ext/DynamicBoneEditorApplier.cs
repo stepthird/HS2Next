@@ -2,8 +2,9 @@
 // accessory DynamicBone parameters. For each entry with CoordinateIndex 0, every DynamicBone under the slot object
 // (slots ≥ 20 included) whose m_Root is named BoneName gets each non-nil field written:
 // FreezeAxis → m_FreezeAxis, Weight → m_BlendWeight, Damping → m_Damping, Elasticity → m_Elasticity,
-// Stiffness → m_Stiffness, Inertia → m_Inert, Radius → m_Radius. Fields only: there is no simulation yet, and the
-// particle rebuild (SetupParticles/InitTransforms) is for the future physics step. Components on inactive objects are
+// Stiffness → m_Stiffness, Inertia → m_Inert, Radius → m_Radius. Fields only: the dynamic-bone stage
+// (Motion/DynamicBones) builds its chains from these fields and rebuilds them after the plugin final stage; the Weight is
+// used there as the chain weight (Motion/DynamicBones/README.md). Components on inactive objects are
 // included (the plugin collects active ones a few frames after load; hidden slots would otherwise lose their edits).
 using HS2Next.Data.Ext;
 

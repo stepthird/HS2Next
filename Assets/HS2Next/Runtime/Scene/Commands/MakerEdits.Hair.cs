@@ -20,7 +20,7 @@ namespace HS2Next.Scenes
             ps.Add(pre + ".bundles", new List<HairBundle>(), true);
             if (!ps.O.KeepColours)
             {
-                if (ps.O.Defaults != null && ps.O.Defaults.TryHairAccessoryColors(300 + part, item, out var cols) && cols != null && cols.Length == HairPart.AccessoryColorCount)
+                if (ps.O.Defaults != null && ps.O.Defaults.TryHairAccessoryColors(300 + part, item, ps.Sex, out var cols) && cols != null && cols.Length == HairPart.AccessoryColorCount)
                     ps.Add(pre + ".accessoryColors", (Color4[])cols.Clone(), true);
                 else ps.Report.Warn("edit.defaultsUnavailable: " + pre + ".accessoryColors kept (no prefab defaults for " + item + ")");
             }

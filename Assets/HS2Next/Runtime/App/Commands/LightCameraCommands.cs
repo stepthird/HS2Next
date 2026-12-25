@@ -114,7 +114,7 @@ namespace HS2Next.App.Commands
         static string UserDir(CoreContext c) => c.Services?.UserData ?? c.Paths?.UserData;
         static string Hs2Root(CoreContext c) => c.Services?.Hs2Root ?? c.Paths?.Hs2Root;
 
-        static TreeNode LightNode(CoreContext c, string arg, TreeNode n) => CommandKit.KeyKind.Light.Check(n, arg);
+        static TreeNode LightNode(string arg, TreeNode n) => CommandKit.KeyKind.Light.Check(n, arg);
 
         static string TargetName(StudioLightTarget t) => t == StudioLightTarget.Chara ? "chara" : t == StudioLightTarget.Map ? "map" : "all";
 
@@ -174,7 +174,7 @@ namespace HS2Next.App.Commands
             var parent = CommandKit.OptionalNode(c, "parent");
             string point = c.Args.Get<string>("point");
             if (string.IsNullOrEmpty(point)) point = null;
-            if (point != null) point = MapItemCommands.PointName(c, "point", point);
+            if (point != null) point = MapItemCommands.PointName("point", point);
             bool hasPos = c.Args.TryGet<Vector3>("pos", out var pos), hasRot = c.Args.TryGet<Vector3>("rot", out var rot);
             string id;
             c.Runtime.ApplyNow();
@@ -196,7 +196,7 @@ namespace HS2Next.App.Commands
 
         static object State(CoreContext c)
         {
-            var n = LightNode(c, "key", CommandKit.Node(c, "key"));
+            var n = LightNode("key", CommandKit.Node(c, "key"));
             c.Runtime.ApplyNow();
             var st = n.State as LightNodeState;
             var real = c.Runtime.Find(n.Id) as LightRealization;

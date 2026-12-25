@@ -5,9 +5,10 @@
 // asks for a rebuild (rebuild-only members, or units the editor does not have) rebuilds the character through
 // SceneRuntime.RebuildContent (children parked). After every flush that ran units the editor calls
 // AfterFlush (ICharaEditSceneHooks, step 10):
-//   head swap        → the face stage (FaceSetup) re-attached for this character, the eye look re-attached when its eye
-//                      transforms went with the old head (the neck part is bound to body bones and kept), chara.face and
-//                      (after a look re-attach) chara.look re-applied
+//   head swap        → the face stage (FaceSetup) re-attached for this character, the eye look re-attached only when its
+//                      eye transforms were destroyed (they live in p_cf_head_bone, which a head swap keeps; a re-attach
+//                      replaces both the neck and the eye stages), chara.face and (after a look re-attach) chara.look
+//                      re-applied
 //   hair / clothes 0, 1 swaps → FK bone rediscovery (FkDriver.Rediscover; other drivers get OnChanged("chara.fk"))
 //   clothes swaps, masks, body draw, shapes, swaps → CharaStateRealizer.AfterEdit (state types, def / half objects, masks,
 //                      gloss over the rewritten body and face draws (4.1, GF1), wet / liquid on new materials)
@@ -17,7 +18,6 @@
 // The document is the truth: nothing here writes the model.
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using HS2Next.Chara.Edit;
 using HS2Next.Motion;
@@ -40,8 +40,6 @@ namespace HS2Next.Scenes.Runtime
         public string LastEditRebuild { get; private set; }
         /// <summary>The report of the last flush that ran (null before the first).</summary>
         public FlushReport LastEditFlush { get; private set; }
-        /// <summary>Milliseconds of the last step-10 pass (AfterFlush).</summary>
-        public double LastSceneStepMs { get; private set; }
         /// <summary>Time.frameCount of the last flush that recomposited the body skin (C5 drag throttle).</summary>
         internal int LastBodyCompositeFrame = -10;
         /// <summary>Drag frames of this character the C5 body throttle made wait (Phase 4.2;
@@ -49,8 +47,6 @@ namespace HS2Next.Scenes.Runtime
         public int EditThrottled { get; internal set; }
         /// <summary>The pending body weight the throttle last judged (CharaEditor.PendingBodyWeight; diagnostics).</summary>
         public int LastPendingBodyWeight { get; internal set; }
-        /// <summary>Head swaps whose eye look had to be re-attached (its eye transforms were destroyed with the old head).</summary>
-        public int LookReattached { get; private set; }
 
         /// <summary>Called right after a build: the editor's scene hooks and the edit session.</summary>
         void AttachEditor()
@@ -134,7 +130,6 @@ namespace HS2Next.Scenes.Runtime
         void ICharaEditSceneHooks.AfterFlush(CharaEditor editor, FlushReport r)
         {
             if (r == null || r.Build || State != RealizationState.Built || Context == null || editor != Context.Editor) return;
-            var sw = Stopwatch.StartNew();
             var st = St;
             if (r.HeadSwapped) Step("edit.head", () => ReattachHeadStages(st));
             bool fk = r.HairSwapped.Any(b => b) || r.ClothesSwapped[0] || r.ClothesSwapped[1];
@@ -154,8 +149,8 @@ namespace HS2Next.Scenes.Runtime
                                                r.NewObjects.Count > 0 || r.ClothesObjectsReset.Any(b => b)))
                 WantSettle();
             Runtime.GetPart<WetPart>()?.AfterFlush(this, r);
-            Runtime.GetPart<RagdollPart>()?.AfterFlush(this, r);
-            LastSceneStepMs = sw.Elapsed.TotalMilliseconds;
+            Runtime.GetPart<RagdollPart>()?.AfterFlush(this);
+            Runtime.GetPart<ClothPart>()?.AfterFlush(this, r);
         }
 
         /// <summary>
@@ -171,15 +166,18 @@ namespace HS2Next.Scenes.Runtime
             foreach (var s in m.GetAll<ExpressionStage>().ToList()) m.Remove(s);
             FaceSetup.Attach(Context);
             Expression = CharaExpression.Of(Root);
+            StateRealizer?.ReregisterSimpleTongue();
             if (st != null) ApplyFace(st.Face);
         }
 
         bool EyesStale()
         {
             var eyes = Look?.Eyes;
-            if (eyes == null) return Look == null && Context.HeadBone;
+            // no eye stage at the build: nothing to re-attach (the look controllers' head bone survives a head swap)
+            if (eyes == null) return false;
             if (eyes.Eyes == null) return false;
-            foreach (var e in eyes.Eyes) if (e != null && !e.Transform) return true;
+            // an eye whose transform was never resolved is legal; only a real transform that is now destroyed is stale
+            foreach (var e in eyes.Eyes) if (e != null && (object)e.Transform != null && !e.Transform) return true;
             return false;
         }
 
@@ -198,7 +196,6 @@ namespace HS2Next.Scenes.Runtime
             }
             LookSetup.Attach(Context);
             Look = CharaLook.Of(Root);
-            LookReattached++;
             ReportOnce(FindingSeverity.Info, "chara.lookReattached", "the head swap replaced the eye-look transforms: the neck and eye look stages were attached again");
             if (st != null) ApplyLook(st.Look);
         }
@@ -221,7 +218,7 @@ namespace HS2Next.Scenes.Runtime
             {
                 if (!o) continue;
                 RenderingLayers.ApplyToRenderers(o);
-                VisibilityApplier.SetOwn(o.transform, visible);
+                VisibilityApplier.SetOwn(o.transform, ShownInView(visible));
                 if (perRender)
                     foreach (var s in o.GetComponentsInChildren<SkinnedMeshRenderer>(true)) s.forceMatrixRecalculationPerRender = true;
             }

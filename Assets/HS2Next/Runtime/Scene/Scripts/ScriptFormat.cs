@@ -66,9 +66,6 @@ namespace HS2Next.Scenes.Scripts
 
     public static class ScriptFormat
     {
-        /// <summary>The file extension of a script document.</summary>
-        public const string Extension = SceneScript.FileExtension;
-
         /// <summary>True when a document's Timeline gives a track or a timed command in the build vocabulary (an element without <c>id</c>).</summary>
         public static bool HasBuildForm(JObject document)
         {
@@ -115,7 +112,7 @@ namespace HS2Next.Scenes.Scripts
         {
             if (document == null) throw new BridgeException(BridgeError.BadArgs("script", "a script document", "no script document"));
             var doc = (JObject)document.DeepClone();
-            CheckHeader(doc, entry);
+            CheckHeader(doc);
             if (HasBuildForm(doc)) ToStoredForm(doc, build);
             return SceneScript.FromDocumentToken(doc, findings, entry, idSeed);
         }
@@ -146,7 +143,7 @@ namespace HS2Next.Scenes.Scripts
         }
 
         // The format and version first, so that a newer document is refused before its tracks are read in a vocabulary it may not use.
-        static void CheckHeader(JObject doc, string entry)
+        static void CheckHeader(JObject doc)
         {
             var f = doc["format"];
             var v = doc["version"];
@@ -202,7 +199,7 @@ namespace HS2Next.Scenes.Scripts
                 {
                     List<TimelineTrack> converted;
                     using (TimelineDocument.EnterRoleKeys(true))
-                        converted = TimelineBuildInput.ParseTracks(buildForm, duration, host, build.Ids, build.Strict, build.Warnings, stored);
+                        converted = TimelineBuildInput.ParseTracks(buildForm, duration, host, build.Ids, build.Strict, build.Warnings, stored, buildIdx);
                     for (int k = 0; k < buildIdx.Count; k++)
                         tracks[buildIdx[k]] = DocReader.ParseText(converted[k].ToJson(true), "timeline");
                 }
@@ -218,7 +215,7 @@ namespace HS2Next.Scenes.Scripts
                     // ParseEvents sorts by time; each element is converted alone so that the document keeps its order.
                     for (int k = 0; k < buildIdx.Count; k++)
                     {
-                        var one = TimelineBuildInput.ParseEvents(new JArray(buildForm[k]), duration, build.Ids, build.Strict, build.Warnings);
+                        var one = TimelineBuildInput.ParseEvents(new JArray(buildForm[k]), duration, build.Ids, build.Strict, build.Warnings, new[] { buildIdx[k] });
                         events[buildIdx[k]] = EventJson(one[0]);
                     }
                 }

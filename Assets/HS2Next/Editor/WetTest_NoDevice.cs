@@ -1,6 +1,8 @@
 // WetTest without a graphics device (the headless row): the part keeps the document and the clock, nothing is drawn, and the capture writes what the runtime holds by its field paths.
 //   WB12  a block on a character: no render texture, no film, no mesh; a bake answers unsupported; the clock runs and the pause stops it
 //   WB13  the capture: t, running and the puddle list reach the document silently, as one batch, and a second capture writes nothing
+//   WB13a the capture keeps what a file brought over the limits: a t and a puddle area below 0 that did not move are not rewritten;
+//         the puddles over 30 and the unmoved out-of-range values are written back as read when the list is written
 using System;
 using System.Linq;
 using HS2Next.Save;
@@ -81,6 +83,56 @@ public static partial class WetTest
                 run.Running = false;
                 Part(h).CaptureNow(key);
                 Check("running reaches the document", !St(h, key).Wet.Stains[0].Running, "");
+            }
+        });
+
+        Group("WB13a", "the capture keeps what a file brought over the limits", () =>
+        {
+            using (var h = NewHost())
+            {
+                // a stopped clock below 0 and a puddle with an area below 0: applied as 0, not moved, so the capture writes nothing
+                string key = LoadChara(h);
+                string id = DocStain(h, key, -1.5f, false);
+                var block = St(h, key).Wet.Clone();
+                block.Puddles.Add(new WetPuddleEntry { Stain = id, Center = new Vec3(1f, 0f, 2f), Area = -3.5f, Seed = 7f });
+                var r = h.Session.Commands.Execute(new WetEditCommand(key, block, WetEditCommand.LabelAdd));
+                Check("the puddle went in", r.Status == CommandStatus.Ok, r.ToString());
+                h.Rt.ApplyNow();
+                var rig = RigOf(h, key);
+                Check("the clock and the area apply as 0", rig.Runs[0].T == 0f && rig.Puddles.Count == 1 && rig.Puddles.List[0].Area == 0f, "");
+                var writes = new System.Collections.Generic.List<(string id, string path, object value, Action after)>();
+                rig.Collect(writes);
+                Check("the capture of the rig writes nothing", writes.Count == 0, string.Join(", ", writes.Select(x => x.path)));
+                Part(h).CaptureNow(key);
+                var w = St(h, key).Wet;
+                Check("t stays as the file had it", w.Stains[0].T == -1.5f, w.Stains[0].T.ToString());
+                Check("the area stays as the file had it", w.Puddles.Count == 1 && w.Puddles[0].Area == -3.5f, w.Puddles.Count > 0 ? w.Puddles[0].Area.ToString() : "none");
+            }
+
+            // the puddles over the limit: an edit cannot add them, so the list is checked on its own
+            var go = new GameObject("wb13a") { hideFlags = HideFlags.HideAndDontSave };
+            var wp = new WetPuddles(new object(), go.transform);
+            try
+            {
+                var doc = new CharaWet();
+                for (int i = 0; i <= WetLimits.MaxPuddles; i++)
+                    doc.Puddles.Add(new WetPuddleEntry { Stain = "a", Center = new Vec3(i, 0f, 0f), Area = i == 0 ? -2f : i + 1, Seed = i });
+                wp.Sync(doc);
+                Check("the puddles that act", wp.Count == WetLimits.MaxPuddles, wp.Count.ToString());
+                Check("the list says what the document's first puddles say", wp.Same(doc.Puddles), "");
+                var e = wp.ToEntries(doc.Puddles);
+                Check("written unmoved, the excess and an out-of-range area stay", e.Count == doc.Puddles.Count && e[WetLimits.MaxPuddles].Area == doc.Puddles[WetLimits.MaxPuddles].Area
+                    && e[0].Area == -2f && !ReferenceEquals(e[WetLimits.MaxPuddles], doc.Puddles[WetLimits.MaxPuddles]), e.Count + " entries");
+                wp.List[1].Area += 1f;
+                Check("a moved puddle is seen", !wp.Same(doc.Puddles), "");
+                e = wp.ToEntries(doc.Puddles);
+                Check("written after a move: the moved puddle's new area, the others and the excess as read", e.Count == doc.Puddles.Count && e[1].Area == doc.Puddles[1].Area + 1f
+                    && e[0].Area == -2f && e[WetLimits.MaxPuddles].Area == doc.Puddles[WetLimits.MaxPuddles].Area, e.Count + " entries");
+            }
+            finally
+            {
+                wp.Dispose();
+                UnityEngine.Object.DestroyImmediate(go);
             }
         });
     }

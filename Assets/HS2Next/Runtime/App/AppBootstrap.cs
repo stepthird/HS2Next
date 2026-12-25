@@ -68,7 +68,7 @@ namespace HS2Next.App
                 error = e.GetType().Name + ": " + e.Message;
                 s = AppSettings.Defaults(args, launch);
             }
-            if (!s.AutoStart || s.NoApp)
+            if (!s.AutoStart)
             {
                 if (launch == null) Debug.Log("[app] automatic start off (app.autoStart false)");
                 return;

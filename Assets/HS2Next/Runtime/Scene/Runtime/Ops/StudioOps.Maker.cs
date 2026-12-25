@@ -233,7 +233,7 @@ namespace HS2Next.Scenes.Runtime
         {
             var nodes = Charas(new[] { id }, "key", out var fail);
             if (nodes == null) return fail;
-            if (hairPart < 0 || hairPart > 3) return PartArg(hairPart);
+            if (hairPart < 0 || hairPart > 3) return PartArg();
             return RunMaker(nodes, o.Label ?? Labels.EditAccessory, o, (tx, n, opts, rep) => MakerEdits.MatchAccessoryHairColour(tx, Model, n, accessoryId, hairPart, opts, rep), false, _ => "accessory");
         }
 
@@ -276,14 +276,8 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>
         /// `CvsA_Copy`: copies the slot (its members) or one move set from
-        /// <paramref name="from"/> to accessory <paramref name="to"/>, or with <paramref name="to"/> null to a new accessory in the
-        /// lowest free slot («複製»); the parent mirrored by HS2's table of the 18 left / right attach points, the move set's
-        /// rotation by the mirror axis. Plugin data per the option `maker.copyAccessoryPluginData`. One entry "Copy accessory".
-        /// </summary>
-        public OpResult CopyAccessory(string id, string from, string to, AccessoryCopyParts parts, bool mirrorParent = false, MirrorAxis mirror = MirrorAxis.None, ExecuteOptions o = default) =>
-            CopyAccessory(id, from, null, to, parts, mirrorParent, mirror, o);
-
-        /// <summary>
+        /// <paramref name="from"/>; the parent mirrored by HS2's table of the 18 left / right attach points, the move set's
+        /// rotation by the mirror axis. Plugin data per the option `maker.copyAccessoryPluginData`.
         /// The copy to a build slot: <paramref name="toSlot"/> (0-based; a free slot gets a new accessory with that preferred
         /// slot, an occupied one is overwritten — its id and visibility kept) or <paramref name="toId"/> (an existing accessory; not
         /// both; neither = «複製», the lowest free slot). Move1 / Move2 need an occupied target. One entry "Copy accessory"; the new
@@ -523,7 +517,7 @@ namespace HS2Next.Scenes.Runtime
 
         // ---------------- the hair page
 
-        static OpResult PartArg(int part) => OpResult.BadArgs("part", "a hair part 0..3 (back, front, side, option)");
+        static OpResult PartArg() => OpResult.BadArgs("part", "a hair part 0..3 (back, front, side, option)");
 
         /// <summary>
         /// «肌の色に合わせる» (J12): per character, hair part <paramref name="part"/>'s `underColor` =
@@ -536,7 +530,7 @@ namespace HS2Next.Scenes.Runtime
             var nodes = Charas(ids, "key", out var fail);
             if (nodes == null) return fail;
             if (nodes.Count == 0) return OpResult.BadArgs("keys", "at least one character");
-            if (part < 0 || part > 3) return PartArg(part);
+            if (part < 0 || part > 3) return PartArg();
             return RunMaker(nodes, o.Label ?? Labels.EditHair, o, (tx, n, opts, rep) => MakerEdits.MatchHairToSkin(tx, Model, n, part, opts, rep), false, _ => "part");
         }
 
@@ -558,7 +552,7 @@ namespace HS2Next.Scenes.Runtime
             var nodes = Charas(ids, "key", out var fail);
             if (nodes == null) return fail;
             if (nodes.Count == 0) return OpResult.BadArgs("keys", "at least one character");
-            if (part < 0 || part > 3) return PartArg(part);
+            if (part < 0 || part > 3) return PartArg();
             if (axis < -1 || axis > 2) return OpResult.BadArgs("axis", "a component 0..2, or -1 for all");
             if (!reset && move == null && rotate == null && noShake == null) return OpResult.BadArgs("move", "move, rotate, noShake or reset");
             return RunMaker(nodes, o.Label ?? Labels.EditHair, o,
@@ -572,7 +566,7 @@ namespace HS2Next.Scenes.Runtime
             var nodes = Charas(ids, "key", out var fail);
             if (nodes == null) return fail;
             if (nodes.Count == 0) return OpResult.BadArgs("keys", "at least one character");
-            if (part < 0 || part > 3) return PartArg(part);
+            if (part < 0 || part > 3) return PartArg();
             return RunMaker(nodes, o.Label ?? Labels.EditHair, o, (tx, n, opts, rep) => MakerEdits.ResetHairBundles(tx, Model, n, part, opts, rep), false, _ => "part");
         }
 

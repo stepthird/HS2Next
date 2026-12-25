@@ -130,9 +130,6 @@ namespace HS2Next.Save
         /// <summary>True if <paramref name="s"/> is a non-empty <c>&lt;guid&gt;#&lt;id&gt;</c> (parsed at the last '#').</summary>
         public static bool IsRef(string s) => !string.IsNullOrEmpty(s) && ContentId.TryParse(s, out var c) && !c.IsEmpty;
 
-        /// <summary>Parses a non-empty ref; false for "" and malformed text.</summary>
-        public static bool TryParseRef(string s, out ContentId id) => ContentId.TryParse(s, out id) && !id.IsEmpty;
-
         /// <summary>The GUID part of a ref text (before the last '#'), or null when malformed.</summary>
         public static string RefGuid(string s)
         {
@@ -140,9 +137,6 @@ namespace HS2Next.Save
             int i = s.LastIndexOf(ContentId.Separator);
             return i > 0 ? s.Substring(0, i) : null;
         }
-
-        /// <summary>Text of a reference; the empty reference has no text (null).</summary>
-        public static string RefText(ContentId id) => id.IsEmpty ? null : id.ToString();
 
         // ---------- res ----------
 

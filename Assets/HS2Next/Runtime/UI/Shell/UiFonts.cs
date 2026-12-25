@@ -24,6 +24,8 @@ namespace HS2Next.UI
         public FontAsset ScRegular { get; private set; }
         public FontAsset ScBold { get; private set; }
         FontAsset jpFallback, scFallback, osSymbol, osEmoji, osJp, osSc;
+        // the run-time assets this instance created (Dispose destroys them); never the Resources originals
+        readonly List<FontAsset> created = new List<FontAsset>();
         /// <summary>The primary of the current language.</summary>
         public FontAsset Primary { get; private set; }
         public bool Loaded => JpRegular != null && ScRegular != null;
@@ -34,21 +36,21 @@ namespace HS2Next.UI
             var f = new UiFonts();
             // run-time copies of the bundled assets' fonts: the dynamic atlases fill without touching the Editor assets
             // (an Editor play session would otherwise write its glyphs into Resources/UI/Fonts)
-            f.JpRegular = Copy(Resources.Load<FontAsset>(ResourceDir + AssetNames[0]));
-            f.JpBold = Copy(Resources.Load<FontAsset>(ResourceDir + AssetNames[1]));
-            f.ScRegular = Copy(Resources.Load<FontAsset>(ResourceDir + AssetNames[2]));
-            f.ScBold = Copy(Resources.Load<FontAsset>(ResourceDir + AssetNames[3]));
-            f.osSymbol = Os("Segoe UI Symbol");
-            f.osEmoji = Os("Segoe UI Emoji");
+            f.JpRegular = f.OwnCopy(Resources.Load<FontAsset>(ResourceDir + AssetNames[0]));
+            f.JpBold = f.OwnCopy(Resources.Load<FontAsset>(ResourceDir + AssetNames[1]));
+            f.ScRegular = f.OwnCopy(Resources.Load<FontAsset>(ResourceDir + AssetNames[2]));
+            f.ScBold = f.OwnCopy(Resources.Load<FontAsset>(ResourceDir + AssetNames[3]));
+            f.osSymbol = f.Own(Os("Segoe UI Symbol"));
+            f.osEmoji = f.Own(Os("Segoe UI Emoji"));
             if (!f.Loaded)
             {
                 f.Problem = "bundled Noto Sans CJK font assets not found under Resources/" + ResourceDir + " (run UiFontAssets.Build)";
-                f.osJp = Os("Yu Gothic UI");
-                f.osSc = Os("Microsoft YaHei UI");
+                f.osJp = f.Own(Os("Yu Gothic UI"));
+                f.osSc = f.Own(Os("Microsoft YaHei UI"));
                 return f;
             }
-            f.jpFallback = Runtime(f.JpRegular);
-            f.scFallback = Runtime(f.ScRegular);
+            f.jpFallback = f.Own(Runtime(f.JpRegular));
+            f.scFallback = f.Own(Runtime(f.ScRegular));
             Chain(f.JpRegular, f.scFallback, f.osSymbol, f.osEmoji);
             Chain(f.ScRegular, f.jpFallback, f.osSymbol, f.osEmoji);
             if (f.JpBold) Chain(f.JpBold, f.scFallback, f.osSymbol, f.osEmoji);
@@ -64,13 +66,45 @@ namespace HS2Next.UI
             catch (System.Exception) { return null; }
         }
 
-        static FontAsset Copy(FontAsset a)
+        // a run-time copy of a bundled asset (tracked), or the asset itself when it has no source font file (not tracked)
+        FontAsset OwnCopy(FontAsset a)
         {
             if (!a) return null;
             var c = Runtime(a);
             if (!c) return a;
             c.name = a.name;
+            created.Add(c);
             return c;
+        }
+
+        FontAsset Own(FontAsset a)
+        {
+            if (a) created.Add(a);
+            return a;
+        }
+
+        /// <summary>
+        /// Destroys the run-time font assets this instance created (their atlas textures and material too); never the
+        /// Resources originals. Call after the panel that uses them is gone. A second call does nothing.
+        /// </summary>
+        public void Dispose()
+        {
+            foreach (var a in created)
+            {
+                if (!a) continue;
+                var pages = a.atlasTextures;
+                if (pages != null) foreach (var t in pages) Kill(t);
+                Kill(a.material);
+                Kill(a);
+            }
+            created.Clear();
+        }
+
+        static void Kill(Object o)
+        {
+            if (o == null) return;
+            if (Application.isPlaying) Object.Destroy(o);
+            else Object.DestroyImmediate(o);
         }
 
         static FontAsset Runtime(FontAsset a)

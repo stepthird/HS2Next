@@ -449,7 +449,6 @@ namespace HS2Next.Scenes.Tests
         {
             readonly List<int> parent = new List<int>();
             readonly List<string> names = new List<string>();
-            public int Calls;
 
             public int Add(int parentPlace, string name = null)
             {
@@ -470,7 +469,6 @@ namespace HS2Next.Scenes.Tests
 
             public bool Under(int a, int b)
             {
-                Calls++;
                 for (int p = a; p >= 0; p = parent[p])
                     if (p == b) return true;
                 return false;
@@ -947,7 +945,7 @@ namespace HS2Next.Scenes.Tests
                 var u = new List<ConstraintUnit>();
                 var x = Chara(tr, w, u);
                 var chain = new[] { ConstraintLink.OfBone(0, x.HandL, x.Head, x.Unit), ConstraintLink.OfBone(1, x.Head, x.HandL, x.Unit) };
-                t.Equal(2, ConstraintGraph.Suspend(chain, tr).Count + 1, "CG9: each reads the other: a true loop");
+                t.Equal(1, ConstraintGraph.Suspend(chain, tr).Count, "CG9: each reads the other: a true loop");
                 var line = new[] { ConstraintLink.OfBone(0, x.HandL, x.Head, x.Unit), ConstraintLink.OfBone(1, x.FootR, x.ArmUpL, x.Unit) };
                 t.Equal("[1,0]", Show(ConstraintPlan.Build(line, u, tr).Bones[x.Unit]), "CG9: E5 among bones, against the list");
             }

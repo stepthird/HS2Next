@@ -1,6 +1,7 @@
-// What the panels «Chara to Item» and «Cutter» share as panels that appear only when asked for: as the Constraints, Wet and stains and Ragdoll panels, such a panel is
+// What the panels that appear only when asked for share (Constraints, Wet and stains, Ragdoll, «Chara to Item», «Cutter», «Scene scripts», Drape): such a panel is
 // registered at start only when layout.json already lists it, otherwise by its first action, so that the bottom region stays collapsed until the user opens it; a «Reset layout»
-// that would open the region for these panels alone leaves it collapsed.
+// that would open the region for these panels alone leaves it collapsed. The Timeline module keeps its own copy (its ready hook also attaches its toolbar and status items)
+// and reads AskedFor for its «Reset layout» rule.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -12,11 +13,12 @@ namespace HS2Next.UI.Panels
 {
     internal sealed class LazyPanel
     {
-        /// <summary>The panels that are registered only when asked for: a bottom region that holds only these stays collapsed after «Reset layout».</summary>
-        static readonly HashSet<string> AskedFor = new HashSet<string>(StringComparer.Ordinal)
+        /// <summary>The panels that are registered only when asked for: a bottom region that holds only these stays collapsed after «Reset layout».
+        /// Also read by the Timeline module's own copy of this logic.</summary>
+        internal static readonly HashSet<string> AskedFor = new HashSet<string>(StringComparer.Ordinal)
         {
             BakeUiModule.PanelId, CutUiModule.PanelId, RagdollUiModule.PanelId, WetUiModule.PanelId, ConstraintsUiModule.PanelId, TimelineUiModule.PanelId,
-            ScriptsUiModule.PanelId,
+            ScriptsUiModule.PanelId, DrapeUiModule.PanelId, ChainsUiModule.PanelId, MessagesUiModule.PanelId,
         };
 
         readonly string id, titleKey;
@@ -62,7 +64,7 @@ namespace HS2Next.UI.Panels
         }
 
         /// <summary>True when layout.json lists the panel (in a region or hidden): the user had it before.</summary>
-        bool LayoutLists(UiContext ctx)
+        internal bool LayoutLists(UiContext ctx)
         {
             try
             {

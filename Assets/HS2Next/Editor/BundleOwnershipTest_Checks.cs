@@ -9,8 +9,8 @@
 //   BO5  after release, eviction and UnloadUnusedAssets, the Texture2D count and bytes return within +2 % of the values before
 //        the character existed (after one warm-up build).
 //   BO6  determinism: the S1 cards (the visual targets + 20) built twice in one process, once with no eviction and once with a
-//        budget of 0, an eviction and an unload of unused objects between every card: the snapshots equal byte for byte (and
-//        equal the stored S1 baselines when present).
+//        budget of 0, an eviction and an unload of unused objects between every card: the snapshots equal byte for byte; the
+//        agreement with the stored S1 baselines is reported (an Info line; MakerCoreTest's S1 row judges the baselines).
 //   BOL  a loose PNG texture is not readable after its upload (the product default; LooseTextures.KeepReadable for tests).
 //   BO7  over a Maker edit sequence (hair, clothes and accessory changes, a coordinate re-apply): the pins and the count of
 //        loads outside a scope (0 after the warm-up).
@@ -20,6 +20,9 @@
 //        scene.new and added again, with an eviction pass under the default budget between: the bundle stays open (the LRU
 //        weighs resident bytes, not the objects estimate), no asset is loaded twice and one copy of the prefab stays; with a
 //        budget of 0 the eviction, the reopen with a second copy (a reload) and UnloadUnusedAssets freeing the first still work.
+//   BOD  a bundle reused from the catalog's open-bundle memo (LoadAbdataBundle) records its abdata manifest dependencies under
+//        the new owner: releasing the first owner leaves them owned; further reuses record them under their owner from the
+//        dependency list read once (no second read of the install's file check and manifest).
 // Run: -executeMethod BundleOwnershipTest.Run [-only BO2,BO6] [-limit N] (headless, -nographics, edit mode). Report
 // Spike/out/bundles/bundle_ownership_report.txt, first line "SUMMARY: N PASS, M FAIL"; in batch mode it ends Unity with
 // exit code 1 on a FAIL, else 0 (with or without -quit).
@@ -47,9 +50,7 @@ public static partial class BundleOwnershipTest
 
     sealed class Host : IDisposable
     {
-        public RuntimeServices Services;
         public AppCore App;
-        public ContentCatalog Catalog => Services.Catalog;
 
         public JObject Call(object request)
         {
@@ -67,7 +68,7 @@ public static partial class BundleOwnershipTest
         s.UserData = Path.Combine(OutDir, "userdata");
         s.Bridge.OutputDir = Path.Combine(OutDir, "out");
         var o = services.NewSessionOptions();   // random ids: owner labels carry the first 8 hex digits of a node id
-        return new Host { Services = services, App = AppCore.ForTests(services, s, null, o) };
+        return new Host { App = AppCore.ForTests(services, s, null, o) };
     }
 
     static string Ok(JObject r) => r?.Value<bool?>("ok") == true ? null : (r?.Value<string>("error") ?? r?.ToString(Newtonsoft.Json.Formatting.None) ?? "no reply");
@@ -163,6 +164,7 @@ public static partial class BundleOwnershipTest
                 ("BOL", () => BOL(services)),
                 ("BOP", () => BOP(services, female)),
                 ("BOS", () => BOS(services)),
+                ("BOD", () => BOD(services)),
             })
             {
                 if (!Want(id)) continue;
@@ -211,6 +213,7 @@ public static partial class BundleOwnershipTest
                 h.Call(new { cmd = "delete", key = w });
             }
             h.Call(new { cmd = "scene.new" });
+            int baseSum = 0, targetsBuilt = 0;
             foreach (var (card, label) in new[] { (female, "female target"), (male, "male target") })
             {
                 int unscoped0 = cat.Ledger.UnscopedLoads;
@@ -221,16 +224,21 @@ public static partial class BundleOwnershipTest
                 var owned = OwnedBy(cat, prefix);
                 var labels = owned.SelectMany(kv => kv.Value).Where(o => o.StartsWith(prefix, StringComparison.Ordinal)).Distinct().ToList();
                 int baseN = owned.Count(kv => kv.Value.Any(o => o == prefix + "base"));
+                baseSum += baseN;
+                targetsBuilt++;
                 int unitN = owned.Count(kv => kv.Value.Any(o => o.StartsWith(prefix, StringComparison.Ordinal) && o != prefix + "base" && o != prefix + "anime"));
                 var newKeys = cat.Ledger.Largest(int.MaxValue).Where(x => !keysBefore.Contains(x.Key)).ToList();
                 var newUnowned = newKeys.Where(x => x.Owners.Count == 0 || x.State == "unscoped").Select(x => x.Key).ToList();
                 Info($"BO2 {label}: {owned.Count} bundles owned by the character ({baseN} base, {unitN} units; {labels.Count} owner labels, e.g. {string.Join(", ", labels.Take(6))}); {newKeys.Count} bundles new to the ledger");
-                Check($"BO2 {label}: the build's bundles are owned (base and unit generations); none it opened is unowned or unscoped",
-                      owned.Count > 0 && baseN >= 0 && unitN > 0 && newUnowned.Count == 0,
+                Check($"BO2 {label}: the build's bundles are owned (unit generations; the base's are pinned or owned); none it opened is unowned or unscoped",
+                      owned.Count > 0 && unitN > 0 && newUnowned.Count == 0,
                       newUnowned.Count > 0 ? "unowned: " + string.Join(", ", newUnowned.Take(8)) : $"{owned.Count} owned");
                 Check($"BO2 {label}: no load outside a scope after the warm-up", cat.Ledger.UnscopedLoads == unscoped0,
                       $"unscoped loads {unscoped0} -> {cat.Ledger.UnscopedLoads}");
             }
+            // a target's base bundles may all be pinned (the male target's are), so the base generation is judged over both
+            if (targetsBuilt > 0)
+                Check("BO2: the base generation owns bundles (summed over both targets)", baseSum > 0, $"{baseSum} bundles owned by a base generation");
         }
     }
 
@@ -259,43 +267,46 @@ public static partial class BundleOwnershipTest
     {
         var cat = services.Catalog;
         long budget0 = cat.BundleCacheMB;
-        using (var h = NewHost(services))
+        try
         {
-            string id = AddChara(h, female, out var err);
-            if (id == null) { Check("BO3: build", false, err); return; }
-            var rows = ModRows(cat, 240, 2);
-            if (rows.Count < 2) { Check("BO3: two mod top rows", false, rows.Count.ToString()); return; }
-            string keyA = KeyOfRow(rows[0]), keyB = KeyOfRow(rows[1]);
-            var r = h.Call(new { cmd = "chara.edit.item", key = id, path = "coord.clothes.top.item", @ref = rows[0].Key.ToString() });
-            if (Ok(r) != null) { Check("BO3: top A", false, Ok(r)); return; }
-            string stateA = cat.Ledger.StateOf(keyA);
-            var ownersA = cat.Ledger.OwnersOf(keyA);
-            r = h.Call(new { cmd = "chara.edit.item", key = id, path = "coord.clothes.top.item", @ref = rows[1].Key.ToString() });
-            if (Ok(r) != null) { Check("BO3: top B", false, Ok(r)); return; }
-            string stateA2 = cat.Ledger.StateOf(keyA), stateB = cat.Ledger.StateOf(keyB);
-            var ownersB = cat.Ledger.OwnersOf(keyB);
-            Info($"BO3: top A {rows[0].Key} ({stateA}, {string.Join("|", ownersA)}) -> top B {rows[1].Key} ({stateB}, {string.Join("|", ownersB)}); A now {stateA2}");
-            Check("BO3: the change released the old generation: the old top's bundle is in the LRU, the new one owned by the next generation",
-                  stateA == "owned" && stateA2 == "lru" && stateB == "owned"
-                  && ownersB.Any(o => o.StartsWith("chara:", StringComparison.Ordinal) && o.Contains("#") && !ownersA.Contains(o)),
-                  $"A {stateA} -> {stateA2}, B {stateB}; owners {string.Join("|", ownersA)} -> {string.Join("|", ownersB)}");
-            var before = Census(RootOf(h, id));
-            cat.BundleCacheMB = 0;
-            int n = cat.EvictNow(-1, true);
-            bool gone = !cat.Ledger.Knows(keyA);
-            var after = Census(RootOf(h, id));
-            UnloadUnusedNow();
-            var after2 = Census(RootOf(h, id));
-            Info($"BO3: evicted {n}; census before {C(before)}; after the eviction {C(after)}; after UnloadUnusedAssets {C(after2)}");
-            Check("BO3: a budget of 0 evicts the old top's bundle; the character keeps every mesh, material and texture (also after UnloadUnusedAssets)",
-                  n >= 1 && gone && before.Equals(after) && before.Equals(after2) && before.dead == 0 && before.meshes > 0,
-                  $"evicted {n}, A known {!gone}, census {C(before)} / {C(after)} / {C(after2)}");
-            // the evicted bundle reopens: back to top A
-            r = h.Call(new { cmd = "chara.edit.item", key = id, path = "coord.clothes.top.item", @ref = rows[0].Key.ToString() });
-            Check("BO3: the evicted bundle opens again for the next change (owned again)", Ok(r) == null && cat.Ledger.StateOf(keyA) == "owned",
-                  Ok(r) ?? cat.Ledger.StateOf(keyA));
+            using (var h = NewHost(services))
+            {
+                string id = AddChara(h, female, out var err);
+                if (id == null) { Check("BO3: build", false, err); return; }
+                var rows = ModRows(cat, 240, 2);
+                if (rows.Count < 2) { Check("BO3: two mod top rows", false, rows.Count.ToString()); return; }
+                string keyA = KeyOfRow(rows[0]), keyB = KeyOfRow(rows[1]);
+                var r = h.Call(new { cmd = "chara.edit.item", key = id, path = "coord.clothes.top.item", @ref = rows[0].Key.ToString() });
+                if (Ok(r) != null) { Check("BO3: top A", false, Ok(r)); return; }
+                string stateA = cat.Ledger.StateOf(keyA);
+                var ownersA = cat.Ledger.OwnersOf(keyA);
+                r = h.Call(new { cmd = "chara.edit.item", key = id, path = "coord.clothes.top.item", @ref = rows[1].Key.ToString() });
+                if (Ok(r) != null) { Check("BO3: top B", false, Ok(r)); return; }
+                string stateA2 = cat.Ledger.StateOf(keyA), stateB = cat.Ledger.StateOf(keyB);
+                var ownersB = cat.Ledger.OwnersOf(keyB);
+                Info($"BO3: top A {rows[0].Key} ({stateA}, {string.Join("|", ownersA)}) -> top B {rows[1].Key} ({stateB}, {string.Join("|", ownersB)}); A now {stateA2}");
+                Check("BO3: the change released the old generation: the old top's bundle is in the LRU, the new one owned by the next generation",
+                      stateA == "owned" && stateA2 == "lru" && stateB == "owned"
+                      && ownersB.Any(o => o.StartsWith("chara:", StringComparison.Ordinal) && o.Contains("#") && !ownersA.Contains(o)),
+                      $"A {stateA} -> {stateA2}, B {stateB}; owners {string.Join("|", ownersA)} -> {string.Join("|", ownersB)}");
+                var before = Census(RootOf(h, id));
+                cat.BundleCacheMB = 0;
+                int n = cat.EvictNow(-1, true);
+                bool gone = !cat.Ledger.Knows(keyA);
+                var after = Census(RootOf(h, id));
+                UnloadUnusedNow();
+                var after2 = Census(RootOf(h, id));
+                Info($"BO3: evicted {n}; census before {C(before)}; after the eviction {C(after)}; after UnloadUnusedAssets {C(after2)}");
+                Check("BO3: a budget of 0 evicts the old top's bundle; the character keeps every mesh, material and texture (also after UnloadUnusedAssets)",
+                      n >= 1 && gone && before.Equals(after) && before.Equals(after2) && before.dead == 0 && before.meshes > 0,
+                      $"evicted {n}, A known {!gone}, census {C(before)} / {C(after)} / {C(after2)}");
+                // the evicted bundle reopens: back to top A
+                r = h.Call(new { cmd = "chara.edit.item", key = id, path = "coord.clothes.top.item", @ref = rows[0].Key.ToString() });
+                Check("BO3: the evicted bundle opens again for the next change (owned again)", Ok(r) == null && cat.Ledger.StateOf(keyA) == "owned",
+                      Ok(r) ?? cat.Ledger.StateOf(keyA));
+            }
         }
-        cat.BundleCacheMB = budget0;
+        finally { cat.BundleCacheMB = budget0; }
     }
 
     // ================================================================ BO4
@@ -339,29 +350,32 @@ public static partial class BundleOwnershipTest
     {
         var cat = services.Catalog;
         long budget0 = cat.BundleCacheMB;
-        using (var h = NewHost(services))
+        try
         {
-            // warm-up: one build and delete (the one-time caches fill)
-            string w = AddChara(h, female, out var err);
-            if (w == null) { Check("BO5: warm-up build", false, err); return; }
-            h.Call(new { cmd = "scene.new" });
-            cat.BundleCacheMB = 0;
-            cat.EvictNow(-1, true);
-            UnloadUnusedNow();
-            var t0 = Textures();
-            string id = AddChara(h, female, out err);
-            if (id == null) { Check("BO5: build", false, err); return; }
-            var t1 = Textures();
-            h.Call(new { cmd = "scene.new" });
-            int n = cat.EvictNow(-1, true);
-            UnloadUnusedNow();
-            var t2 = Textures();
-            Info($"BO5: Texture2D before {t0.count} ({t0.bytes / 1048576.0:F1} MiB), with the character {t1.count} ({t1.bytes / 1048576.0:F1} MiB), after scene.new + {n} evictions + UnloadUnusedAssets {t2.count} ({t2.bytes / 1048576.0:F1} MiB)");
-            Check("BO5: Texture2D count and bytes back within +2 % of the values before the character",
-                  t2.count <= t0.count * 1.02 && t2.bytes <= t0.bytes * 1.02 && t1.count > t0.count,
-                  $"count {t0.count} -> {t2.count}, bytes {t0.bytes} -> {t2.bytes}");
+            using (var h = NewHost(services))
+            {
+                // warm-up: one build and delete (the one-time caches fill)
+                string w = AddChara(h, female, out var err);
+                if (w == null) { Check("BO5: warm-up build", false, err); return; }
+                h.Call(new { cmd = "scene.new" });
+                cat.BundleCacheMB = 0;
+                cat.EvictNow(-1, true);
+                UnloadUnusedNow();
+                var t0 = Textures();
+                string id = AddChara(h, female, out err);
+                if (id == null) { Check("BO5: build", false, err); return; }
+                var t1 = Textures();
+                h.Call(new { cmd = "scene.new" });
+                int n = cat.EvictNow(-1, true);
+                UnloadUnusedNow();
+                var t2 = Textures();
+                Info($"BO5: Texture2D before {t0.count} ({t0.bytes / 1048576.0:F1} MiB), with the character {t1.count} ({t1.bytes / 1048576.0:F1} MiB), after scene.new + {n} evictions + UnloadUnusedAssets {t2.count} ({t2.bytes / 1048576.0:F1} MiB)");
+                Check("BO5: Texture2D count and bytes back within +2 % of the values before the character",
+                      t2.count <= t0.count * 1.02 && t2.bytes <= t0.bytes * 1.02 && t1.count > t0.count,
+                      $"count {t0.count} -> {t2.count}, bytes {t0.bytes} -> {t2.bytes}");
+            }
         }
-        cat.BundleCacheMB = budget0;
+        finally { cat.BundleCacheMB = budget0; }
     }
 
     // ================================================================ BO7
@@ -443,41 +457,44 @@ public static partial class BundleOwnershipTest
     {
         var cat = services.Catalog;
         double keep0 = ContentCatalog.PrefetchKeepSec;
-        using (var h = NewHost(services))
+        try
         {
-            string id = AddChara(h, female, out var err);
-            if (id == null) { Check("BOP: build", false, err); return; }
-            var rows = ModRows(cat, 240, 4).Where(r => !cat.Ledger.Knows(KeyOfRow(r))).Take(2).ToList();
-            if (rows.Count < 2) { Check("BOP: two mod top rows not open yet", false, rows.Count.ToString()); return; }
-            var s0 = h.Call(new { cmd = "content.stats" })["prefetch"];
-            bool a = cat.Prefetch(rows[0]), b = cat.Prefetch(rows[1]);
-            cat.CompletePendingOpens();   // edit mode: no frames advance the opens or the asset requests
-            cat.PumpPrefetch();
-            cat.CompletePrefetchRequests();
-            var s1 = h.Call(new { cmd = "content.stats" })["prefetch"];
-            Info($"BOP: prefetch {a} / {b}; content.stats.prefetch before {s0?.ToString(Newtonsoft.Json.Formatting.None)}, after {s1?.ToString(Newtonsoft.Json.Formatting.None)}; asset requests allowed {cat.AssetPrefetchAllowed}");
-            Check("BOP: two prefetches started (content.stats.prefetch.started +2); by default the prefetch opens the bundle only " +
-                  "(no asynchronous asset request: ContentCatalog.PrefetchAssets off, assetRequests +0)",
-                  a && b && (int)s1["started"] - (int)s0["started"] == 2 && !ContentCatalog.PrefetchAssets && !cat.AssetPrefetchAllowed
-                  && (int)s1["assetRequests"] - (int)s0["assetRequests"] == 0 && cat.PendingAssetRequests == 0,
-                  $"{s0} -> {s1}, PrefetchAssets {ContentCatalog.PrefetchAssets}");
-            // the edit takes the first row: its flush owns the bundle, the prefetch counts it as used
-            var r = h.Call(new { cmd = "chara.edit.item", key = id, path = "coord.clothes.top.item", @ref = rows[0].Key.ToString() });
-            cat.PumpPrefetch();
-            var s2 = h.Call(new { cmd = "content.stats" })["prefetch"];
-            Check("BOP: the edit's flush uses the first prefetched (open-only) bundle (prefetch.used +1)", Ok(r) == null && (int)s2["used"] - (int)s1["used"] == 1,
-                  Ok(r) ?? s2?.ToString(Newtonsoft.Json.Formatting.None));
-            // the second is never used: it expires (keep time shortened for the test)
-            ContentCatalog.PrefetchKeepSec = 0;
-            cat.PumpPrefetch();
-            var s3 = h.Call(new { cmd = "content.stats" })["prefetch"];
-            Check("BOP: the unused prefetch expires (prefetch.expired +1, inFlight 0) and its bundle waits in the LRU",
-                  (int)s3["expired"] - (int)s2["expired"] == 1 && (int)s3["inFlight"] == 0 && cat.Ledger.StateOf(KeyOfRow(rows[1])) == "lru",
-                  $"{s3?.ToString(Newtonsoft.Json.Formatting.None)}, state {cat.Ledger.StateOf(KeyOfRow(rows[1]))}");
-            Check("BOP: content.stats.prefetch has started, assetRequests, used, expired, refused, limited, inFlight",
-                  new[] { "started", "assetRequests", "used", "expired", "refused", "limited", "inFlight" }.All(k => s3?[k] != null));
+            using (var h = NewHost(services))
+            {
+                string id = AddChara(h, female, out var err);
+                if (id == null) { Check("BOP: build", false, err); return; }
+                var rows = ModRows(cat, 240, 4).Where(r => !cat.Ledger.Knows(KeyOfRow(r))).Take(2).ToList();
+                if (rows.Count < 2) { Check("BOP: two mod top rows not open yet", false, rows.Count.ToString()); return; }
+                var s0 = h.Call(new { cmd = "content.stats" })["prefetch"];
+                bool a = cat.Prefetch(rows[0]), b = cat.Prefetch(rows[1]);
+                cat.CompletePendingOpens();   // edit mode: no frames advance the opens or the asset requests
+                cat.PumpPrefetch();
+                cat.CompletePrefetchRequests();
+                var s1 = h.Call(new { cmd = "content.stats" })["prefetch"];
+                Info($"BOP: prefetch {a} / {b}; content.stats.prefetch before {s0?.ToString(Newtonsoft.Json.Formatting.None)}, after {s1?.ToString(Newtonsoft.Json.Formatting.None)}; asset requests allowed {cat.AssetPrefetchAllowed}");
+                Check("BOP: two prefetches started (content.stats.prefetch.started +2); by default the prefetch opens the bundle only " +
+                      "(no asynchronous asset request: ContentCatalog.PrefetchAssets off, assetRequests +0)",
+                      a && b && (int)s1["started"] - (int)s0["started"] == 2 && !ContentCatalog.PrefetchAssets && !cat.AssetPrefetchAllowed
+                      && (int)s1["assetRequests"] - (int)s0["assetRequests"] == 0 && cat.PendingAssetRequests == 0,
+                      $"{s0} -> {s1}, PrefetchAssets {ContentCatalog.PrefetchAssets}");
+                // the edit takes the first row: its flush owns the bundle, the prefetch counts it as used
+                var r = h.Call(new { cmd = "chara.edit.item", key = id, path = "coord.clothes.top.item", @ref = rows[0].Key.ToString() });
+                cat.PumpPrefetch();
+                var s2 = h.Call(new { cmd = "content.stats" })["prefetch"];
+                Check("BOP: the edit's flush uses the first prefetched (open-only) bundle (prefetch.used +1)", Ok(r) == null && (int)s2["used"] - (int)s1["used"] == 1,
+                      Ok(r) ?? s2?.ToString(Newtonsoft.Json.Formatting.None));
+                // the second is never used: it expires (keep time shortened for the test)
+                ContentCatalog.PrefetchKeepSec = 0;
+                cat.PumpPrefetch();
+                var s3 = h.Call(new { cmd = "content.stats" })["prefetch"];
+                Check("BOP: the unused prefetch expires (prefetch.expired +1, inFlight 0) and its bundle waits in the LRU",
+                      (int)s3["expired"] - (int)s2["expired"] == 1 && (int)s3["inFlight"] == 0 && cat.Ledger.StateOf(KeyOfRow(rows[1])) == "lru",
+                      $"{s3?.ToString(Newtonsoft.Json.Formatting.None)}, state {cat.Ledger.StateOf(KeyOfRow(rows[1]))}");
+                Check("BOP: content.stats.prefetch has started, assetRequests, used, expired, refused, limited, inFlight",
+                      new[] { "started", "assetRequests", "used", "expired", "refused", "limited", "inFlight" }.All(k => s3?[k] != null));
+            }
         }
-        ContentCatalog.PrefetchKeepSec = keep0;
+        finally { ContentCatalog.PrefetchKeepSec = keep0; }
     }
 
     // ================================================================ BOS (a shared bundle released and used again: PA7)
@@ -558,6 +575,52 @@ public static partial class BundleOwnershipTest
         finally { cat.BundleCacheMB = budget0; }
     }
 
+    // ================================================================ BOD (a reused abdata bundle's manifest dependencies)
+
+    static void BOD(RuntimeServices services)
+    {
+        var cat = services.Catalog;
+        var h = cat.Sources.OfType<Hs2InstallSource>().FirstOrDefault();
+        if (h == null) { Check("BOD: an HS2 install source", false, "none"); return; }
+        // vanilla rows of clothes and accessory categories whose abdata bundle is not open yet
+        var candidates = new[] { 240, 241, 300, 301, 351 }
+            .SelectMany(c => cat.EntriesOf(c).Where(e => e.IsVanilla))
+            .Select(e => e["MainAB"]).Where(p => !string.IsNullOrEmpty(p) && p != "0").Select(p => p.Replace('\\', '/'))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(rel => cat.HasRealBundle(rel) && !cat.Ledger.Knows(h.Id + ":" + rel))
+            .Take(60).ToList();
+        foreach (var rel in candidates)
+        {
+            string xKey = h.Id + ":" + rel;
+            var o1 = cat.NewOwner("bod:first");
+            AssetBundle x;
+            using (cat.Own(o1)) x = cat.LoadAbdataBundle(rel);
+            // the dependencies this first open recorded under o1 alone (pinned or otherwise owned ones do not tell)
+            var deps = cat.Ledger.Largest(int.MaxValue).Where(t => t.Key != xKey && t.Owners.Count == 1 && t.Owners[0] == o1.Label)
+                          .Select(t => t.Key).ToList();
+            if (!x || deps.Count == 0) { cat.Release(o1); continue; }
+            var o2 = cat.NewOwner("bod:second");
+            using (cat.Own(o2)) cat.LoadAbdataBundle(rel);
+            cat.Release(o1);
+            Check("BOD: a reuse of the open abdata bundle records its manifest dependencies under the new owner; releasing the first owner leaves them owned",
+                  cat.Ledger.IsOwnedBy(xKey, o2) && deps.All(k => cat.Ledger.IsOwnedBy(k, o2) && cat.Ledger.StateOf(k) == "owned"),
+                  $"{rel}: {deps.Count} dependencies, states {string.Join(", ", deps.Take(6).Select(k => k + " " + (cat.Ledger.StateOf(k) ?? "closed")))}");
+            // further reuses (an edit unit's next generation loads its textures again on every flush) record the dependencies
+            // under their owner from the list read once, without the install source's file check or manifest query again
+            int reads = cat.AbdataDependencyReads;
+            var o3 = cat.NewOwner("bod:third");
+            using (cat.Own(o3)) for (int i = 0; i < 3; i++) cat.LoadAbdataBundle(rel);
+            cat.Release(o2);
+            int again = cat.AbdataDependencyReads - reads;
+            Check("BOD: further reuses record the dependencies under their owner without reading the dependency list again",
+                  again == 0 && cat.Ledger.IsOwnedBy(xKey, o3) && deps.All(k => cat.Ledger.IsOwnedBy(k, o3) && cat.Ledger.StateOf(k) == "owned"),
+                  $"{rel}: 3 reuses read the list {again} times; states {string.Join(", ", deps.Take(6).Select(k => k + " " + (cat.Ledger.StateOf(k) ?? "closed")))}");
+            cat.Release(o3);
+            return;
+        }
+        Check("BOD: a vanilla abdata bundle with an unowned manifest dependency", false, $"{candidates.Count} bundles scanned");
+    }
+
     // ================================================================ BOL (loose PNG readability, LQ22)
 
     static void BOL(RuntimeServices services)
@@ -570,11 +633,15 @@ public static partial class BundleOwnershipTest
         Object.DestroyImmediate(src);
         var loose = services.Catalog.Loose;
         bool keep0 = LooseTextures.KeepReadable;
-        LooseTextures.KeepReadable = false;
-        var a = loose.Decode("abdata/test/bol.png", png);
-        LooseTextures.KeepReadable = true;
-        var b = loose.Decode("abdata/test/bol.png", png);
-        LooseTextures.KeepReadable = keep0;
+        Texture2D a, b;
+        try
+        {
+            LooseTextures.KeepReadable = false;
+            a = loose.Decode("abdata/test/bol.png", png);
+            LooseTextures.KeepReadable = true;
+            b = loose.Decode("abdata/test/bol.png", png);
+        }
+        finally { LooseTextures.KeepReadable = keep0; }
         Check("BOL: a loose PNG texture is not readable after its upload by default; KeepReadable (tests) keeps the CPU copy; same size, format and mips",
               a && b && !a.isReadable && b.isReadable && a.width == b.width && a.height == b.height && a.format == b.format && a.mipmapCount == b.mipmapCount,
               $"default readable {(a ? a.isReadable.ToString() : "null")}, kept {(b ? b.isReadable.ToString() : "null")}, {(a ? a.width + "x" + a.height + " " + a.format + " mips " + a.mipmapCount : "")}");
@@ -593,7 +660,7 @@ public static partial class BundleOwnershipTest
         if (cards.Count > limit) cards = cards.Take(limit).ToList();
         var runs = new Dictionary<string, string>[2];
         var errors = new List<string>();
-        int baselineEqual = 0, baselineMissing = 0;
+        int baselineEqual = 0, baselineMissing = 0, baselineDiffer = 0;
         for (int pass = 0; pass < 2; pass++)
         {
             bool evict = pass == 1;
@@ -617,6 +684,7 @@ public static partial class BundleOwnershipTest
                     var bl = MakerCoreTest.LoadBaseline(b.CardSha);
                     if (bl == null) baselineMissing++;
                     else if (bl.Sha256 == sha) baselineEqual++;
+                    else baselineDiffer++;
                 }
                 b.Context?.Editor?.ReleaseBundleOwners();
                 b.Dispose();
@@ -635,6 +703,6 @@ public static partial class BundleOwnershipTest
         Check($"BO6: the S1 snapshots of {runs[0].Count} cards are equal with and without forced eviction",
               runs[0].Count > 0 && runs[0].Count == runs[1].Count && diff.Count == 0 && errors.Count == 0,
               diff.Count > 0 ? "different: " + string.Join(", ", diff.Take(8)) : errors.Count > 0 ? string.Join("; ", errors.Take(3)) : $"{runs[0].Count} equal");
-        Info($"BO6: the pass without eviction equals the stored S1 baselines on {baselineEqual} cards ({baselineMissing} without a baseline)");
+        Info($"BO6: the pass without eviction equals the stored S1 baselines on {baselineEqual} cards, differs on {baselineDiffer} ({baselineMissing} without a baseline)");
     }
 }

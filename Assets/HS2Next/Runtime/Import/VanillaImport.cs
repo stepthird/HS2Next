@@ -13,7 +13,6 @@ namespace HS2Next.Import
     {
         public ImportReport Report;
         public RawReader Raw;
-        public ResolveCatalog Catalog;
         public readonly List<RefField> Refs = new List<RefField>();
         /// <summary>Reference fields the migrations change (by name: `face.beard`, `hair.0`, `hair.1`).</summary>
         public readonly Dictionary<string, RefField> Named = new Dictionary<string, RefField>(StringComparer.Ordinal);
@@ -425,7 +424,7 @@ namespace HS2Next.Import
 
         // ===================================================================================== accessories
 
-        /// <summary>Slots 0..19 of `ChaFileAccessory.parts`: entries for types 351..363, findings for the others.</summary>
+        /// <summary>Every element of `ChaFileAccessory.parts` (no cut at 20): entries for types 351..363, findings for the others.</summary>
         public static void Accessories(ImportContext x, object acc, CoordDocument d)
         {
             var r = x.Raw;

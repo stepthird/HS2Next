@@ -131,8 +131,6 @@ public static partial class ConstraintTest
     sealed class Blend : IDrivenEvaluator
     {
         public readonly List<(DrivenBone e, Drive d, float w)> Bones = new List<(DrivenBone, Drive, float)>();
-        readonly SceneRuntime rt;
-        public Blend(SceneRuntime rt) { this.rt = rt; }
         public void EvaluateBones(DrivenBones set, in MotionFrame frame)
         {
             foreach (var (e, d, w) in Bones)
@@ -268,7 +266,7 @@ public static partial class ConstraintTest
         Blend blend = null;
         if (weight < 1f)
         {
-            blend = new Blend(app.Runtime);
+            blend = new Blend();
             blend.Bones.Add((set.Of(unbound), d1, weight));
             blend.Bones.Add((set.Of(bound), d2, weight));
             set.Evaluator = blend;
@@ -417,6 +415,7 @@ public static partial class ConstraintTest
                 drives.Add(Drive.On(app, pA, b, null, q, null));
             }
             var set = DrivenPoseDriver.Of(ra)?.Set;
+            if (set == null) { Check(name + ": the character has its driven set", false); foreach (var d in drives) d.Release(); app.Runtime.Overrides.ReleaseOwner("test.mover"); yield break; }
             var watch = new BitWatch(set);
             ra.Motion.Add(watch);
             var w = new Worst(); var wi = new Worst();
@@ -488,6 +487,7 @@ public static partial class ConstraintTest
                     drives.Add(Drive.On(app, pA, b, null, q, null));
                 }
                 var set = DrivenPoseDriver.Of(ra)?.Set;
+                if (set == null) { Check(name + ": the character has its driven set", false); foreach (var d in drives) d.Release(); yield break; }
                 var watch = new BitWatch(set);
                 ra.Motion.Add(watch);
                 var w = new Worst();
@@ -754,7 +754,7 @@ public static partial class ConstraintTest
         var b0 = (e.BasePos, e.BaseRot);
         var wd = new Worst();
         yield return Sampled(app, 500, () => wd.Add((e.BasePos, e.BaseRot, Vector3.one), (b0.BasePos, b0.BaseRot, Vector3.one), "base"));
-        Check("a driven chain bone's base does not drift over 600 frames", wd.Ok(), wd.ToString());
+        Check("a driven chain bone's base does not drift over 600 frames driven (sampled over the last 500)", wd.Ok(), wd.ToString());
         Measure("CO8 driven chain bone: base " + wd);
         d.Release();
         var decay = new List<string>();

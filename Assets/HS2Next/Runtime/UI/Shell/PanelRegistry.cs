@@ -98,7 +98,7 @@ namespace HS2Next.UI
             if (byId.TryGetValue(id, out var old)) order.Remove(old);
             byId[id] = d;
             order.Add(d);
-            UiContext.Guard(() => Registered?.Invoke(d));
+            UiContext.Guard(Registered, d);
             return d;
         }
 
@@ -108,7 +108,7 @@ namespace HS2Next.UI
             if (id == null || !byId.TryGetValue(id, out var d)) return false;
             byId.Remove(id);
             order.Remove(d);
-            UiContext.Guard(() => Unregistered?.Invoke(d));
+            UiContext.Guard(Unregistered, d);
             return true;
         }
 
@@ -158,7 +158,7 @@ namespace HS2Next.UI
 
         public IEnumerable<InspectorSectionDef> SectionsFor(string kind) => InspectorSections.Where(s => s.Kind == kind).OrderBy(s => s.Order);
 
-        /// <summary>Runs an action by id (menus, toolbar, ui.action); a failure to run (unknown / unavailable) returns the status.</summary>
+        /// <summary>Runs an action by id (menus, toolbar, ui.action); a failure to run (unknown / unavailable / no behaviour / threw) returns the status.</summary>
         public ActionRunStatus Run(string id, string source = "menu", IReadOnlyDictionary<string, object> args = null) =>
             RunWith(id, new ActionInvocation { Source = source, Args = args ?? ActionInvocation.NoArgs }, out _);
 
@@ -170,7 +170,7 @@ namespace HS2Next.UI
             {
                 Debug.LogError("[ui] action " + id + " threw: " + e);
                 result = e.Message;
-                return ActionRunStatus.Ran;
+                return ActionRunStatus.Failed;
             }
         }
     }

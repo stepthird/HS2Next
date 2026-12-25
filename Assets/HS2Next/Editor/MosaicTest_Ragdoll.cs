@@ -509,7 +509,8 @@ public static partial class MosaicTest
             var fp = RvFootprint(cam, RvW, RvH, ctx, 0);
             int fpn = fp.Count(x => x);
             if (fpn < RvLeastFootprint) { notJudged++; lines.Add($"(b) {what} m{i:00}: footprint {fpn} px NOT JUDGED"); return; }
-            var w = RvWide(cam, RvW, RvH, fp);
+            var sc = new SeedCount();
+            var w = RvWideSeeded(cam, RvW, RvH, ctx, fp, sc);   // 73f: the seeds by the judge's own count
             vw++;
             if (w.ran) ran++;
             miss += w.miss; blocks += w.blocks; mixed += w.mixed;
@@ -518,7 +519,7 @@ public static partial class MosaicTest
             if (w.cover < fpn) thin++;
             leastCover = Math.Min(leastCover, w.cover);
             leastFp = Math.Min(leastFp, fpn);
-            lines.Add($"(b) {what} m{i:00}: block {w.block:F1} px, footprint {fpn} px, coverage {w.cover} px, uncovered {w.miss} px, changed {w.changed} px, {w.blocks} blocks, {w.mixed} mixed");
+            lines.Add($"(b) {what} m{i:00}: block {w.block:F1} px, footprint {fpn} px, coverage {w.cover} px, uncovered {w.miss} px, changed {w.changed} px, {w.blocks} blocks, {w.mixed} mixed; {sc}");
             if (i % 9 != 0) return;
             foreach (int k in new[] { 1, 2 })
             {

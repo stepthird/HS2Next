@@ -85,7 +85,7 @@ namespace HS2Next.Import
                         int hlen = br.ReadInt32();
                         if (hlen < 0 || hlen > ms.Length - ms.Position) return h.Fail("card.truncated", "block header cut");
                         var header = MsgPack.Read(br.ReadBytes(hlen));
-                        long dataLen = br.ReadInt64();
+                        br.ReadInt64();                                    // data length
                         long basePos = ms.Position;
                         foreach (var bi in header.Get("lstInfo").Items())
                         {

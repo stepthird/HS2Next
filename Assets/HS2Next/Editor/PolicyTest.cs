@@ -46,7 +46,7 @@ public static class PolicyTest
     static StringBuilder rep;
     static int passes, fails;
     static string current = "";
-    static string[] only;
+    static TestOnly only;
     static string OutDir => Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "policy");
 
     static string Arg(string name, string def = null)
@@ -80,7 +80,7 @@ public static class PolicyTest
     {
         rep = new StringBuilder(); passes = fails = 0;
         var o = Arg("-only");
-        only = o != null ? o.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray() : null;
+        only = TestOnly.Of(o != null ? o.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray() : null);
         var sw = Stopwatch.StartNew();
         MakerCoreTest.Harness h = null;
         try
@@ -98,6 +98,7 @@ public static class PolicyTest
         catch (Exception e) { current = "run"; Check("run", false, e.ToString()); }
         finally { h?.Dispose(); }
         Directory.CreateDirectory(OutDir);
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         string summary = $"SUMMARY: {passes} PASS, {fails} FAIL";
         File.WriteAllText(Path.Combine(OutDir, "policy_report.txt"),
             summary + $"\nPolicyTest (the release policy of the official build; {sw.Elapsed.TotalSeconds:F0} s)\n" + rep + "\n" + summary + "\n", new UTF8Encoding(false));
@@ -179,8 +180,7 @@ public static class PolicyTest
                       && !ctx.Missing.Any(m => m.Kind != null && m.Kind.StartsWith("uncensor", StringComparison.Ordinal)),
                       $"replaced {ctx.ReplacedBodyMesh ?? "-"}, hooks {ctx.Stats.Hooks.Count}, normals {ctx.BustNormals?.Source}, data {ctx.Chara?.Body?.Uncensor?.Body}");
             }
-            finally { b.Dispose(); }
-            h.ReleaseBundles();
+            finally { b.Dispose(); h.ReleaseBundles(); }
         }
     }
 
@@ -328,14 +328,20 @@ public static class PolicyTest
     static void PT5(ContentCatalog cat)
     {
         var withGuid = cat.ScannedZipmods.Where(z => z.Guid != null && z.SkippedBy == null).ToList();
-        int listed = withGuid.Count(z => z.ManifestElements.Count > 0 && z.ManifestElements.Contains("guid"));
-        Check("every loaded zipmod lists its manifest's top-level elements (guid among them)", listed == withGuid.Count, $"{listed} of {withGuid.Count}");
-        var top = withGuid.SelectMany(z => z.ManifestElements).GroupBy(x => x).OrderByDescending(g => g.Count()).Take(12).Select(g => g.Key + " " + g.Count());
-        Info("most common top-level elements: " + string.Join(", ", top));
+        if (withGuid.Count == 0) Info("PT5: no loaded zipmod with a GUID: nothing to check (an install without mods)");
+        else
+        {
+            int listed = withGuid.Count(z => z.ManifestElements.Count > 0 && z.ManifestElements.Contains("guid"));
+            Check("every loaded zipmod lists its manifest's top-level elements (guid among them)", listed == withGuid.Count, $"{listed} of {withGuid.Count}");
+            var top = withGuid.SelectMany(z => z.ManifestElements).GroupBy(x => x).OrderByDescending(g => g.Count()).Take(12).Select(g => g.Key + " " + g.Count());
+            Info("most common top-level elements: " + string.Join(", ", top));
+        }
+        int cachesChecked = 0;
         foreach (var src in cat.Sources.OfType<ZipmodSourceBase>())
         {
             string file = cat.CacheFileFor(src);
             if (file == null || !File.Exists(file)) { Info(src.Id + ": no cache file"); continue; }
+            cachesChecked++;
             string first = File.ReadLines(file).First();
             int u = 0, t = 0, z = 0, zg = 0;
             foreach (var line in File.ReadLines(file))
@@ -347,6 +353,9 @@ public static class PolicyTest
             Check($"{Path.GetFileName(file)}: version 8 header, no U rows, one T row per zipmod with a GUID",
                   first == ZipmodSourceBase.CacheHeader && first.EndsWith("\t8", StringComparison.Ordinal) && u == 0 && t == zg, $"header {first.Replace('\t', ' ')}, Z {z} (with a GUID {zg}), T {t}, U {u}");
         }
+        // zipmods were loaded, so a scan must have written at least one source's cache
+        if (withGuid.Count > 0)
+            Check("PT5: at least one zipmod source's scan cache was checked", cachesChecked > 0, $"{cachesChecked} cache files for {withGuid.Count} zipmods with a GUID");
         // the upgrade of a version 7 cache (a copy in a scratch folder; the source scans alone, no catalog)
         string v7 = Arg("-v7cache");
         if (v7 == null) { Info("-v7cache not given: the version 7 upgrade is not timed"); return; }

@@ -50,10 +50,13 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>
         /// FK bone rediscovery after a part swap (a hair part or the clothes kinds 0 / 1
-        /// carry the hair and skirt bones): the character's FK stages are replaced by a fresh discovery over the current
-        /// parts and the stored `chara.fk` block is applied as at a build (the new parts' bones start from the prefab; groups
-        /// that are on switch their side effects on again). Bones the new parts lack keep their stored values in the model
-        /// (U27). Nothing happens when the driver is not attached to the character.
+        /// carry the hair and skirt bones): the old FK state is suspended first (the hips latch released, the bones of the
+        /// applied groups back to their rests), then the character's FK stages are replaced by a fresh discovery over the
+        /// current parts and the stored `chara.fk` block is applied as at a build. Bones the swap kept (the same transform,
+        /// and the same partner) carry their build-time rest and partner rest over, also when physics moved them; the new
+        /// parts' bones start from the prefab; groups that are on switch their side effects on again. Bones the new parts
+        /// lack keep their stored values in the model (U27). Nothing happens when the driver is not attached to the
+        /// character.
         /// </summary>
         public static void Rediscover(CharaRealization r)
         {
@@ -61,10 +64,21 @@ namespace HS2Next.Scenes.Runtime
             if (old == null) return;
             var m = r.Motion;
             bool suspended = old.Suspended;
+            // the old state is dropped: its handle is not kept
+            if (!suspended) old.Suspend();
             m.Remove(old.Hips);
             m.Remove(old.Gate);
             m.Remove(old.Stage);
             var c = Create(r);
+            var oldByBone = new System.Collections.Generic.Dictionary<Transform, FkBone>();
+            foreach (var b in old.Table.Bones)
+                if (!ReferenceEquals(b.Bone, null) && !oldByBone.ContainsKey(b.Bone)) oldByBone.Add(b.Bone, b);
+            foreach (var nb in c.Table.Bones)
+            {
+                if (!nb.Bone || !oldByBone.TryGetValue(nb.Bone, out var ob)) continue;
+                nb.Rest = ob.Rest;
+                if (nb.Partner && ReferenceEquals(nb.Partner, ob.Partner)) nb.PartnerRest = ob.PartnerRest;
+            }
             c.ReadAll(true);
             if (suspended) c.Log.Add("rediscovered while suspended: the new stages write (the suspension belonged to the old ones)");
         }

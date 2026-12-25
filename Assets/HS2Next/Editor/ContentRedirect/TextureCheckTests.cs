@@ -1,7 +1,8 @@
 // Unity-free checks of the pre-upload texture check (Runtime/Content/TextureCheck.cs), plain Mono: Tools/mono_tests.ps1 -Suite
 // content (fixtures = the project root). TC1 of the texture check:
 //   TextureCheckClassTests     the defect classes and repair actions on header values (the census classes, the mip rule, the
-//                              block-size padding, the grey replacement, the healthy shapes that stay as they are).
+//                              block-size padding, the grey replacement, the healthy shapes that stay as they are, a
+//                              declared size whose chain passes 2^63: saturated, grey).
 //   TextureCheckFixtureTests   the synthetic bundles of Editor/Fixtures/TextureCheck (Tools/make_texcheck_fixtures.py; no game
 //                              asset): each verdict, its actions and its refused assets (a container entry whose preload range
 //                              needs a mesh cut inside its data) equal expect.tsv (the rules of Tools/texguard_repair.py on
@@ -11,14 +12,21 @@
 //                              is read past and kept in the patched copy (tc_longname); a node table that names other files
 //                              than the textures stream from gets those names (tc_streamname, tc_streamdir; tc_overlap: and
 //                              its resource node is moved off the serialized file); a texture whose path names another
-//                              directory gets the serialized file's (tc_streamstray); the per-asset redirect fixtures (no
-//                              texture) are "ok".
+//                              directory gets the serialized file's (tc_streamstray); a read that fails after a cut mesh
+//                              still refuses its users (tc_meshfail) or the whole bundle when they cannot be named
+//                              (tc_meshfail_nobundle); the per-asset redirect fixtures (no texture) are "ok".
 //   TextureCheckCacheTests     the verdict cache (a line round trip, a stale stamp, a corrupted line ignored and the file
-//                              rewritten) and the repair cache (the copy and its index line; a second copy of a key gets a new
-//                              file name and replaces the line).
+//                              rewritten, a file of more than twice as many lines as keys compacted, two lines of one key
+//                              kept), the repair cache (the copy and its index line with the source stamp; a second copy of
+//                              a key gets a new file name and replaces the line; a line without a source stamp is dropped;
+//                              the 5-column header) and which zip entries the background check reads.
+//   TextureCheckBoundsTests    bundle headers whose blocks-info sizes the file cannot hold (before the header, over 2 GB,
+//                              more than an LZ4 block can produce) are malformed, and an LZ4 literal length past the block
+//                              throws the reader's own exception instead of overflowing.
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 
@@ -89,6 +97,8 @@ namespace HS2Next.Content.Tests
             var outside = F("a", 64, 64, 10, 1, 2048, 2048, true);
             outside.StreamOutside = true;
             Case(outside, "stream outside", "grey 4x4", "streamed range outside the bundle -> grey");
+            t.Check(C(int.MaxValue, int.MaxValue, 4, 1) == long.MaxValue, $"a chain beyond 2^63 saturates at long.MaxValue: {C(int.MaxValue, int.MaxValue, 4, 1)}");
+            Case(F("a", int.MaxValue, int.MaxValue, 4, 1, 64, 64, false), "data short, image size", "grey 4x4", "2^31-1 x 2^31-1 RGBA32 (chain beyond 2^63) -> grey, as texguard_repair.py");
         }
     }
 
@@ -143,7 +153,7 @@ namespace HS2Next.Content.Tests
                 t.Check(Hs2BundleFile.FromBytes(patched, "x").DataCompression == 0, $"{name}: the patched bundle is uncompressed");
                 CheckFields(t, name, bytes, patched, acts);
             }
-            t.Check(fixtures >= 14, $"{fixtures} texture-check fixtures");
+            t.Check(fixtures >= 16, $"{fixtures} texture-check fixtures");
 
             // the per-asset redirect fixtures hold text assets only: every compression reads, no texture, verdict ok
             foreach (var f in Directory.GetFiles(Path.Combine(t.FixturesDir ?? "", "Assets", "HS2Next", "Editor", "Fixtures", "Redirect"), "*.unity3d"))
@@ -251,6 +261,23 @@ namespace HS2Next.Content.Tests
                 var lines = File.ReadAllLines(d.FilePath);
                 t.Check(lines.Count(l => !l.StartsWith("#")) == 2 && !lines.Any(l => l.StartsWith("garbage")), "the file is rewritten without the corrupted lines");
 
+                // superseded lines: compacted when the file holds more than twice as many lines as keys
+                string Lines(params string[] stamps) =>
+                    TextureVerdictCache.Header + "\n" + string.Concat(stamps.Select(s => TextureVerdictCache.Format(new TextureVerdict { Key = v.Key, Stamp = s, Kind = TextureVerdictKind.Ok }) + "\n"));
+                var dup = new TextureVerdictCache(Path.Combine(root, "dup"));
+                Directory.CreateDirectory(Path.GetDirectoryName(dup.FilePath));
+                File.WriteAllText(dup.FilePath, Lines("1:1", "1:2", "1:3"), new UTF8Encoding(false));
+                dup.Load();
+                int dupLines = File.ReadAllLines(dup.FilePath).Count(l => !l.StartsWith("#"));
+                t.Check(dup.Loaded == 3 && dup.Count == 1 && dupLines == 1 && dup.TryGet(v.Key, "1:3", out _),
+                        $"a file with more than twice as many lines as keys is compacted to one line per key ({dup.Loaded} read, {dup.Count} keys, {dupLines} lines left)");
+                var dup2 = new TextureVerdictCache(Path.Combine(root, "dup2"));
+                Directory.CreateDirectory(Path.GetDirectoryName(dup2.FilePath));
+                File.WriteAllText(dup2.FilePath, Lines("1:1", "1:2"), new UTF8Encoding(false));
+                dup2.Load();
+                int dup2Lines = File.ReadAllLines(dup2.FilePath).Count(l => !l.StartsWith("#"));
+                t.Check(dup2Lines == 2, $"two lines of one key stay (rewrites are rare): {dup2Lines} lines");
+
                 // a file written under other rules is emptied
                 string old = Path.Combine(root, "old");
                 var o = new TextureVerdictCache(old);
@@ -261,20 +288,104 @@ namespace HS2Next.Content.Tests
 
                 // the repair cache
                 string label = "a.guid:chara/x.unity3d";
-                var p1 = TextureRepairCache.Store(root, v.Key, label, new byte[] { 1, 2, 3 }, "tex=1=mips 0->1");
-                var p2 = TextureRepairCache.Store(root, v.Key, label, new byte[] { 4, 5 }, "tex=1=mips 0->1|bump_n=flat normal 4x4");
+                // an index written before: an old 4-column line (no source stamp) and a stamped line of another key
+                Directory.CreateDirectory(TextureRepairCache.Dir(root));
+                string oldLine = "mods/old.zipmod!chara/o.unity3d\tbundles/0000000000000000.unity3d\told.guid:chara/o.unity3d\tt=mips 0->1";
+                string keepLine = "mods/keep.zipmod!chara/k.unity3d\tbundles/1111111111111111.unity3d\tkeep.guid:chara/k.unity3d\tt=mips 0->1\t7:70";
+                File.WriteAllText(TextureRepairCache.IndexFile(root), "# cache key\trepaired file\tsource label\ttextures (name=action)\n" + oldLine + "\n" + keepLine + "\n", new UTF8Encoding(false));
+                var p1 = TextureRepairCache.Store(root, v.Key, label, new byte[] { 1, 2, 3 }, "tex=1=mips 0->1", "3:42");
+                var p2 = TextureRepairCache.Store(root, v.Key, label, new byte[] { 4, 5 }, "tex=1=mips 0->1|bump_n=flat normal 4x4", "3:42");
                 string stem = TextureRepairCache.Stem(v.Key);
                 t.Check(p1 != null && Path.GetFileName(p1) == stem + ".unity3d" && File.ReadAllBytes(p1).Length == 3, "the first copy is <sha1(key)[:16]>.unity3d");
                 t.Check(p2 != null && Path.GetFileName(p2) == stem + "_2.unity3d" && File.Exists(p1), "a second copy of the key gets a new name; the first stays");
-                var idx = File.ReadAllLines(TextureRepairCache.IndexFile(root)).Where(l => !l.StartsWith("#")).ToList();
-                t.Check(idx.Count == 1 && idx[0] == string.Join("\t", v.Key, "bundles/" + stem + "_2.unity3d", label, "tex=1=mips 0->1|bump_n=flat normal 4x4"),
-                        "the index holds one line for the key, naming the newest copy");
+                var all = File.ReadAllLines(TextureRepairCache.IndexFile(root));
+                var idx = all.Where(l => !l.StartsWith("#")).ToList();
+                var mine = idx.Where(l => l.StartsWith(v.Key + "\t", StringComparison.Ordinal)).ToList();
+                t.Check(mine.Count == 1 && mine[0] == string.Join("\t", v.Key, "bundles/" + stem + "_2.unity3d", label, "tex=1=mips 0->1|bump_n=flat normal 4x4", "3:42"),
+                        "the index holds one line for the key, naming the newest copy and its source's stamp");
+                t.Check(!idx.Contains(oldLine) && idx.Contains(keepLine) && idx.Count == 2,
+                        $"a line without a source stamp is dropped when the index is rewritten, a stamped line of another key stays ({idx.Count} lines)");
+                t.Check(all.Length > 0 && all[0] == TextureRepairCache.IndexHeader && all[0].Split('\t').Length == 5 && all.Count(l => l.StartsWith("#")) == 1,
+                        "the index starts with the 5-column header (" + (all.Length > 0 ? all[0] : "(empty)") + ")");
                 t.Check(stem.Length == 16 && stem.All(ch => "0123456789abcdef".IndexOf(ch) >= 0), "the stem is 16 lower-case hex digits (as Tools/texguard_repair.py names copies)");
+
+                // which zip entries the background check reads: a UnityFS header (deflated or stored), never a list's name
+                string zipPath = Path.Combine(root, "entries.zip");
+                var unityFs = new byte[40];
+                Encoding.ASCII.GetBytes("UnityFS").CopyTo(unityFs, 0);
+                var text = Encoding.ASCII.GetBytes(new string('x', 40));
+                using (var z = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                {
+                    void Add(string name, byte[] data, CompressionLevel level)
+                    {
+                        using (var s = z.CreateEntry(name, level).Open()) s.Write(data, 0, data.Length);
+                    }
+                    Add("abdata/list.csv", unityFs, CompressionLevel.NoCompression);
+                    Add("abdata/b.dat", unityFs, CompressionLevel.Optimal);
+                    Add("abdata/c.dat", unityFs, CompressionLevel.NoCompression);
+                    Add("abdata/t.dat", text, CompressionLevel.NoCompression);
+                }
+                var zi = new HS2Next.IO.ZipIndex(zipPath);
+                HS2Next.IO.ZipIndex.Entry E(string n) => zi.Entries["abdata/" + n];
+                bool isList = TextureCheck.IsBundleEntry(zi, E("list.csv"), "list.csv"), isB = TextureCheck.IsBundleEntry(zi, E("b.dat"), "b.dat"),
+                     isC = TextureCheck.IsBundleEntry(zi, E("c.dat"), "c.dat"), isT = TextureCheck.IsBundleEntry(zi, E("t.dat"), "t.dat");
+                long cOffset = E("c.dat").DataOffset, cFresh = new HS2Next.IO.ZipIndex(zipPath).Entries["abdata/c.dat"].DataOffset;
+                t.Check(!isList && isB && isC && !isT && cOffset > E("c.dat").LocalHeaderOffset && cOffset == cFresh,
+                        $"a zip entry is a bundle by its UnityFS header (deflated {isB}, stored {isC}); a .csv name is not read ({isList}); other bytes are not a bundle ({isT}); the stored entry's data offset {cOffset} (a fresh index: {cFresh})");
             }
             finally
             {
                 try { Directory.Delete(root, true); } catch (IOException) { }
             }
+        }
+    }
+
+    public static class TextureCheckBoundsTests
+    {
+        // A UnityFS format 6 header with the given blocks-info sizes and flags, followed by 32 filler bytes.
+        static byte[] Header(uint cInfo, uint uInfo, uint flags)
+        {
+            var b = new List<byte>();
+            void U32(uint x) { b.Add((byte)(x >> 24)); b.Add((byte)(x >> 16)); b.Add((byte)(x >> 8)); b.Add((byte)x); }
+            b.AddRange(Encoding.ASCII.GetBytes("UnityFS\0"));
+            U32(6);
+            b.AddRange(Encoding.ASCII.GetBytes("5.x.x\0"));
+            b.AddRange(Encoding.ASCII.GetBytes("2018.4.11f1\0"));
+            long total = b.Count + 8 + 12 + 32;
+            for (int i = 7; i >= 0; i--) b.Add((byte)(total >> (8 * i)));
+            U32(cInfo);
+            U32(uInfo);
+            U32(flags);
+            b.AddRange(new byte[32]);
+            return b.ToArray();
+        }
+
+        static TextureVerdict Verdict(byte[] bytes) =>
+            TextureCheck.Analyze(new BundleFileRef { Key = "bounds:x", ReadAll = () => bytes, Length = bytes.Length, Stamp = "1:1" });
+
+        public static void Run(TestRunner t)
+        {
+            int length = Header(0, 0, 0).Length;
+            // blocks info at the end (0x80) with LZ4 (2): a size larger than the file would start before the header
+            var a = Verdict(Header((uint)length + 100, 64, 0x82));
+            t.Check(a.Kind == TextureVerdictKind.Malformed && (a.Error ?? "").Contains("outside the file"), $"blocks info larger than the file: malformed ({a})");
+            var b = Verdict(Header(4, 0x80000000u, 0x82));
+            t.Check(b.Kind == TextureVerdictKind.Malformed, $"blocks info declared over 2 GB: malformed ({b})");
+            var c = Verdict(Header(4, 16u << 20, 0x82));
+            t.Check(c.Kind == TextureVerdictKind.Malformed && (c.Error ?? "").Contains("declared size"), $"16 MiB declared for 4 LZ4 bytes: malformed before any allocation ({c})");
+
+            // a literal length of 8,500,000 x 0xFF bytes passes int.MaxValue
+            var src = new byte[8500002];
+            src[0] = 0xF0;
+            for (int i = 1; i < src.Length - 1; i++) src[i] = 0xFF;
+            string thrown = "none";
+            try { Hs2Lz4.Decode(src, 16); }
+            catch (Exception e) { thrown = e.GetType().Name; }
+            t.Check(thrown == nameof(Hs2SerializedFileException), $"an LZ4 literal length past the block throws the reader's exception ({thrown})");
+
+            // "abc", match offset 3 length 6, final literal "x"
+            var ok = Hs2Lz4.Decode(new byte[] { 0x32, (byte)'a', (byte)'b', (byte)'c', 3, 0, 0x10, (byte)'x' }, 10);
+            t.Check(Encoding.ASCII.GetString(ok) == "abcabcabcx", "a valid LZ4 block with an overlapping match still decodes");
         }
     }
 }

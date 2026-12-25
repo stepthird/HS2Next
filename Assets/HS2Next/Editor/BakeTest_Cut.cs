@@ -248,7 +248,7 @@ public static partial class BakeTest
         public List<CutMesh> Meshes = new List<CutMesh>();
         public CutXf[] Rest;
         public Dictionary<string, int> Node = new Dictionary<string, int>();
-        public int Body, Arm, Top, Member, Hair, Acc;
+        public int Body, Arm, Top, Member, Hair;
 
         public int AddNode(string name, string parent, CutVec p, bool fk = true)
         {
@@ -324,20 +324,26 @@ public static partial class BakeTest
             var acc = CutGrid(4, 0.3);
             f.Meshes.Add(acc);
             f.Src.Renderers.Add(new CutRenderer { Node = f.Node["cf_J_Head"], Skinned = false, Mesh = f.Meshes.Count - 1, Part = "acc0" });
-            f.Acc = f.Src.Renderers.Count - 1;
             return f;
         }
 
-        /// <summary>An FK-less rope prop: a chain of 10 bones under the prop's root, one tube skinned along it.</summary>
-        public static CutFixture Rope()
+        /// <summary>An FK-less rope prop: a chain of 10 bones under the prop's root, one tube skinned along it; withTag adds an
+        /// unskinned tag (a small grid) on a node of its own, "rope_tag".</summary>
+        public static CutFixture Rope(bool withTag = false)
         {
             var f = new CutFixture { Src = { Origin = "item" } };
             f.AddNode("prop_root", null, CutVec.Zero, false);
             string prev = "prop_root";
             for (int i = 0; i < 10; i++) { string nm = "rope_" + i.ToString("00"); f.AddNode(nm, prev, i == 0 ? new CutVec(0, 1, 0) : new CutVec(0.5, 0, 0), false); prev = nm; }
             f.AddNode("rope_00_dup", "prop_root", new CutVec(0, 0, 1), false);
+            if (withTag) f.AddNode("rope_tag", "prop_root", new CutVec(0, 1, 0.5), false);
             f.Finish();
             f.AddTube(Enumerable.Range(0, 10).Select(i => "rope_" + i.ToString("00")).ToArray(), 0.1, null);
+            if (withTag)
+            {
+                f.Meshes.Add(CutGrid(4, 0.3));
+                f.Src.Renderers.Add(new CutRenderer { Node = f.Node["rope_tag"], Skinned = false, Mesh = f.Meshes.Count - 1 });
+            }
             return f;
         }
     }
@@ -505,7 +511,44 @@ public static partial class BakeTest
                         double h = CutRag.Hash(i, j, 12345); lo = Math.Min(lo, h); hi = Math.Max(hi, h);
                         if (h == CutRag.Hash(i, j, 12346)) same++;
                     }
-                Check("hash range", lo >= 0 && hi <= 1 && hi - lo > 0.99, $"10,000 lattice values in [{lo:F5}, {hi:F5}], {same} equal under the next seed");
+                Check("hash range, seeds differ", lo >= 0 && hi <= 1 && hi - lo > 0.99 && same < 100, $"10,000 lattice values in [{lo:F5}, {hi:F5}], {same} equal under the next seed (bar < 100)");
+            }
+            // the kernel's tables (CutShape.cs) equal the save layer's (SceneBake.cs)
+            {
+                var diffs = new List<string>();
+                void Same(string what, bool ok) { if (!ok) diffs.Add(what); }
+                Same("amplitude range", CutRanges.Amplitude.Min == 0f && (float)CutRagParams.AmpMax == CutRanges.Amplitude.Max);
+                Same("tooth range", (float)CutRagParams.ToothMin == CutRanges.Tooth.Min && (float)CutRagParams.ToothMax == CutRanges.Tooth.Max);
+                Same("randomness range", CutRanges.Randomness.Min == 0f && (float)CutRagParams.RandomMax == CutRanges.Randomness.Max);
+                Same("seed range", CutRagParams.SeedMin == CutRanges.SeedMin && CutRagParams.SeedMax == CutRanges.SeedMax);
+                var tuples = new (float amp, float tooth, float random, int seed)[]
+                {
+                    (0.2f, 0.3f, 0.5f, 5), (-1f, 0.01f, -0.5f, 0), (0.9f, 3f, 1.5f, 10000), (0.5f, 0.05f, 1f, 9999), (0f, 2f, 0f, 1),
+                };
+                foreach (var (amp, tooth, random, seed) in tuples)
+                {
+                    var saved = new CutRagged { Amp = amp, Tooth = tooth, Random = random, Seed = seed };
+                    var a = saved.Applied();
+                    var k = new CutRagParams { Amp = amp, Tooth = tooth, Random = random, Seed = seed }.Applied(out bool oor);
+                    Same($"clamp of ({amp}, {tooth}, {random}, {seed})", a.Amp == (float)k.Amp && a.Tooth == (float)k.Tooth && a.Random == (float)k.Random && a.Seed == k.Seed && saved.InRange == !oor);
+                }
+                Same("shape names", CutShapeInfo.Plane == CutShapes.Plane && CutShapeInfo.Box == CutShapes.Box && CutShapeInfo.Tear == CutShapes.Tear && CutShapeInfo.Hole == CutShapes.Hole);
+                Same("keep names", CutShapeInfo.Front == CutShapes.Front && CutShapeInfo.Back == CutShapes.Back && CutShapeInfo.Inside == CutShapes.Inside && CutShapeInfo.Outside == CutShapes.Outside && CutShapeInfo.Open == CutShapes.Open);
+                foreach (var s in new[] { CutShapes.Plane, CutShapes.Box, CutShapes.Tear, CutShapes.Hole })
+                    foreach (var kp in new[] { CutShapes.Front, CutShapes.Back, CutShapes.Inside, CutShapes.Outside, CutShapes.Open })
+                        Same($"{s} keeps {kp}", CutShapes.KeepsOf(s).Contains(kp) == CutShapeInfo.KeepValid(CutShapeInfo.KindOf(s), kp));
+                var presets = CutShapeInfo.SectionPresets;
+                Same("section preset names", presets.Select(p => p.name).SequenceEqual(CutSectionColors.Names));
+                foreach (var p in presets)
+                {
+                    var c = CutSectionColors.Of(p.name);
+                    Same($"section preset {p.name}", c.HasValue && c.Value.X == p.r && c.Value.Y == p.g && c.Value.Z == p.b);
+                }
+                var dr = CutShapeInfo.DefaultSection;
+                Same("default section", dr.Length == 3 && dr[0] == CutSectionColors.DarkRed.X && dr[1] == CutSectionColors.DarkRed.Y && dr[2] == CutSectionColors.DarkRed.Z);
+                Check("tables equal the save layer's", diffs.Count == 0, diffs.Count == 0
+                    ? $"ragged ranges, the clamp of {tuples.Length} value sets, 4 shapes x 5 keeps and {presets.Length} section presets equal"
+                    : $"{diffs.Count} differ, first: {diffs[0]}");
             }
         });
 
@@ -705,7 +748,7 @@ public static partial class BakeTest
             }
         });
 
-        Group("BU3", "tear and hole (spec 10.2, 10.4): the outline within 1e-4 of the profile; tear tips pointed with a ragged edge", () =>
+        Group("BU3", "tear and hole (spec 10.2, 10.4): the outline within 1e-4 of the profile; tear tips pointed with a ragged edge; a zero-size opening cuts nothing", () =>
         {
             foreach (var kind in new[] { CutKind.Tear, CutKind.Hole })
             {
@@ -746,6 +789,19 @@ public static partial class BakeTest
                 }
                 Check("Present: ragged edge", devMid >= 0.25 * amp, $"amplitude {amp}: the outline leaves the clean profile by up to {devMid:F4} in the middle half (floor {0.25 * amp})");
                 Check("tips pointed", tips >= 2 && tipExcess <= 0 && tipMaxU >= 0.95 * hx, $"{tips} outline vertices in the outer tenth of the length, reaching |u| {tipMaxU:F4} of {hx}; width beyond the profile plus the tapered amplitude {tipExcess:G3} (≤ 0); refined +{rs.Added}");
+            }
+            // a hole of zero width is empty: it cuts nothing and is not refined
+            {
+                var m = CutGrid(60, 1.0);
+                var v = new CutVerts(m, new CutPoser(CutXf.Identity));
+                var surf = new CutSurface(CutKind.Hole, CutVec.Zero, CutQuat.Identity, new CutVec(0, 0.3, 0.6), null);
+                var subs = CutProcedure.Normalized(m.SubMeshes);
+                bool applies = CutRefine.Applies(surf);
+                var rs = CutRefine.Run(v, subs, surf);
+                var res = CutClip.Run(v, subs, surf);
+                double a0 = CutArea(v, res.Regions[0]), a1 = CutArea(v, res.Regions[1]), whole = CutArea(m);
+                Check("zero-width hole empty", surf.IsEmptyOpening && !applies && rs.Added == 0 && a0 == 0 && Math.Abs(a1 - whole) <= 1e-9 * Math.Max(1, whole),
+                    $"inside {a0:G6}, open {a1:G6} of {whole:G6}; refine applies {applies}, added {rs.Added}");
             }
         });
 
@@ -918,11 +974,18 @@ public static partial class BakeTest
             var rope = CutFixture.Rope();
             var rp = CutMake(rope.Src, null, null, CutPlaneStep(new CutVec(2.3, 1, 0), CutQuat.Euler(0, 0, 90), CutShapeInfo.Front)).Pieces[0];
             var rUsed = new HashSet<int>();
-            foreach (var pr in rp.Renderers) CutRules.UsedNodes(rope.Src.Renderers[pr.SourceIndex], pr.NewMesh ?? rope.Meshes[0], rUsed);
+            foreach (var pr in rp.Renderers) CutRules.UsedNodes(rope.Src.Renderers[pr.SourceIndex], pr.NewMesh ?? rope.Meshes[0], rUsed, skinnedOnly: true);
             var counts = rope.Src.Nodes.GroupBy(n => n.Name).ToDictionary(g => g.Key, g => g.Count());
             var rWant = rUsed.Where(i => i != 0 && counts[rope.Src.Nodes[i].Name] == 1).OrderBy(i => i).Select(i => rope.Src.Nodes[i].Name).ToList();
             Check("FK-less prop's own list", rope.Src.Fk.Count == 0 && rp.Fk.Count > 0 && rp.Fk.Count < 10 && rWant.SequenceEqual(rp.Fk),
                 $"the rope has no FK; its piece lists {rp.Fk.Count}: {string.Join(", ", rp.Fk)} (expected {string.Join(", ", rWant)})");
+            // an FK-less prop's unskinned part adds no FK bone (V20)
+            var tagged = CutFixture.Rope(true);
+            int tagIndex = tagged.Src.Renderers.Count - 1;
+            var tRun = CutMake(tagged.Src, null, new[] { CutShapeInfo.Front, CutShapeInfo.Back }, CutPlaneStep(new CutVec(2.3, 1, 0), CutQuat.Euler(0, 0, 90), CutShapeInfo.Front));
+            var tPieces = tRun.Pieces.Where(p => p.Renderers.Any(pr => pr.SourceIndex == tagIndex)).ToList();
+            Check("an FK-less prop's unskinned part adds no FK bone", tPieces.Count == 1 && !tPieces[0].Fk.Contains("rope_tag"),
+                $"{tPieces.Count} of {tRun.Pieces.Count} pieces keep the unskinned tag; its piece lists {(tPieces.Count > 0 ? string.Join(", ", tPieces[0].Fk) : "-")}");
         });
 
         Group("BU8", "sections (spec 10.5, V14): a section per cut renderer, one colour per piece, own fabric for garments and hair, a re-cut recolours", () =>
@@ -1001,7 +1064,6 @@ public static partial class BakeTest
                     if (dd > worst) { worst = dd; worstAt = $"bind: renderer {a.SourceIndex} vertex {v / 3} of {ma.VertexCount} coord {v % 3}: {ma.Positions[v]:R} against {mb.Positions[v]:R}"; }
                 }
                 var pa = CutPiecePosed(chain, a, f.Src, pose);
-                var srcB = new CutInput { Origin = again.Origin, MeshOf = fs.MeshOf }; srcB.Fk.AddRange(fs.Fk);
                 var pb = CutPiecePosed(again, b, fs, pose).Select(p => first.RootOffset.Point(p)).ToList();
                 for (int v = 0; v < pa.Count; v++)
                 {
@@ -1160,6 +1222,16 @@ public static partial class BakeTest
             Check("FK pruned", m.Fk.Count >= 1 && m.Fk.Count <= 30 && source.Fk.Count >= 50, $"{source.Fk.Count} -> {m.Fk.Count}: {string.Join(", ", m.Fk)}");
             Check("materials and textures used", m.Materials.Count == 1 && m.Materials[0].Name == source.Materials[f.Arm].Name && m.Textures.Count == 0 && r.Materials.SequenceEqual(new[] { 0 }) && m.Materials[0].Props["_MainTex"].T == -1,
                 $"{source.Materials.Count} materials -> {m.Materials.Count}, {source.Textures.Count} textures -> {m.Textures.Count}");
+            // an empty material slot (-1) of the kept renderer stays empty in the piece
+            var emptySource = BakeMain.FromBlob(sb);
+            emptySource.Renderers[f.Arm].Materials[0] = -1;
+            var eb = emptySource.ToBlob(); string esha = BakeBlob.Sha256(eb); blobs[esha] = eb;
+            var emptyCut = CutBlock(emptySource, blobs, esha, null, CutSectionColors.DarkRed, CutShapeStep(CutKind.Box, CutVec.Lerp(elbow, hand, 0.5), CutQuat.Identity, new CutVec(2.2, 1.2, 1.2), CutShapeInfo.Inside));
+            var eo = CutPieces.Run(emptyCut, emptySource, sha => blobs.TryGetValue(sha, out var b) ? b : null, null, new[] { JsonText.NewId() });
+            var em = eo.Error == null && eo.Pieces.Count == 1 ? eo.Pieces[0].Main : null;
+            var er = em != null && em.Renderers.Count == 1 ? em.Renderers[0] : null;
+            Check("an empty material slot (-1) stays empty in the piece", er != null && er.Materials.Length == 1 && er.Materials[0] == -1 && em.Materials.Count == 0 && em.Problem() == null,
+                em == null ? $"no piece: {eo.Error} ({eo.ErrorText})" : $"{em.Renderers.Count} renderers, slots {(er == null ? "none" : string.Join(",", er.Materials))}, {em.Materials.Count} materials, problem {em.Problem() ?? "none"}");
             // a piece that keeps the top keeps its texture, renumbered
             var plane = CutBlock(source, blobs, ssha, null, CutSectionColors.DarkRed, CutPlaneStep(waist, CutQuat.Euler(0, 0, 8), CutShapeInfo.Back));
             var q = CutPieces.Run(plane, source, sha => blobs.TryGetValue(sha, out var b) ? b : null, null, new[] { JsonText.NewId() }).Pieces[0].Main;
@@ -1358,6 +1430,7 @@ public static partial class BakeTest
         ClearStore();
         var h = NewHost();
         var before = AppItemRows.MarkerObject;
+        BakeJob job = null;
         try
         {
             CutMarkers.Install();
@@ -1366,8 +1439,8 @@ public static partial class BakeTest
             EyesOpen(h, c);
             var drawn = c.Root.GetComponentsInChildren<Renderer>(false).Where(r => r.enabled && r.gameObject.activeInHierarchy).ToDictionary(r => r, CutWorldVerts);
             var bi = BakeToItem(h, c, new BakeOptions(), false, "BU12");
+            job = bi.Job;
             if (!Check("the source bake item", bi.It != null && bi.It.Source == "bake" && !bi.It.IsFallback, bi.It?.Source)) return;
-            var job = bi.Job;
             float height = c.Root.GetComponentsInChildren<Renderer>().Select(r => r.bounds.max.y).Max() - c.Root.transform.position.y;
             var step = CutPlaneStep(new CutVec(0, 0.55 * height, 0), CutQuat.Euler(0, 0, 6), CutShapeInfo.Front);
             var made = CutBakeItem(h, bi.Key, job.Main, sha => job.Blobs.TryGetValue(sha, out var b) ? b : h.Rt.Session.Model.File.Res.Get(BakeBlob.ResName(sha)), null, step,
@@ -1412,22 +1485,26 @@ public static partial class BakeTest
             double moved = bones.Where(kv => kv.Key).Max(kv => (kv.Key.position - kv.Value).magnitude);
             Check("Present: the character moved", moved >= 1, $"its bones moved up to {moved:F2} units");
             double drift = 0;
+            int alive = 0, sameCount = 0; long verts = 0;
             foreach (var kv in pieceBefore)
             {
                 if (!kv.Key) continue;
+                alive++;
                 var now = CutWorldVerts(kv.Key);
-                for (int i = 0; i < now.Length && i < kv.Value.Length; i++) drift = Math.Max(drift, (now[i] - kv.Value[i]).magnitude);
+                if (now.Length == kv.Value.Length) sameCount++;
+                for (int i = 0; i < now.Length && i < kv.Value.Length; i++) { drift = Math.Max(drift, (now[i] - kv.Value[i]).magnitude); verts++; }
             }
-            Check("the pieces stay", drift <= 1e-6, $"{pieceBefore.Count} piece renderers: largest vertex move {drift:G3} units (bar 1e-6)");
-            job.Dispose();
+            Check("the pieces stay", pieceBefore.Count > 0 && alive == pieceBefore.Count && sameCount == alive && drift <= 1e-6,
+                $"{alive} of {pieceBefore.Count} piece renderers alive, {sameCount} with the same vertex count, {verts} vertices compared: largest vertex move {drift:G3} units (bar 1e-6)");
         }
-        finally { AppItemRows.MarkerObject = before; h.Dispose(); ClearStore(); }
+        finally { job?.Dispose(); AppItemRows.MarkerObject = before; h.Dispose(); ClearStore(); }
     }
 
     static void Bu11()
     {
         ClearStore();
         var h = NewHost();
+        BakeJob job = null;
         try
         {
             foreach (bool male in new[] { false, true })
@@ -1435,7 +1512,7 @@ public static partial class BakeTest
                 string ck = LoadChara(h, male);
                 var c = Chara(h, ck);
                 EyesOpen(h, c);
-                var job = new BakeJob();
+                job = new BakeJob();
                 job.Capture = BakeCapture.Chara(c, new BakeOptions(), job);
                 job.Finish();
                 var main = job.Main;
@@ -1464,11 +1541,12 @@ public static partial class BakeTest
                     if (r.Milliseconds > bar) Warn($"BU11 Editor {who}: {what}: procedure {r.Milliseconds:F1} ms over the player's bar {bar} ms (Editor number, the lead decides)");
                 }
                 job.Dispose();
+                job = null;
                 h.Session.Delete(new[] { ck });
                 h.Rt.ApplyNow();
             }
         }
-        finally { h.Dispose(); ClearStore(); }
+        finally { job?.Dispose(); h.Dispose(); ClearStore(); }
     }
 
     /// <summary>BU9 in a host (headless): pieces as item nodes with their bake and cut blocks build from the stored result; a save and a
@@ -1517,7 +1595,7 @@ public static partial class BakeTest
             try
             {
                 int runs0 = CutProcedure.Runs;
-                var lr = h2.Ok(new { cmd = "scene.load", path }, "BU9 scene.load");
+                h2.Ok(new { cmd = "scene.load", path }, "BU9 scene.load");
                 h2.Rt.ApplyNow();
                 var items = keys.Select(k => h2.Rt.Realizations.OfType<ItemRealization>().FirstOrDefault(x => x.NodeId == k)).ToList();
                 var states = keys.Select(k => h2.Rt.Model.Find(k)?.State as ItemNodeState).ToList();

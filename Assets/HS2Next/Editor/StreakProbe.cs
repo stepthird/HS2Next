@@ -12,7 +12,9 @@
 //   Unity -batchmode -executeMethod StreakProbe.Run [-out <dir>] [-cases a,b,...] [-views a,b] [-light 0:0,30:45]
 //         [-angles 0:0,-30:0] [-size 900] [-msaa 8] (graphics)
 // Check (StreakProbe.RunCheck, graphics; report streak_check.txt, first line "SUMMARY: N PASS, M FAIL"): the cases bi_off,
-// bi, urp_off, urp_chara; per card, over the views at angles (0, 0) and (0, 25):
+// bi, urp_off, urp_chara; only the cards of Tools/targets.json are judged, and their images are removed before the render;
+// a render exception, a card that does not build or a target card without images FAILs; per card, over the views at
+// angles (0, 0) and (0, 25):
 //   streaks, light along the view (0, 0): the darkening d = shadow off - shadow on (luminance 0..255) on the foreground of
 //     both images eroded by 3 px: its mean, the share above 4 and its high-frequency part mean |d - box9(d)|; URP must stay
 //     within mean + 0.5, share + 2 %, high frequency + 0.25 of Built-in's (1.1.0's 0.1 / 0.3 gave + 2.3, + 12.6 %, + 0.70);
@@ -76,12 +78,13 @@ public static class StreakProbe
         float urpDistance = urp ? urp.shadowDistance : 100f;
         bool prevAsync = ShaderUtil.allowAsyncCompilation;
         var sb = new StringBuilder();
+        runErrors.Clear();
         try
         {
             ShaderUtil.allowAsyncCompilation = false;
             RunCards(sb, urp);
         }
-        catch (Exception e) { sb.AppendLine("exception: " + e); }
+        catch (Exception e) { sb.AppendLine("exception: " + e); runErrors.Add("exception: " + e.Message); }
         finally
         {
             if (urp) urp.shadowDistance = urpDistance;
@@ -103,11 +106,11 @@ public static class StreakProbe
         Directory.CreateDirectory(outDir);
         var cases = Arg("-cases", DefaultCases).Split(',').Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
         var onlyViews = Arg("-views", null)?.Split(',').ToHashSet();
-        var lights = Arg("-light", "0:0").Split(',').Select(s => s.Split(':')).Select(p => new Vector2(float.Parse(p[0]), float.Parse(p[1]))).ToList();
-        int size = int.Parse(Arg("-size", "900"));
-        int msaa = int.Parse(Arg("-msaa", "8"));
+        var lights = Arg("-light", "0:0").Split(',').Select(s => s.Split(':')).Select(p => new Vector2(float.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture), float.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture))).ToList();
+        int size = int.Parse(Arg("-size", "900"), System.Globalization.CultureInfo.InvariantCulture);
+        int msaa = int.Parse(Arg("-msaa", "8"), System.Globalization.CultureInfo.InvariantCulture);
         var angles = Arg("-angles", null) is string an
-            ? an.Split(',').Select(s => s.Split(':')).Select(p => (int.Parse(p[0]), int.Parse(p[1]))).ToArray() : Angles;
+            ? an.Split(',').Select(s => s.Split(':')).Select(p => (int.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture), int.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture))).ToArray() : Angles;
         sb.AppendLine($"StreakProbe (Unity {Application.unityVersion}, {SystemInfo.graphicsDeviceType}); URP asset {(urp ? urp.name : "-")}: depth bias {urp?.shadowDepthBias}, normal bias {urp?.shadowNormalBias}, res {urp?.mainLightShadowmapResolution}, distance {urp?.shadowDistance}, cascades {urp?.shadowCascadeCount}, soft {urp?.supportsSoftShadows}");
         sb.AppendLine($"cases {string.Join(",", cases)}; lights {string.Join(",", lights)}; size {size}; msaa {msaa}");
         var gd = CardResolveTest.BuildDb(sb);
@@ -117,7 +120,7 @@ public static class StreakProbe
             var asm = new CharaAssembler(gd);
             GameObject chara;
             try { chara = asm.BuildFromDocuments(card); }
-            catch (Exception e) { sb.AppendLine($"== {card.Name}: BUILD FAILED {e}"); continue; }
+            catch (Exception e) { sb.AppendLine($"== {card.Name}: BUILD FAILED {e}"); runErrors.Add($"{card.Name}: BUILD FAILED {e.Message}"); continue; }
             foreach (var smr in chara.GetComponentsInChildren<SkinnedMeshRenderer>(true)) smr.forceMatrixRecalculationPerRender = true;
             bool female = !asm.IsMale;
             string cdir = Path.Combine(outDir, Safe(card.Name));
@@ -296,10 +299,20 @@ public static class StreakProbe
         int pass = 0, fail = 0;
         try
         {
-            Run();
-            foreach (var cdir in Directory.GetDirectories(outDir).OrderBy(d => d, StringComparer.Ordinal))
+            var targets = TestTargets.Load().VisualCards.Select(p => Safe(Card.Load(p).Name)).Distinct().ToList();
+            // only the target cards' images are removed, so no earlier run's image is judged as fresh
+            foreach (var t in targets)
             {
-                string card = Path.GetFileName(cdir);
+                string d = Path.Combine(outDir, t);
+                if (Directory.Exists(d)) foreach (var f in Directory.GetFiles(d, "*.png")) File.Delete(f);
+            }
+            Run();
+            foreach (var e in runErrors) { sb.AppendLine("FAIL  the render: " + e); fail++; }
+            if (targets.Count == 0) { sb.AppendLine("FAIL  no visual target card in Tools/targets.json"); fail++; }
+            foreach (var card in targets)
+            {
+                string cdir = Path.Combine(outDir, card);
+                if (!Directory.Exists(cdir)) { sb.AppendLine($"FAIL  {card}: no images (the card's folder was not written)"); fail++; continue; }
                 var streak = new List<(double dark, double cov, double hf)>[] { new List<(double, double, double)>(), new List<(double, double, double)>() };
                 var contact = new List<(double iou, double leak)>();
                 foreach (var fOff in Directory.GetFiles(cdir, "*_l0_0_bi_off.png").OrderBy(f => f, StringComparer.Ordinal))
@@ -350,6 +363,7 @@ public static class StreakProbe
     }
 
     static string[] argsOverride;
+    static readonly List<string> runErrors = new List<string>();   // Run's exception and the cards that did not build
 
     static bool[] And(bool[] a, bool[] b) { var r = new bool[a.Length]; for (int i = 0; i < a.Length; i++) r[i] = a[i] && b[i]; return r; }
 

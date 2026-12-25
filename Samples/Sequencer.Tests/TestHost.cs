@@ -68,7 +68,7 @@ namespace Stp3.Samples.Sequencer.Tests
             return null;
         }
 
-        /// <summary>The note members of queued event requests sent since index <paramref name="from"/> (their "tag" member).</summary>
+        /// <summary>The "tag" members of the queued event requests sent since index <paramref name="from"/>.</summary>
         public List<string> SentTags(int from = 0)
         {
             var l = new List<string>();

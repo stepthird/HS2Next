@@ -5,7 +5,7 @@
 // endpoint.json. Requests: empty body = ping; ping, help, bridge.version and log.tail sent alone are answered on the
 // listener's worker thread (they work while the main thread is busy); everything else is a job for the main-thread
 // pump (Pump at Update −10000, PumpLate at LateUpdate 32000; ManualFrame for Editor batch tests). Unity-free; the
-// Unity layer (Unity/BridgeRuntime.cs) hosts it in play mode and the player.
+// Unity layer (Unity/BridgeHost.cs) hosts it in play mode and the player.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -49,7 +49,7 @@ namespace HS2Next.Bridge
         readonly List<IBatchHook> hooks = new List<IBatchHook>();
         readonly object lifeLock = new object();
         IReadOnlyList<KeyValuePair<string, string>> standardHeaders;
-        string endpointPath, tokenPath;
+        string endpointPath;
         int manualFrame;
         // frame snapshot published by the Unity host (ping is answered off the main thread)
         double hostRealtime = -1;
@@ -227,7 +227,7 @@ namespace HS2Next.Bridge
                 Directory.CreateDirectory(dir);
                 if (Token != null)
                 {
-                    tokenPath = Path.Combine(dir, "token");
+                    string tokenPath = Path.Combine(dir, "token");
                     WriteToken(tokenPath, Token + "\n", TokenFileAcl.Restricts(Options.TokenAcl, dir));
                 }
                 if (Options.WriteEndpointFile)
@@ -424,14 +424,9 @@ namespace HS2Next.Bridge
                 return;
             }
             JObject req;
-            string text;
-            try
-            {
-                text = Utf8.GetString(body);
-                if (text.Length > 0 && text[0] == '﻿') text = text.Substring(1);
-            }
-            catch (Exception) { text = null; }
-            if (text == null || text.Trim().Length == 0) req = new JObject { ["cmd"] = "ping" };
+            string text = Utf8.GetString(body);
+            if (text.Length > 0 && text[0] == '\uFEFF') text = text.Substring(1);
+            if (string.IsNullOrWhiteSpace(text)) req = new JObject { ["cmd"] = "ping" };
             else
             {
                 JToken tok;
@@ -517,6 +512,17 @@ namespace HS2Next.Bridge
                 return BridgeError.BadArgs("cmds", ArgTypes.ArrayOf(ArgTypes.Object), "batch needs cmds: [{\"cmd\": ...}, ...]");
             job.StopOnError = Dispatcher.EnvBool(req, "stopOnError", true, out var soErr);
             if (soErr != null) return BridgeError.BadArgs("stopOnError", ArgTypes.Bool);
+            // the batch's own envelope, checked like a single command's (Dispatcher.StartMember)
+            int bwf = Dispatcher.EnvInt(req, EnvelopeFields.WaitFrames, 0, out var wfErr);
+            if (wfErr != null) return wfErr;
+            if (bwf > 100000) return BridgeError.BadArgs(EnvelopeFields.WaitFrames, "int (0..100000)");
+            bool bst = Dispatcher.EnvBool(req, EnvelopeFields.Strict, false, out var stErr);
+            if (stErr != null) return stErr;
+            bool bun = Dispatcher.EnvBool(req, EnvelopeFields.Undo, true, out var unErr);
+            if (unErr != null) return unErr;
+            job.BatchWaitFrames = bwf;
+            job.BatchStrict = bst;
+            job.BatchUndo = bun;
             var names = new HashSet<string>(StringComparer.Ordinal);
             double sum = 0;
             for (int i = 0; i < cmds.Count; i++)

@@ -1,12 +1,9 @@
 // The constraints in the Studio UI: the panel "constraints" (default region bottom) and the action constraints.panel (View menu, unbound),
-// which opens the panel's region with the panel shown, or collapses it when it is the shown panel. The bottom region stays collapsed until the
-// user opens the panel: the panel is registered at start only when layout.json already lists it (the user opened it before), otherwise by the
-// first constraints.panel; a «Reset layout» that would open the bottom region for the panels registered this way leaves it collapsed.
+// which opens the panel's region with the panel shown, or collapses it when it is the shown panel. The panel appears only when asked for (LazyPanel).
 // Beside the panel: what its rows, the section and the editor share. ConstraintText says how an entry stands, ConstraintDrag is one drag of
 // a weight or an offset, ConstraintView is the life of a view: subscribed from attach to detach, reading the list when it changes, when
 // the scene recompiles and at most twice a second for the states, never while it is not shown.
 using System;
-using System.IO;
 using System.Text;
 using HS2Next.Save;
 using HS2Next.Scenes;
@@ -26,37 +23,16 @@ namespace HS2Next.UI.Panels
 
         public int Order => 46;
 
-        static UiContext readyCtx;
-        static object lastLayout;
+        static readonly LazyPanel lazy = new LazyPanel(PanelId, TitleKey, c => new ConstraintsPanel(c));
         static StyleSheet sheet;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
         {
-            readyCtx = null;
-            lastLayout = null;
+            lazy.Reset();
         }
 
-        public void Register(UiContext ctx)
-        {
-            var a = ctx.Registry.Actions;
-            if (ActionManifest.Contains(ActionIds.ConstraintsPanel))
-            {
-                var d = a.Register(ActionIds.ConstraintsPanel, call => TogglePanel(ctx), () => ctx.Shell != null);
-                d.IsChecked = () => PanelShown(ctx);
-            }
-            if (LayoutListsPanel(ctx)) EnsurePanel(ctx);
-            ctx.ViewStateChanged += what => { if (what == "layout") OnLayout(ctx); };
-            readyCtx = ctx;
-            UiHost.Ready -= OnReady;
-            UiHost.Ready += OnReady;
-        }
-
-        static void OnReady(UiHost h)
-        {
-            UiHost.Ready -= OnReady;
-            lastLayout = (h?.Context ?? readyCtx)?.Shell?.Layout;
-        }
+        public void Register(UiContext ctx) => lazy.Register(ctx, ActionIds.ConstraintsPanel);
 
         /// <summary>The style sheet of the panel and the section, on <paramref name="el"/>.</summary>
         internal static void Style(VisualElement el)
@@ -66,70 +42,20 @@ namespace HS2Next.UI.Panels
         }
 
         /// <summary>True when layout.json lists the panel (in a region or hidden): the user had it before.</summary>
-        public static bool LayoutListsPanel(UiContext ctx)
-        {
-            try
-            {
-                string file = Path.Combine(ctx.Options.ConfigDir, LayoutDocument.FileName);
-                if (!File.Exists(file)) return false;
-                var d = LayoutDocument.Parse(File.ReadAllText(file, Encoding.UTF8));
-                return d != null && (d.RegionOf(PanelId) != null || d.Hidden.Contains(PanelId));
-            }
-            catch (Exception) { return false; }
-        }
+        public static bool LayoutListsPanel(UiContext ctx) => lazy.LayoutLists(ctx);
 
         /// <summary>Registers the panel (default region bottom) when it is not registered yet.</summary>
-        public static void EnsurePanel(UiContext ctx)
-        {
-            if (ctx.Registry.Panels.TryGet(PanelId, out _)) return;
-            ctx.Registry.Panels.Register(PanelId, TitleKey, LayoutRegions.Bottom, c => new ConstraintsPanel(c), ActionScope.Global);
-        }
+        public static void EnsurePanel(UiContext ctx) => lazy.Ensure(ctx);
 
         /// <summary>The panel is the shown tab of an open region.</summary>
-        public static bool PanelShown(UiContext ctx)
-        {
-            var sh = ctx.Shell;
-            string r = sh?.RegionOf(PanelId);
-            if (r == null) return false;
-            var reg = sh.Regions[r];
-            return !reg.Collapsed && reg.Active == PanelId;
-        }
+        public static bool PanelShown(UiContext ctx) => lazy.Shown(ctx);
 
         /// <summary>constraints.panel: shows the panel (its region opened, the panel active), or collapses the region when the panel is its
         /// shown tab. Returns true when the panel is shown afterwards.</summary>
-        public static bool TogglePanel(UiContext ctx)
-        {
-            var sh = ctx.Shell;
-            if (sh == null) return false;
-            EnsurePanel(ctx);
-            if (PanelShown(ctx))
-            {
-                sh.SetCollapsed(sh.Regions[sh.RegionOf(PanelId)], true, true);
-                return false;
-            }
-            return sh.ShowPanel(PanelId);
-        }
+        public static bool TogglePanel(UiContext ctx) => lazy.Toggle(ctx);
 
         /// <summary>Shows the panel and returns it (null without a shell).</summary>
-        public static ConstraintsPanel Show(UiContext ctx)
-        {
-            var sh = ctx.Shell;
-            if (sh == null) return null;
-            EnsurePanel(ctx);
-            return sh.ShowPanel(PanelId) ? sh.PanelRoot(PanelId)?.Q<ConstraintsPanel>() : null;
-        }
-
-        // A layout replaced as a whole («Reset layout»): the bottom region does not open for the panels that appear only when asked for.
-        static void OnLayout(UiContext ctx)
-        {
-            var sh = ctx.Shell;
-            if (sh?.Layout == null || ReferenceEquals(sh.Layout, lastLayout)) return;
-            bool first = lastLayout == null;
-            lastLayout = sh.Layout;
-            if (first || !sh.Regions.TryGetValue(LayoutRegions.Bottom, out var bottom) || bottom.Collapsed || !bottom.Panels.Contains(PanelId)) return;
-            foreach (var p in bottom.Panels) if (p != PanelId && p != TimelineUiModule.PanelId) return;
-            sh.SetCollapsed(bottom, true, true);
-        }
+        public static ConstraintsPanel Show(UiContext ctx) => lazy.Show(ctx)?.Q<ConstraintsPanel>();
     }
 
     /// <summary>How an entry stands, in the current language.</summary>

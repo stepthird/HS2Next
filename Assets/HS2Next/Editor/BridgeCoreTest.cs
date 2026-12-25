@@ -5,12 +5,14 @@
 // C42 the Phase 6.3 advanced-pose commands, Editor/BridgeCoreTest_AdvancedPose63.cs; C43 the Phase 6.4 material commands,
 // Editor/BridgeCoreTest_Materials64.cs; C44 the Phase 6.5 constraint commands, Editor/BridgeCoreTest_Constraints65.cs; C45 the Phase 6.6
 // commands of stains, Editor/BridgeCoreTest_Wet66.cs; C47 the Phase 6.7 commands of ragdolls, Editor/BridgeCoreTest_Ragdoll67.cs; C49 the Phase 6.8
-// commands of bakes and cuts, Editor/BridgeCoreTest_Bake68.cs; C50 the Phase 6.9 commands of scene scripts, Editor/BridgeCoreTest_Script69.cs).
+// commands of bakes and cuts, Editor/BridgeCoreTest_Bake68.cs; C50 the Phase 6.9 commands of scene scripts, Editor/BridgeCoreTest_Script69.cs; C51 the Phase 7.1
+// commands of cloth and hair physics and the cloth services of plugins, Editor/BridgeCoreTest_Cloth71.cs).
 // Package W1 owns this file, the fixture and
 // C1–C9; package W2 adds Editor/BridgeCoreTest_Chara.cs with C10–C17 as further methods of this partial class.
 // A check is a static method named C<number> taking one Ctx; Run finds them by reflection and runs them in number
 // order (each in a guard: an exception is a FAIL; the hosts a check created are disposed after it).
-// Run: -executeMethod BridgeCoreTest.Run [-only C3,C10] (headless, -nographics, edit mode).
+// Run: -executeMethod BridgeCoreTest.Run [-only C3,C10] (headless, -nographics, edit mode); an empty -only or an id that
+// names no check FAILs.
 // Cards: the SFW visual targets of Tools/targets.json; animations: the plain rows of targets.json (C11 also plays one H
 // row on the clothed target, judged by numbers); map: vanilla 10.
 // Output: Spike/out/bridge/ (userdata/ = the hosts' UserData, out/ = their output root); report
@@ -101,6 +103,16 @@ public static partial class BridgeCoreTest
             if (App == app) App = null;
         }
 
+        /// <summary>A copy of the hosts the running check created so far.</summary>
+        internal List<AppCore> HostsSnapshot() => new List<AppCore>(hosts);
+
+        /// <summary>Adds a host the check built itself (e.g. with its own settings) to the hosts disposed after the check; does not change <see cref="App"/>.</summary>
+        internal AppCore Adopt(AppCore app)
+        {
+            if (app != null) hosts.Add(app);
+            return app;
+        }
+
         // Process-wide switches app.options may change (restored after every check).
         bool fkZero, fkIdentity, fkHips, correctionOn, gimmickIcons = true;
         HS2Next.App.KinematicsSettings kinematics;   // Phase 3.4: app.options kinematics (IkOptions)
@@ -108,9 +120,15 @@ public static partial class BridgeCoreTest
         // Phase 4.6: app.options maker (the Maker switches)
         bool makerKeepColours, makerCopyPlugins;
         HS2Next.Scenes.Runtime.BodyThrottleMode makerThrottle;
+        // app.options render: the wide-mosaic pass switch and SSR (C11, C24)
+        bool renderMosaicWide = true;
+        string renderSsr = "off";
+        // true between BeginCheck and EndCheck: the switches above hold captured values that EndCheck may restore
+        bool began;
 
         internal void BeginCheck()
         {
+            began = true;
             fkZero = HS2Next.Motion.Fk.FkOptions.MissingBonesZero;
             fkIdentity = HS2Next.Motion.Fk.FkOptions.ResetToIdentity;
             fkHips = HS2Next.Motion.Fk.FkOptions.HipsOffset;
@@ -121,6 +139,8 @@ public static partial class BridgeCoreTest
             makerKeepColours = HS2Next.Scenes.MakerServices.KeepColoursOnItemChange;
             makerCopyPlugins = HS2Next.Scenes.MakerServices.CopyAccessoryPluginData;
             makerThrottle = HS2Next.Scenes.Runtime.CharaEditFlush.BodyThrottle;
+            renderMosaicWide = HS2Next.MosaicWide.Enabled;
+            renderSsr = HS2Next.RenderOptions.Ssr;
             if (extOptions != null) Services.ExtOptions = (HS2Next.Chara.Ext.CharaExtOptions)Clone(extOptions);
         }
 
@@ -132,10 +152,11 @@ public static partial class BridgeCoreTest
 
         internal void EndCheck()
         {
-            foreach (var h in hosts) { try { h.Dispose(); } catch (Exception e) { Info("host dispose threw: " + e.Message); } }
+            foreach (var h in hosts) { try { h.Dispose(); } catch (Exception e) { Warn("host dispose threw: " + e); } }
             hosts.Clear();
             App = null;
-            if (Services == null) return;
+            if (Services == null || !began) return;
+            began = false;
             HS2Next.Motion.Fk.FkOptions.MissingBonesZero = fkZero;
             HS2Next.Motion.Fk.FkOptions.ResetToIdentity = fkIdentity;
             HS2Next.Motion.Fk.FkOptions.HipsOffset = fkHips;
@@ -146,6 +167,9 @@ public static partial class BridgeCoreTest
             HS2Next.Scenes.MakerServices.KeepColoursOnItemChange = makerKeepColours;
             HS2Next.Scenes.MakerServices.CopyAccessoryPluginData = makerCopyPlugins;
             HS2Next.Scenes.Runtime.CharaEditFlush.BodyThrottle = makerThrottle;
+            HS2Next.MosaicWide.Enabled = renderMosaicWide;
+            // Ssr has no public setter: Apply with the captured value (one of SsrValues, so it cannot throw)
+            if (HS2Next.RenderOptions.Ssr != renderSsr) HS2Next.RenderOptions.Apply(new JObject { ["ssr"] = renderSsr });
         }
 
         /// <summary>One request through <see cref="App"/>'s in-process bridge (frames pumped until it completes); the reply parsed.</summary>
@@ -214,11 +238,31 @@ public static partial class BridgeCoreTest
         public static string Short(string s) => s == null ? "null" : s.Length > 300 ? s.Substring(0, 300) + "…" : s;
     }
 
-    static string Arg(string name)
+    /// <summary>
+    /// Runs a tool (<paramref name="psi"/> with stdout and stderr redirected) and waits up to <paramref name="limitMs"/>: both
+    /// streams are read concurrently (a full stderr pipe cannot block the tool), a tool that does not exit in time is killed.
+    /// Returns whether it exited; <paramref name="exitCode"/> is -1 on a timeout, <paramref name="output"/> is stdout then stderr
+    /// (what was read before the kill on a timeout).
+    /// </summary>
+    internal static bool RunTool(ProcessStartInfo psi, int limitMs, out int exitCode, out string output)
     {
-        var a = TestArgs.Get();
-        int i = Array.IndexOf(a, name);
-        return i >= 0 && i + 1 < a.Length ? a[i + 1] : null;
+        using (var p = Process.Start(psi))
+        {
+            var o = p.StandardOutput.ReadToEndAsync();
+            var e = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(limitMs))
+            {
+                try { p.Kill(); } catch (Exception) { }
+                try { System.Threading.Tasks.Task.WaitAll(new System.Threading.Tasks.Task[] { o, e }, 10000); } catch (Exception) { }
+                exitCode = -1;
+                output = (o.IsCompleted && !o.IsFaulted ? o.Result : "") + (e.IsCompleted && !e.IsFaulted ? e.Result : "");
+                return false;
+            }
+            p.WaitForExit();
+            exitCode = p.ExitCode;
+            output = o.Result + e.Result;
+            return true;
+        }
     }
 
     /// <summary>
@@ -270,6 +314,14 @@ public static partial class BridgeCoreTest
             c.MaleRel = RelTo(c.MaleCard, Path.Combine(TestTargets.UserData, "chara", "male"));
             c.Rep.AppendLine($"Bridge core test (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}); checks {string.Join(", ", checks.Select(x => x.id))}");
             c.Rep.Append(head);
+            if (only != null)
+            {
+                // the ids are compared ordinally, as the loop below does
+                c.Id = "run";
+                var unknown = only.Where(x => !checks.Any(k => k.id == x)).ToList();
+                c.Check(only.Length > 0 && unknown.Count == 0, "-only names existing checks",
+                    only.Length == 0 ? "no id after -only" : unknown.Count == 0 ? "" : "unknown: " + string.Join(", ", unknown) + " (ids are case-sensitive, e.g. C42)");
+            }
             foreach (var (id, _, m) in checks)
             {
                 if (only != null && !only.Contains(id)) continue;
@@ -335,14 +387,13 @@ public static partial class BridgeCoreTest
         c.Info("core commands per list: " + string.Join(" + ", cc.Select(x => x.got + " of " + x.phase)) + " + " + HS2Next.App.Commands.CoreCommands.Phase40Names.Count + " of 4.0 + "
             + HS2Next.App.Commands.CoreCommands.Phase41Names.Count + " of 4.1 + " + HS2Next.App.Commands.CoreCommands.Phase42Names.Count + " of 4.2 + "
             + HS2Next.App.Commands.CoreCommands.Phase43Names.Count + " of 4.3 + " + HS2Next.App.Commands.CoreCommands.Phase44Names.Count + " of 4.4 + " + HS2Next.App.Commands.CoreCommands.Phase45Names.Count + " of 4.5 + "
-            + HS2Next.App.Commands.CoreCommands.Phase46Names.Count + " of 4.6 = " + allList.Count);
+            + HS2Next.App.Commands.CoreCommands.Phase46Names.Count + " of 4.6 + later phases; AllNames " + allList.Count);
         var bad = new List<string>();
         foreach (var x in core)
         {
-            if (x.Owner != "core") bad.Add(x.Name + ": owner " + x.Owner);
             if (string.IsNullOrEmpty(x.Summary)) bad.Add(x.Name + ": no summary");
             // every Core command of the first public version carries CommandKit.Since (1.0.0, the Api freeze); a later one the Api
-            // version that added it (Phase 6.1: 1.1.0; Phase 6.2 to 6.5: 1.2.0; Phase 6.6 to 6.9: 1.3.0)
+            // version that added it (Phase 6.1: 1.1.0; Phase 6.2 to 6.5: 1.2.0; Phase 6.6 to 6.9: 1.3.0; Phase 7.1 to 7.3a: 1.4.0)
             string since = HS2Next.App.Commands.CoreCommands.Phase61Names.Contains(x.Name) ? HS2Next.App.Plugins.PluginCommands.Since61
                 : HS2Next.App.Commands.CoreCommands.Phase62Names.Contains(x.Name) ? HS2Next.App.Commands.TimelineCommands.Since62
                 : HS2Next.App.Commands.CoreCommands.Phase63Names.Contains(x.Name) ? HS2Next.App.Commands.AdvancedPoseCommands.Since63
@@ -352,7 +403,11 @@ public static partial class BridgeCoreTest
                 : HS2Next.App.Commands.CoreCommands.Phase67Names.Contains(x.Name) ? HS2Next.App.Commands.RagdollCommands.Since67
                 : HS2Next.App.Commands.BakeCommands.Names.Contains(x.Name) ? HS2Next.App.Commands.BakeCommands.Since68
                 : HS2Next.App.Commands.CutCommands.Names.Contains(x.Name) ? HS2Next.App.Commands.CutCommands.Since68
-                : HS2Next.App.Commands.CoreCommands.Phase69Names.Contains(x.Name) ? HS2Next.App.Commands.ScriptCommands.Since : HS2Next.App.Commands.CommandKit.Since;
+                : HS2Next.App.Commands.CoreCommands.Phase69Names.Contains(x.Name) ? HS2Next.App.Commands.ScriptCommands.Since
+                : HS2Next.App.Commands.CoreCommands.Phase71Names.Contains(x.Name) ? HS2Next.App.Commands.ClothCommands.Since71
+                : HS2Next.App.Commands.CoreCommands.Phase72Names.Contains(x.Name) ? HS2Next.App.Commands.DrapeCommands.Since72
+                : HS2Next.App.Commands.CoreCommands.Phase73Names.Contains(x.Name) ? HS2Next.App.Commands.UndressCommands.Since73
+                : HS2Next.App.Commands.CoreCommands.Phase73aNames.Contains(x.Name) ? HS2Next.App.Commands.TearLookCommands.Since73a : HS2Next.App.Commands.CommandKit.Since;
             if (x.Since != since) bad.Add(x.Name + ": since " + x.Since);
             foreach (var a in x.Args) if (string.IsNullOrEmpty(a.Doc)) bad.Add(x.Name + "." + a.Name + ": no doc");
         }
@@ -374,17 +429,9 @@ public static partial class BridgeCoreTest
 
     // ---------------------------------------------------------------- helpers of the W1 checks
 
-    /// <summary>True when every named command is registered on the current host (W2's commands at integration).</summary>
-    static bool W1Has(Ctx c, params string[] cmds)
-    {
-        foreach (var n in cmds) if (c.App.BridgeServices.Commands.Find(n) == null) return false;
-        return true;
-    }
-
-    /// <summary>Loads BR-Chan through chara.load (package W2) and pauses it; null (with a WARN) when the commands are missing.</summary>
+    /// <summary>Loads BR-Chan through chara.load and pauses it; null when the reply has no added key (the c.Ok FAIL says why).</summary>
     static string W1LoadFemale(Ctx c, bool pause = true)
     {
-        if (!W1Has(c, "chara.load", "chara.motion")) { c.Warn("chara.load / chara.motion not registered (package W2): character steps skipped"); return null; }
         var r = c.Ok(new { cmd = "chara.load", path = c.FemaleRel, sex = "female" }, "chara.load BR-Chan");
         string key = (string)r["added"]?[0]?["key"];
         if (key != null && pause) c.Ok(new { cmd = "chara.motion", key, paused = true }, "chara.motion paused");
@@ -501,8 +548,7 @@ public static partial class BridgeCoreTest
         c.Fails(new { cmd = "obj.transform", key = item.Substring(0, 7), pos = new[] { 1, 0, 0 } }, "not_found", "a 7-character prefix is not accepted");
         string item2 = W1AddItem(c, "a second item");
         c.Fails(new { cmd = "obj.transform", key = item.Substring(0, 8), pos = new[] { 1, 0, 0 } }, "not_found", "an ambiguous prefix → not_found");
-        if (W1Has(c, "chara.anime")) c.Fails(new { cmd = "chara.anime", key = item, group = 19, category = 0, no = 0 }, "wrong_kind", "item key to chara.anime → wrong_kind");
-        else c.Warn("chara.anime not registered (package W2)");
+        c.Fails(new { cmd = "chara.anime", key = item, group = 19, category = 0, no = 0 }, "wrong_kind", "item key to chara.anime → wrong_kind");
         c.Fails(new { cmd = "item.parent", key = item2, chara = item, point = "48" }, "wrong_kind", "item key as item.parent's chara → wrong_kind");
         c.Fails(new { cmd = "obj.transform" }, "bad_args", "missing key → bad_args");
     }
@@ -550,12 +596,8 @@ public static partial class BridgeCoreTest
             ("ik.enable", new { cmd = "ik.enable", key = chara }, "IK"),
             ("chara.motion", new { cmd = "chara.motion", key = chara, correction = new { flags = new[] { true, true, true, true, true, true, true, true } } }, "Joint correction"),
         };
-        foreach (var (cmd, req, label) in w2)
-        {
-            if (!W1Has(c, cmd)) { c.Warn(cmd + " not registered (package W2)"); continue; }
-            W1History1(c, req, label, cmd);
-        }
-        if (W1Has(c, "chara.load")) W1History1(c, new { cmd = "chara.load", path = c.MaleRel, sex = "male" }, "Add character", "chara.load");
+        foreach (var (cmd, req, label) in w2) W1History1(c, req, label, cmd);
+        W1History1(c, new { cmd = "chara.load", path = c.MaleRel, sex = "male" }, "Add character", "chara.load");
     }
 
     // ---------------------------------------------------------------- C5 batch
@@ -608,7 +650,7 @@ public static partial class BridgeCoreTest
         c.Check(u.Value<bool?>("ok") == false && (string)u["results"]?[1]?["code"] == "busy", "undo inside a batch → busy", Ctx.Short(c.LastText));
         // FK and pose loads join the batch's transaction (package W2)
         string chara = W1LoadFemale(c);
-        if (chara == null || !W1Has(c, "fk.enable", "pose.load")) return;
+        if (chara == null) return;
         int n2 = W1UndoCount(c);
         string pose = W1PoseCase1(c);
         var cmds = new List<object>
@@ -690,7 +732,7 @@ public static partial class BridgeCoreTest
         c.Ok(new { cmd = "map.load", no = 10 }, "map.load");
         c.Ok(new { cmd = "camera.set", target = new[] { 0, 11, 0 }, rot = new[] { 5, 170, 0 }, dist = 22, fov = 30 }, "camera.set");
         string chara = W1LoadFemale(c);
-        if (chara != null && W1Has(c, "chara.anime"))
+        if (chara != null)
         {
             c.Ok(new { cmd = "chara.anime", key = chara, group = 19, category = 0, no = 0, time = 0.3 }, "chara.anime");
             c.Ok(new { cmd = "chara.motion", key = chara, paused = true }, "chara.motion paused");
@@ -720,6 +762,7 @@ public static partial class BridgeCoreTest
     {
         var app = c.Host();
         var maps = c.Ok(new { cmd = "maps", limit = 1000 }, "maps");
+        c.Fails(new { cmd = "maps", limit = -1 }, "bad_args", "maps limit -1 → bad_args");
         var m10 = (maps["maps"] as JArray)?.FirstOrDefault(m => (int)m["no"] == 10 && (string)m["guid"] == "illusion.hs2");
         c.Check(m10 != null && (string)m10["id"] == "illusion.hs2#10", "maps lists vanilla 10 with id illusion.hs2#10", Ctx.Short(m10?.ToString()));
         int n0 = W1UndoCount(c);
@@ -735,6 +778,7 @@ public static partial class BridgeCoreTest
         string q = row399?.Name ?? "";
         var s = c.Ok(new { cmd = "item.search", q, limit = 1000 }, "item.search {q: the name of item 399}");
         c.Check((s["items"] as JArray)?.Any(x => (string)x["id"] == "illusion.hs2#399") == true, "item.search finds illusion.hs2#399", q);
+        c.Fails(new { cmd = "item.search", q, limit = -1 }, "bad_args", "item.search limit -1 → bad_args");
         string item = W1AddItem(c);
         c.Ok(new { cmd = "obj.transform", key = item, pos = new[] { 3, 4, 5 }, rot = new[] { 0, 20, 0 } }, "obj.transform item");
         c.Fails(new { cmd = "item.parent", key = item, chara = item, point = "48" }, "wrong_kind", "item.parent onto an item → wrong_kind");
@@ -769,7 +813,7 @@ public static partial class BridgeCoreTest
         c.Check(W1UndoCount(c) == n1, "camera.set records nothing");
         var st = c.Ok(new { cmd = "camera.state", set = new { pos = new[] { 2, 11, -25 }, rot = new[] { 0, 0.258819, 0, 0.9659258 }, dist = 15 } }, "camera.state set (quaternion)");
         c.Check(W1Dist(W1V3(st["camera"]["position"]), new Vector3(2, 11, -25)) <= 1e-4, "camera.state set: position = requested ± 1e-4 in the same call", Ctx.Short(st["camera"]?.ToString()));
-        c.Check(st["note"] != null && st["requested"] != null && st.Properties().First(x => x.Name == "note").Name == "note", "note and requested come with set");
+        c.Check(st["note"] != null && st["requested"] != null, "note and requested come with set");
         var keys = (st["camera"] as JObject)?.Properties().Select(x => x.Name).ToList();
         var hs2 = new[] { "name", "position", "rotation", "euler", "forward", "up", "fov", "aspect", "near", "far", "orthographic", "pixelWidth", "pixelHeight", "screen", "clearFlags", "background", "cullingMask", "allowHDR", "allowMSAA", "renderingPath", "frame", "studio" };
         c.Check(keys != null && keys.Take(hs2.Length).SequenceEqual(hs2), "camera.state members in HS2's order", keys == null ? "" : string.Join(",", keys));

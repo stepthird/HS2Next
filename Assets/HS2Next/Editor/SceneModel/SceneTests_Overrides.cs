@@ -359,28 +359,40 @@ namespace HS2Next.Scenes.Tests
                 "TO2 channel matching by model path (prefix at a step boundary)");
         }
 
+        /// <summary>The message of the ArgumentException <paramref name="a"/> throws (a refusal), else null; any other
+        /// exception type fails a check and also returns null.</summary>
+        static string Msg(TestRunner t, Action a)
+        {
+            try { a(); return null; }
+            catch (ArgumentException e) { return e.Message; }
+            catch (Exception e)
+            {
+                t.Check(false, "TO2 expected ArgumentException, got " + e.GetType().Name + ": " + e.Message);
+                return null;
+            }
+        }
+
         static void Refusals(TestRunner t)
         {
             var (l, _) = New();
-            string Msg(Action a) { try { a(); return null; } catch (ArgumentException e) { return e.Message; } catch (Exception e) { return "other " + e.GetType().Name; } }
             string m;
-            m = Msg(() => l.Acquire("x", A, "transform.position"));
+            m = Msg(t, () => l.Acquire("x", A, "transform.position"));
             t.Check(m != null && m.Contains("transform.position"), "TO2 an unknown path is refused, naming it: " + m);
-            m = Msg(() => l.Acquire("x", A, "chara.fk.bones"));
+            m = Msg(t, () => l.Acquire("x", A, "chara.fk.bones"));
             t.Check(m != null && m.Contains("chara.fk.bones"), "TO2 chara.fk.bones without a bone is refused");
-            m = Msg(() => l.Acquire("x", A, "item.colors[4].main"));
+            m = Msg(t, () => l.Acquire("x", A, "item.colors[4].main"));
             t.Check(m != null && m.Contains("0 to 3"), "TO2 item.colors[4] is refused");
-            m = Msg(() => l.Acquire("x", A, "transform..pos"));
+            m = Msg(t, () => l.Acquire("x", A, "transform..pos"));
             t.Check(m != null && m.Contains("not a field path"), "TO2 a malformed path is refused");
-            m = Msg(() => l.Acquire("x", A, "chara.anime.speed"));
+            m = Msg(t, () => l.Acquire("x", A, "chara.anime.speed"));
             t.Check(m != null && m.Contains("chara.anime.speed") && m.Contains("item"), "TO2 a chara path on an item is refused, naming the path and the kind");
-            m = Msg(() => l.Acquire("x", null, "transform.pos"));
+            m = Msg(t, () => l.Acquire("x", null, "transform.pos"));
             t.Check(m != null && m.Contains("needs a node id"), "TO2 a node path with a null node id is refused");
-            m = Msg(() => l.Acquire("x", A, "camera"));
+            m = Msg(t, () => l.Acquire("x", A, "camera"));
             t.Check(m != null && m.Contains("scene-wide"), "TO2 a scene path with a node id is refused");
-            m = Msg(() => l.Acquire("x", A, null));
+            m = Msg(t, () => l.Acquire("x", A, null));
             t.Check(m != null, "TO2 a null path is refused");
-            m = Msg(() => l.Acquire(null, A, "transform.pos"));
+            m = Msg(t, () => l.Acquire(null, A, "transform.pos"));
             t.Check(m != null, "TO2 a null owner is refused");
             t.Check(l.Count == 0, "TO2 refusals acquire nothing");
         }
@@ -388,13 +400,12 @@ namespace HS2Next.Scenes.Tests
         static void Forms(TestRunner t)
         {
             var (l, _) = New();
-            string Msg(Action a) { try { a(); return null; } catch (ArgumentException e) { return e.Message; } catch (Exception e) { return "other " + e.GetType().Name; } }
             // Vector3
             var v = l.Acquire("x", A, "transform.pos");
-            t.Check(Msg(() => v.Set(1)) != null && Msg(() => v.Set(1, 2, 3, 4)) != null && Msg(() => v.Set(new double[] { 1, 2 })) != null, "TO2 Vector3 refuses 1, 4 and 2 numbers");
-            t.Check(Msg(() => v.Set(double.NaN, 0, 0)) != null && Msg(() => v.Set(new double[0])) != null, "TO2 Vector3 refuses NaN and an empty array");
+            t.Check(Msg(t, () => v.Set(1)) != null && Msg(t, () => v.Set(1, 2, 3, 4)) != null && Msg(t, () => v.Set(new double[] { 1, 2 })) != null, "TO2 Vector3 refuses 1, 4 and 2 numbers");
+            t.Check(Msg(t, () => v.Set(double.NaN, 0, 0)) != null && Msg(t, () => v.Set(new double[0])) != null, "TO2 Vector3 refuses NaN and an empty array");
             t.Check(new Func<bool>(() => { try { v.Set((double[])null); return false; } catch (ArgumentNullException) { return true; } })(), "TO2 Set(null) throws ArgumentNullException");
-            string m = Msg(() => v.Set(1));
+            string m = Msg(t, () => v.Set(1));
             t.Check(m != null && m.Contains("transform.pos") && m.Contains("x, y, z"), "TO2 the refusal names the path and the expected form: " + m);
             // Rotation
             var r = l.Acquire("x", A, "transform.rot");
@@ -407,15 +418,15 @@ namespace HS2Next.Scenes.Tests
             t.Check(Near(r[0], e[0]) && Near(r[1], e[1]) && Near(r[2], e[2]) && Near(r[3], e[3]), "TO2 Rotation Euler (30, 60, 45) = qy · qx · qz (Z, then X, then Y)");
             r.Set(0, 0, 0, 2);
             t.Check(r[3] == 1 && r[0] == 0, "TO2 a quaternion is normalised");
-            t.Check(Msg(() => r.Set(0, 0, 0, 0)) != null && Msg(() => r.Set(new double[] { 0, 0, 0, 0 })) != null, "TO2 a quaternion of length 0 is refused");
-            t.Check(Msg(() => r.Set(1)) != null && Msg(() => r.Set(new double[] { 1, 2 })) != null, "TO2 Rotation refuses 1 and 2 numbers");
+            t.Check(Msg(t, () => r.Set(0, 0, 0, 0)) != null && Msg(t, () => r.Set(new double[] { 0, 0, 0, 0 })) != null, "TO2 a quaternion of length 0 is refused");
+            t.Check(Msg(t, () => r.Set(1)) != null && Msg(t, () => r.Set(new double[] { 1, 2 })) != null, "TO2 Rotation refuses 1 and 2 numbers");
             // Color
             var c = l.Acquire("x", A, "item.colors[0].main");
             c.Set(new double[] { 0.1, 0.2, 0.3 });
             t.Check(c[0] == 0.1 && c[3] == 1, "TO2 Color [r, g, b]: alpha 1");
             c.Set(2, -1, 0.5, 0.25);
             t.Check(c[0] == 2 && c[1] == -1 && c[3] == 0.25, "TO2 Color values are kept as stored (not clamped)");
-            t.Check(Msg(() => c.Set(1)) != null && Msg(() => c.Set(new double[] { 1, 2, 3, 4, 5 })) != null, "TO2 Color refuses 1 and 5 numbers");
+            t.Check(Msg(t, () => c.Set(1)) != null && Msg(t, () => c.Set(new double[] { 1, 2, 3, 4, 5 })) != null, "TO2 Color refuses 1 and 5 numbers");
             // Number, Integer
             var sp = l.Acquire("x", B, "chara.anime.speed");
             sp.Set(double.NaN);
@@ -427,10 +438,10 @@ namespace HS2Next.Scenes.Tests
             sp.Set(double.NegativeInfinity);
             t.Check(sp[0] == 0, "TO2 animation speed minus infinity counts as 0");
             sp.Set(1.5);
-            t.Check(Msg(() => sp.Set(double.PositiveInfinity)) != null && sp[0] == 1.5, "TO2 animation speed refuses plus infinity and keeps its value");
-            t.Check(Msg(() => sp.Set(1, 2, 3)) != null && Msg(() => sp.Set(new double[] { 1, 2 })) != null, "TO2 Number refuses 3 and 2 numbers");
+            t.Check(Msg(t, () => sp.Set(double.PositiveInfinity)) != null && sp[0] == 1.5, "TO2 animation speed refuses plus infinity and keeps its value");
+            t.Check(Msg(t, () => sp.Set(1, 2, 3)) != null && Msg(t, () => sp.Set(new double[] { 1, 2 })) != null, "TO2 Number refuses 3 and 2 numbers");
             var tm = l.Acquire("x", B, "chara.anime.time");
-            t.Check(Msg(() => tm.Set(double.NaN)) != null, "TO2 animation time refuses NaN");
+            t.Check(Msg(t, () => tm.Set(double.NaN)) != null, "TO2 animation time refuses NaN");
             tm.Set(2.75);
             t.Check(tm[0] == 2.75, "TO2 animation time is kept raw (not wrapped)");
             var eyes = l.Acquire("x", B, "chara.face.eyes");
@@ -440,12 +451,12 @@ namespace HS2Next.Scenes.Tests
             var an = l.Acquire("x", B, "chara.anime.ref");
             an.Set(0, 1, 7);
             t.Check(an[0] == 0 && an[1] == 1 && an[2] == 7 && an.AnimeSource == null, "TO2 Animation Set(group, category, no) without a source");
-            t.Check(Msg(() => an.Set(1)) != null && Msg(() => an.Set(1, 2, 3, 4)) != null, "TO2 Animation refuses 1 and 4 numbers");
+            t.Check(Msg(t, () => an.Set(1)) != null && Msg(t, () => an.Set(1, 2, 3, 4)) != null, "TO2 Animation refuses 1 and 4 numbers");
             // Camera
             var cam = l.Acquire("x", null, "camera");
             cam.Set(new double[] { 1, 2, 3, 90, 0, 0, 10, 23 });
             t.Check(cam[0] == 1 && cam[2] == 3 && Near(cam[3], h) && Near(cam[6], h) && cam[7] == 10 && cam[8] == 23, "TO2 Camera from 8 numbers (target, Euler rot, dist, fov)");
-            t.Check(Msg(() => cam.Set(1, 2, 3)) != null && Msg(() => cam.Set(new double[7])) != null && Msg(() => cam.Set(1)) != null, "TO2 Camera refuses 3, 7 and 1 numbers");
+            t.Check(Msg(t, () => cam.Set(1, 2, 3)) != null && Msg(t, () => cam.Set(new double[7])) != null && Msg(t, () => cam.Set(1)) != null, "TO2 Camera refuses 3, 7 and 1 numbers");
             cam.SetCamera(0, 0, 0, 0, 0, 0, 3, 5, 20);
             t.Check(cam[6] == 1 && cam[7] == 5, "TO2 Camera typed setter normalises the quaternion");
             // Depth of field
@@ -453,20 +464,19 @@ namespace HS2Next.Scenes.Tests
             d.Set(new double[] { 1, 0.2, 0.5, 3, 1, 2, 3 });
             t.Check(d.Dof != null && d.Dof.Enabled && d.Dof.FocalSize == 0.2 && d.Dof.Aperture == 0.5 && d.Dof.Blur == 3 && d.Dof.Focus.Kind == OverrideFocusKind.Point && d.Dof.Focus.Z == 3,
                 "TO2 DepthOfField from 7 numbers (enabled, size, aperture, blur, focus point)");
-            t.Check(Msg(() => d.Set(1)) != null && Msg(() => d.Set(new double[8])) != null, "TO2 DepthOfField refuses 1 and 8 numbers");
+            t.Check(Msg(t, () => d.Set(1)) != null && Msg(t, () => d.Set(new double[8])) != null, "TO2 DepthOfField refuses 1 and 8 numbers");
         }
 
         static void JsonForms(TestRunner t)
         {
             var (l, _) = New();
-            string Msg(Action a) { try { a(); return null; } catch (ArgumentException e) { return e.Message; } catch (Exception e) { return "other " + e.GetType().Name; } }
             var n = l.Acquire("x", B, "chara.face.mouthOpen");
             n.SetJson("0.75");
             t.Check(n[0] == 0.75, "TO2 Number JSON");
-            t.Check(Msg(() => n.SetJson("[0.5]")) != null && Msg(() => n.SetJson("\"a\"")) != null && Msg(() => n.SetJson("{")) != null, "TO2 Number refuses an array, a string and bad JSON");
+            t.Check(Msg(t, () => n.SetJson("[0.5]")) != null && Msg(t, () => n.SetJson("\"a\"")) != null && Msg(t, () => n.SetJson("{")) != null, "TO2 Number refuses an array, a string and bad JSON");
             var v = l.Acquire("x", A, "transform.scale");
             v.SetJson("[1, 2, 3]");
-            t.Check(v[1] == 2 && Msg(() => v.SetJson("[1, 2]")) != null && Msg(() => v.SetJson("{\"x\":1}")) != null, "TO2 Vector3 JSON [x, y, z]; refuses 2 numbers and an object");
+            t.Check(v[1] == 2 && Msg(t, () => v.SetJson("[1, 2]")) != null && Msg(t, () => v.SetJson("{\"x\":1}")) != null, "TO2 Vector3 JSON [x, y, z]; refuses 2 numbers and an object");
             var r = l.Acquire("x", A, "transform.rot");
             r.SetJson("[0, 0, 0, 1]");
             t.Check(r[3] == 1 && r.SetJson("[0, 180, 0]") && Near(r[1], 1), "TO2 Rotation JSON [x, y, z, w] and Euler [x, y, z]");
@@ -478,12 +488,12 @@ namespace HS2Next.Scenes.Tests
             t.Check(an.AnimeSource == "illusion.hs2" && an[2] == 3, "TO2 Animation JSON with a source");
             an.SetJson("{\"group\": 4, \"category\": 5, \"no\": 6}");
             t.Check(an.AnimeSource == null && an[0] == 4, "TO2 Animation JSON without a source");
-            t.Check(Msg(() => an.SetJson("{\"group\": 4, \"category\": 5}")) != null && Msg(() => an.SetJson("{\"group\": 4, \"category\": 5, \"no\": 6, \"x\": 1}")) != null,
+            t.Check(Msg(t, () => an.SetJson("{\"group\": 4, \"category\": 5}")) != null && Msg(t, () => an.SetJson("{\"group\": 4, \"category\": 5, \"no\": 6, \"x\": 1}")) != null,
                 "TO2 Animation refuses a missing member and an unknown one");
             var cam = l.Acquire("x", null, "camera");
             cam.SetJson("{\"target\": [0, 10, 0], \"rot\": [15, 180, 0], \"dist\": 25, \"fov\": 23}");
             t.Check(cam[1] == 10 && cam[7] == 25 && cam[8] == 23, "TO2 Camera JSON");
-            t.Check(Msg(() => cam.SetJson("{\"target\": [0, 10, 0], \"rot\": [15, 180, 0], \"dist\": 25}")) != null, "TO2 Camera JSON needs all four members");
+            t.Check(Msg(t, () => cam.SetJson("{\"target\": [0, 10, 0], \"rot\": [15, 180, 0], \"dist\": 25}")) != null, "TO2 Camera JSON needs all four members");
             var d = l.Acquire("x", null, "effects.depthOfField");
             d.SetJson("{\"enabled\": true, \"focus\": null, \"focalSize\": 0.1, \"aperture\": 0.6}");
             t.Check(d.Dof.Focus.Kind == OverrideFocusKind.Pivot && d.Dof.Blur == 0 && d.Dof.FocusTo == null, "TO2 DepthOfField JSON with the pivot (null), no blur");
@@ -496,10 +506,10 @@ namespace HS2Next.Scenes.Tests
             d.SetJson("{\"enabled\": true, \"focus\": {\"point\": [1, 2, 3]}, \"focalSize\": 0.2, \"aperture\": 0.5, \"focusTo\": {\"dist\": 7}, \"focusBlend\": 0.25}");
             t.Check(d.Dof.Focus.Kind == OverrideFocusKind.Point && d.Dof.FocusTo.Kind == OverrideFocusKind.Dist && d.Dof.FocusTo.Dist == 7 && d.Dof.FocusBlend == 0.25,
                 "TO2 DepthOfField focus {point}, focusTo {dist}, focusBlend");
-            t.Check(Msg(() => d.SetJson("{\"enabled\": true, \"focus\": {\"nodes\": \"x\"}, \"focalSize\": 0.2, \"aperture\": 0.5}")) != null &&
-                    Msg(() => d.SetJson("{\"enabled\": true, \"focalSize\": 0.2, \"aperture\": 0.5, \"focusBlend\": 2, \"focusTo\": null}")) != null &&
-                    Msg(() => d.SetJson("{\"enabled\": true, \"focus\": null, \"aperture\": 0.5}")) != null &&
-                    Msg(() => d.SetJson("[1, 0.2, 0.5, 3, 1, 2, 3]")) != null,
+            t.Check(Msg(t, () => d.SetJson("{\"enabled\": true, \"focus\": {\"nodes\": \"x\"}, \"focalSize\": 0.2, \"aperture\": 0.5}")) != null &&
+                    Msg(t, () => d.SetJson("{\"enabled\": true, \"focalSize\": 0.2, \"aperture\": 0.5, \"focusBlend\": 2, \"focusTo\": null}")) != null &&
+                    Msg(t, () => d.SetJson("{\"enabled\": true, \"focus\": null, \"aperture\": 0.5}")) != null &&
+                    Msg(t, () => d.SetJson("[1, 0.2, 0.5, 3, 1, 2, 3]")) != null,
                 "TO2 DepthOfField JSON refusals (unknown focus form, blend outside 0-1, missing focalSize, an array)");
             t.Check(d.Dof.Focus.Kind == OverrideFocusKind.Point, "TO2 a refused value leaves the slot's value as it was");
         }

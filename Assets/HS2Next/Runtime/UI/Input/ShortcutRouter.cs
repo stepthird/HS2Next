@@ -192,16 +192,18 @@ namespace HS2Next.UI.Input
         /// slider whose capture's end commits its edit.</summary>
         void OnKeyDownTrickle(KeyDownEvent e)
         {
-            if (e.keyCode != KeyCode.Escape || e.modifiers != EventModifiers.None || ImeComposing) return;
+            if (e.keyCode != KeyCode.Escape || Mods(e.modifiers) != KeyMods.None || ImeComposing) return;
             var f = Focused;
             // a colour picker's field: the picker cancels (it takes Esc in its own trickle-down handler)
             for (var p = f; p != null; p = p.hierarchy.parent) if (p is HS2Next.UI.Widgets.ColorPicker) return;
             if (ctx.Dialogs != null && ctx.Dialogs.IsModalOpen)
             {
                 // Esc in a dialog's text field (the key overlay's search) cancels the dialog: the field would take the key first
-                // (Phase 3.6, found by UI2)
-                if (f != null && IsText(f) && Handle("Escape", KeyMods.None, false, f))
+                // (Phase 3.6, found by UI2); a held Esc's repeats stay repeats, which a dialog blocks
+                bool rep = downByEvent.Contains("Escape");
+                if (f != null && IsText(f) && Handle("Escape", KeyMods.None, rep, f))
                 {
+                    downByEvent.Add("Escape");   // this key never reaches the bubble handler
                     e.StopPropagation();
                     ctx.Shell?.Root?.panel?.focusController?.IgnoreEvent(e);
                 }
@@ -211,17 +213,14 @@ namespace HS2Next.UI.Input
             for (var p = f; text && p != null; p = p.hierarchy.parent) if (p.ClassListContains(OwnEscapeClass)) text = false;
             bool drag = DragHeld;
             if (!text && !drag) return;
-            if (drag)
-            {
-                CancelDragEdit();
-                downByEvent.Add("Escape");   // this key never reaches the bubble handler; held, its repeats are repeats, not a new press
-            }
+            if (drag) CancelDragEdit();
             if (text)
             {
                 Note("Esc: text field blurred");
                 f.Blur();
                 ctx.Viewport?.Element?.Focus();
             }
+            downByEvent.Add("Escape");   // this key never reaches the bubble handler; held, its repeats are repeats, not a new press
             e.StopPropagation();
             ctx.Shell?.Root?.panel?.focusController?.IgnoreEvent(e);
         }
@@ -390,13 +389,10 @@ namespace HS2Next.UI.Input
     public sealed class ImeCaretFix
     {
         readonly UiContext ctx;
-        public bool Enabled = true;
-        public Vector2 LastPos { get; private set; }
         public ImeCaretFix(UiContext ctx) { this.ctx = ctx; }
 
         public void LateUpdate()
         {
-            if (!Enabled) return;
             var router = ctx.Host?.Router;
             var f = router?.Focused;
             if (f == null || !ShortcutRouter.IsText(f) || string.IsNullOrEmpty(UnityEngine.Input.compositionString)) return;
@@ -405,14 +401,11 @@ namespace HS2Next.UI.Input
             var input = field?.Q(className: TextField.inputUssClassName)?.Q<TextElement>() ?? f.Q<TextElement>();
             if (input == null) return;
             var cp = field != null ? field.textSelection.cursorPosition : Vector2.zero;
-            float lh = input.resolvedStyle.fontSize * 1.25f;
             var wb = input.worldBound;
             float s = f.panel != null ? f.panel.scaledPixelsPerPoint : 1f;
             var off = NativeWindow.ClientOffset();
             // caret bottom-left: x + cursor x, bottom of the caret line (cursorPosition is the line's bottom side)
-            LastPos = new Vector2((wb.x + cp.x) * s + off.x, (wb.y + cp.y) * s + off.y);
-            UnityEngine.Input.compositionCursorPos = LastPos;
-            _ = lh;
+            UnityEngine.Input.compositionCursorPos = new Vector2((wb.x + cp.x) * s + off.x, (wb.y + cp.y) * s + off.y);
         }
     }
 }

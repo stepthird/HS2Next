@@ -182,6 +182,19 @@ namespace HS2Next.App.Plugins.Tests
             t.Check(Fx.Get(r, "b.b")?.Code == PluginCodes.Dependency && Fx.Get(r, "b.b").Reason.Contains("refused"), "dependency refused: " + Fx.Get(r, "b.b")?.Reason);
             t.Check(Fx.Get(r, "c.c")?.Code == PluginCodes.Dependency && Fx.Get(r, "c.c").Reason.Contains("older than 2.0.0"), "dependency too old");
 
+            // a command prefix is held only by a candidate that loads
+            r = ScanOf(t, "prefixlost", ("a.x", "\"commandPrefixes\":[\"foo.\"],\"dependencies\":[{\"guid\":\"z.z\"}]"), ("b.x", "\"commandPrefixes\":[\"foo.\"]"));
+            t.Equal("b.x", Order(r), "a claimant refused for a dependency does not keep its prefix");
+            t.Equal(PluginCodes.Dependency, Fx.Get(r, "a.x")?.Code, "the claimant with a missing dependency is refused (dependency)");
+            r = ScanOf(t, "prefixcycle", ("a.x", "\"commandPrefixes\":[\"foo.\"],\"dependencies\":[{\"guid\":\"c.c\"}]"), ("b.x", "\"commandPrefixes\":[\"foo.\"]"),
+                ("c.c", "\"dependencies\":[{\"guid\":\"a.x\"}]"));
+            t.Equal("b.x", Order(r), "a claimant refused as a cycle member does not keep its prefix");
+            foreach (var g in new[] { "a.x", "c.c" }) t.Equal(PluginCodes.DependencyCycle, Fx.Get(r, g)?.Code, g + " refused as a cycle member");
+            r = ScanOf(t, "prefixdep", ("a.a", "\"commandPrefixes\":[\"foo.\"],\"dependencies\":[{\"guid\":\"b.b\"}]"), ("b.b", "\"commandPrefixes\":[\"foo.\"]"));
+            t.Equal("b.b", Order(r), "a claimant depending on the plugin it takes the prefix from is refused, the other keeps the prefix");
+            t.Check(Fx.Get(r, "a.a")?.Code == PluginCodes.Dependency && Fx.Get(r, "a.a").Reason.Contains("loses its command prefix"),
+                "dependency that loses its prefix: " + Fx.Get(r, "a.a")?.Reason);
+
             // the folder scan's refusals
             string root = Fx.Root(t, "scan");
             Fx.Plugin(root, "ok.one", Fx.Manifest("ok.one", "\"commandPrefixes\":[\"one.\"]"));
@@ -201,7 +214,7 @@ namespace HS2Next.App.Plugins.Tests
             Fx.Plugin(root, "off.one", Fx.Manifest("off.one"));
             Fx.Plugin(root, "needs.off", Fx.Manifest("needs.off", "\"dependencies\":[{\"guid\":\"off.one\"}]"));
             Directory.CreateDirectory(Path.Combine(root, "no.manifest"));
-            Fx.Plugin(root, "UPPER.case", Fx.Manifest("upper.CASE").Replace("\"assemblies\"", "\"assemblies\""));
+            Fx.Plugin(root, "UPPER.case", Fx.Manifest("upper.CASE"));
             File.Move(Path.Combine(root, "UPPER.case", "manifest.json"), Path.Combine(root, "UPPER.case", "MANIFEST.JSON"));
             var o = new PluginScanOptions { AppVersion = "1.0.0", HostAssemblies = new[] { "HS2Next.Api", "newtonsoft.json" }, ReservedGroups = new[] { "scene", "chara" }, Disabled = new[] { "OFF.one" } };
             r = PluginScan.Scan(root, o);
@@ -249,8 +262,8 @@ namespace HS2Next.App.Plugins.Tests
             t.Check(!SemVer.ApiCompatible("1.3", 1, 2), "1.3 not on 1.2");
             t.Check(!SemVer.ApiCompatible("2.0", 1, 9) && !SemVer.ApiCompatible("1.0", 2, 0), "other majors");
             t.Check(!SemVer.ApiCompatible("1", 1, 0) && !SemVer.ApiCompatible("1.0.0", 1, 0) && !SemVer.ApiCompatible(null, 0, 3), "malformed apiVersion");
-            t.Equal("1.3", HS2Next.ApiVersion.Major + "." + HS2Next.ApiVersion.Minor, "the host Api is 1.3");
-            t.Equal("1.3.0", HS2Next.ApiVersion.Semver, "ApiVersion.Semver");
+            t.Equal("1.4", HS2Next.ApiVersion.Major + "." + HS2Next.ApiVersion.Minor, "the host Api is 1.4");
+            t.Equal("1.4.0", HS2Next.ApiVersion.Semver, "ApiVersion.Semver");
 
             string root = Fx.Root(t, "app");
             Fx.Plugin(root, "a.pre", Fx.Manifest("a.pre", "\"minAppVersion\":\"1.0.0-beta\""));
@@ -262,14 +275,14 @@ namespace HS2Next.App.Plugins.Tests
             r = PluginScan.Scan(root, new PluginScanOptions { AppVersion = null });
             t.Equal(3, r.LoadOrder.Count, "no app version: the check is skipped");
             Fx.Plugin(root, "a.old", Fx.Manifest("a.old", api: "0.3"));
-            Fx.Plugin(root, "a.newer", Fx.Manifest("a.newer", api: "1.4"));
+            Fx.Plugin(root, "a.newer", Fx.Manifest("a.newer", api: "1.5"));
             r = PluginScan.Scan(root, new PluginScanOptions { AppVersion = "1.0.0" });
-            t.Equal(PluginCodes.ApiVersion, Fx.Get(r, "a.old")?.Code, "a 0.3 plugin on the 1.3 host is refused");
-            t.Equal(PluginCodes.ApiVersion, Fx.Get(r, "a.newer")?.Code, "a 1.4 plugin on the 1.3 host is refused");
-            r = PluginScan.Scan(root, new PluginScanOptions { AppVersion = "1.0.0", HostApiMajor = 1, HostApiMinor = 4 });
-            t.Equal(PluginStates.Pending, Fx.Get(r, "a.pre")?.State, "a 1.0 plugin on a 1.4 host loads");
-            t.Equal(PluginStates.Pending, Fx.Get(r, "a.newer")?.State, "a 1.4 plugin on a 1.4 host loads");
-            t.Equal(PluginCodes.ApiVersion, Fx.Get(r, "a.old")?.Code, "a 0.3 plugin on a 1.4 host is refused");
+            t.Equal(PluginCodes.ApiVersion, Fx.Get(r, "a.old")?.Code, "a 0.3 plugin on the 1.4 host is refused");
+            t.Equal(PluginCodes.ApiVersion, Fx.Get(r, "a.newer")?.Code, "a 1.5 plugin on the 1.4 host is refused");
+            r = PluginScan.Scan(root, new PluginScanOptions { AppVersion = "1.0.0", HostApiMajor = 1, HostApiMinor = 5 });
+            t.Equal(PluginStates.Pending, Fx.Get(r, "a.pre")?.State, "a 1.0 plugin on a 1.5 host loads");
+            t.Equal(PluginStates.Pending, Fx.Get(r, "a.newer")?.State, "a 1.5 plugin on a 1.5 host loads");
+            t.Equal(PluginCodes.ApiVersion, Fx.Get(r, "a.old")?.Code, "a 0.3 plugin on a 1.5 host is refused");
         }
     }
 

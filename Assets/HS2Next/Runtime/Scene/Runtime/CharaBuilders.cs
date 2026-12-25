@@ -40,14 +40,12 @@ namespace HS2Next.Scenes.Runtime
         public CardAppearanceSource Card;
         /// <summary>The stored subtree the character was built from (document builder), else null.</summary>
         public CharaSubtree Stored;
-        /// <summary>Build slot → accessory id when the builder knows them (documents); null = the card formula.</summary>
+        /// <summary>Build slot → accessory id (the build input's slot table); null when the build failed before its input existed or the builder gives none.</summary>
         public IReadOnlyDictionary<int, string> AccessoryIds;
         /// <summary>Findings of the build (document builder: build.*, part.*); null when none were collected.</summary>
         public FindingList Findings;
         /// <summary>Failure text (the exception); null on success.</summary>
         public string Error;
-        /// <summary>GameObjects the build left at a scene root besides the character root (moved under it).</summary>
-        public int StrayRoots;
         /// <summary>Partial objects destroyed after a failed build.</summary>
         public int Destroyed;
         public double Milliseconds;
@@ -68,8 +66,6 @@ namespace HS2Next.Scenes.Runtime
         public static bool UrpInPlace = true;
 
         static readonly List<ICharaBuilder> builders = new List<ICharaBuilder> { SubtreeCharaBuilder.Instance, CardCharaBuilder.Instance };
-
-        public static IReadOnlyList<ICharaBuilder> All => builders;
 
         /// <summary>Registers a builder; <paramref name="first"/> puts it in front of the existing ones.</summary>
         public static void Register(ICharaBuilder b, bool first = true)
@@ -133,6 +129,33 @@ namespace HS2Next.Scenes.Runtime
             }
             catch (Exception e)
             {
+                // The failed build never becomes a realization's Context, so what CharaRealization.ReleaseContent would
+                // release goes here: the animation's and the units' bundle owners, the render textures under the root,
+                // the owned materials and meshes, the compositing passes.
+                var cx = asm.Context;
+                if (cx != null)
+                {
+                    try
+                    {
+                        var anim = cx.Root ? HS2Next.Motion.Animation.CharaAnimation.Of(cx.Root) : null;
+                        if (anim) anim.ReleaseBundleOwners();
+                        cx.Editor?.ReleaseBundleOwners();
+                        if (cx.Root) UnityObjects.ReleaseRenderTextures(cx.Root.transform);
+                        foreach (var m in cx.OwnedMaterials) if (m) UnityObjects.Destroy(m);
+                        cx.OwnedMaterials.Clear();
+                        cx.ReleaseOwnedMeshes();
+                        if (cx.Edit != null)
+                            foreach (var c in new List<HS2Next.Chara.Edit.CompositeInputs>(cx.Edit.Composites()))
+                            {
+                                var cr = c?.Creator;
+                                if (cr == null) continue;
+                                var rt = cr.Target;
+                                if (rt) { if (RenderTexture.active == rt) RenderTexture.active = null; rt.Release(); UnityObjects.Destroy(rt); }
+                                if (cr.Mat) UnityObjects.Destroy(cr.Mat);
+                            }
+                    }
+                    catch (Exception) { }   // the cleanup must not mask the build error
+                }
                 res.Error = e.GetType().Name + ": " + e.Message;
                 if (scene.IsValid())
                     foreach (var go in scene.GetRootGameObjects())
@@ -148,7 +171,6 @@ namespace HS2Next.Scenes.Runtime
                     if (go && go != root && !before.Contains(go) && go.transform.parent == null)
                     {
                         go.transform.SetParent(root.transform, true);
-                        res.StrayRoots++;
                         asm.Log.Add("scene: stray root " + go.name + " moved under the character root");
                     }
             // C2: after OwnAll every slot holds a material of this character, so the

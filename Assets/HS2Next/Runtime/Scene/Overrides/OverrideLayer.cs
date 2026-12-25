@@ -137,8 +137,6 @@ namespace HS2Next.Scenes.Overrides
                 throw new InvalidOperationException("runtime overrides are used on the main thread only");
         }
 
-        public bool OnLayerThread => Thread.CurrentThread.ManagedThreadId == thread;
-
         // ------------------------------------------------------------ acquire
 
         /// <summary>
@@ -187,9 +185,6 @@ namespace HS2Next.Scenes.Overrides
         }
 
         // ------------------------------------------------------------ lookups (allocation-free)
-
-        /// <summary>The channel of (node, path), or null when no slot was ever acquired there (or all were released).</summary>
-        public OverrideChannelState Find(string nodeId, OverridePath p) => p == null ? null : Channel(nodeId, p, create: false);
 
         /// <summary>The winner of a simple node channel (not FkBone) or a scene channel; null when none.</summary>
         public OverrideSlot WinnerOf(string nodeId, OverrideChannel ch, int index = 0)

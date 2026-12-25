@@ -49,9 +49,6 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>URP's clamp default and PPv2's (65472, half's largest finite value).</summary>
         public const float NoClamp = 65472f;
 
-        /// <summary>Rec.709 luminance of a linear colour.</summary>
-        public static float Luminance(Color linear) => linear.r * 0.2126729f + linear.g * 0.7151522f + linear.b * 0.0721750f;
-
         /// <summary>PPv2's pyramid level count for a frame of <paramref name="width"/> × <paramref name="height"/>.</summary>
         public static int Levels(int width, int height, float diffusion)
         {

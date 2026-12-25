@@ -40,11 +40,8 @@ namespace HS2Next.App.Plugins
         public event Action<CaptureInfo> CaptureRendered;
         public event Action<CaptureResultInfo> CaptureFinished;
 
-        /// <summary>Events delivered (handlers called) so far.</summary>
-        public int Delivered { get; private set; }
         /// <summary>Events queued because a handler of this plugin was running.</summary>
         public int Deferred { get; private set; }
-        public bool IsDelivering => delivering;
         public bool IsClosed => closed;
 
         /// <summary>The number of subscribed handlers over all events.</summary>
@@ -115,7 +112,6 @@ namespace HS2Next.App.Plugins
             foreach (var h in d.GetInvocationList())
             {
                 if (closed) return;
-                Delivered++;
                 guard.Run(hook, () =>
                 {
                     switch (h)

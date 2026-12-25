@@ -78,7 +78,7 @@ namespace HS2Next.Scenes.Bake
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 var data = BakeTextures.Capture(t, res, out string route, out var mean);
                 if (data == null) { texIndex[t] = -1; return -1; }
-                var tr = new BakeData.TexRef { Route = route, SourceFormat = data.SourceFormat, SourceKind = t is RenderTexture ? "render" : "texture2d", Source = t };
+                var tr = new BakeData.TexRef { Route = route, SourceFormat = data.SourceFormat, Source = t };
                 BakeTextures.Sampler(t, tr);
                 i = b.Textures.Count;
                 b.Textures.Add(tr);
@@ -118,6 +118,7 @@ namespace HS2Next.Scenes.Bake
             for (int i = 0; i < n; i++)
             {
                 string name = sh.GetPropertyName(i);
+                if (HS2Next.Scenes.Runtime.ClothLook.IsLookProperty(name)) continue;   // 7.3a: the tear look is the renderer's record (BakeData.RendData.Look), not the material's
                 var p = new BakeData.PropData { Name = name };
                 switch (sh.GetPropertyType(i))
                 {
@@ -220,7 +221,7 @@ namespace HS2Next.Scenes.Bake
             if (!sh)
             {
                 if (missing != null && missing.Add(d.Shader ?? ""))
-                    findings?.Warning("bake.shaderMissing", d.Name, "the shader " + d.Shader + " is not available: drawn with " + FallbackShader);
+                    findings?.Warning(BakeFindings.ShaderMissing, d.Name, "the shader " + d.Shader + " is not available: drawn with " + FallbackShader);
                 var f = new Material(Shader.Find(FallbackShader)) { name = d.Name };
                 var mt = d.Prop("_MainTex");
                 var c = d.Prop("_Color");
@@ -247,6 +248,8 @@ namespace HS2Next.Scenes.Bake
                 }
             }
             m.shaderKeywords = d.Keywords ?? Array.Empty<string>();
+            // a URP/Lit material is a fallback slot: it keeps only the keywords the fallback carries, also from bakes stored before
+            if (sh.name == FallbackShader) m.shaderKeywords = ShaderMap.KeepFallbackKeywords(m.shaderKeywords);
             if (!string.IsNullOrEmpty(d.RenderType)) m.SetOverrideTag("RenderType", d.RenderType);
             if (d.PassesOff != null) foreach (var pn in d.PassesOff) m.SetShaderPassEnabled(pn, false);
             m.renderQueue = d.Queue;

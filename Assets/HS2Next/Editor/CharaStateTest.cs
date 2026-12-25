@@ -8,11 +8,11 @@
 //   S3 object activity per state (all 8 kinds x 3 requests through StudioOps.SetClothes) = the table of the realized
 //      states; U-M6 (clothes-state change cost per character)
 //   S4 _alpha_a / _alpha_b / _alpha_d per top / bottom state
-//   S5 wet / gloss / liquid / nipple / son property and transform values
+//   S5 wet / gloss / liquid / son property and transform values; nipple stored
 //   S6 silhouette (v0.3 trial 2): HS2's simple body built on first use, skinned to the body bones, drawn with
 //      HS2Next/Custom/Silhouette in silhouette.color; body mesh, head, hair, clothes, accessories hidden, body tongue renderers
 //      off, no material of the character swapped; son and colour changes while on; undo restores every object, switch and
-//      material; save -> load draws it again, byte identity; both sexes
+//      material; save -> load draws it again, byte identity; both sexes; without its body the character stays dressed
 //   S7 an unsupported stored value: realized by the forward cycling, finding chara.clothesStateAdjusted, save -> load -> save
 //      byte-identical with the value kept
 //   S8 the inferred mask reference renderers (o_bra_a, o_shorts_a, o_panst_a) in the prefabs of 10 rows of each inner list
@@ -44,7 +44,7 @@ public static class CharaStateTest
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perTest = new Dictionary<string, (int, int)>();
     static readonly List<string> measurements = new List<string>();
-    static string[] only;
+    static TestOnly only;
     static RuntimeServices services;
     static string femaleCard, maleCard;
 
@@ -81,7 +81,7 @@ public static class CharaStateTest
     {
         rep = new StringBuilder(); passes = fails = 0; perTest.Clear(); measurements.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
         var sw = Stopwatch.StartNew();
         var head = new StringBuilder();
@@ -105,6 +105,7 @@ public static class CharaStateTest
             Guard("S11", "the accessory visibility fold (Phase 4.5, XT7)", S11);
         }
         catch (Exception e) { current = "run"; Check("run (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -377,7 +378,13 @@ public static class CharaStateTest
                 {
                     var a = Val(t, target, "_alpha_a");
                     var b = Val(t, target, "_alpha_b");
-                    if (a == null && b == null) { Info(target + ": no _alpha_a / _alpha_b"); continue; }
+                    if (a == null && b == null)
+                    {
+                        // the target is fixed (BR-Chan): its body material declares both; a mask material may not
+                        if (target == "body") Check($"top {top}: BR-Chan's body material has _alpha_a / _alpha_b", false, "absent");
+                        else Info(target + ": no _alpha_a / _alpha_b");
+                        continue;
+                    }
                     Check($"top {top} (realized {e[0]}): {target} _alpha_a / _alpha_b = ({wa}, {wb})", a == wa && b == wb, a + ", " + b);
                 }
             }
@@ -388,7 +395,7 @@ public static class CharaStateTest
                 var e = r.StateRealizer.Realized;
                 var t = r.Assembler.ClothesMaskTargets();
                 var d = Val(t, "body", "_alpha_d");
-                if (d == null) { Info("body has no _alpha_d"); break; }
+                if (d == null) { Check("BR-Chan's body material has _alpha_d", false, "absent"); break; }
                 double want = e[1] == 0 ? d0 ?? 0 : 0;
                 Check($"bottom {bot} (realized {e[1]}): body _alpha_d = {(e[1] == 0 ? "the build's value" : "0")}", d == want, "" + d);
                 foreach (var target in new[] { "mask_innerTB", "mask_innerB", "mask_panst" })
@@ -398,8 +405,10 @@ public static class CharaStateTest
                 }
             }
             env.Ops.SetClothesAll(new[] { id }, 0, User);
-            Check("all on again: body _alpha_a / _alpha_b / _alpha_d = the build's values", Val(r.Assembler.ClothesMaskTargets(), "body", "_alpha_a") == Val(t0, "body", "_alpha_a")
-                && Val(r.Assembler.ClothesMaskTargets(), "body", "_alpha_d") == d0);
+            var tn = r.Assembler.ClothesMaskTargets();
+            Check("all on again: body _alpha_a / _alpha_b / _alpha_d = the build's values", Val(tn, "body", "_alpha_a") == Val(t0, "body", "_alpha_a")
+                && Val(tn, "body", "_alpha_b") == Val(t0, "body", "_alpha_b") && Val(tn, "body", "_alpha_d") == d0,
+                Val(tn, "body", "_alpha_a") + ", " + Val(tn, "body", "_alpha_b") + ", " + Val(tn, "body", "_alpha_d"));
         }
     }
 
@@ -414,8 +423,9 @@ public static class CharaStateTest
             var body = r.Assembler.LiveBodyDraw();   // the URP copies the renderers hold
             var face = r.Assembler.LiveFaceDraw();
             float g0 = body && body.HasProperty("_Gloss") ? body.GetFloat("_Gloss") : float.NaN;
+            int entries = env.S.Commands.UndoList.Count;
             var res = env.Ops.SetState(new[] { id }, new (string, object)[] { ("wet", 0.6f), ("gloss", 0.5f), ("liquid", new[] { 1, 2, 0, 1, 2 }), ("nipple", 0.7f) }, User);
-            Check("SetState wet, gloss, liquid, nipple: one entry \"Character state\"", res.Ok && env.S.Commands.UndoList.Count > 0 && env.S.Commands.UndoList[0].Label == "Character state", res.ToString());
+            Check("SetState wet, gloss, liquid, nipple: one entry \"Character state\"", res.Ok && env.S.Commands.UndoList.Count == entries + 1 && env.S.Commands.UndoList[0].Label == "Character state", res.ToString());
             if (body && body.HasProperty("_ExGloss")) Check("body _ExGloss = wet", Mathf.Approximately(body.GetFloat("_ExGloss"), 0.6f), "" + body.GetFloat("_ExGloss"));
             if (face && face.HasProperty("_ExGloss")) Check("face _ExGloss = wet", Mathf.Approximately(face.GetFloat("_ExGloss"), 0.6f));
             int hairWet = 0, hairAll = 0;
@@ -439,8 +449,9 @@ public static class CharaStateTest
                 foreach (var rr in cmp.rendNormal01) if (rr) foreach (var m in rr.sharedMaterials) if (m && m.HasProperty("_WeatheringRange2") && Mathf.Approximately(m.GetFloat("_WeatheringRange2"), 0f) && Mathf.Approximately(m.GetFloat("_WeatheringRange1"), 1f)) clothesLiquid++;
             }
             Info("clothes materials of kinds 0..4 with the liquid values: " + clothesLiquid);
-            // nipple: shape key 32 through the body shape (data name only); the realizer re-applied it without an exception
-            Check("nipple re-applied the body shape (no exception)", r.Context.BodyShape == null || env.St(id).State.Nipple == 0.7f);
+            // nipple: stored as given (no clamping); the realizer applied it without an exception; the nipple shapes are measured
+            // by PausedEditTest N1-N7
+            Check("nipple 0.7 stored, realized without an exception", env.St(id).State.Nipple == 0.7f, "" + env.St(id).State.Nipple);
             env.S.Commands.Undo();
             env.Rt.ApplyNow();
             if (body && body.HasProperty("_ExGloss")) Check("undo: body _ExGloss back to 0", Mathf.Approximately(body.GetFloat("_ExGloss"), 0f), "" + body.GetFloat("_ExGloss"));
@@ -522,7 +533,7 @@ public static class CharaStateTest
             Check("undo of the head swap: base + 0.1", Near(G(Face()), Base() + 0.1f), "" + G(Face()));
             env.S.Commands.Redo(); Apply();
             Check("redo of the head swap: base + 0.1", Near(G(Face()), Base() + 0.1f), "" + G(Face()));
-            var cc = env.Ops.ChangeCharacter(new[] { id }, femaleCard, null, User); Apply();
+            var cc = env.Ops.ChangeCharacter(new[] { id }, femaleCard, User); Apply();
             Check("after a rebuild (ChangeCharacter keeps the state): base + 0.1", cc.Ok && Near(G(Face()), Base() + 0.1f), $"{cc} {G(Face())} vs {Base() + 0.1f}");
             env.S.Commands.Undo(); Apply();
             Check("undo of the rebuild: base + 0.1", Near(G(Face()), Base() + 0.1f), "" + G(Face()));
@@ -588,9 +599,10 @@ public static class CharaStateTest
                 var before = SilSnapshot.Of(r, watched);
                 Check($"{label}: no silhouette body before the first use", r.StateRealizer.SilhouetteBody == null && !r.StateRealizer.SilhouetteOn);
                 var col = new Color4(0.2f, 0.3f, 0.8f, 0.5f);
+                int entries = env.S.Commands.UndoList.Count;
                 var res = env.Ops.SetState(new[] { id }, new (string, object)[] { ("silhouette", new CharaSilhouette { Enabled = true, Color = col }) }, User);
                 env.Rt.ApplyNow();
-                Check($"{label} silhouette on: one entry", res.Ok && env.S.Commands.UndoList.Count(e => e.Label == "Character state") >= 1, res.ToString());
+                Check($"{label} silhouette on: one entry", res.Ok && env.S.Commands.UndoList.Count == entries + 1 && env.S.Commands.UndoList[0].Label == "Character state", res.ToString());
                 var simple = r.StateRealizer.SilhouetteBody;
                 var dump = r.StateRealizer.SilhouetteDump();
                 var sc = simple ? simple.GetComponent<CmpBody>() : null;
@@ -653,6 +665,30 @@ public static class CharaStateTest
                 var again = env.Rt.Ops.ToBytes(o);
                 Check($"{label}: save -> load -> save byte-identical", bytes.SequenceEqual(again), bytes.Length + " / " + again.Length + " bytes");
             }
+        }
+        // the silhouette's body cannot be built (no edit context: chara.silhouetteMissing): the character stays dressed
+        using (var env = new Env())
+        {
+            var id = env.Add(femaleCard);
+            var r = env.C(id);
+            var ctx = r.Context;
+            var clothes = ctx.Clothes.Where(c => c).ToList();
+            var edit = ctx.Edit;
+            ctx.Edit = null;
+            OpResult res;
+            try
+            {
+                res = env.Ops.SetState(new[] { id }, new (string, object)[] { ("silhouette", new CharaSilhouette { Enabled = true }) }, User);
+                env.Rt.ApplyNow();
+            }
+            finally { ctx.Edit = edit; }
+            var errs = ActivityErrors(r, r.StateRealizer.Realized);
+            Check("silhouette without its body (chara.silhouetteMissing): drawn dressed, no silhouette",
+                res.Ok && !r.StateRealizer.SilhouetteOn && r.StateRealizer.SilhouetteBody == null && clothes.Count > 0 && errs.Count == 0
+                && env.S.Findings.Any(f => f.Code == "chara.silhouetteMissing" && f.NodeId == id),
+                $"{res} clothes {clothes.Count(c => c.activeSelf)}/{clothes.Count}; " + string.Join("; ", errs.Take(5)));
+            env.S.Commands.Undo();
+            env.Rt.ApplyNow();
         }
     }
 
@@ -856,8 +892,9 @@ public static class CharaStateTest
             var he = redone.Accessories.FirstOrDefault(a => a.Rules?.Visibility != null && a.Rules.Visibility.Any(v => v.Rule == "STARTUP"));
             Check("redo: hidden again", he != null && env.St(id).State.Accessories.TryGetValue(he.Id, out bool rv) && !rv);
         }
-        // (3) adding a card folds the hides of a Studio load (CardAppearanceSource.HiddenAccessoryIds, set by the card source
-        // factory): BR-Chan's card hides nothing; a source naming one of its accessories adds the node with that id false
+        // (3) adding a card folds the hides of a Studio load (CardAppearanceSource.HiddenAccessoryIds, computed by the card
+        // source factory on first read): BR-Chan's card hides nothing; a source naming one of its accessories adds the node
+        // with that id false
         using (var env = new Env())
         {
             var src = new CardSourceFactory(services).FromFile(femaleCard);

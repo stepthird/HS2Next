@@ -21,8 +21,6 @@ namespace HS2Next.Scenes.Runtime
         public bool FeatureLight { get; private set; }
         /// <summary>Null objectsOn / objectsOff entries of all blocks (counted once per load).</summary>
         public int NullRefs { get; private set; }
-        /// <summary>SetActive calls made by the last <see cref="Apply"/> (0 when everything already was in state).</summary>
-        public int LastChanges { get; private set; }
         /// <summary>The flags last applied.</summary>
         public bool OptionOn { get; private set; } = true;
         public bool LightOn { get; private set; } = true;
@@ -77,7 +75,6 @@ namespace HS2Next.Scenes.Runtime
                 n += ApplyAll(component.optionInfos, option);
                 n += ApplyAll(component.lightInfos, light);
             }
-            LastChanges = n;
             return n;
         }
 

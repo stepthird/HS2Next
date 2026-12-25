@@ -43,7 +43,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -71,7 +70,7 @@ namespace HS2Next.App
             public U4State S4;
             public UiHost Host => S4.Host;
             public UiContext Ui => S4.Ui;
-            public string F, M;
+            public string F;
             public int U1;
             public string Docs1, DocsEnd;
             public JObject Dig1, DigEnd;
@@ -169,7 +168,7 @@ namespace HS2Next.App
                 var kr = new JObject[1];
                 yield return U7Kind(c, id, "top", kr);
                 c.Info("UI7: BR-Chan's top facts " + U5T(kr[0]?["facts"]?["useColorN"]) + " useColorA " + U5T(kr[0]?["facts"]?["useColorA"]) + ", prefab " + (string)kr[0]?["prefab"]);
-                yield return U7TypeRow(c, s, id, "top.colors[0].gloss", "30", U7EditClothes, "«ツヤ» of set 1");
+                yield return U7TypeRow(c, s, "top.colors[0].gloss", "30", U7EditClothes, "«ツヤ» of set 1");
                 yield return U7Get(c, id, new[] { "coord.clothes.top.colors[0].gloss" }, v1);
                 double g = (double?)v1[0]?["coord.clothes.top.colors[0].gloss"] ?? double.NaN;
                 c.Check(Math.Abs(g - 0.3) < 1e-6, $"typed 30 → colors[0].gloss 0.3 ({g})");
@@ -211,7 +210,7 @@ namespace HS2Next.App
                 yield return U7Get(c, id, new[] { "coord.clothes.top.colors[0].pattern" }, v1);
                 c.Check((string)v1[0]?["coord.clothes.top.colors[0].pattern"] == pick, $"colors[0].pattern = {pick} (was {pat0})");
                 c.Check(left.Count == 0, "the pattern colour and the five layout rows appear", left.Count == 0 ? "" : "still hidden: " + string.Join(", ", left));
-                yield return U7TypeRow(c, s, id, "top.colors[0].layout#0", "150", U7EditClothes, "«幅» of set 1");
+                yield return U7TypeRow(c, s, "top.colors[0].layout#0", "150", U7EditClothes, "«幅» of set 1");
                 yield return U7Get(c, id, new[] { "coord.clothes.top.colors[0].layout" }, v1);
                 var lay = v1[0]?["coord.clothes.top.colors[0].layout"] as JArray;
                 c.Check(lay != null && Math.Abs((double)lay[0] - 1.5) < 1e-6, $"typed 150 → layout x stored 1.5 ({U5T(lay)})");
@@ -295,7 +294,8 @@ namespace HS2Next.App
                     c.Check(col2 != null && def2 != null && Math.Abs((double)col2[3] - (double)def2[3]) < 1e-6,
                         $"the stored alpha is the one the item change wrote (C7: the prefab default {U5T(def2)}; stored {U5T(col2)}; nothing forces it to 1)");
                     var ca2 = U7CreatorProps(kr[0], "colour", "_Color").ToList();
-                    c.Check(ca2.Count == 0 || ca2.All(t => t is JArray a && a.Count == 4 && Math.Abs((double)a[3] - 1) < 1e-6), $"alpha 1 on the creators without useColorA01 ({string.Join(" ", ca2.Select(U5T))})");
+                    if (ca2.Count == 0) c.Warn("UI7: the earlier bottom lists no colour creator with _Color: 'alpha 1 on the creators without useColorA01' judged nothing");
+                    else c.Check(ca2.All(t => t is JArray a && a.Count == 4 && Math.Abs((double)a[3] - 1) < 1e-6), $"alpha 1 on the creators without useColorA01 ({string.Join(" ", ca2.Select(U5T))})");
                 }
                 else c.Warn("UI7: BR-Chan's bottom is 241#9 already (or none): the way back was not taken");
             }
@@ -345,7 +345,7 @@ namespace HS2Next.App
                     yield return U4DragKnob(c, s.S4, row, (float)(row.Control.Value / 100.0), "the break slider");
                     yield return U7Entry(c, u, U7EditClothes, "the break drag");
                 }
-                yield return U7TypeRow(c, s, id, "top.breakRate", "40", U7EditClothes, "«破れ具合»");
+                yield return U7TypeRow(c, s, "top.breakRate", "40", U7EditClothes, "«破れ具合»");
                 yield return U7Get(c, id, new[] { "coord.clothes.top.breakRate" }, v1);
                 double b = (double?)v1[0]?["coord.clothes.top.breakRate"] ?? double.NaN;
                 c.Check(Math.Abs(b - 0.4) < 1e-6, $"40 → breakRate 0.4 ({b})");
@@ -372,7 +372,7 @@ namespace HS2Next.App
                 int opt1 = (int?)kr[0]?["facts"]?["objOpt01"] ?? 0;
                 yield return U7WaitShown(c, U7Field("top.hideOptions[0]"), true, 300, e1);
                 c.Check(opt1 > 0 && U7Vis(e1[0]), $"«オプションパーツ01を表示» shown (option parts 01: {opt1})");
-                yield return U7Toggle(c, s, id, "top.hideOptions[0]", "«オプションパーツ01を表示» off");
+                yield return U7Toggle(c, s, "top.hideOptions[0]", "«オプションパーツ01を表示» off");
                 yield return U7Get(c, id, new[] { "coord.clothes.top.hideOptions" }, v1);
                 yield return U7Kind(c, id, "top", kr);
                 var o1 = kr[0]?["objects"]?["opt1"] as JArray;
@@ -395,7 +395,7 @@ namespace HS2Next.App
                 c.Info("UI7: the top's objects in the half state before the toggle: " + U5T(obj0));
                 yield return U7OpenClothes(c, s, id, 0, ok);
                 if (!ok[0]) yield break;
-                yield return U7Toggle(c, s, id, "top.hideOptions[0]", "«オプションパーツ01を表示» on again");
+                yield return U7Toggle(c, s, "top.hideOptions[0]", "«オプションパーツ01を表示» on again");
                 yield return c.Call(new { cmd = "chara.clothes", key = id });
                 st = c.J["states"] as JArray;
                 yield return U7Kind(c, id, "top", kr);
@@ -558,7 +558,6 @@ namespace HS2Next.App
         {
             var ui = s.Ui;
             var e1 = new JObject[1];
-            var n1 = new int[1];
             var v1 = new JObject[1];
             var ok = new bool[1];
             c.Id = "UI7.16";
@@ -568,7 +567,6 @@ namespace HS2Next.App
             if (!c.Check(c.Last != null && c.Last.Ok && !string.IsNullOrEmpty(id), "ui.action add.male {path} → a new character (HERO107)", AcceptanceCtx.Short(c.Last?.ToString()))) yield break;
             yield return U5WaitBuilt(c, ui, id);
             if (!c.Check(ui.Runtime.FindChara(id)?.State == RealizationState.Built, "the male character is built")) yield break;
-            s.M = id;
             yield return U7OpenClothes(c, s, id, 0, ok);
             if (!ok[0]) yield break;
             var shown = new List<string>();
@@ -889,7 +887,7 @@ namespace HS2Next.App
         }
 
         /// <summary>Types <paramref name="text"/> into the number field of a slider row → one entry <paramref name="label"/>.</summary>
-        static IEnumerator U7TypeRow(AcceptanceCtx c, U7State s, string id, string member, string text, string label, string what)
+        static IEnumerator U7TypeRow(AcceptanceCtx c, U7State s, string member, string text, string label, string what)
         {
             var row = U7El(s, U7Field(member));
             if (!c.Check(row != null, what + " row (" + U7Field(member) + ")")) yield break;
@@ -901,7 +899,7 @@ namespace HS2Next.App
         }
 
         /// <summary>A click on a toggle row's box → one entry "Edit clothes".</summary>
-        static IEnumerator U7Toggle(AcceptanceCtx c, U7State s, string id, string member, string what)
+        static IEnumerator U7Toggle(AcceptanceCtx c, U7State s, string member, string what)
         {
             var tg = U7El(s, U7Field(member))?.Q<Toggle>("toggle");
             var n = new int[1];
@@ -1023,7 +1021,9 @@ namespace HS2Next.App
                 var e = new JObject[1];
                 yield return U7Q(c, "color-picker", e);
                 if (U7Vis(e[0])) { var cancel = U7El(s, "cancel", s.Host.Root.Q("color-picker")); yield return U4Click(c, s.S4, cancel, "the picker's cancel"); yield return c.Frames(3); }
-                yield return U7Undo(c, n);
+                var n2 = new int[1];
+                yield return U7Undo(c, n2);
+                c.Check(n2[0] >= 0 && n2[0] == n[0], $"Escape closes the picker of {member} without an entry ({n2[0] - n[0]} entries)");
             }
         }
 

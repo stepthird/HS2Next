@@ -7,7 +7,8 @@ the test plugins. A body can end in any pose, so every render check of a body is
 
 Usage (the run_tests.ps1 row RagdollCheck.player calls the first form):
     python -I Tools\\ragdoll_player_check.py --exe <path to HS2Next.exe> --project <project root> --out <dir> [--port 17869] [--timeout-min 60]
-    more options: --only A,K,F,B,M,V or check ids (default all), --port-b 17878, --port-c 17868, --measure-frames 400, --rounds 3, --baseline-exe <an older player> (RW6a against it),
+    more options: --only A,K,F,B,M,V or check ids (default all; RW5 runs with RL4, RW10 with RW9), --port-b 17878, --port-c 17868, --measure-frames 400, --rounds 3, --baseline-exe <an older player> (RW6a against it),
+                  --shader-digest (print the digest RD13 compares, of the tree under --project, and exit),
                   --baseline-report <a build report> (RD13 against it), --gfx d3d11 | d3d12, --min-free-gb 8, --ram-wait-min 10, --ready-timeout-min 12
     -I ignores PYTHONUTF8, so the script sets its own stdout/stderr to UTF-8.
 
@@ -22,10 +23,14 @@ Sessions (one player at a time):
      RK1     scene.step runs from one state in a fresh world, 4 in a process, a run with the push a step later, 2 processes: hashes equal
   F  windowed, the test plugins, --port-c, four times, each one reading:
      FIRST   the first renders after a build, the view's camera off from before the build: a half-float target and the capture path, with a body and without. A number, not a verdict
-  B  windowed 1920 x 1080, -noUi, the test plugins, --port-b, the frame cap off, illusion.hs2#10, BR-Chan and HERO107: RW1-RW4, RW6-RW12, RD6 (spec 17.3)
+  B  windowed 1920 x 1080, -noUi, the test plugins, --port-b, the frame cap off, illusion.hs2#10, BR-Chan and HERO107: RW1-RW4, RW6-RW12, RD6 (spec 17.3);
+     RW7 reads the heap only (INFO since Phase 7.4a: a release player has no allocation counter). RW7c, run only when --only names it (the row
+     AllocCheck.devplayer, Tools/alloc_player_check.py, on a development player): Tests/ProbeKit's counter on the main thread - a live control,
+     RagdollPart.Tick with every body woken 0 allocations over 1,000 frames (the smallest of three windows), and real frames with a body running
+     at most the median without one, the control of 10 arrays a frame seen in both
   M  the same on the 50 maps: RL4, RW5, then OBST: items #400 and #906 as obstacles
   V  the same: RV6 on BR-Chan and HERO107, a limp fall and a body knocked down, in the view and in a puddle's mirror, in memory
-  No player: RV8 (a search of the new files), RD13 (the build's report).
+  No player: RV8 (a search of the new files), RD13 (the build's report; the shader set and Shaders by a content digest, no git).
 
 Outputs:
   <out>\\ragdoll_player_report.txt  first and last line "SUMMARY: N PASS, M FAIL", second line "WARN: K (ids)", then one line per check
@@ -49,6 +54,7 @@ import threading
 import time
 import traceback
 import zipfile
+import hashlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)        # python -I does not add the script's folder
@@ -72,8 +78,22 @@ RL4_REACH = 1.0          # a part's lowest point within this of the surface unde
 RL4_UNDER = 0.05         # what a contact may sink under the room's floor
 RL4_DROP, RL4_STEPS = 4.0, 180
 CUBE, NO_MESH_ITEM = "illusion.hs2#400", "illusion.hs2#906"
-BASE_PROGRAMS, BASE_COMMIT = 17882, "97604f05"     # the shader programs of the last build before this phase, and that commit
+# Re-based in 73f (2026-11-12, the lead's ruling): 97604f05 / 17882 -> 755738a8 / 17902; the +20 programs are Shaders/Hidden_HS2MosaicWide.shader's
+# new passes (the wide mosaic follows what is visible), the variant set unchanged (153 shaders, 428 variants).
+# Re-based in 7.3a (2026-11-13, the lead, after the integrator read the build): 755738a8 -> 772d8daf, the count unchanged at 17902; the tear mark
+# _HS2_TEAR is a dynamic_branch_local keyword in the 21 garment shaders and the wet film (form B adds no program), 153 shaders, 428 variants.
+# Re-based after the code review of 7.3a (2026-11-15, the lead): 772d8daf / 17902 -> 1b411119 / 19438; the +1536 programs are the four emission
+# combinations of URP/Lit that the shader set lists for the fallback (an item's emission in the player), 153 shaders, 431 variants.
+# Re-based on 2026-11-17 (the lead): 1b411119 -> 19e8b81d, the count unchanged at 19438; the wide pass's hidden shader draws its member masks with
+# UNITY_MATRIX_VP (one global matrix less, no program more or less), 153 shaders, 431 variants.
+BASE_PROGRAMS, BASE_COMMIT = 19438, "19e8b81d"     # the shader programs of the last build that changed the shaders, and that commit
 SHADER_SET = "Assets/HS2Next/Resources/HS2NextShaders.shadervariants"
+SHADER_DIR = "Assets/HS2Next/Shaders"
+# Since Phase 7.4a (M2): RD13 compares the shader set and the shader folder by their content digest (shader_digest) instead of a git diff
+# against BASE_COMMIT, so it works in a tree without the development history (the exported tree, whose export rewrites comments only).
+# The digest of BASE_COMMIT's files (339: the set and Shaders without its README.md; the exported tree gives the same digest, its comment
+# rewrite left out); re-based together with BASE_PROGRAMS (`python -I Tools/ragdoll_player_check.py --shader-digest` prints the tree's).
+BASE_SHADER_DIGEST, BASE_SHADER_FILES = "3d7ea1145ed1d6d747ac01c48e40db27c90771b449d1119634f89c44cc3ea5e8", 339
 RV_W, RV_H, RV_MOMENTS, RV_LIMP_FRAMES, RV_ACTIVE_FRAMES, RV_VIEW = 960, 540, 36, 2, 8, 10.0
 RV_DISTANCES = (10.0, 7.0, 5.0)   # the view's distances in order, each with the nine directions (the lead, fixed before the acceptance run's data)
 RV_MASK_MIN = 1000       # the member's pixels at 960 x 540 under which a moment has judged nothing (WV6M's lesson)
@@ -81,7 +101,7 @@ RV_LEAST_JUDGED = 30     # a walk with fewer judged moments in the view fails (R
 RV_LEAST_MIRROR = 6      # a walk with fewer judged moments in the mirror fails
 RV_BODY_MIRROR_MIN = 1000
 FIRST_CHARACTER_MIN = 2000
-RK1_PUSH, RK1_STEPS, RK1_CHUNK = 60, 180, 20
+RK1_PUSH, RK1_STEPS = 60, 180
 
 
 def bad_reply(r):
@@ -162,6 +182,16 @@ def start(C, kind, deadline):
             raise SetupError("not ready after %.0f s" % (time.time() - t0))
         time.sleep(0.5)
     ready = time.time() - t0
+    pid_seen = None
+    for _ in range(20):
+        try:
+            with open(ep, encoding="utf-8") as f:
+                pid_seen = json.load(f).get("pid")
+            break
+        except (OSError, ValueError):
+            time.sleep(0.25)
+    if pid_seen != C.pid:
+        raise SetupError("endpoint.json names PID %s, the started player is PID %s" % (pid_seen, C.pid))
     with open(os.path.join(C.project, "Tools", "targets.json"), encoding="utf-8") as f:
         C.targets = json.load(f)
     p = C.call({"cmd": "ping"})
@@ -311,6 +341,8 @@ def trip(C):
         C.R.add("TRIP", "FAIL", "the bodies did not settle: %s, %s steps; %s" % (took, took2, bad_reply(status(C))))
         return
     at_a, at_b = parts(C, a), parts(C, b)
+    # b's last rest: no step runs between this read and the push, so its buffer holds this moment
+    live_b = body(C, b)
     p0 = save(C, "trip0")
     _, man0, blocks0, world0 = blocks_of(p0)
     posed = [x for x in blocks0.values() if x.get("pose", {}).get("parts")]
@@ -319,6 +351,8 @@ def trip(C):
     C.call({"cmd": "ragdoll.push", "key": b, "part": "chest", "impulse": [0, 1500, 0]})
     steps(C, 12)
     moved = distance(parts(C, b)["pelvis"]["pos"], at_b["pelvis"]["pos"])
+    # a's pose in the save below: its buffer is taken again at every step while it lies slow, and no step runs between these reads and the save
+    live_a, dir_a = body(C, a), parts(C, a)
     p1 = save(C, "trip1")
     held = C.call({"cmd": "ragdollprobe.settled", "key": a})
     raw1, _, blocks1, world1 = blocks_of(p1)
@@ -348,16 +382,43 @@ def trip(C):
     ok = len(rows) == 2 and st["world"]["bodies"] == 2 and not gone.get("bodies") and all(r["awake"] is False for r in rows)
     C.R.add("TRIP", "PASS" if ok else "FAIL", "after new: %d bodies; after a load: %s, every part asleep %s" % (gone.get("bodies") or 0, json.dumps([{x: r.get(x) for x in ("state", "awake", "settled", "parts")} for r in rows]), all(r["awake"] is False for r in rows)), rows=rows)
     if len(keys) == 2:
-        now = [parts(C, k) for k in keys]
-        worst, part = 0.0, None
-        for was in (at_a, at_b):
-            near = min(now, key=lambda p: distance(p["pelvis"]["pos"], was["pelvis"]["pos"]))
-            for n, v in was.items():
-                d = distance(v["pos"], near[n]["pos"])
+        # The file keeps the parts' rotations and the hips; a load puts every part at its parent's joint point ("Rotations and the hips only").
+        # So a loaded part's centre of mass is the live one at the moment of the file's pose less the gaps the live joints had from the pelvis to that part,
+        # in full floats from ragdollprobe.body; the parts' axes are compared at the three decimals of ragdoll.parts.
+        now = [(body(C, k), parts(C, k)) for k in keys]
+        worst, part, raw, raw_part, kept, kept_part, own, own_part, turn, turn_part = 0.0, None, 0.0, None, 0.0, None, 0.0, None, 0.0, None
+        seen, matched = 0, set()
+        for was, was_dir in ((live_a, dir_a), (live_b, at_b)):
+            near, near_dir = min(now, key=lambda x: distance(x[0]["pelvis"], was["pelvis"]))
+            matched.add(id(near))
+            wp, np_ = {p["key"]: p for p in was["parts"]}, {p["key"]: p for p in near["parts"]}
+            seen += len(wp)
+            for n, v in wp.items():
+                s, q = [0.0, 0.0, 0.0], n
+                while q is not None and q in wp:
+                    s = [x + y for x, y in zip(s, wp[q]["gap"])]
+                    q = wp[q].get("parent")
+                got = np_.get(n)
+                d = distance([x - y for x, y in zip(v["pos"], s)], got["pos"]) if got else float("inf")
+                r = distance(v["pos"], got["pos"]) if got else float("inf")
+                g = distance(s, [0.0, 0.0, 0.0])
+                o = distance(got["gap"], [0.0, 0.0, 0.0]) if got else float("inf")
+                t = max(distance(was_dir[n]["forward"], near_dir[n]["forward"]), distance(was_dir[n]["up"], near_dir[n]["up"])) if n in was_dir and n in near_dir else float("inf")
                 if d > worst:
                     worst, part = d, n
+                if r > raw:
+                    raw, raw_part = r, n
+                if g > kept:
+                    kept, kept_part = g, n
+                if o > own:
+                    own, own_part = o, n
+                if t > turn:
+                    turn, turn_part = t, n
         stand = pelvis(C, keys[0])
-        C.R.add("TRIP", "PASS" if worst <= 0.02 else "FAIL", "the load shows the last rest: worst part %s %.3f units from it, bar 0.02 (three decimals of ragdoll.parts); both bodies, the fall's too; pelvis now at y %.3f" % (part, worst, stand[1]))
+        ok = seen == 32 and len(matched) == 2 and worst <= 0.001 and own <= 0.001 and turn <= 0.002
+        C.R.add("TRIP", "PASS" if ok else "FAIL", "the load shows the last rest, both bodies (%d parts, two loaded bodies matched %s), the fall's too: the worst part %s %.5f units from its live place less the live joints' gaps up to the pelvis (bar 0.001); "
+                "the loaded joints' worst gap %s %.5f (bar 0.001); the parts' axes at most %s %.4f apart (bar 0.002, three decimals on both sides); printed: the live gaps the file does not keep reach %.4f at %s, "
+                "the plain distance from the live place %.4f at %s; pelvis now at y %.3f" % (seen, len(matched) == 2, part, worst, own_part, own, turn_part, turn, kept, kept_part, raw, raw_part, stand[1]))
     p2 = save(C, "trip2")
     raw2, _, blocks2, world2 = blocks_of(p2)
     same_blocks = json.dumps(blocks1, sort_keys=True) == json.dumps(blocks2, sort_keys=True)
@@ -598,7 +659,7 @@ def four(C):
 
 
 def rw2(C):
-    keys = four(C)
+    keys = C.keys4 = C.keys4 or four(C)
     pause(C)
     C.frames(3)
     for k in keys:
@@ -691,7 +752,7 @@ def rw4(C):
         rows.append("%s after chara.change %s (world %s, one body kept %s)" % (name, v, one["worldHandle"], status(C)["world"]["bodies"] == 1))
         release_all(C)
         C.frames(2)
-    C.R.add("RW4", within("RW4", worst, BAR["RW4"]), "; ".join(rows) + ". Bar 10")
+    C.R.add("RW4", within(worst, BAR["RW4"]), "; ".join(rows) + ". Bar 10")
 
 
 def rw7(C):
@@ -724,16 +785,76 @@ def rw7(C):
     C.frames(C.a.measure_frames * 3)
     g3 = C.call({"cmd": "ragdollprobe.gc"})
     with_body, without = g1["gen0"] - g0["gen0"], g3["gen0"] - g2["gen0"]
-    v = ("PASS" if per <= BAR["RW7"] and with_body <= without else "WARN") if clean and good else "FAIL"
-    C.R.add("RW7", v, ("" if clean else "NOT READ: every try had a collection; ") + ("" if good else "the control did not show; ") + "the same time doing nothing grows %.2f MB a second on this player, source unknown; ticks: the heap moved" % (r["baseBytes"] / 1048576.0 / max(r["baseMs"] / 1000.0, 1e-6)) + " %d B over %d frames in %.0f ms, the same time doing nothing %d B: %.1f B a frame beyond it; a %d-byte array a frame in %.0f ms moves it %d B; %d tries, the read one with no collection %s; real frames: %d collections over %d with a body, %d over %d with none. Bars 256 B, no collection beyond the base"
+    # INFO since Phase 7.4a (the lead's ruling): the heap cannot show a few hundred bytes a frame in a player; the allocations are judged by
+    # RW7c on Tests/ProbeKit's counter in a development player (the row AllocCheck.devplayer)
+    C.R.add("RW7", "INFO", "the heap form, no verdict: the allocations are judged in a development player by RW7c (AllocCheck.devplayer). Would read: %s; " % (
+        ("PASS" if per <= BAR["RW7"] and with_body <= without else "WARN") if clean and good else "FAIL") +
+            ("" if clean else "NOT READ: every try had a collection; ") + ("" if good else "the control did not show; ") + "the same time doing nothing grows %.2f MB a second on this player, source unknown; ticks: the heap moved" % (r["baseBytes"] / 1048576.0 / max(r["baseMs"] / 1000.0, 1e-6)) + " %d B over %d frames in %.0f ms, the same time doing nothing %d B: %.1f B a frame beyond it; a %d-byte array a frame in %.0f ms moves it %d B; %d tries, the read one with no collection %s; real frames: %d collections over %d with a body, %d over %d with none. Bars 256 B, no collection beyond the base"
             % (r["bytes"], r["frames"], r["ms"], r["baseBytes"], per, r["controlSize"], r["controlMs"], r["controlBytes"], len(tries), clean, with_body, g1["frame"] - g0["frame"], without, g3["frame"] - g2["frame"]), tries=tries)
+
+
+
+def frames_counted(C, cmd, n, control=0):
+    """Tests/ProbeKit's frame meter over n real frames: start (with a control of n 16-byte arrays a frame), the frames, read."""
+    C.call({"cmd": cmd, "op": "start", "capacity": n + 50, "control": control})
+    C.frames(n)
+    return C.call({"cmd": cmd, "op": "read"})
+
+
+def control_seen(base, plus, control=10):
+    """A frame meter's control shows: both readings have frames and the +control reading's median is the base's plus the control."""
+    return base.get("frames", 0) > 2 and plus.get("frames", 0) > 2 and base.get("median", -1) >= 0 and plus.get("median", -1) >= base.get("median", -1) + control
+
+
+def counted_text(x):
+    return "%s/%s (control %s, %s)" % (x.get("allocations"), x.get("steps"), x.get("control"), "live" if x.get("live") else "NOT live")
+
+
+def frames_text(x):
+    return "median %s (least %s, most %s) over %s frames" % (x.get("median"), x.get("least"), x.get("most"), x.get("frames"))
+
+
+def rw7c(C):
+    """RW7 counted (Phase 7.4a, the lead's ruling): in a development player, Tests/ProbeKit's allocation counter of the main thread."""
+    if not getattr(C, "key_a", None):
+        two(C)
+    a = C.key_a
+    release_all(C)
+    C.frames(30)
+    pause(C)
+    none = C.call({"cmd": "ragdollprobe.allocs", "steps": 1000}, timeout=300)
+    pause(C, False)
+    n = C.a.measure_frames
+    f0, f0c = frames_counted(C, "ragdollprobe.allocframes", n), frames_counted(C, "ragdollprobe.allocframes", n, 10)
+    pause(C)
+    build(C, a)
+    C.frames(5)
+    ticked = C.call({"cmd": "ragdollprobe.allocs", "steps": 1000}, timeout=300)
+    pause(C, False)
+    C.call({"cmd": "ragdoll.set", "key": a, "preset": "puppet"})
+    idle(C, a)
+    C.frames(30)
+    f1, f1c = frames_counted(C, "ragdollprobe.allocframes", n), frames_counted(C, "ragdollprobe.allocframes", n, 10)
+    bodies = status(C)["world"]["bodies"]
+    release_all(C)
+    C.frames(30)
+    t = ticked.get("ticks") or {}
+    live = bool(t.get("live")) and bool((none.get("idle") or {}).get("live"))
+    seen = control_seen(f0, f0c) and control_seen(f1, f1c)
+    ok = live and seen and t.get("allocations") == 0 and bodies >= 1 and f1["median"] <= f0["median"]
+    head = "" if live else "NOT READ: the control did not show (a release player has no allocation counter: a development player is needed, AllocCheck.devplayer); "
+    C.R.add("RW7c", "PASS" if ok else "FAIL", head + "the main thread's allocations counted (Tests/ProbeKit, development build %s): RagdollPart.Tick with every body woken %s (windows %s); "
+            "no world: steps doing nothing %s, the part's Apply + Tick + LateApply %s; real frames: without a body %s, with 10 arrays a frame %s; with %d body running %s, with 10 arrays a frame %s; "
+            "the control of the frames seen %s. Bars 0 allocations a tick, a body's frames at most the median without one"
+            % (ticked.get("debugBuild"), counted_text(t), t.get("windows"), counted_text(none.get("nothing") or {}), counted_text(none.get("idle") or {}), frames_text(f0), frames_text(f0c),
+               bodies, frames_text(f1), frames_text(f1c), seen), none=none, ticked=ticked, frames={"noBody": f0, "noBodyControl": f0c, "body": f1, "bodyControl": f1c})
 
 
 def rw8(C):
     r = C.call({"cmd": "ragdollprobe.fx", "steps": 300}, timeout=60)
     x = r["both"]
     ok = r["droplets"] >= 2940 and r["splats"] >= 400
-    C.R.add("RW8", within("RW8", x["median"], BAR["RW8"]) if ok else "FAIL", "at least %d droplets, %d splats: step median %.4f ms, mesh median %.4f; both median %.4f, p95 %.4f, max %.4f. Bar 0.5" % (r["droplets"], r["splats"], r["step"]["median"], r["mesh"]["median"], x["median"], x["p95"], x["max"]), raw=r)
+    C.R.add("RW8", within(x["median"], BAR["RW8"]) if ok else "FAIL", "at least %d droplets, %d splats: step median %.4f ms, mesh median %.4f; both median %.4f, p95 %.4f, max %.4f. Bar 0.5" % (r["droplets"], r["splats"], r["step"]["median"], r["mesh"]["median"], x["median"], x["p95"], x["max"]), raw=r)
 
 
 def rw9_10(C):
@@ -743,10 +864,10 @@ def rw9_10(C):
     C.frames(5)
     r = C.call({"cmd": "ragdollprobe.pick", "key": a, "n": 2000}, timeout=60)
     ok = r["hit"] >= 200
-    C.R.add("RW10", within("RW10", r["median"], BAR["RW10"]) if ok else "FAIL", "RagdollWorld.Pick, %d rays, %d hit: median %.4f ms, p95 %.4f, max %.4f. Bar 0.1" % (r["n"], r["hit"], r["median"], r["p95"], r["max"]), raw=r)
+    C.R.add("RW10", within(r["median"], BAR["RW10"]) if ok else "FAIL", "RagdollWorld.Pick, %d rays, %d hit: median %.4f ms, p95 %.4f, max %.4f. Bar 0.1" % (r["n"], r["hit"], r["median"], r["p95"], r["max"]), raw=r)
     r = C.call({"cmd": "ragdollprobe.bullet", "key": a, "n": 300}, timeout=60)
     ok = r["hit"] >= r["n"] * 0.9
-    C.R.add("RW9", within("RW9", r["median"], BAR["RW9"]) if ok else "FAIL", "a bullet through a body, %d shots, %d hit, %d blows, %d droplets at the end: median %.4f ms, p95 %.4f, max %.4f, first %.4f. Bar 0.2" % (r["n"], r["hit"], r["blows"], r["droplets"], r["median"], r["p95"], r["max"], r["first"]), raw=r)
+    C.R.add("RW9", within(r["median"], BAR["RW9"]) if ok else "FAIL", "a bullet through a body, %d shots, %d hit, %d blows, %d droplets at the end: median %.4f ms, p95 %.4f, max %.4f, first %.4f. Bar 0.2" % (r["n"], r["hit"], r["blows"], r["droplets"], r["median"], r["p95"], r["max"], r["first"]), raw=r)
     release_all(C)
     C.frames(3)
     pause(C, False)
@@ -839,10 +960,13 @@ def run_b(C):
     if C.a.want("RD6") or C.a.want("B"):
         guard(C, "RD6", rd6)
     new_map(C, no=HOME_MAP)
+    if C.a.counted_only:
+        guard(C, "RW7c", rw7c)       # the development player's counted RW7 alone (AllocCheck.devplayer)
+        return
     guard(C, "RW6", rw6)
-    for cid, fn in (("RW11", rw11), ("RW1", rw1), ("RW2", rw2), ("RW3", rw3), ("RW4", rw4), ("RW7", rw7), ("RW8", rw8), ("RW9", rw9_10), ("RW12", rw12)):
-        if C.a.want(cid) or C.a.want("B"):
-            guard(C, cid, fn)
+    for ids, fn in ((("RW11",), rw11), (("RW1",), rw1), (("RW2",), rw2), (("RW3",), rw3), (("RW4",), rw4), (("RW7",), rw7), (("RW8",), rw8), (("RW9", "RW10"), rw9_10), (("RW12",), rw12)):
+        if C.a.want("B") or any(C.a.want(i) for i in ids):
+            guard(C, ids[0], fn)
 
 
 # ---------------------------------------------------------------- session M: the 50 maps
@@ -981,9 +1105,9 @@ def obst(C):
 
 def run_m(C):
     C.call({"cmd": "wetprobe.frames", "vsync": 0, "fps": -1})
-    for cid, fn in (("RL4", rl4), ("OBST", obst)):
-        if C.a.want(cid) or C.a.want("M"):
-            guard(C, cid, fn)
+    for ids, fn in ((("RL4", "RW5"), rl4), (("OBST",), obst)):
+        if C.a.want("M") or any(C.a.want(i) for i in ids):
+            guard(C, ids[0], fn)
 
 
 # ---------------------------------------------------------------- session V: RV6
@@ -1246,6 +1370,65 @@ def rv8(a, R):
     R.add("RV8", "PASS" if ok else "FAIL", "%d new files searched: what reads a setting, an argument or a variable: %s; lines naming the rule's classes (read by hand): %s; the blood option: %d lines, outside the effects and the panel %s" % (len(files), hits or "none", rule or "none", len(reads), outside or "none"), reads=reads)
 
 
+def strip_c_comments(text):
+    """A shader source without its comments (// to the end of the line, /* ... */; string literals kept), each line's trailing
+    white space removed, line ends as LF: what the export's comment rewrite leaves alone."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            j = i + 1
+            while j < n and text[j] != '"' and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            seg = text[i:n if j < 0 else j + 2]
+            out.append("\n" * seg.count("\n"))      # line-preserving, as the export
+            i = n if j < 0 else j + 2
+        else:
+            out.append(ch)
+            i += 1
+    return "\n".join(l.rstrip() for l in "".join(out).replace("\r\n", "\n").replace("\r", "\n").split("\n"))
+
+
+def shader_digest(project):
+    """(sha256 hex, file count) of the shader set and every file under Assets/HS2Next/Shaders except Markdown: shader sources
+    (.shader, .hlsl, .cginc, .compute) without comments, every other file (.meta, the set) as bytes with LF line ends; in
+    ordinal order of the '/' paths relative to the project."""
+    files = [SHADER_SET]
+    root = os.path.join(project, *SHADER_DIR.split("/"))
+    for d, _, names in os.walk(root):
+        for nm in names:
+            rel = os.path.relpath(os.path.join(d, nm), project).replace(os.sep, "/")
+            if not rel.lower().endswith(".md"):
+                files.append(rel)
+    h = hashlib.sha256()
+    for rel in sorted(files):
+        with open(os.path.join(project, *rel.split("/")), "rb") as f:
+            data = f.read()
+        if os.path.splitext(rel)[1].lower() in (".shader", ".hlsl", ".cginc", ".compute"):
+            data = strip_c_comments(data.decode("utf-8-sig")).encode("utf-8")
+        else:
+            data = data.replace(b"\r\n", b"\n")
+        h.update(rel.encode("utf-8") + b"\0" + hashlib.sha256(data).digest())
+    return h.hexdigest(), len(files)
+
+
+def shader_digest_selftest():
+    """The comment stripper on made-up input: comments and trailing blanks do not count, code and strings do."""
+    a = 'Shader "X" {\r\n  // one\r\n  float a = 1; /* two\r\n three */ float b = 2;   \r\n  Tag "//kept" \r\n}'
+    same = 'Shader "X" {\n  // other words\n  float a = 1; /* changed\n text */ float b = 2;\n  Tag "//kept"\n}'
+    code = 'Shader "X" {\n  // one\n  float a = 3; /* two\n three */ float b = 2;\n  Tag "//kept"\n}'
+    text = 'Shader "X" {\n  // one\n  float a = 1; /* two\n three */ float b = 2;\n  Tag "//gone"\n}'
+    sa = strip_c_comments(a)
+    return sa == strip_c_comments(same) and sa != strip_c_comments(code) and sa != strip_c_comments(text) and sa.count("\n") == a.count("\n")
+
+
 def rd13(a, R):
     exe_dir = os.path.dirname(a.exe)
     report = os.path.join(os.path.dirname(exe_dir), os.path.basename(exe_dir) + ".build_report.txt")
@@ -1261,11 +1444,14 @@ def rd13(a, R):
         with open(a.baseline_report, encoding="utf-8", errors="replace") as f:
             b = re.search(r"shader programs: \d+ after built-in stripping -> (\d+) after scriptable", f.read())
         base = int(b.group(1)) if b else base
-    p = subprocess.run(["git", "-C", a.project, "diff", "--stat", BASE_COMMIT, "--", SHADER_SET, "Assets/HS2Next/Shaders"], capture_output=True, timeout=120, creationflags=CREATE_NO_WINDOW)
-    diff = p.stdout.decode("utf-8", "replace").strip()
+    digest, nfiles = shader_digest(a.project)
+    selftest = shader_digest_selftest()
     programs = int(m.group(1)) if m else None
-    ok = programs == base and "unchanged" in set_line and not diff and p.returncode == 0
-    R.add("RD13", "PASS" if ok else "FAIL", "the build's report: %d programs against %d; %s; git diff of the set and of Shaders against %s: %s" % (programs or 0, base, set_line[:110], BASE_COMMIT, diff or "none"))
+    same = digest == BASE_SHADER_DIGEST and nfiles == BASE_SHADER_FILES
+    ok = programs == base and "unchanged" in set_line and same and selftest
+    R.add("RD13", "PASS" if ok else "FAIL", "the build's report: %d programs against %d; %s; the set and Shaders (%d files, comments and line ends left out) %s the digest of %s (%s, %d files)%s"
+          % (programs or 0, base, set_line[:110], nfiles, "equal" if same else "DIFFER from", BASE_COMMIT, BASE_SHADER_DIGEST[:16], BASE_SHADER_FILES,
+             "" if selftest else "; the digest's self-test FAILED"), digest=digest, files=nfiles)
 
 
 # ---------------------------------------------------------------- main
@@ -1284,10 +1470,12 @@ def write_reports(a, R, exit_code, started):
         json.dump({"started": started, "exe": a.exe, "exitCode": exit_code, "summary": summary, "checks": R.items}, f, ensure_ascii=False, indent=1, default=str)
 
 
-def frames_of(a, R, exe, label, port, deadline):
-    """RW6a: the frame of a scene with no body on an older player, the test plugin of frames only (Tests\\WetProbe's FramesOnly build)."""
+def frames_of(a, R, exe, label, port, deadline, live):
+    """RW6a: the frame of a scene with no body on an older player, the test plugin of frames only (Tests\\WetProbe's FramesOnly build).
+    The session is in `live` while it runs, so the watchdog and the game gate can stop it."""
     from wet_player_check import build_probe
     C = Session(a, R, "O" + label, port, exe)
+    live.append(C)
     try:
         C.a.plugins = build_probe(a, C.out, True)
         start(C, "B", deadline)
@@ -1300,6 +1488,8 @@ def frames_of(a, R, exe, label, port, deadline):
         return rows
     finally:
         kill(C)
+        if C in live:
+            live.remove(C)
 
 
 def main(argv):
@@ -1308,6 +1498,14 @@ def main(argv):
             s.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
+    if "--shader-digest" in argv:
+        dp = argparse.ArgumentParser()
+        dp.add_argument("--shader-digest", action="store_true")
+        dp.add_argument("--project", default=os.path.dirname(HERE))
+        da = dp.parse_args(argv)
+        d, nf = shader_digest(os.path.abspath(da.project))
+        print("%s %d files (self-test %s)" % (d, nf, "PASS" if shader_digest_selftest() else "FAIL"))
+        return 0
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", required=True)
     ap.add_argument("--project", required=True)
@@ -1330,6 +1528,7 @@ def main(argv):
     only = set(x.strip().upper() for x in a.only.split(",") if x.strip())
     a.want = lambda c: not only or c.upper() in only
     a.session_on = lambda letter, ids: not only or letter in only or bool(only & set(i.upper() for i in ids))
+    a.counted_only = bool(only) and only <= {"RW7C"}     # RW7c runs only when named (it needs a development player)
     a.rk1 = []
     os.makedirs(a.out, exist_ok=True)
     started = utc_now()
@@ -1350,6 +1549,7 @@ def main(argv):
         stop_all("timed out after %.1f min (--timeout-min); the started player was killed" % a.timeout_min)
 
     def gate_poll():
+        nonlocal exit_code
         while not stop_gate.wait(30):
             try:
                 games = running_games()
@@ -1357,6 +1557,8 @@ def main(argv):
                 continue
             if games:
                 gated[0] = True
+                exit_code = 3   # every later session and baseline player is skipped
+                R.add("GATE", "WARN", "the game gate: %s started during the run; later sessions skipped" % ", ".join(games))
                 stop_all("aborted by the game gate (%s)" % ", ".join(games))
                 return
 
@@ -1367,6 +1569,12 @@ def main(argv):
 
     def session(letter, port, kind, body_):
         nonlocal exit_code
+        if gated[0]:
+            return
+        if time.time() >= deadline:
+            R.add("SETUP" + letter, "FAIL", "session %s not started: past --timeout-min" % letter)
+            exit_code = exit_code or 2
+            return
         C = Session(a, R, letter, port)
         C.keys4 = []
         live.append(C)
@@ -1390,6 +1598,17 @@ def main(argv):
             except Exception as e:
                 R.add("LOG" + letter, "WARN", "player.log not read: %s" % e)
             live.remove(C)
+
+    def baseline(label):
+        """The baseline player's frames, or None when it does not start or stops: RW6a FAIL with the reason, and the sessions go on."""
+        try:
+            return frames_of(a, R, os.path.abspath(a.baseline_exe), label, a.port_b, deadline, live)
+        except Exception as e:
+            if gated[0]:
+                R.add("GATE", "WARN", str(e))
+            else:
+                R.add("RW6a", "FAIL", "the baseline player (%s, run %s) did not give its frames: %s: %s" % (a.baseline_exe, label, type(e).__name__, e))
+            return None
 
     try:
         gate_warning = game_processes()[1]
@@ -1426,15 +1645,15 @@ def main(argv):
         if exit_code == 0 and a.session_on("F", ["FIRST"]):
             for i, (mode, with_body) in enumerate((("half", True), ("half", False), ("capture", True), ("capture", False))):
                 session("F%d" % (i + 1), a.port_c, "B", run_first(mode, with_body))
-        old1 = []
+        old1 = None
         if exit_code == 0 and a.baseline_exe:
-            old1 = frames_of(a, R, os.path.abspath(a.baseline_exe), "1", a.port_b, deadline)
-        if exit_code == 0 and a.session_on("B", ["RD6", "RW1", "RW2", "RW3", "RW4", "RW6", "RW7", "RW8", "RW9", "RW10", "RW11", "RW12"]):
+            old1 = baseline("1")
+        if exit_code == 0 and a.session_on("B", ["RD6", "RW1", "RW2", "RW3", "RW4", "RW6", "RW7", "RW7C", "RW8", "RW9", "RW10", "RW11", "RW12"]):
             session("B", a.port_b, "B", run_b)
         if exit_code == 0 and a.baseline_exe:
-            old2 = frames_of(a, R, os.path.abspath(a.baseline_exe), "2", a.port_b, deadline)
+            old2 = baseline("2") if old1 is not None else None
             rounds = next((x["data"]["rounds"] for x in R.items if x["id"] == "RW6f"), None)
-            if rounds:
+            if rounds and old1 is not None and old2 is not None:
                 before = statistics.median(old1 + old2)
                 d = statistics.median(rounds) - before
                 R.add("RW6a", "PASS" if d <= BAR["RW6a"] else "WARN", "no body, the frame: this player %.3f ms (%s), the last build %.3f ms (before %s, after %s): %+.3f. Bar 0.05" % (statistics.median(rounds), rounds, before, old1, old2, d))

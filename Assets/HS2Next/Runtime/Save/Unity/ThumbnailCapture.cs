@@ -7,7 +7,8 @@
 // character at the origin facing +Z) with HS2's 23° field of view narrowed to the 504 × 704 centre
 // crop of its 1280 × 720 render (22.502°), a solid sRGB 128 grey background, a new scene's chara light
 // (white directional light under the camera, intensity 1, shadows) and ambient colours, no map.
-// Screen effects are not applied yet (Phase 3.1 brings the effect stack). Scene thumbnails take the
+// Scene thumbnails show the view's screen effects (ThumbnailSettings.Configure applies its ViewSetup
+// 4.12); isolated captures take no scene volume (below). Scene thumbnails take the
 // current view's pose and vertical field of view (the image is the centre crop of that view). Posing
 // the character (Studio defaults: no animation, default expression, eyes and neck forward) is the
 // caller's business. CaptureTexture returns the RGB24 texture the PNG is encoded from (previews). Both renders run under
@@ -167,6 +168,8 @@ namespace HS2Next.Save
             GameObject camGo = null;
             RenderTexture rt = null;
             Texture2D tex = null;
+            RenderTexture prevActive = null;
+            bool activeSet = false;
             try
             {
                 if (s.Pipeline != null)
@@ -230,8 +233,9 @@ namespace HS2Next.Save
                     cam.Render();
                     cam.Render();
                 }
-                var prevActive = RenderTexture.active;
+                prevActive = RenderTexture.active;
                 RenderTexture.active = rt;
+                activeSet = true;
                 tex = new Texture2D(Width, Height, TextureFormat.RGB24, false);
                 tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
                 tex.Apply();
@@ -244,6 +248,7 @@ namespace HS2Next.Save
             finally
             {
                 if (tex != null) Object.DestroyImmediate(tex);
+                if (activeSet) RenderTexture.active = prevActive;   // never left on the capture RT destroyed below
                 if (rt != null) Object.DestroyImmediate(rt);
                 if (camGo != null) Object.DestroyImmediate(camGo);
                 RenderSettings.ambientMode = prevAmbientMode;

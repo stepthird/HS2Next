@@ -21,8 +21,6 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>Rebuilds that ran for plugins' requests (across rebuilds).</summary>
         public int PluginRebuilds { get; private set; }
-        /// <summary>The plugins whose requests the last such rebuild ran for, or null.</summary>
-        public string LastPluginRebuild { get; private set; }
 
         /// <summary>True while a plugin's rebuild request waits for the next flush point.</summary>
         public bool PluginRebuildPending => pluginRebuilds.Count > 0;
@@ -44,11 +42,9 @@ namespace HS2Next.Scenes.Runtime
         bool TakePluginRebuild()
         {
             if (pluginRebuilds.Count == 0) return false;
-            string who = string.Join(", ", pluginRebuilds);
             pluginRebuilds.Clear();
             if (State != RealizationState.Built) return false;
             PluginRebuilds++;
-            LastPluginRebuild = who;
             Runtime.RebuildContent(this);
             return true;
         }

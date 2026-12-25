@@ -13,6 +13,8 @@
 // the bone by not writing, so a restore would take its output off for good. A swing chain writes position and rotation and takes them back
 // to rest only when both still hold its write: on a chain bone the restore covers both channels, whichever channel is driven. IK finds its own
 // write by the bits, and the rotation setter may store other last bits than it is given: a restore that gives IK's value back tells IK what the bone holds.
+// The neck look finds its own write by the bits too: a restore that gives the look's value back tells the look what the bone holds (as the ragdoll's set
+// does), else on a pose nothing else writes it takes its own output for a new input (a constraint on cf_J_Neck: 7.05 degrees from the twin, CO20).
 using System;
 using System.Collections.Generic;
 using HS2Next.Motion.Face;
@@ -224,16 +226,17 @@ namespace HS2Next.Motion.AdvancedPose
         {
             if (!Applied) return;
             bool probing = motion && motion.Probing;
+            var neck = motion ? motion.Get<NeckLookStage>() : null;
             for (int i = 0; i < entries.Count; i++)
             {
                 var e = entries[i];
-                RestoreEntry(e);
+                RestoreEntry(e, neck);
                 if (!probing) e.Written = DrivenChannels.None;
             }
             if (!probing) Applied = false;
         }
 
-        static void RestoreEntry(DrivenBone e)
+        static void RestoreEntry(DrivenBone e, NeckLookStage neck)
         {
             var t = e.Bone;
             if (!t || e.Written == DrivenChannels.None) return;
@@ -243,6 +246,7 @@ namespace HS2Next.Motion.AdvancedPose
             {
                 t.localRotation = e.BaseRot;
                 e.Ik?.Relatch(e.IkSlot, e.BaseRot);
+                RelatchNeck(neck, t, e.BaseRot);
             }
             if ((e.Written & DrivenChannels.Scale) != 0)
             {
@@ -250,6 +254,20 @@ namespace HS2Next.Motion.AdvancedPose
                 if (Near(ls, e.EScale) || Near(ls, e.WScale)) t.localScale = e.BaseScale;
                 // the face stage writes the width only when it changes: this write would otherwise stand
                 if (e.WidthStage != null) e.WidthStage.InvalidateMouthWidth();
+            }
+        }
+
+        /// <summary>Where a restore gave a neck-look bone back what the look left, the look is told what the bone holds (this set and the
+        /// corrections' restore).</summary>
+        internal static void RelatchNeck(NeckLookStage neck, Transform t, Quaternion given)
+        {
+            var bones = neck?.Bones;
+            if (bones == null) return;
+            for (int i = 0; i < bones.Length; i++)
+            {
+                var b = bones[i];
+                if (b == null || b.NeckBone != t || !b.written) continue;
+                if (LookMath.Same(given, b.lastWritten)) b.lastWritten = t.localRotation;
             }
         }
 

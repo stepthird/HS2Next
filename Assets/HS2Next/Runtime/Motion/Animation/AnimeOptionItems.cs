@@ -4,8 +4,9 @@
 //   Loading (prefab through the catalog, Animator + base/override controller, `height`, parenting pairs, scale),
 //   one-shot counter-scale, sync, visibility, release.
 // Deviations: (d) synced items get `motion` = pattern at load (AnimationOptions.SetMotionOnSyncedItemsAtLoad);
-// (e) an entry whose parent bone is missing is skipped and logged (AnimationOptions.SkipMissingOptionParents;
-// false = the game's behaviour of aborting the remaining blocks). Sync runs right after the body sample in the
+// (e) an entry whose parent bone is missing is skipped and logged, and a block none of whose entries could be placed
+// is destroyed and logged (block skipped) (AnimationOptions.SkipMissingOptionParents; false = the game's behaviour of
+// aborting the remaining blocks). Sync runs right after the body sample in the
 // same step (Play + Evaluate(0): the item shows the body's time of this frame); AnimationOptions.GameFrameDelay
 // reproduces the game's one-frame queue instead.
 using System.Collections.Generic;
@@ -30,6 +31,8 @@ namespace HS2Next.Motion.Animation
         public Animator Animator;
         /// <summary>The item's playback (null without Animator or controller).</summary>
         public AnimationDriver Driver;
+        /// <summary>The override controller built for this item (owned; destroyed on release), or null.</summary>
+        internal RuntimeAnimatorController OwnedController;
         public bool Synced;
         public bool CounterScalePending;
         /// <summary>Renderers enabled in the prefab (root and moved children).</summary>
@@ -98,11 +101,11 @@ namespace HS2Next.Motion.Animation
                 {
                     if (!string.IsNullOrEmpty(b.ControllerBundle) && !string.IsNullOrEmpty(b.ControllerAsset))
                     {
-                        var ctrl = LoadController(gd, row.Zipmod, b.ControllerBundle, b.ControllerAsset);
+                        var ctrl = LoadController(gd, row.Zipmod, b.ControllerBundle, b.ControllerAsset, bi);
                         if (ctrl && !string.IsNullOrEmpty(b.OverrideBundle) && !string.IsNullOrEmpty(b.OverrideAsset))
                         {
-                            var ov = LoadController(gd, row.Zipmod, b.OverrideBundle, b.OverrideAsset);
-                            if (ov) ctrl = CharaAnimation.BuildOverride(ctrl, ov);
+                            var ov = LoadController(gd, row.Zipmod, b.OverrideBundle, b.OverrideAsset, bi);
+                            if (ov) { ctrl = CharaAnimation.BuildOverride(ctrl, ov); it.OwnedController = ctrl; }
                         }
                         if (ctrl)
                         {
@@ -144,6 +147,14 @@ namespace HS2Next.Motion.Animation
                         it.Moved.Add((moved, parent));
                     }
                 }
+                if (!abort && it.Moved.Count == 0)
+                {
+                    Log.Add($"option {bi}: no entry could be placed, block skipped");
+                    it.Driver?.Dispose();
+                    if (it.OwnedController) DestroyObj(it.OwnedController);
+                    DestroyObj(go);
+                    continue;
+                }
                 // 5. scale
                 if (b.CounterScale) it.CounterScalePending = true;
                 else foreach (var (moved, _) in it.Moved) moved.localScale = it.RootScale;   // also for a child (quirk)
@@ -152,8 +163,12 @@ namespace HS2Next.Motion.Animation
             }
         }
 
-        static RuntimeAnimatorController LoadController(ContentCatalog gd, ZipmodInfo owner, string bundle, string asset) =>
-            gd?.LoadAssetAt<RuntimeAnimatorController>(owner, bundle, "", asset);
+        // A load that throws is logged and counts as not found (like the prefab load).
+        RuntimeAnimatorController LoadController(ContentCatalog gd, ZipmodInfo owner, string bundle, string asset, int bi)
+        {
+            try { return gd?.LoadAssetAt<RuntimeAnimatorController>(owner, bundle, "", asset); }
+            catch (System.Exception e) { Log.Add($"option {bi}: controller {bundle}/{asset} failed ({e.GetType().Name})"); return null; }
+        }
 
         /// <summary>Depth-first search by exact name, the root itself included.</summary>
         public static Transform FindDeep(Transform t, string name)
@@ -244,18 +259,13 @@ namespace HS2Next.Motion.Animation
             for (int i = 0; i < items.Count; i++) if (items[i].Root) items[i].Root.transform.localScale = items[i].RootScale;
         }
 
-        /// <summary>Female card replaced: counter-scale pending again for counter-scaled items.</summary>
-        public void RearmCounterScale()
-        {
-            for (int i = 0; i < items.Count; i++) if (items[i].Block != null && items[i].Block.CounterScale) items[i].CounterScalePending = true;
-        }
-
         /// <summary>destroys every item (root and each reparented child) and its playback.</summary>
         public void Release()
         {
             foreach (var it in items)
             {
                 it.Driver?.Dispose();
+                if (it.OwnedController) DestroyObj(it.OwnedController);
                 foreach (var (moved, _) in it.Moved) if (moved && it.Root && moved != it.Root.transform) DestroyObj(moved.gameObject);
                 if (it.Root) DestroyObj(it.Root);
             }

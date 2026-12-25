@@ -28,7 +28,7 @@ using UnityEngine.UIElements;
 
 namespace HS2Next.UI.Panels
 {
-    public sealed class PoseBrowser : VisualElement
+    public sealed class PoseBrowser : VisualElement, IDisposable
     {
         public const string PanelId = "add.pose";
 
@@ -52,6 +52,7 @@ namespace HS2Next.UI.Panels
         string view;
         Task<PoseFiles> scan;
         Task read;
+        System.Threading.CancellationTokenSource readCancel;
         PoseFiles files;
         ListIndex<PoseEntry> index;
         string folderKey, query = "";
@@ -74,9 +75,8 @@ namespace HS2Next.UI.Panels
         /// <summary>Main-thread milliseconds of the longest single fill step (index build or a batch of names).</summary>
         public double MaxStepMs { get; private set; }
         public CardGrid<PoseEntry> Grid => grid;
-        /// <summary>The thumbnail loader and the stick-figure generator of the grid (tests, ui.state).</summary>
+        /// <summary>The thumbnail loader of the grid (tests, ui.state).</summary>
         public ThumbnailLoader Loader => loader;
-        public PoseStickThumbs Stick => stick;
         /// <summary>The list view (list mode), the folder tree, the view shown (BrowserViews key or null = a folder / all).</summary>
         public MultiColumnListView List => listView;
         public FolderTree Folders => folders;
@@ -147,7 +147,6 @@ namespace HS2Next.UI.Panels
             AddColumn("file", "sort.file", 220, e => e.FileName);
             AddColumn("folder", "browser.col.folder", 220, e => e.FolderKey);
             PanelKit.EllipsizeHeaders(listView);   // a narrow sidebar cuts the column titles (ellipsis, the full title as tooltip)
-            L10n.Default.LanguageChanged += _ => { foreach (var (col, key) in columnTitles) col.title = L10n.Get(key); PanelKit.FitHeaders(listView); };
             listView.itemsChosen += _ => ctx.ShowResult(Load(SelectedEntry));
             listView.selectionChanged += _ => UpdateButtons();
             listView.RegisterCallback<KeyDownEvent>(e =>
@@ -176,9 +175,13 @@ namespace HS2Next.UI.Panels
             footer.Add(loadButton); footer.Add(saveButton); footer.Add(deleteButton); footer.Add(status);
             Add(footer);
 
-            ctx.SelectionChanged += _ => UpdateButtons();
-            Favorites.Changed += OnFavoritesChanged;
-            BrowserFiles.Deleted += OnDeleted;
+            favSeen = Favorites.Revision;
+            delSeen = BrowserFiles.DeletesDone;
+            langSeen = L10n.Default.Language;
+            // the selection, the language, the favourites and the deletes reach the browser only while it is on a panel (a
+            // hidden tab stays on it); back on a panel it catches up with what changed meanwhile
+            RegisterCallback<AttachToPanelEvent>(_ => Listen(true));
+            RegisterCallback<DetachFromPanelEvent>(_ => Listen(false));
             RegisterCallback<GeometryChangedEvent>(_ => StartScan());
             PanelKit.EveryFrame(this, Tick);
             SetListMode(false);
@@ -187,6 +190,49 @@ namespace HS2Next.UI.Panels
 
         // the list's column titles follow the UI language
         readonly List<(Column column, string key)> columnTitles = new List<(Column, string)>();
+        // what the browser last saw of the favourites, the deletes and the language (it catches up when it comes back on a panel)
+        int favSeen, delSeen;
+        string langSeen;
+
+        void Listen(bool on)
+        {
+            ctx.SelectionChanged -= OnSelection;
+            L10n.Default.LanguageChanged -= OnLanguage;
+            Favorites.Changed -= OnFavoritesChanged;
+            BrowserFiles.Deleted -= OnDeleted;
+            if (!on) return;
+            ctx.SelectionChanged += OnSelection;
+            L10n.Default.LanguageChanged += OnLanguage;
+            Favorites.Changed += OnFavoritesChanged;
+            BrowserFiles.Deleted += OnDeleted;
+            foreach (var f in BrowserFiles.DeletedSince(delSeen)) OnDeleted(f);
+            if (favSeen != Favorites.Revision) OnFavoritesChanged(null);
+            if (langSeen != L10n.Default.Language) OnLanguage(L10n.Default.Language);
+            UpdateButtons();
+        }
+
+        bool disposed;
+
+        /// <summary>The shell that built this browser is dropped (UiShell.Release): stops the header read and frees the stick
+        /// figures and the thumbnails. The events are already off when the browser left its panel.</summary>
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            readCancel?.Cancel();
+            readCancel = null;
+            stick.Dispose();
+            loader.Dispose();
+        }
+
+        void OnSelection(SelectionChangedArgs _) => UpdateButtons();
+
+        void OnLanguage(string _)
+        {
+            langSeen = L10n.Default.Language;
+            foreach (var (col, key) in columnTitles) col.title = L10n.Get(key);
+            PanelKit.FitHeaders(listView);
+        }
 
         void AddColumn(string id, string titleKey, float w, Func<PoseEntry, string> text)
         {
@@ -198,7 +244,7 @@ namespace HS2Next.UI.Panels
             {
                 var l = new Label();
                 l.AddToClassList("hs-list-cell");
-                DragController.MakeSource(l, _ => l.userData is PoseEntry e ? new ApplyPayload(e.DisplayName, NodeKind.Chara, id2 => Load(e, id2)) : null);
+                DragController.MakeSource(l, () => l.userData is PoseEntry e ? new ApplyPayload(e.DisplayName, NodeKind.Chara, id2 => Load(e, id2)) : null);
                 // a right click selects the row; its menu opens on the release
                 l.RegisterCallback<PointerDownEvent>(ev => { if (ev.button == 1 && l.userData is PoseEntry e) { SelectInList(e); ev.StopPropagation(); } });
                 l.RegisterCallback<PointerUpEvent>(ev => { if (ev.button == 1 && l.userData is PoseEntry e) { ShowMenu(e, ev.position); ev.StopPropagation(); } });
@@ -272,6 +318,7 @@ namespace HS2Next.UI.Panels
             if (done && !files.HasResults)
             {
                 readFinished = true;
+                LogProblems(files);
                 var before = new List<string>(files.Folders);
                 files.Recount();
                 // a folder of PNG poses appears once they are read; otherwise the tree keeps its expansion and selection
@@ -308,6 +355,10 @@ namespace HS2Next.UI.Panels
             scan = null;
             if (t.IsFaulted) { status.text = t.Exception?.GetBaseException().Message; return; }
             var sw = System.Diagnostics.Stopwatch.StartNew();
+            // the previous list's header read stops: its results belong to the list replaced here (not disposed: the read may
+            // still hold its token)
+            readCancel?.Cancel();
+            readCancel = null;
             files = t.Result;
             index = new ListIndex<PoseEntry>(files.Entries, e => e.SearchText);
             index.AddSort("name", (a, b) => ListSorts.CompareJa(a.DisplayName, b.DisplayName));
@@ -326,13 +377,30 @@ namespace HS2Next.UI.Panels
             if (!readFinished)
             {
                 var f = files;
-                read = Task.Run(() => f.Read());
+                var cts = readCancel = new System.Threading.CancellationTokenSource();
+                read = Task.Run(() => f.Read(cts.Token));
             }
+            else LogProblems(files);
             lastFill = scanClock.Elapsed.TotalMilliseconds;
             Refresh();
             FirstListMs = scanClock.Elapsed.TotalMilliseconds;
             if (readFinished) CompleteMs = FirstListMs;
             MaxStepMs = Math.Max(MaxStepMs, sw.Elapsed.TotalMilliseconds);
+        }
+
+        /// <summary>Logs a finished scan's problems (an unreadable index, an unlisted folder, unreadable files), the first 20.</summary>
+        static void LogProblems(PoseFiles f)
+        {
+            if (f == null) return;
+            lock (f.Problems)
+            {
+                int n = 0;
+                foreach (var p in f.Problems)
+                {
+                    if (n++ >= 20) { Debug.LogWarning("[ui] pose browser: " + (f.Problems.Count - 20) + " more problems"); break; }
+                    Debug.LogWarning("[ui] pose browser: " + p);
+                }
+            }
         }
 
         public void Refresh()
@@ -379,6 +447,7 @@ namespace HS2Next.UI.Panels
 
         void OnFavoritesChanged(string what)
         {
+            favSeen = Favorites.Revision;
             if (index == null || what != null && what != "hs2.pose" && what != "hs2next.pose") return;
             index.AddFacet("fav", e => IsFavorite(e) ? "y" : "n");   // the values changed: the facet is evaluated again
             ApplyView();
@@ -404,6 +473,7 @@ namespace HS2Next.UI.Panels
         /// (the entry that takes its place, else the one before) is selected when it was selected.</summary>
         void OnDeleted(string full)
         {
+            delSeen = BrowserFiles.DeletesDone;
             if (files == null || index == null) return;
             PoseEntry e = null;
             foreach (var x in files.Entries) if (!x.Removed && string.Equals(x.FullPath, full, StringComparison.OrdinalIgnoreCase)) { e = x; break; }

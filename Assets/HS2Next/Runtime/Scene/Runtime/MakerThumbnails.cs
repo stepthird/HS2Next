@@ -46,8 +46,6 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>Hair objects of the build; active ones at the capture (0 expected); active ones after the capture.</summary>
         public int HairObjects, HairActiveAtCapture = -1, HairActiveAfter = -1;
         public double BuildMs, PoseMs, CaptureMs, TotalMs;
-        /// <summary>Open bundles of the catalog after the build (diagnostics of long loops).</summary>
-        public int OpenBundles;
         public string Error;
         public override string ToString() =>
             $"sex {Sex}, pose {(PoseRow ?? "rest (" + PoseFallback + ")")}, limb delta {MaxLimbDeltaDeg:F1}° ({MaxLimbBone}), layer {Layer}, renderers {Renderers}, " +
@@ -82,7 +80,6 @@ namespace HS2Next.Scenes.Runtime
             finally
             {
                 info.TotalMs = total.Elapsed.TotalMilliseconds;
-                info.OpenBundles = services.Catalog.OpenBundleCount;
             }
         }
 
@@ -280,11 +277,16 @@ namespace HS2Next.Scenes.Runtime
     /// <summary>
     /// A character built off the scene from documents (thumbnails of saves and standalone imports): under a temporary holder
     /// at the origin facing +Z, by the scene builders' shared steps (stray roots moved under the character, one URP mapping).
-    /// Dispose releases what a character realization releases (render textures, owned materials and meshes, the compositing
-    /// passes) and destroys the holder.
+    /// Dispose releases what a character realization releases (the bundle owners of the build, the edit units and the motion,
+    /// render textures, owned materials and meshes, the compositing passes) and destroys the holder.
     /// </summary>
     public sealed class OffSceneChara : IDisposable
     {
+        // The bundles of the build outside the edit units' runs and the motion; the units' generations live in the editor,
+        // the motion's in CharaAnimation.
+        BundleOwner baseOwner;
+        ContentCatalog catalog;
+
         public GameObject Holder;
         public CharaBuildResult Result;
         public string Error;
@@ -298,15 +300,20 @@ namespace HS2Next.Scenes.Runtime
         {
             var b = new OffSceneChara();
             var sw = Stopwatch.StartNew();
+            b.catalog = services?.Catalog;
+            b.baseOwner = b.catalog?.NewOwner("thumbnail/base");
             try
             {
-                var input = CharaDocumentInput.From(subtree, res, services.Catalog, findings);
-                b.Holder = new GameObject(name ?? "hs2next_offscene_chara");
-                b.Holder.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
-                b.Result = new CharaBuildResult { Stored = subtree, Findings = findings };
-                CharaBuilders.Run(b.Result, new BuildContext { Services = services, Holder = b.Holder.transform }, asm => asm.Build(input), sw);
-                if (b.Result.Ok) CharaDocumentInput.AfterBuild(b.Result.Context);
-                else b.Error = b.Result.Error ?? "no root";
+                using (b.catalog != null ? b.catalog.Own(b.baseOwner) : default)
+                {
+                    var input = CharaDocumentInput.From(subtree, res, services.Catalog, findings);
+                    b.Holder = new GameObject(name ?? "hs2next_offscene_chara");
+                    b.Holder.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
+                    b.Result = new CharaBuildResult { Stored = subtree, Findings = findings };
+                    CharaBuilders.Run(b.Result, new BuildContext { Services = services, Holder = b.Holder.transform }, asm => asm.Build(input), sw);
+                    if (b.Result.Ok) CharaDocumentInput.AfterBuild(b.Result.Context);
+                    else b.Error = b.Result.Error ?? "no root";
+                }
             }
             catch (Exception e) { b.Error = e.GetType().Name + ": " + e.Message; }
             return b;
@@ -315,6 +322,12 @@ namespace HS2Next.Scenes.Runtime
         public void Dispose()
         {
             var ctx = Context;
+            // the bundles of the build, the units and the motion wait in the catalog's LRU from now on
+            var anim = Root ? CharaAnimation.Of(Root) : null;
+            if (anim) anim.ReleaseBundleOwners();
+            ctx?.Editor?.ReleaseBundleOwners();
+            if (baseOwner != null) catalog?.Release(baseOwner);
+            baseOwner = null;
             if (Root) UnityObjects.ReleaseRenderTextures(Root.transform);
             if (ctx != null)
             {

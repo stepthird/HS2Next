@@ -47,8 +47,6 @@ namespace HS2Next
         public ContentCatalog Catalog;
         /// <summary>Decode Bump and Normal properties linear (CharaExtOptions.MaterialEditorLinearNormals; default off).</summary>
         public bool LinearNormals;
-        /// <summary>Decoded images whose wrap, filter and aniso were taken from the texture they replaced.</summary>
-        public readonly HashSet<Texture> TextureSettingsDone = new HashSet<Texture>();
 
         /// <summary>Fills <paramref name="into"/> with the materials of that formatted name on the target's renderers, those of mosaic
         /// members left out; <paramref name="heldByMember"/> tells that a member holds the name. <paramref name="forWrite"/>: a write
@@ -102,7 +100,11 @@ namespace HS2Next
         public static void SetFloat(Material m, string prop, float value, MaterialBaseline b)
         {
             b?.Before(m, MaterialMember.Float, prop);
-            m.SetFloat(prop, value);
+            // an Integer property is stored apart from the floats: SetFloat would not change it
+            var sh = m.shader;
+            int index = sh != null ? sh.FindPropertyIndex(prop) : -1;
+            if (index >= 0 && sh.GetPropertyType(index) == UnityEngine.Rendering.ShaderPropertyType.Int) m.SetInteger(prop, Mathf.RoundToInt(value));
+            else m.SetFloat(prop, value);
             b?.After(m, MaterialMember.Float, prop);
         }
 
@@ -127,20 +129,21 @@ namespace HS2Next
             b?.After(m, MaterialMember.Keyword, keyword);
         }
 
-        /// <summary>The image of a texture item on one material. The first material an image lands on gives it the wrap, filter and
-        /// aniso of the texture it replaces.</summary>
-        public static void SetTexture(Material m, string prop, Texture2D tex, HashSet<Texture> settingsDone, MaterialBaseline b)
+        /// <summary>The image of a texture item on one material, drawn with the wrap, filter and aniso of the texture it replaces on this
+        /// material (1 / Bilinear / Repeat when there is none): <see cref="ExtTextures.WithSampler"/> gives the image with those
+        /// settings (a second texture of the same bytes when the shared one carries other settings). The texture replaced is the
+        /// material's own one: with a baseline, its pristine value of the property (what the material held before the first write,
+        /// or what another writer put there since), never an image an earlier write left there, which may carry other settings or
+        /// be released already; without a baseline, the texture on the material now. The settings a material gets depend on that
+        /// material alone, not on which material or target applied first, nor on what an earlier pass wrote.</summary>
+        public static void SetTexture(Material m, string prop, Texture2D tex, MaterialBaseline b)
         {
-            if (settingsDone.Add(tex))
-            {
-                var old = m.GetTexture(prop);
-                tex.anisoLevel = old ? old.anisoLevel : 1;
-                tex.filterMode = old ? old.filterMode : FilterMode.Bilinear;
-                tex.wrapMode = old ? old.wrapMode : TextureWrapMode.Repeat;
-            }
             b?.Before(m, MaterialMember.Texture, prop);
-            m.SetTexture(prop, tex);
-            if (MirrorsBaseMap(m, prop)) m.SetTexture("_BaseMap", tex);
+            Texture old = b != null && b.TryGet(m, MaterialMember.Texture, prop, out var pristine) ? pristine.Texture : m.GetTexture(prop);
+            var use = ExtTextures.WithSampler(tex, old ? old.anisoLevel : 1, old ? old.filterMode : FilterMode.Bilinear,
+                old ? old.wrapMode : TextureWrapMode.Repeat);
+            m.SetTexture(prop, use);
+            if (MirrorsBaseMap(m, prop)) m.SetTexture("_BaseMap", use);
             b?.After(m, MaterialMember.Texture, prop);
         }
 
@@ -417,7 +420,7 @@ namespace HS2Next
                     bool linear = t.LinearNormals && (prop.Contains("Bump") || prop.Contains("Normal"));
                     var tex = t.Image(x.Image, linear);
                     if (!tex) return new MaterialItemState(MaterialStatus.Undecodable);
-                    foreach (var m in free) SetTexture(m, prop, tex, t.TextureSettingsDone, t.Baseline);
+                    foreach (var m in free) SetTexture(m, prop, tex, t.Baseline);
                 }
             }
             if (x.Offset.HasValue)

@@ -42,13 +42,13 @@ namespace HS2Next.Chara.Edit
     {
         public CharaDocument Chara;
         public CoordDocument Coord;
-        /// <summary>Images of skin / clothes overlays and MaterialEditor textures (null for card builds).</summary>
+        /// <summary>Images of skin / clothes overlays and MaterialEditor textures.</summary>
         public ResStore Res;
-        /// <summary>The part resolver (DocumentPartResolver for documents, CardPartResolver for card builds).</summary>
+        /// <summary>The part resolver (DocumentPartResolver).</summary>
         public ICharaPartResolver Parts;
         /// <summary>Accessory id ↔ build slot (MoreAccessories numbering).</summary>
         public AccessorySlotTable Slots;
-        /// <summary>Decoded plugin data (ExtSections for documents, CardExtensions.Decode for cards); null when off.</summary>
+        /// <summary>Decoded plugin data (ExtSections for documents); null when off.</summary>
         public CardExtData Ext;
     }
 
@@ -66,8 +66,6 @@ namespace HS2Next.Chara.Edit
         /// <summary>True for a unit that must see everything before it: CharaEditor marks it (as a whole) whenever a unit of a
         /// lower rank (step, order) ran in the same flush (the mosaic stage).</summary>
         public virtual bool FollowsEarlierSteps => false;
-        /// <summary>Document path prefixes the unit reads ("face.shape", "clothes.top", ...; relative to its document).</summary>
-        public abstract IReadOnlyList<string> Paths { get; }
         /// <summary>Idempotent: output = f(documents, prefab data).</summary>
         public abstract void Apply(EditContext x);
 

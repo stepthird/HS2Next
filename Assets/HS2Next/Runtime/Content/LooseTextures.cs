@@ -8,7 +8,7 @@
 // Rules (behaviour of Sideloader, the spec section has the evidence):
 //   - the files: every zip entry "abdata/....png" (lower-case prefix and extension) of the zipmods in
 //     ContentCatalog.ZipmodsByGuid, keyed by its exact path (case-sensitive); a path shipped by several zipmods belongs to
-//     the first in GUID load order (StudioCsv.LoadOrder);
+//     the first in GUID load order (StudioCsv.GuidOrder);
 //   - the lookup of (bundle B, asset A): B with every ".unity3d" removed (any case) + "/" + A + ".png", exact; the row's
 //     manifest plays no part; requests of type Texture or Texture2D get the texture (another Texture subclass gets null, as
 //     the game's cast of Sideloader's Texture2D fails), other types never look;
@@ -44,8 +44,6 @@ namespace HS2Next.Content
             public bool IsEmpty => Zipmod == null;
             /// <summary>The cache key: zipmod file + "!" + path.</summary>
             public string Key => Zipmod == null ? null : Zipmod.Path + "!" + Path;
-            /// <summary>The wrap rule of Sideloader (on the path as it names the zip entry, "abdata/" included).</summary>
-            public TextureWrapMode? Wrap => WrapOf(Path);
             public override string ToString() => Zipmod == null ? "(none)" : (Zipmod.Guid + ":abdata/" + Path);
         }
 
@@ -93,7 +91,7 @@ namespace HS2Next.Content
             if (index != null) return;
             index = new Dictionary<string, ZipmodInfo>(StringComparer.Ordinal);
             folders = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var z in catalog.ZipmodsByGuid.Values.OrderBy(z => z.Guid, StudioCsv.LoadOrder))
+            foreach (var z in catalog.ZipmodsInLoadOrder)
                 foreach (var p in z.BundlePaths)
                 {
                     if (!p.EndsWith(".png", StringComparison.Ordinal) || index.ContainsKey(p)) continue;

@@ -76,15 +76,20 @@ namespace HS2Next.UI.Panels
             Loc.Bind(f, "search.placeholder", (e, t) => ((TextField)e).textEdition.placeholder = t);
             IVisualElementScheduledItem pending = null;
             string last = "";
+            bool editing = false;
             void Fire()
             {
                 pending?.Pause();
+                editing = false;
                 if (f.value == last) return;
                 last = f.value;
                 changed(last);
             }
             f.RegisterValueChangedCallback(e =>
             {
+                // the first edit after a quiet set (SetValueWithoutNotify) takes the text shown before it as the baseline
+                if (!editing && e.previousValue != last) last = e.previousValue ?? "";
+                editing = true;
                 pending?.Pause();
                 pending = f.schedule.Execute(Fire).StartingIn(SearchDebounceMs);
             });
@@ -256,13 +261,15 @@ namespace HS2Next.UI.Panels
         public static event Action<DragPayload> Started, Ended;
 
         public static void Register(IDropTarget t) { if (!targets.Contains(t)) targets.Insert(0, t); }
+        /// <summary>Registers a target below every other (the viewport: panels over it win).</summary>
+        public static void RegisterBehind(IDropTarget t) { if (!targets.Contains(t)) targets.Add(t); }
         public static void Unregister(IDropTarget t) => targets.Remove(t);
 
         /// <summary>
         /// Makes <paramref name="source"/> draggable: <paramref name="payload"/> builds the payload when the drag starts (null =
         /// no drag). Returns the manipulator (for removal).
         /// </summary>
-        public static Manipulator MakeSource(VisualElement source, Func<PointerDownEvent, DragPayload> payload)
+        public static Manipulator MakeSource(VisualElement source, Func<DragPayload> payload)
         {
             var m = new SourceManipulator(payload);
             source.AddManipulator(m);
@@ -271,13 +278,13 @@ namespace HS2Next.UI.Panels
 
         sealed class SourceManipulator : PointerManipulator
         {
-            readonly Func<PointerDownEvent, DragPayload> make;
+            readonly Func<DragPayload> make;
             Func<DragPayload> pending;
             Vector2 start;
             int pointer = -1;
             bool dragging;
 
-            public SourceManipulator(Func<PointerDownEvent, DragPayload> make) { this.make = make; }
+            public SourceManipulator(Func<DragPayload> make) { this.make = make; }
 
             protected override void RegisterCallbacksOnTarget()
             {
@@ -300,8 +307,7 @@ namespace HS2Next.UI.Panels
             void Down(PointerDownEvent e)
             {
                 if (e.button != 0 || Current != null) return;
-                var ev = e;
-                pending = () => make(ev);
+                pending = make;
                 start = e.position;
                 pointer = e.pointerId;
                 dragging = false;
@@ -310,6 +316,8 @@ namespace HS2Next.UI.Panels
             void Move(PointerMoveEvent e)
             {
                 if (pending == null || e.pointerId != pointer) return;
+                // without a capture before the threshold, a release off the source never reached it: a move with the button up disarms
+                if (!dragging && (e.pressedButtons & 1) == 0) { pending = null; pointer = -1; return; }
                 if (!dragging)
                 {
                     if ((((Vector2)e.position) - start).magnitude < Threshold) return;
@@ -360,7 +368,9 @@ namespace HS2Next.UI.Panels
             ghost = new Label(p.Label) { name = "drag-ghost", pickingMode = PickingMode.Ignore };
             ghost.AddToClassList("hs-drag-ghost");
             ghost.style.position = Position.Absolute;
-            if (root != null) { PanelKit.Style(root); root.Add(ghost); }
+            // the ghost carries the browsers' sheet itself: on the panel's root it restyled every widget for the rest of the session (73f)
+            PanelKit.Style(ghost);
+            if (root != null) root.Add(ghost);
             Started?.Invoke(p);
             Place(pos);
         }

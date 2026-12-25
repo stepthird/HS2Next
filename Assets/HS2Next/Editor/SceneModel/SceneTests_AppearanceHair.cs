@@ -535,10 +535,12 @@ namespace HS2Next.Scenes.Tests
             var r6 = EB(s, m, data, 0, 0, move: Vec3.One, rep: rep, multi: true);
             t.Check(r6.Status == CommandStatus.NoOp && rep.Warnings.Any(w => w.StartsWith("edit.bundleSkipped", StringComparison.Ordinal)), "no facts: a multi-selection skips the node with a warning");
             var doc = new SceneSession(new SessionOptions { Ids = new CountingIdSource(5) });
-            string card = doc.AddChara(new CharaAppearance()).NewIds?.FirstOrDefault();
-            if (card != null)
+            var addBare = doc.AddChara(new CharaAppearance());
+            Kit.Ok(t, addBare, "no facts: add a bare character");
+            string bare = addBare.NewIds?.FirstOrDefault();
+            if (bare != null)
             {
-                var r7 = Tx(doc, "Edit hair", tx => MakerEdits.EditHairBundle(tx, doc.Model, doc.Model.Find(card), 0, 0, Vec3.One, null, null, false, -1, Opts(doc, data), null));
+                var r7 = Tx(doc, "Edit hair", tx => MakerEdits.EditHairBundle(tx, doc.Model, doc.Model.Find(bare), 0, 0, Vec3.One, null, null, false, -1, Opts(doc, data), null));
                 t.Check(r7.Code == CommandCodes.Unsupported, "no facts: a character without documents → unsupported");
             }
         }

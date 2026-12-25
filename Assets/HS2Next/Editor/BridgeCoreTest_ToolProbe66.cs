@@ -4,7 +4,6 @@
 // Tools is null. A plugin's tool on the host's real tool input is WI8 in PluginLoaderTest.play; the map query in a player is
 // WY3 in PluginCheck.player.
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using HS2Next.Content;
@@ -14,27 +13,11 @@ public static partial class BridgeCoreTest
 {
     const string ToolProbeGuid = "stp3.test.toolprobe";
 
-    /// <summary>Builds and stages the tool probe alone into the C37 folder, which -Build all fills: one name, one folder, as an
-    /// assembly loads once per process.</summary>
-    static bool C46StageProbe(Ctx c)
-    {
-        string tool = Path.Combine(ContentSettings.ProjectRoot, "Tools", "plugins.ps1");
-        var psi = new ProcessStartInfo("pwsh", "-NoProfile -File \"" + tool + "\" -Build \"" + Path.Combine("Tests", "Plugins", "ToolProbe") + "\" -Stage \"" + C37Dir + "\"")
-        {
-            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = ContentSettings.ProjectRoot,
-        };
-        using (var p = Process.Start(psi))
-        {
-            string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-            bool exited = p.WaitForExit(300000);
-            return c.Check(exited && p.ExitCode == 0, "C46: the tool probe is built and staged", Ctx.Short(o));
-        }
-    }
-
+    /// <summary>The tool probe is staged into the C37 folder by C37Stage (one name, one folder, as an assembly loads once per
+    /// process).</summary>
     static void C46(Ctx c)
     {
         if (!C37Stage(c)) return;
-        if (!File.Exists(Path.Combine(C37Dir, ToolProbeGuid, "manifest.json")) && !C46StageProbe(c)) return;
         var (app, _) = C37Host(c);
         try
         {

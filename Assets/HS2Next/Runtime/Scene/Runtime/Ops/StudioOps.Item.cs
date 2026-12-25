@@ -1,6 +1,6 @@
 // StudioOps, item area: item-section sets on one or
 // several items (item.set's write logic: all-or-nothing, the label of the first path, enabling item FK first writes the
-// missing bone entries, the capture rule), the per-item defaults buttons, the animation pattern / speed /
+// missing bone entries, the capture rule), the animation pattern / speed /
 // time (item.anime) and restart (not recorded).
 using System;
 using System.Collections.Generic;
@@ -9,9 +9,6 @@ using UnityEngine;
 
 namespace HS2Next.Scenes.Runtime
 {
-    /// <summary>What <see cref="StudioOps.ResetItemDefaults"/> resets (the item inspector's "Defaults" rows).</summary>
-    public enum ItemDefaultsPart { Colors, Pattern, Glass, Emission, LightCancel }
-
     public sealed partial class StudioOps
     {
         List<TreeNode> Items(IEnumerable<string> ids, string arg, out OpResult fail) => OfKind(ids, NodeKind.Item, "item", arg, out fail);
@@ -30,6 +27,14 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>True for <c>item.materialOverrides</c> and any path under it.</summary>
         public static bool IsItemMaterialPath(string path) => path != null && FieldPath.IsPrefixOf("item.materialOverrides", path);
 
+        /// <summary>The refusal of a path under <c>item.bake</c> or <c>item.cut</c>: the blocks have one door, the bake and cut
+        /// commands (BakeEditCommand).</summary>
+        public const string ItemBakeRefusal = "use the bake and cut commands";
+
+        /// <summary>True for <c>item.bake</c>, <c>item.cut</c> and any path under them.</summary>
+        public static bool IsItemBakePath(string path) =>
+            path != null && (FieldPath.IsPrefixOf("item.bake", path) || FieldPath.IsPrefixOf("item.cut", path));
+
         /// <summary>
         /// Sets item-section values (canonical `item.` paths with their typed values, per node) as one entry: the label is the
         /// caller's or the first path's (Labels.ForItemPath). Changed = the paths that changed on any item (per-item order),
@@ -46,7 +51,10 @@ namespace HS2Next.Scenes.Runtime
                 if (path == null || !path.StartsWith("item.", StringComparison.Ordinal) || FieldPath.Canonical(path) != path)
                     return OpResult.BadArgs("set." + path, "an item-section path", "\"" + path + "\" is not a field path");
             foreach (var (_, path, _) in plan)
+            {
                 if (IsItemMaterialPath(path)) return OpResult.BadArgs("set." + path.Substring(5), "an item-section path", ItemMaterialRefusal);
+                if (IsItemBakePath(path)) return OpResult.BadArgs("set." + path.Substring(5), "an item-section path", ItemBakeRefusal);
+            }
             string label = Labels.ForItemPath(plan[0].path.Substring(5));
             var perKey = new Dictionary<string, (List<string> ch, List<string> no)>(StringComparer.Ordinal);
             foreach (var n in nodes) perKey[n.Id] = (new List<string>(), new List<string>());
@@ -120,67 +128,6 @@ namespace HS2Next.Scenes.Runtime
                 if (s.Status == CommandStatus.Error) return OpResult.From(s, "set.fk.enabled");
             }
             return null;
-        }
-
-        /// <summary>
-        /// The "Defaults" buttons: each item's own prefab defaults of one part (colours, pattern, glass, emission, light cancel), one entry labelled as the part's edits.
-        /// </summary>
-        public OpResult ResetItemDefaults(IEnumerable<string> ids, ItemDefaultsPart part, ExecuteOptions o = default)
-        {
-            var nodes = Items(ids, "keys", out var fail);
-            if (nodes == null) return fail;
-            rt.ApplyNow();
-            string label = part == ItemDefaultsPart.Pattern ? Labels.ItemPattern : part == ItemDefaultsPart.Emission || part == ItemDefaultsPart.LightCancel ? Labels.ItemEmission
-                : Labels.ItemColour;
-            var plan = new List<(string, string, object)>();
-            foreach (var n in nodes)
-            {
-                var real = rt.FindItem(n.Id);
-                var d = real != null && real.State == RealizationState.Built ? real.Features?.Default : null;
-                if (d == null) return OpResult.Unavailable("item " + n.Id + " is not built: its defaults are not known", "keys", real?.State.ToString() ?? "NotRealized");
-                switch (part)
-                {
-                    case ItemDefaultsPart.Colors:
-                        for (int i = 0; i < 3 && i < d.Color.Length; i++)
-                        {
-                            plan.Add((n.Id, "item.colors[" + i + "].main", d.Color[i]));
-                            plan.Add((n.Id, "item.colors[" + i + "].metallic", d.Metallic[i]));
-                            plan.Add((n.Id, "item.colors[" + i + "].glossiness", d.Glossiness[i]));
-                        }
-                        break;
-                    case ItemDefaultsPart.Pattern:
-                        for (int i = 0; i < 3 && i < d.PatternColor.Length; i++)
-                        {
-                            plan.Add((n.Id, "item.colors[" + i + "].pattern.color", d.PatternColor[i]));
-                            plan.Add((n.Id, "item.colors[" + i + "].pattern.uv", d.PatternUv[i]));
-                            plan.Add((n.Id, "item.colors[" + i + "].pattern.clamp", d.PatternClamp[i]));
-                            plan.Add((n.Id, "item.colors[" + i + "].pattern.rot", d.PatternRot[i]));
-                        }
-                        break;
-                    case ItemDefaultsPart.Glass: plan.Add((n.Id, "item.colors[3].main", d.Glass)); break;
-                    case ItemDefaultsPart.Emission:
-                        plan.Add((n.Id, "item.emission.color", d.Emission.Color));
-                        plan.Add((n.Id, "item.emission.power", d.Emission.Power));
-                        break;
-                    case ItemDefaultsPart.LightCancel: plan.Add((n.Id, "item.lightCancel", d.LightCancel)); break;
-                }
-            }
-            if (plan.Count == 0) return OpResult.NothingToDo();
-            var tx = Open(label, o, out fail);
-            if (tx == null) return fail;
-            var r = OpResult.NothingToDo();
-            using (tx)
-            {
-                foreach (var (id, path, value) in plan)
-                {
-                    var s = tx.Set(id, path, value);
-                    if (s.Status == CommandStatus.Error) return OpResult.From(s, part.ToString());
-                    r.Record(id, path, s.Status);
-                }
-                r = Commit(tx, r);
-            }
-            rt.ApplyNow();
-            return r;
         }
 
         /// <summary>Animation pattern (≥ 0), speed (≥ 0) and time of every item (item.anime; one entry "Item animation").

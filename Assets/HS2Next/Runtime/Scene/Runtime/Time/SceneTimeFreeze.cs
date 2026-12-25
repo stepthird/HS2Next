@@ -3,7 +3,7 @@
 // VideoPlayers. Best effort, outside the bit contract (random seeds, Unity's own update):
 //   pause    every playing particle system of the built items and of the loaded map: Pause (remembered); map Animators
 //            (enabled, speed ≠ 0): speed stored and set 0; WindZones: main / turbulence / pulse magnitude stored and set 0;
-//            item VideoPlayers playing: Pause (remembered)
+//            item VideoPlayers playing (from the list each item collected at build): Pause (remembered)
 //   paused   each frame (tick dt 0): item particle systems that started while paused (an item shown or added, a rebuild)
 //            are paused and remembered as well; a map loaded while paused is frozen when it is Loaded
 //   step     (tick dt > 0 while paused) each remembered particle system: Simulate(dt, withChildren: false, restart: false,
@@ -52,8 +52,11 @@ namespace HS2Next.Scenes.Runtime
 
         public void Clear()
         {
-            if (frozen) Thaw();
+            bool was = frozen;
+            if (was) Thaw();
             Forget();
+            // a rebuild while paused (the clock stays paused): the next paused tick catches the rebuilt items and the map
+            frozen = was && rt != null && rt.Paused;
         }
 
         public void PausedChanged(bool paused)
@@ -136,9 +139,12 @@ namespace HS2Next.Scenes.Runtime
             {
                 var l = it.Particles;
                 for (int i = 0; i < l.Count; i++) Hold(l[i], it);
-                if (!it.Instance) continue;
-                foreach (var v in it.Instance.GetComponentsInChildren<VideoPlayer>(false))
+                var vs = it.Videos;
+                for (int i = 0; i < vs.Count; i++)
+                {
+                    var v = vs[i];
                     if (v && v.isPlaying && !videos.Contains(v)) { v.Pause(); videos.Add(v); }
+                }
             }
         }
 

@@ -15,6 +15,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -140,7 +141,8 @@ namespace HS2Next.UI.Panels
                 pf.Roots.Add((RootHs2, root));
                 var files = new List<FileInfo>();
                 Walk(root, root, files, pf.Problems, f =>
-                    string.Equals(f.Extension, ".dat", StringComparison.OrdinalIgnoreCase) || string.Equals(f.Extension, ".png", StringComparison.OrdinalIgnoreCase));
+                    string.Equals(f.Extension, ".dat", StringComparison.OrdinalIgnoreCase) || string.Equals(f.Extension, ".png", StringComparison.OrdinalIgnoreCase),
+                    new List<string> { FolderWalk.Final(root) ?? root });
                 pf.AddFiles(files, root, RootHs2, false, index);
             }
             if (!string.IsNullOrEmpty(hs2nPoseDir) && Directory.Exists(hs2nPoseDir))
@@ -148,7 +150,8 @@ namespace HS2Next.UI.Panels
                 string root = Path.GetFullPath(hs2nPoseDir).TrimEnd('\\', '/');
                 pf.Roots.Add((RootHs2Next, root));
                 var files = new List<FileInfo>();
-                Walk(root, root, files, pf.Problems, f => string.Equals(f.Extension, SaveFormats.PoseExtension, StringComparison.OrdinalIgnoreCase));
+                Walk(root, root, files, pf.Problems, f => string.Equals(f.Extension, SaveFormats.PoseExtension, StringComparison.OrdinalIgnoreCase),
+                    new List<string> { FolderWalk.Final(root) ?? root });
                 pf.AddFiles(files, root, RootHs2Next, true, index);
             }
             // rows of the walked folders that are gone are dropped; rows of other folders are kept for the scans that walk them
@@ -208,7 +211,9 @@ namespace HS2Next.UI.Panels
             }
         }
 
-        static void Walk(string root, string dir, List<FileInfo> files, List<string> problems, Func<FileInfo, bool> want)
+        /// <summary>Lists the wanted files of <paramref name="dir"/> and its sub-folders; a linked sub-folder is followed unless it
+        /// leads back into <paramref name="chain"/> (the resolved paths from the root down to <paramref name="dir"/>).</summary>
+        static void Walk(string root, string dir, List<FileInfo> files, List<string> problems, Func<FileInfo, bool> want, List<string> chain)
         {
             try
             {
@@ -216,8 +221,12 @@ namespace HS2Next.UI.Panels
                 foreach (var f in di.EnumerateFiles()) if (want(f)) files.Add(f);
                 foreach (var d in di.EnumerateDirectories())
                 {
-                    if ((d.Attributes & FileAttributes.ReparsePoint) != 0) { problems.Add("skipped a linked directory: " + Rel(root, d.FullName)); continue; }
-                    Walk(root, d.FullName, files, problems, want);
+                    bool link = (d.Attributes & FileAttributes.ReparsePoint) != 0;
+                    string fin = link ? FolderWalk.Final(d.FullName) : chain[chain.Count - 1] + Path.DirectorySeparatorChar + d.Name;
+                    if (link && FolderWalk.LeadsBack(fin, chain)) { problems.Add("skipped a linked directory that leads back into its own folder: " + Rel(root, d.FullName)); continue; }
+                    chain.Add(fin);
+                    Walk(root, d.FullName, files, problems, want, chain);
+                    chain.RemoveAt(chain.Count - 1);
                 }
             }
             catch (Exception x) when (x is IOException || x is UnauthorizedAccessException || x is System.Security.SecurityException)
@@ -425,7 +434,7 @@ namespace HS2Next.UI.Panels
                     while ((line = rd.ReadLine()) != null)
                     {
                         var f = line.Split('\t');
-                        if (f.Length != 7 || !long.TryParse(f[1], out long size) || !long.TryParse(f[2], out long ticks) || !int.TryParse(f[4], out int sex)) continue;
+                        if (f.Length != 7 || !long.TryParse(f[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long size) || !long.TryParse(f[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out long ticks) || !int.TryParse(f[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out int sex)) continue;
                         PoseEntryStatus st;
                         switch (f[3]) { case "P": st = PoseEntryStatus.Pose; break; case "N": st = PoseEntryStatus.NotAPose; break; case "E": st = PoseEntryStatus.Error; break; default: continue; }
                         d[f[0]] = new Row { Path = f[0], Size = size, Ticks = ticks, Head = new PoseHeader { Status = st, Sex = sex, HasImage = f[5] == "1", Name = f[6].Length == 0 ? null : Unescape(f[6]) } };
@@ -449,8 +458,8 @@ namespace HS2Next.UI.Panels
                 foreach (var r in rows)
                 {
                     char st = r.Head.Status == PoseEntryStatus.Pose ? 'P' : r.Head.Status == PoseEntryStatus.NotAPose ? 'N' : 'E';
-                    sb.Append(r.Path).Append('\t').Append(r.Size).Append('\t').Append(r.Ticks).Append('\t').Append(st).Append('\t')
-                      .Append(r.Head.Sex).Append('\t').Append(r.Head.HasImage ? '1' : '0').Append('\t').Append(Escape(r.Head.Name)).Append('\n');
+                    sb.Append(r.Path).Append('\t').Append(r.Size.ToString(CultureInfo.InvariantCulture)).Append('\t').Append(r.Ticks.ToString(CultureInfo.InvariantCulture)).Append('\t').Append(st).Append('\t')
+                      .Append(r.Head.Sex.ToString(CultureInfo.InvariantCulture)).Append('\t').Append(r.Head.HasImage ? '1' : '0').Append('\t').Append(Escape(r.Head.Name)).Append('\n');
                 }
                 tmp = file + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
                 File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(false));

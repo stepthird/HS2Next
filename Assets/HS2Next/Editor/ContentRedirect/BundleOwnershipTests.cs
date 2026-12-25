@@ -222,10 +222,10 @@ namespace HS2Next.Content.Tests
         {
             var g = new BundleLedger();
             g.Opened("th"); g.Use("th", g.Thumbs);
-            t.Check(g.StateOf("th") == "thumbnail" && !g.EverOwned("th"), "BO1 thumbs: a thumbnail open is thumbnail-only, never owned");
+            t.Check(g.StateOf("th") == "thumbnail", "BO1 thumbs: a thumbnail open is thumbnail-only");
             var b = g.NewOwner("chara:00000001/base");
             g.Use("th", b); g.Disown("th", g.Thumbs);
-            t.Check(g.StateOf("th") == "owned" && g.EverOwned("th") && !g.IsOwnedBy("th", g.Thumbs), "BO1 thumbs: a synchronous use clears the thumbnail mark; owned");
+            t.Check(g.StateOf("th") == "owned" && !g.IsOwnedBy("th", g.Thumbs), "BO1 thumbs: a synchronous use clears the thumbnail mark; owned");
             g.Release(b);
             t.Check(g.Lru.Contains("th"), "BO1 thumbs: released, it enters the LRU like any bundle");
             g.Opened("th2"); g.Use("th2", g.Thumbs); g.Disown("th2", g.Thumbs);

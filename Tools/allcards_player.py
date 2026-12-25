@@ -2,8 +2,8 @@
 allcards_player.py - every card of the card folders built once in the app player (graphics, the UI off) through the bridge:
 scene.new, then the card added from its file, then the drawn materials of its five part sets read in the same request.
 Counts build failures by class, managed exceptions, the materials left on the URP/Lit fallback (unfitted shaders), the
-bundle opens whose textures the pre-upload texture check patched or read from a stored repaired copy and the bundles it
-refused, the build times and native crashes. Numbers and ids only: no
+bundles the pre-upload texture check patched now (each once per session), the bundle opens that read a stored repaired
+copy and the bundles it refused, the build times and native crashes. Numbers and ids only: no
 image is captured, saved or opened; card files appear by count and by their index in the walk, never by name.
 
 Usage (the whole-suite row AllCards.player; port 17396):
@@ -30,10 +30,11 @@ Checks (report lines):
   AP5  (info) unfitted shaders: renderer material slots drawn with Universal Render Pipeline/Lit (the fallback of a shader
        the substitute map does not know), the cards that have any, the most frequent material names; of them the slots whose
        material arrived with the engine's error shader (chara.load's finding shader.brokenInBundle and its slot count)
-  AP6  (info) the texture check: bundle opens that patched a defective bundle now plus opens that read a stored repaired
-       copy (content.stats textureCheck patched + repairedOpens), and the refused bundles
+  AP6  (info) the texture check: bundles the check patched now (each once per session) plus opens that read a stored
+       repaired copy (content.stats textureCheck patched + repairedOpens), and the refused bundles
   AP7  (info) build times (chara.load buildMs): median, p95, max
-Outputs: <out>\\allcards_player_report.txt (first and last line "SUMMARY: N PASS, M FAIL"), <out>\\allcards_player.json,
+Outputs: <out>\\allcards_player_report.txt (first and last line "SUMMARY: N PASS, M FAIL", or
+"SUMMARY: refused: ..." when the run was refused), <out>\\allcards_player.json,
 <out>\\cards.tsv (index, folder, ok, class, buildMs, unfitted slots, exceptions, patched, repaired opens, refused),
 <out>\\run.log,
 <out>\\player*.log.
@@ -126,8 +127,8 @@ class Walk:
             S.player_log_prev = getattr(S, "player_log_prev", []) + [kept]
         except OSError:
             pass
-        S.abort_reason = None
         S.proc = None
+        S.abort_reason = None
         S.start_player()
         S.log_since = 0
         self.tc0 = None
@@ -233,6 +234,8 @@ class Walk:
                         self.restart()
                         continue
                     raise
+                if str(S.abort_reason or "").startswith("the wall bound"):
+                    raise                                   # the watcher stopped the player at the wall bound: not a crash
                 # a native crash: the file is recorded and the walk resumes at the next one in a new player
                 code = S.proc.poll()
                 self.crashes.append({"index": i, "folder": folder, "exit": code})
@@ -391,7 +394,7 @@ def report(S, W, a, files, status, exit_code, dev0, dev1, stop_how, seconds):
                    "that did not load from its bundle or a slot without a material), %d ordinary fallbacks"
                    % (unf_slots, unf_cards, built, ", ".join("%s x%d" % kv for kv in W.unfitted.most_common(8)), brk_slots, brk_cards,
                       BROKEN_CODE, unf_slots - brk_slots)))
-    checks.append(("AP6", "INFO", "texture check during the walk: %d bundle opens with repaired textures (patched now %d + read from "
+    checks.append(("AP6", "INFO", "texture check during the walk: %d with repaired textures (bundles patched now %d + opens that read "
                    "a stored repaired copy %d) on %d cards; %d refused" % (patched + repaired, patched, repaired, repaired_cards, refused)))
     checks.append(("AP7", "INFO", "build ms (chara.load buildMs): median %s, p95 %s, max %s; the walk %.1f min (%.2f s per file)"
                    % (M.fmt(M.median(bms), 0), M.fmt(M.pct(bms, 95), 0), M.fmt(max(bms) if bms else None, 0), seconds / 60.0,
@@ -400,9 +403,12 @@ def report(S, W, a, files, status, exit_code, dev0, dev1, stop_how, seconds):
     if exit_code == 0 and fails:
         exit_code = 1
     head = "SUMMARY: %d PASS, %d FAIL" % (sum(1 for c in checks if c[1] == "PASS"), fails)
+    was_refused = status.startswith("refused")      # nothing was walked: no check is judged
+    if was_refused:
+        head = "SUMMARY: %s" % status
     lines = [head, "run: %s; exe %s (built %s), port %s, player exit %s (%s), end memory %s, status %s"
              % (S.stamp, S.exe, S.info.get("exeModified"), S.port, S.player_exit, stop_how, json.dumps(S.info.get("end")), status)]
-    lines += ["%s %s %s" % c for c in checks] + [head]
+    lines += ([] if was_refused else ["%s %s %s" % c for c in checks]) + [head]
     with open(os.path.join(S.out, "allcards_player_report.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     with open(os.path.join(S.out, "cards.tsv"), "w", encoding="utf-8") as f:

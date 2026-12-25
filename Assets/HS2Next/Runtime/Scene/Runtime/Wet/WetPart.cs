@@ -186,7 +186,11 @@ namespace HS2Next.Scenes.Runtime
             if (st == null) return;
             if (st.Wet.IsEmpty) { Drop(c.NodeId); return; }
             wetDirty.Remove(c.NodeId);
-            if (rigs.TryGetValue(c.NodeId, out var rig)) rig.Bind(c);
+            if (rigs.TryGetValue(c.NodeId, out var rig))
+            {
+                rig.Bind(c);
+                if (!ReferenceEquals(rig.Doc, st.Wet)) rig.Sync(st.Wet);   // a new block is a change the rig has not taken yet
+            }
             else Rig(c.NodeId, c).Sync(st.Wet);
         }
 
@@ -257,11 +261,14 @@ namespace HS2Next.Scenes.Runtime
             return Ensure(nodeId, r).Preview(block, stain);
         }
 
-        // a bake of a character's first stain comes before its block is in the model; the next Apply drops the rig when the edit did not come
+        // a bake of a character's first stain comes before its block is in the model: a new rig syncs at the next Apply, which drops it when the edit did not
+        // come; an existing rig is left alone, so a drag's preview stays until the commit or WetDragCancel and a floor read changes nothing
         WetRig Ensure(string nodeId, CharaRealization r)
         {
-            wetDirty.Add(nodeId);
-            return Rig(nodeId, r);
+            bool fresh = !rigs.ContainsKey(nodeId);
+            var rig = Rig(nodeId, r);
+            if (fresh) wetDirty.Add(nodeId);
+            return rig;
         }
 
         /// <summary>True when going from <paramref name="before"/> to <paramref name="after"/> needs a bake: the maps hold the shape's axes, the noise, the origin and a radius up to the baked reach.</summary>

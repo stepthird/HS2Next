@@ -23,7 +23,8 @@ namespace HS2Next.Scenes.Cut
     {
         public const string Plane = "plane", Box = "box", Tear = "tear", Hole = "hole";
         public const string Front = "front", Back = "back", Inside = "inside", Outside = "outside", Open = "open", Both = "both";
-        /// <summary>The section colour presets by name; DarkRed is the default.</summary>
+        /// <summary>The section colour presets by name; DarkRed is the default. Kept equal to the save layer's
+        /// CutSectionColors (SceneBake.cs); BakeTest BM6 checks it.</summary>
         public static readonly (string name, float r, float g, float b)[] SectionPresets =
         {
             ("darkRed", 0.35f, 0.03f, 0.03f), ("flesh", 0.85f, 0.55f, 0.47f), ("bone", 0.89f, 0.85f, 0.75f),
@@ -85,7 +86,8 @@ namespace HS2Next.Scenes.Cut
         public static bool ReRoots(CutKind k) => k == CutKind.Plane || k == CutKind.Box;
     }
 
-    /// <summary>A ragged edge's values. Stored as given; Applied() clamps to the ranges.</summary>
+    /// <summary>A ragged edge's values. Stored as given; Applied() clamps to the ranges. The ranges and the clamp are kept
+    /// equal to the save layer's CutRanges and CutRagged.Applied (SceneBake.cs); BakeTest BM6 checks it.</summary>
     public sealed class CutRagParams
     {
         public const double AmpMax = 0.5, ToothMin = 0.05, ToothMax = 2, RandomMax = 1;
@@ -280,8 +282,6 @@ namespace HS2Next.Scenes.Cut
             M00 * x + M01 * y + M02 * z + M03,
             M10 * x + M11 * y + M12 * z + M13,
             M20 * x + M21 * y + M22 * z + M23);
-
-        public CutVec Direction(CutVec v) => new CutVec(M00 * v.X + M01 * v.Y + M02 * v.Z, M10 * v.X + M11 * v.Y + M12 * v.Z, M20 * v.X + M21 * v.Y + M22 * v.Z);
 
         public CutVec Translation => new CutVec(M03, M13, M23);
         /// <summary>The length of each column (the scale of a matrix without shear).</summary>

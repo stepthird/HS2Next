@@ -10,9 +10,10 @@
 //                            AfterOpaques or ForcePrepass)
 //   _HS2NextSceneOpaqueValid 1 when the camera gets the opaque texture (the asset's option or the camera's override)
 // The measurement asset of the fit tools has neither (both 0), so every fit and regression number measured there is unchanged.
-// Nested camera renders (map mirrors render inside the view camera's beginCameraRendering) push / pop the values, so the
-// outer camera keeps its own after the inner one ended. Without a scriptable pipeline (Built-in reference renders) both
-// stay as they were (the Built-in originals do not read them).
+// Nested renders (map mirrors and puddle mirrors render with RenderSingleCamera inside the view camera's
+// beginCameraRendering, which raises no camera event) call Enter(camera) / Leave() around the render: the hidden camera
+// draws with its own values and the outer camera's come back afterwards. Without a scriptable pipeline (Built-in reference
+// renders) both stay as they were (the Built-in originals do not read them).
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -80,6 +81,25 @@ namespace HS2Next
                 else if (d.requiresColorOption == CameraOverrideOption.On) on = true;
             }
             return on;
+        }
+
+        /// <summary>Before a nested render of <paramref name="cam"/> that raises no camera event: saves the current values and
+        /// sets the camera's own. <see cref="LastDepthValid"/> / <see cref="LastOpaqueValid"/> are left as they are.</summary>
+        public static void Enter(Camera cam)
+        {
+            stack.Push((Shader.GetGlobalFloat(DepthValidId), Shader.GetGlobalFloat(OpaqueValidId)));
+            var asset = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
+            Shader.SetGlobalFloat(DepthValidId, DepthValidFor(asset, cam) ? 1f : 0f);
+            Shader.SetGlobalFloat(OpaqueValidId, OpaqueValidFor(asset, cam) ? 1f : 0f);
+        }
+
+        /// <summary>After the nested render begun with <see cref="Enter"/>: restores the outer camera's values.</summary>
+        public static void Leave()
+        {
+            if (stack.Count == 0) return;
+            var (d, o) = stack.Pop();
+            Shader.SetGlobalFloat(DepthValidId, d);
+            Shader.SetGlobalFloat(OpaqueValidId, o);
         }
 
         static void OnBegin(ScriptableRenderContext ctx, Camera cam)

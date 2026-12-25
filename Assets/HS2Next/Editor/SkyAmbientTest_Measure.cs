@@ -40,6 +40,8 @@ public static partial class SkyAmbientTest
         var created = new List<Object>();
         int code = 0;
         int prevPixelLights = QualitySettings.pixelLightCount;
+        var prevAmbMode = RenderSettings.ambientMode;
+        var prevAmbLight = RenderSettings.ambientLight;
         try
         {
             GraphicsSettings.defaultRenderPipeline = null;
@@ -173,6 +175,8 @@ public static partial class SkyAmbientTest
             GraphicsSettings.defaultRenderPipeline = prevDef;
             QualitySettings.renderPipeline = prevQ;
             QualitySettings.pixelLightCount = prevPixelLights;
+            RenderSettings.ambientMode = prevAmbMode;
+            RenderSettings.ambientLight = prevAmbLight;
         }
         Directory.CreateDirectory(OutDir);
         File.WriteAllText(Path.Combine(OutDir, "u10_builtin_falloff.tsv"), sb.ToString().Replace("\r\n", "\n"), new UTF8Encoding(false));
@@ -509,6 +513,7 @@ public static partial class SkyAmbientTest
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var urp = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset>(ProductionAsset);
         var prevD = GraphicsSettings.defaultRenderPipeline; var prevQ = QualitySettings.renderPipeline;
+        bool prevAsync = UnityEditor.ShaderUtil.allowAsyncCompilation;
         try
         {
             UnityEditor.ShaderUtil.allowAsyncCompilation = false;
@@ -577,7 +582,7 @@ public static partial class SkyAmbientTest
             }
         }
         catch (Exception e) { Check("ran", false, e.ToString()); }
-        finally { SceneSky.FeedEnabled = true; GraphicsSettings.defaultRenderPipeline = prevD; QualitySettings.renderPipeline = prevQ; }
+        finally { SceneSky.FeedEnabled = true; GraphicsSettings.defaultRenderPipeline = prevD; QualitySettings.renderPipeline = prevQ; UnityEditor.ShaderUtil.allowAsyncCompilation = prevAsync; }
         End("u3_sky.txt", "U3 SKY FEED", sw);
     }
 
@@ -589,6 +594,7 @@ public static partial class SkyAmbientTest
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var urp = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset>(ProductionAsset);
         var prevD = GraphicsSettings.defaultRenderPipeline; var prevQ = QualitySettings.renderPipeline;
+        bool prevAsync = UnityEditor.ShaderUtil.allowAsyncCompilation;
         try
         {
             UnityEditor.ShaderUtil.allowAsyncCompilation = false;
@@ -622,10 +628,9 @@ public static partial class SkyAmbientTest
                 var off = Shot(new Vector3(40, 0, 0));
                 Info($"swap off: sky top ({off.sky.r * 255:F1}, {off.sky.g * 255:F1}, {off.sky.b * 255:F1}), sphere centre ({off.ball.r * 255:F1}, {off.ball.g * 255:F1}, {off.ball.b * 255:F1})");
                 SceneSky.FeedEnabled = true;
-                for (int mode = 1; mode < 2; mode++)
                 {
+                    const int mode = 1;
                     var a = Shot(new Vector3(40, 0, 0));
-                    var b = Shot(new Vector3(40, 180, 0));
                     var c = Shot(new Vector3(-40, 0, 0));
                     double d = 0; for (int i = 0; i < a.px.Length; i++) d += Mathf.Abs(a.px[i].b - c.px[i].b);
                     Info($"mode {mode}: sky top ({a.sky.r * 255:F1}, {a.sky.g * 255:F1}, {a.sky.b * 255:F1}), sun below the horizon changes the frame by {d / a.px.Length * 255:F1}/255 (blue); sphere centre ({a.ball.r * 255:F1}, {a.ball.g * 255:F1}, {a.ball.b * 255:F1}) vs swap off ({off.ball.r * 255:F1}); RenderSettings.sun after: {(RenderSettings.sun ? RenderSettings.sun.name : "none")}");
@@ -635,7 +640,7 @@ public static partial class SkyAmbientTest
             }
         }
         catch (Exception e) { Check("ran", false, e.ToString()); }
-        finally { SceneSky.FeedEnabled = true; GraphicsSettings.defaultRenderPipeline = prevD; QualitySettings.renderPipeline = prevQ; }
+        finally { SceneSky.FeedEnabled = true; GraphicsSettings.defaultRenderPipeline = prevD; QualitySettings.renderPipeline = prevQ; UnityEditor.ShaderUtil.allowAsyncCompilation = prevAsync; }
         End("u3_swap.txt", "U3 SUN SWAP", sw);
     }
 }

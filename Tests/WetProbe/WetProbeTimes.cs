@@ -136,12 +136,12 @@ namespace Stp3.Test.WetProbe
             string why = null;
             for (int i = 0; i < rounds + 2; i++)
             {
-                object[] args = { block, stain, false, false, null };
+                object[] args = { block, stain, false, null };
                 var sw = Stopwatch.StartNew();
                 why = draw.Invoke(rig, args) as string;
                 double t = Ms(sw);
                 if (why != null) break;
-                foreach (var f in (List<(WetTarget t, WetMapData d, float reach)>)args[4]) f.d.Release();
+                foreach (var f in (List<(WetTarget t, WetMapData d, float reach)>)args[3]) f.d.Release();
                 sw.Restart();
                 why = rig.Preview(block, stain);
                 double p = Ms(sw);
@@ -205,6 +205,7 @@ namespace Stp3.Test.WetProbe
             for (int pass = 0; pass < 8; pass++)
             {
                 run.T = 0.02f;
+                run.Running = true;
                 int was = rig.Composed, steps = 0;
                 Sync(rt);
                 var sw = Stopwatch.StartNew();
@@ -221,7 +222,7 @@ namespace Stp3.Test.WetProbe
             run.T = t0;
             run.Running = running;
             rig.Sync(st.Wet);
-            return new Dictionary<string, object> { ["targets"] = targets, ["cpu"] = Row(cpu), ["perStep"] = Row(through), ["read"] = Row(read), ["slots"] = rig.Slots.Count };
+            return new Dictionary<string, object> { ["targets"] = targets, ["cpu"] = Row(cpu), ["perStep"] = Row(through), ["read"] = Row(read), ["slots"] = rig.Slots.Count, ["composer"] = rt != null };
         }
 
         static void Sync(RenderTexture rt)
@@ -488,6 +489,15 @@ namespace Stp3.Test.WetProbe
                 ["frames"] = Time.frameCount - countFrom, ["mirrorRenders"] = PlanarMirrors.Renders - mirrorFrom, ["cameras"] = new Dictionary<string, int>(cameraRenders),
                 ["planes"] = PlanarMirrors.Planes, ["subscribed"] = PlanarMirrors.Subscribed,
             };
+        }
+
+        // the plugin's unload: the camera count's subscription off, the mirror-frame camera destroyed, the kept renders let go
+        void UnloadTimes()
+        {
+            RenderPipelineManager.beginCameraRendering -= OnCamera;
+            if (mirrorProbe) Object.Destroy(mirrorProbe.gameObject);
+            mirrorProbe = null;
+            shots.Clear();
         }
 
         object Films(string key)

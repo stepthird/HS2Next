@@ -9,6 +9,9 @@
 //                        Cutoff's alpha, wetness and normals
 //   HS2_HANMEN_V09_BLEND (with HS2_HANMEN_V09) "Hanmen/Item Transparent" (Phase 5.2): the v0.9 surface blended with alpha
 //                        MainTex.a x the regions' weighted colour alpha (not saturated; no dither, no cutoff; probed)
+//   HS2_TEAR_LOOK        the tear look of Phase 7.3a (HS2NextTearLook.hlsl): the look stream on TEXCOORD6, the clip in every pass and the
+//                        tint in the colour pass while the material carries the local dynamic-branch keyword _HS2_TEAR (set
+//                        with `#pragma dynamic_branch_local _HS2_TEAR` by the 21 garment shaders and the wet film only)
 //
 // Measured (Replica; flat probe values exact to the 4th decimal):
 //   M = _ColorMask.rgb, w = (1 - M.r - M.g - M.b, M.r, M.g, M.b) (weighted sums, not clamped: a white mask gives w1 = -2)
@@ -88,7 +91,13 @@ CBUFFER_START(UnityPerMaterial)
 #if defined(HS2_HANMEN_FOG)
     float _HS2FogModes;
 #endif
+#if defined(HS2_TEAR_LOOK)
+    float4 _HS2TearFray, _HS2TearRag, _HS2TearMisc;   // the tear look's values (HS2NextTearLook.hlsl), hidden properties
+#endif
 CBUFFER_END
+#if defined(HS2_TEAR_LOOK)
+#include "HS2NextTearLook.hlsl"
+#endif
 
 // Colour names of the v0.9 model (HS2_HANMEN_V09): base, region 1, R, G, B. A wrapper for a bundle copy that declares the
 // same set under other names (the older Hanmen/Item Cutoff copies: _BaseColor, _Color, _Color2, _Color3, _Color4) defines
@@ -101,19 +110,30 @@ CBUFFER_END
 #define HS2_V09_C4 _Color5
 #endif
 // Inputs of the v0.9 surface that some bundle copies do not declare (the older Hanmen/Item Cutoff copies have no _AlphaEx
-// and no _WetnessMap): such a wrapper defines HS2_V09_ALPHAEX 1 (no tearing) and HS2_V09_NO_WETMAP (dry) instead of
+// and no _WetnessMap): such a wrapper defines HS2_V09_NO_TEAR (no tearing test) and HS2_V09_NO_WETMAP (dry) instead of
 // declaring properties its originals lack (ModShaderTest M2). Default: the properties (every other Hanmen shader).
+#if !defined(HS2_V09_NO_TEAR)
 #ifndef HS2_V09_ALPHAEX
 #define HS2_V09_ALPHAEX _AlphaEx
+#endif
 #endif
 
 
 
-struct HS2HanmenAttributes { float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0; };
+struct HS2HanmenAttributes
+{
+    float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0;
+#if defined(HS2_TEAR_LOOK)
+    float4 look : TEXCOORD6;   // the tear look's stream: rest position, edge distance (HS2NextTearLook.hlsl)
+#endif
+};
 struct HS2HanmenVaryings
 {
     float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float3 wpos : TEXCOORD1;
     float3 n : TEXCOORD2; float4 t : TEXCOORD3; float3 b : TEXCOORD4;
+#if defined(HS2_TEAR_LOOK)
+    float4 look : TEXCOORD5;
+#endif
 };
 
 HS2HanmenVaryings HS2HanmenVert(HS2HanmenAttributes a)
@@ -125,6 +145,9 @@ HS2HanmenVaryings HS2HanmenVert(HS2HanmenAttributes a)
     o.n = nn.normalWS; o.t = float4(nn.tangentWS, a.t.w * GetOddNegativeScale());
     o.b = cross(o.n, o.t.xyz) * o.t.w;   // Built-in surface shaders build the binormal per vertex
     o.uv = a.uv;
+#if defined(HS2_TEAR_LOOK)
+    o.look = a.look;
+#endif
     return o;
 }
 
@@ -180,7 +203,9 @@ void HS2HanmenClip(float2 uv, float4 positionCS)
 #endif
 #if defined(HS2_HANMEN_V09_BLEND)
     // blended v0.9: the alpha goes to the blend; tearing as v0.9
+#if !defined(HS2_V09_NO_TEAR)
     clip(tear + HS2_V09_ALPHAEX - 1);
+#endif
 #elif defined(HS2_HANMEN_BLEND)
 #if defined(HS2_HANMEN_TA)
     // True Alpha: MainTex.a against _Cutoff, tearing as the v2 copies
@@ -197,7 +222,9 @@ void HS2HanmenClip(float2 uv, float4 positionCS)
 #elif defined(HS2_HANMEN_CUTOFF) || defined(HS2_HANMEN_V09)
     // Measured: _Cutoff only switches the 8x8 dither of MainTex.a on (any value > 0); tearing keeps B + AlphaEx >= 1.
     if (_Cutoff > 0) clip(a - HS2HanmenBayer8(positionCS));
+#if !defined(HS2_V09_NO_TEAR)
     clip(tear + HS2_V09_ALPHAEX - 1);
+#endif
 #else
     clip(a * saturate(tear + _AlphaEx) - _Cutoff);
 #endif
@@ -390,7 +417,13 @@ half HS2HanmenV09Alpha(float2 uv)
 half4 HS2HanmenFrag(HS2HanmenVaryings i) : SV_Target
 {
     HS2HanmenClip(i.uv, i.pos);
+#if defined(HS2_TEAR_LOOK)
+    HS2TearResult tr = HS2TearApply(i.look, i.uv, i.pos);
+#endif
     HS2HanmenSurface hs = HS2HanmenSurf(i);
+#if defined(HS2_TEAR_LOOK)
+    if (_HS2_TEAR) hs.albedo = HS2TearTint(hs.albedo, tr);
+#endif
     HS2Surface s = HS2SurfaceMetallic(hs.albedo, hs.metallic, hs.smoothness, hs.occlusion, hs.normalWS);
     s.emission = hs.emission;
 #if defined(HS2_HANMEN_V09_BLEND)
@@ -428,6 +461,9 @@ HS2HanmenVaryings HS2HanmenShadowVert(HS2HanmenAttributes a)
 half4 HS2HanmenDepthFrag(HS2HanmenVaryings i) : SV_Target
 {
     HS2HanmenClip(i.uv, i.pos);
+#if defined(HS2_TEAR_LOOK)
+    HS2TearClip(i.look, i.uv, i.pos);
+#endif
     return 0;
 }
 #endif

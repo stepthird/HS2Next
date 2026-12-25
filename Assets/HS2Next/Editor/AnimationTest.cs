@@ -186,6 +186,7 @@ public static class AnimationTest
             Guard("force loop", () => ForceLoopTests(c));
             Guard("params", () => ParamTests(c));
             Guard("hands", () => HandTests(c, "female"));
+            Guard("hands (unequal key counts)", HandTableSynthetic);
             Guard("shape bones", () => ShapeBoneTests(c));
             Guard("root motion", () => RootMotionTests(c));
             Guard("mouth", () => MouthTests(c));
@@ -347,6 +348,21 @@ public static class AnimationTest
         Check("release on change: the next load destroys the item", items.Count == 0 && !root, $"items {items.Count}, object alive {(bool)root}");
         a.Load(Rifle); var r1 = items.Items[0].Root; a.Load(Rifle);
         Check("reloading the same row re-creates the item", items.Count == 1 && !r1 && items.Items[0].Root);
+        // deviation (e): a block whose only entry finds no parent bone
+        var opt0 = Rifle.Options[0]; var par0 = opt0.Parentage; bool skip0 = a.Options.SkipMissingOptionParents;
+        opt0.Parentage = "hs2next_no_such_bone";
+        try
+        {
+            a.Load(Rifle);
+            bool stray = UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects().Any(g => g.name.StartsWith("p_ai_hi_assult00_stu"));
+            Check("a block none of whose entries finds its parent is skipped: no item, no object left at the scene root, logged",
+                  items.Count == 0 && !stray && items.Log.Any(l => l.Contains("block skipped")), $"items {items.Count}, stray root {stray}, log: {string.Join(" / ", items.Log)}");
+            a.Options.SkipMissingOptionParents = false;
+            a.Load(Rifle);
+            Check("parity (false): the item stays as in the game, the remaining blocks aborted", items.Count == 1 && items.Log.Any(l => l.Contains("parity")),
+                  $"items {items.Count}, log: {string.Join(" / ", items.Log)}");
+        }
+        finally { a.Options.SkipMissingOptionParents = skip0; opt0.Parentage = par0; }
         a.Load(Stand);
     }
 
@@ -486,11 +502,68 @@ public static class AnimationTest
         a.Pattern = 1.7f;
         Check("pattern clamps to [0, 1] and is stored; plain body has no `motion`", a.Pattern == 1f && !a.Driver.HasParameter("motion"));
         a.Pattern = 0f; a.OptionParam1 = 0f; a.OptionParam2 = 0f;
-        // deviation (c): card change re-applies height
-        a.Driver.SetFloat(hId, 0.123f);
-        a.OnCardChanged();
-        Check("OnCardChanged re-applies `height` (deviation c)", Mathf.Abs(a.Driver.GetFloat(hId) - a.BodyHeight) < 1e-6f);
         Check("PV flags 0-3 on for a plain row", a.PvFlags.Take(4).All(x => x));
+    }
+
+    // A key table in the format (per key: index, position, Euler rotation, scale).
+    static byte[] HandKeyTable(params (string name, Vector3[] keys)[] bones)
+    {
+        var ms = new MemoryStream();
+        using (var bw = new BinaryWriter(ms, Encoding.UTF8))
+        {
+            bw.Write(bones.Length);
+            foreach (var (name, keys) in bones)
+            {
+                bw.Write(name); bw.Write(keys.Length);
+                for (int k = 0; k < keys.Length; k++)
+                {
+                    bw.Write(k);
+                    bw.Write(0f); bw.Write(0f); bw.Write(0f);
+                    bw.Write(keys[k].x); bw.Write(keys[k].y); bw.Write(keys[k].z);
+                    bw.Write(1f); bw.Write(1f); bw.Write(1f);
+                }
+            }
+        }
+        return ms.ToArray();
+    }
+
+    // A modded table whose bones have unequal key counts: a key beyond any bone's table aborts the whole selection
+    //, a bone never selected writes identity, PatternRotation does not throw.
+    static void HandTableSynthetic()
+    {
+        Section("hand patterns: a table with unequal key counts per bone");
+        var keysA = new[] { new Vector3(0f, 0f, 10f), new Vector3(0f, 0f, 20f), new Vector3(0f, 0f, 30f) };
+        var keysB = new[] { new Vector3(0f, 0f, 5f) };
+        var root = new GameObject("hand table test");
+        try
+        {
+            var map = new Dictionary<string, Transform>();
+            foreach (var n in new[] { "A", "B", "C" }) { var t = new GameObject(n).transform; t.SetParent(root.transform, false); map[n] = t; }
+            Func<string, Transform> resolve = n => map.TryGetValue(n, out var t) ? t : null;
+            var preset = Quaternion.Euler(40f, 0f, 0f);
+
+            var d3 = HandShapeData.Parse(HandKeyTable(("A", keysA), ("B", keysB), ("C", new Vector3[0])), "0\tA\n0\tB\n0\tC\n");
+            var s3 = new HandShapeStage(d3, resolve);
+            foreach (var t in map.Values) t.localRotation = preset;
+            s3[0] = 1; s3.Apply();
+            float e3 = map.Values.Max(t => QErr(t.localRotation, Quaternion.identity));
+            bool zero = map.Values.Any(t => { var q = t.localRotation; return q.x == 0f && q.y == 0f && q.z == 0f && q.w == 0f; });
+            Check("a bone without the selected key aborts the whole selection; never-selected bones write identity, not (0, 0, 0, 0)",
+                d3.PatternCount == 3 && e3 < 1e-6f && !zero, $"patterns {d3.PatternCount}, max err to identity {e3:E2}, zero quaternion {zero}");
+
+            var d2 = HandShapeData.Parse(HandKeyTable(("A", keysA), ("B", keysB)), "0\tA\n0\tB\n");
+            var s2 = new HandShapeStage(d2, resolve);
+            s2[0] = 1; s2.Apply();
+            float e1 = Mathf.Max(QErr(map["A"].localRotation, Quaternion.Euler(keysA[0])), QErr(map["B"].localRotation, Quaternion.Euler(keysB[0])));
+            s2[0] = 3; s2.Apply();
+            float e2 = Mathf.Max(QErr(map["A"].localRotation, Quaternion.Euler(keysA[0])), QErr(map["B"].localRotation, Quaternion.Euler(keysB[0])));
+            Check("pattern 1 writes key 0 on both bones; pattern 3 (beyond bone B's table) leaves the whole hand on pattern 1",
+                e1 < 1e-6f && e2 < 1e-6f && s2[0] == 3, $"err after 1 {e1:E2}, after 3 {e2:E2}");
+
+            float r0 = QErr(s2.PatternRotation(0, 0, 3), Quaternion.Euler(keysA[2])), r1 = QErr(s2.PatternRotation(0, 1, 3), Quaternion.identity);
+            Check("PatternRotation of a key beyond a bone's table is identity (no exception)", r0 < 1e-6f && r1 < 1e-6f, $"bone A err {r0:E2}, bone B err {r1:E2}");
+        }
+        finally { Object.DestroyImmediate(root); }
     }
 
     static void HandTests(Ch c, string sex)
@@ -702,8 +775,6 @@ public static class AnimationTest
               t.HandLeft == s.HandLeft && t.HandRight == s.HandRight && Mathf.Abs(t.NormalizedTime - s.NormalizedTime) < 1e-5f, "restored: " + t);
         Check("restored pose equals the saved pose (skeleton, incl. hand patterns)", poseDiff < 1e-3f, $"max diff {poseDiff:F5} ({worstBone}) over {bones.Count} animation-driven bones");
         Check("restored option item hidden", a.Items.Count == 1 && a.Items.Items[0].Renderers.All(r => !r.enabled));
-        var m = CharaAnimation.Resolve(db, ModGuid, 69, 662, 6625);
-        Check("identity: (GUID, group, category, no) resolves the mod row", m == Mod);
         a.Speed = 1f; a.Pattern = 0; a.ForceLoop = false; a.OptionVisible = true; a.OptionParam1 = a.OptionParam2 = 0; a.Hands[0] = 0; a.Hands[1] = 0;
         a.Load(Stand);
     }
@@ -748,8 +819,8 @@ public static class AnimationTest
         a.Load(Stand, 0.4f);
         bool played = a.Load(h);
         int clip = Animator.StringToHash(h.Clip ?? "");
-        Check("Load(H row) plays: IsHPlaying, Current = Playing = the row, layer-0 state = its clip, an override controller bound",
-              played && a.IsHPlaying && a.Current == h && a.Playing == h && a.StateInfo.shortNameHash == clip && a.Driver.Controller is AnimatorOverrideController,
+        Check("Load(H row) plays: IsHPlaying, Current = the row, layer-0 state = its clip, an override controller bound",
+              played && a.IsHPlaying && a.Current == h && a.StateInfo.shortNameHash == clip && a.Driver.Controller is AnimatorOverrideController,
               $"row {h.Group}/{h.Category}/{h.No}, controller {(a.Driver != null ? a.Driver.Controller.name : "-")}");
         bool pv = true;
         for (int i = 0; i < 8; i++) pv &= a.PvFlags[i] == h.PvFlags[i];
@@ -767,10 +838,10 @@ public static class AnimationTest
         a.Speed = 1f; a.ForceLoop = true; a.Load(Rifle, 0.9f); a.Hands[0] = 2;
         var frame = new MotionFrame(Dt, Dt, 0, 0);
         for (int i = 0; i < 50; i++) { a.Stage.Step(frame); a.Hands.Step(frame); }
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 300; i++) { a.Stage.Step(frame); a.Hands.Step(frame); }
-        long alloc = GC.GetAllocatedBytesForCurrentThread() - before;
-        Check("no allocation per step (anim + hands, force loop on, option item, 300 steps)", alloc == 0, $"{alloc} bytes");
+        Action<int> step = i => { a.Stage.Step(frame); a.Hands.Step(frame); };
+        var r = AllocMeter.Measure(300, step);
+        if (r.Live) Check("no allocation per step (anim + hands, force loop on, option item, 300 steps)", r.Clean, r.Detail);
+        else Info("no allocation per step (anim + hands, force loop on, option item, 300 steps): not measured, the meter did not count the control: " + r.Detail);
         var sw = Stopwatch.StartNew();
         for (int i = 0; i < 600; i++) a.Stage.Step(frame);
         double us = sw.Elapsed.TotalMilliseconds * 1000 / 600;

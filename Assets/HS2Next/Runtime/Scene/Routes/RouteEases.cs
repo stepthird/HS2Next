@@ -39,9 +39,6 @@ namespace HS2Next.Scenes.Routes
             return false;
         }
 
-        /// <summary>The ease of a stored name; an unknown name evaluates as linear (finding route.unknownEase).</summary>
-        public static double Evaluate(string name, double t) => Evaluate(TryParse(name, out var e) ? e : RouteEase.linear, t);
-
         /// <summary>The ease function itself, not clamped (back / elastic / spring overshoot outside [0, 1]).</summary>
         public static double Evaluate(RouteEase e, double t)
         {

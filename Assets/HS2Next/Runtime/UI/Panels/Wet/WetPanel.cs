@@ -280,7 +280,9 @@ namespace HS2Next.UI.Panels
             ctx.SceneLoaded -= OnLoaded;
             ctx.SelectionChanged -= OnSelection;
             ctx.Tools.ViewDraw -= DrawMarker;
-            if (pick != null) ctx.Tools.End(pick);
+            // a layout rebuild detaches and re-attaches the panel at once: the pick keeps running (as with the panel hidden)
+            bool relayout = ctx.Shell != null && ctx.Shell.Rebuilding;
+            if (pick != null && !relayout) ctx.Tools.End(pick);
         }
 
         void OnLoaded(SceneLoadedArgs a) => dirty = true;
@@ -449,10 +451,10 @@ namespace HS2Next.UI.Panels
             if (pick == tool) pick = null;
         }
 
-        // a cross at the current stain's origin: in the view only, never in a capture
+        // a cross at the current stain's origin while the panel is shown: in the view only, never in a capture
         void DrawMarker(IToolDraw draw)
         {
-            if (Node == null || !ctx.Ops.WetShowMarker || !OriginPoint(out var p)) return;
+            if (hidden || !ShownNow() || Node == null || !ctx.Ops.WetShowMarker || !OriginPoint(out var p)) return;
             draw.Marker(p, MarkerSize, Color.yellow);
         }
 

@@ -8,6 +8,10 @@ Shader "HS2Next/AIT Clothes Alpha True"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         _UVScalePattern ("UV Scale Pattern", Vector) = (1.000,1.000,0.000,0.000)
         _alpha_a ("alpha_a ()", Range(0, 1)) = 0
         _alpha_d ("alpha_d ()", Range(0, 1)) = 0
@@ -96,6 +100,8 @@ Shader "HS2Next/AIT Clothes Alpha True"
             #pragma multi_compile_local _ _EMISSIONCOLORTEXBASE_ON
             #define HS2_CLOTHES_TRUE
             #define HS2_CLOTHES_BLEND
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             ENDHLSL
         }
@@ -113,6 +119,8 @@ Shader "HS2Next/AIT Clothes Alpha True"
             #pragma multi_compile_local _ _EMISSIONCOLORTEXBASE_ON
             #define HS2_CLOTHES_TRUE
             #define HS2_CLOTHES_BLEND
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             ENDHLSL
         }
@@ -129,6 +137,8 @@ Shader "HS2Next/AIT Clothes Alpha True"
             #pragma multi_compile_local _ _EMISSIONCOLORTEXBASE_ON
             #define HS2_CLOTHES_TRUE
             #define HS2_CLOTHES_BLEND
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             ENDHLSL
         }

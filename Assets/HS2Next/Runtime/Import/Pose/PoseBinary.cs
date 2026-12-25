@@ -159,14 +159,6 @@ namespace HS2Next.Import.Pose
             n += b.Length;
         }
 
-        public void Bytes(byte[] b, int off, int len)
-        {
-            if (len <= 0) return;
-            Ensure(len);
-            Buffer.BlockCopy(b, off, buf, n, len);
-            n += len;
-        }
-
         public void Int32(int v)
         {
             Ensure(4);

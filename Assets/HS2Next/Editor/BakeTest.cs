@@ -4,7 +4,7 @@
 //   BakeTest.RunRender  graphics, edit mode, the production URP asset; report Spike/out/bake/bake_render_report.txt
 // The checks live in partial files of this class found by name: a static method named Headless_<part>() (no arguments) is a part of
 // Run, Render_<part>() a part of RunRender; the parts run in ordinal order of their names and open their groups with Group(id, title,
-// action). -only BM2+BD1 runs those groups. Each part owns its file. A store a test makes lives under Spike/out/bake/ (never the
+// action). -only BM2+BD1 runs those groups; a named id that no part of the run asks for is a FAIL. Each part owns its file. A store a test makes lives under Spike/out/bake/ (never the
 // project's or a user's UserData).
 //   headless (this file): BM2 unskinning, BM3 FK list, BM4 origin, BM5 inside copy
 using System;
@@ -43,6 +43,8 @@ public static partial class BakeTest
     static readonly Dictionary<string, (int pass, int fail)> perGroup = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
     static readonly List<string> measurements = new List<string>();
     static string[] only;
+    /// <summary>The ids of -only that a part of this run asked for (through Want).</summary>
+    static readonly HashSet<string> asked = new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>Catalog and Studio lists, built once by a run (shared by every host; never disposed by a part).</summary>
     static RuntimeServices services;
@@ -72,7 +74,13 @@ public static partial class BakeTest
         return ok;
     }
 
-    static bool Want(string id) => only == null || only.Contains(id);
+    static bool Want(string id)
+    {
+        if (only == null) return true;
+        if (!only.Contains(id)) return false;
+        asked.Add(id);
+        return true;
+    }
 
     /// <summary>Runs one group (skipped unless -only names it, when given); an exception is a FAIL of the group.</summary>
     static void Group(string id, string title, Action a)
@@ -95,7 +103,7 @@ public static partial class BakeTest
 
     static void Begin()
     {
-        rep = new StringBuilder(); passes = fails = warns = 0; perGroup.Clear(); measurements.Clear();
+        rep = new StringBuilder(); passes = fails = warns = 0; perGroup.Clear(); measurements.Clear(); asked.Clear();
         var o = Arg("-only");
         only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
         Directory.CreateDirectory(OutDir);
@@ -103,6 +111,12 @@ public static partial class BakeTest
 
     static void End(string path, Stopwatch sw, string title)
     {
+        if (only != null)
+        {
+            current = "-only";
+            foreach (var id in only.Where(x => !asked.Contains(x)).Distinct())
+                Check($"-only {id}: a group of this run opened it", false, "no part of this run asks for this id: renamed, misspelt or in the other mode's parts");
+        }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perGroup.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -255,7 +269,7 @@ public static partial class BakeTest
             for (int i = 0; i < n; i++) App.Frame(dt);
         }
 
-        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Info("host dispose threw: " + e.Message); } }
+        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Warn("host dispose threw: " + e); } }
     }
 
     static string UserDataDir => Path.Combine(OutDir, "userdata");
@@ -595,9 +609,10 @@ public static partial class BakeTest
     {
         ClearStore();
         var h = NewHost();
+        BakeJob job = null, other = null;
         try
         {
-            var job = SyntheticJob("bb2", new Color32(200, 40, 40, 255));
+            job = SyntheticJob("bb2", new Color32(200, 40, 40, 255));
             var res = h.Rt.Session.Model.File.Res;
             job.AddTo(res);
             var store = BakeProvider.StoreOf(h.Rt);
@@ -610,7 +625,7 @@ public static partial class BakeTest
             Check("BB2 a blob missing in the scene comes from the store (by the bake's id)", it != null && it.Source == "bake" && !it.IsFallback && res.Contains(tex),
                 it == null ? "no item" : $"source {it.Source}, fallback {it.IsFallback}, the blob back in res/ {res.Contains(tex)}");
             // both missing: a bake the store does not hold, its blobs not in the scene
-            var other = SyntheticJob("bb2b", new Color32(40, 200, 40, 255));
+            other = SyntheticJob("bb2b", new Color32(40, 200, 40, 255));
             var block = other.Block(null);
             string before = block.ToJson();
             string k2 = AddBakeNode(h, block, "bb2b");
@@ -630,18 +645,18 @@ public static partial class BakeTest
                     $"model {(after == before ? "equal" : "differs")}, saved {(st2?.Bake?.ToJson() == before ? "equal" : "differs")}");
             }
             finally { h2.Dispose(); try { File.Delete((string)sr["path"]); } catch (Exception) { } }
-            job.Dispose(); other.Dispose();
         }
-        finally { h.Dispose(); ClearStore(); }
+        finally { job?.Dispose(); other?.Dispose(); h.Dispose(); ClearStore(); }
     }
 
     static void Bb3()
     {
         ClearStore();
         var h = NewHost();
+        BakeJob a = null, b = null;
         try
         {
-            var a = SyntheticJob("bb3a", new Color32(255, 0, 0, 255));
+            a = SyntheticJob("bb3a", new Color32(255, 0, 0, 255));
             var res = h.Rt.Session.Model.File.Res;
             a.AddTo(res);
             var cache = BakeCache.Of(h.Rt, true);
@@ -652,7 +667,7 @@ public static partial class BakeTest
             Check("BB3 two items of one bake: one prototype, built once, two users", p1 != null && p1 == p2 && cache.Builds - builds == 1 && p1.Users == 2,
                 $"builds {cache.Builds - builds}, same {p1 == p2}, users {p1?.Users}");
             // another bake under the same store number (another machine's store): the scene's own blobs are built, never the number's
-            var b = SyntheticJob("bb3b", new Color32(0, 0, 255, 255));
+            b = SyntheticJob("bb3b", new Color32(0, 0, 255, 255));
             b.AddTo(res);
             var store = BakeProvider.StoreOf(h.Rt);
             var rowA = store.Add(a.Row("bb3a"), a.AllBlobs());
@@ -668,17 +683,17 @@ public static partial class BakeTest
             h.Ok(new { cmd = "scene.new" }, "BB3 scene.new");
             h.Rt.ApplyNow();
             Check("BB3 a new scene releases the prototypes no item uses", cache.Count == 0 && cache.Releases >= protos, $"left {cache.Count}, released {cache.Releases}");
-            a.Dispose(); b.Dispose();
         }
-        finally { h.Dispose(); ClearStore(); }
+        finally { a?.Dispose(); b?.Dispose(); h.Dispose(); ClearStore(); }
     }
 
     static void Bb6()
     {
         var h = NewHost();
+        BakeJob job = null;
         try
         {
-            var job = SyntheticJob("bb6", new Color32(128, 128, 128, 255));
+            job = SyntheticJob("bb6", new Color32(128, 128, 128, 255));
             job.AddTo(h.Rt.Session.Model.File.Res);
             string key = AddBakeNode(h, job.Block(null), "bb6");
             var it = ItemOf(h, key);
@@ -693,9 +708,8 @@ public static partial class BakeTest
             double kept = AngleDeg(j2.localRotation, baked2);
             Check("BB6 present: a bone with a value moved >= 10 degrees", moved >= 10.0, F(moved) + " deg");
             Check("BB6 a bone without a value keeps its baked rotation <= 1e-6 (not 0)", kept <= 1e-6 && AngleDeg(baked2, Quaternion.identity) > 10.0, $"j2 off its baked rotation by {F(kept, "E3")} deg; baked {F(AngleDeg(baked2, Quaternion.identity))} deg from 0");
-            job.Dispose();
         }
-        finally { h.Dispose(); }
+        finally { job?.Dispose(); h.Dispose(); }
     }
 
     /// <summary>The angle between two rotations in degrees, in double: 2 atan2(|v|, |w|) of a * b⁻¹ (q and −q the same; Quaternion.Angle reads 0

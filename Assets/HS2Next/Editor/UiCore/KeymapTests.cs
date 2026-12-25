@@ -231,7 +231,7 @@ namespace HS2Next.UI.Core.Tests
             int bad = 0;
             foreach (var e in expect)
             {
-                string gd = Chords(d, e.id), gh = Chords(h, e.hs2 == null ? e.id : e.id);
+                string gd = Chords(d, e.id), gh = Chords(h, e.id);
                 if (gd != e.def) { bad++; t.Check(false, "appendix C default " + e.id + ": " + gd + " (expected " + e.def + ")"); }
                 if (gh != e.hs2) { bad++; t.Check(false, "appendix C hs2studio " + e.id + ": " + gh + " (expected " + e.hs2 + ")"); }
             }
@@ -443,6 +443,11 @@ namespace HS2Next.UI.Core.Tests
             var p5 = tr.Resolve(new KeyInput("K", KeyMods.Ctrl) { Focus = FocusKind.TextField });
             ok2 &= p5.Outcome == ShortcutOutcome.None;
             t.Check(ok2, "resolve: two-stroke chords (pending, complete, other second stroke, miss, text focus): " + p1 + " / " + p2 + " / " + p3 + " / " + p4 + " / " + p5);
+            var pm = tr.Resolve(new KeyInput("LeftControl", KeyMods.Ctrl) { Pending = p1.Stroke });
+            var pm2 = tr.Resolve(new KeyInput("A", KeyMods.Ctrl) { Pending = pm.Stroke });
+            var pr = tr.Resolve(new KeyInput("K", KeyMods.Ctrl) { Pending = p1.Stroke, Repeat = true });
+            t.Check(pm.Outcome == ShortcutOutcome.Pending && pm.Stroke == p1.Stroke && pm2.ActionId == ActionIds.HelpAbout && pr.Outcome == ShortcutOutcome.Pending && pr.Stroke == p1.Stroke,
+                "resolve: a modifier key press or the first stroke's repeat keeps a two-stroke chord waiting: " + pm + " / " + pm2 + " / " + pr);
             // TextAllowed (a custom manifest lookup)
             var info = new ActionInfo(ActionIds.FileSave, ActionScope.Global, ActionKind.Trigger, textAllowed: true);
             var ta = new ShortcutResolver(d, id => id == ActionIds.FileSave ? info : ActionManifest.TryGet(id, out var i) ? i : null);
@@ -518,9 +523,9 @@ namespace HS2Next.UI.Core.Tests
             t.Equal(ActionRunStatus.Unknown, reg.Run(ActionIds.Delete, null, out _), "registry: not registered = unknown");
             t.Equal(ActionRunStatus.NoBehaviour, reg.Run(ActionIds.Redo, null, out _), "registry: no Execute");
             t.Throws<ArgumentException>(() => reg.Register(new ActionDef(new ActionInfo("plugin.x", ActionScope.Global), null)), "registry: non-manifest ids refused");
-            reg.AllowUnlisted = true;
-            reg.Register(new ActionDef(new ActionInfo("plugin.x", ActionScope.Global), null));
-            t.Check(reg.Contains("plugin.x") && reg.All.Count() == 3, "registry: AllowUnlisted (5.1 plugins)");
+            reg.RegisterPlugin(new ActionDef(new ActionInfo("g.p/x", ActionScope.Global), null));
+            t.Check(reg.Contains("g.p/x") && reg.All.Count() == 3, "registry: plugin ids via RegisterPlugin (5.1)");
+            t.Throws<ArgumentException>(() => reg.RegisterPlugin(new ActionDef(new ActionInfo("plugin.x", ActionScope.Global), null)), "registry: RegisterPlugin refuses ids without <guid>/");
             var call2 = new ActionInvocation { Args = new Dictionary<string, object> { ["path"] = "x.png" } };
             t.Equal("x.png", (string)call2.Arg("path"), "registry: invocation args");
             t.Equal(ActionScope.Viewport, ActionManifest.Get(ActionIds.CameraFrame).Scope, "manifest: camera.frame is Viewport");

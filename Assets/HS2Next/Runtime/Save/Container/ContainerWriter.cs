@@ -101,15 +101,23 @@ namespace HS2Next.Save
         /// tests inject faults into the file stream.
         /// </summary>
         public void Save(string target, bool verify = true, IEnumerable<string> verifyEntries = null, Func<Stream, Stream> wrap = null)
+            => SaveAtomic(target, verify, verifyEntries, wrap, SaveCollision.Replace);
+
+        internal string SaveAtomic(string target, bool verify, IEnumerable<string> verifyEntries, Func<Stream, Stream> wrap, SaveCollision collision)
         {
             CheckLimits();
             string full = Path.GetFullPath(target);
-            string tmp = full + ".tmp";
+            // A competing new save must never share (or clean up) another writer's scratch file.
+            bool replace = collision == SaveCollision.Replace;
+            string tmp = replace ? full + ".tmp" :
+                Path.Combine(Path.GetDirectoryName(full), Guid.NewGuid().ToString("N").Substring(0, 11) + ".tmp");
+            bool created = false;
             try
             {
-                if (File.Exists(tmp)) File.Delete(tmp);
+                if (replace && File.Exists(tmp)) File.Delete(tmp);
                 using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 16))
                 {
+                    created = true;
                     var stream = wrap != null ? wrap(fs) : fs;
                     WriteTo(stream);
                     stream.Flush();
@@ -118,7 +126,7 @@ namespace HS2Next.Save
                 if (verify)
                 {
                     var want = new HashSet<string>(verifyEntries ?? new[] { EntryNames.Manifest }, StringComparer.Ordinal);
-                    var check = ContainerReader.Read(tmp, null, n => want.Contains(n));
+                    var check = ContainerReader.Read(tmp, n => want.Contains(n), true);
                     foreach (var n in want)
                     {
                         var e = check.Get(n);
@@ -126,12 +134,25 @@ namespace HS2Next.Save
                             throw new SaveFormatException(SaveErrorCode.IoFailure, "verification of the written file failed: " + (e?.Error ?? "entry missing"), n);
                     }
                 }
-                if (File.Exists(full)) File.Replace(tmp, full, null);
-                else File.Move(tmp, full);
+                if (replace && File.Exists(full)) { File.Replace(tmp, full, null); return full; }
+                // File.Move refuses an existing destination, including a file created during verification.
+                string candidate = full;
+                for (int i = 1; ; ++i)
+                {
+                    try { File.Move(tmp, candidate); return candidate; }
+                    catch (IOException) when (collision == SaveCollision.Number && File.Exists(candidate))
+                    {
+                        string ext = Path.GetExtension(full);
+                        candidate = full.Substring(0, full.Length - ext.Length) + "_" +
+                            i.ToString("D2", System.Globalization.CultureInfo.InvariantCulture) + ext;
+                        int excess = SceneContainer.SavePathExcess(candidate);
+                        if (excess > 0) throw new PathTooLongException("shorten the numbered scene path by at least " + excess + " UTF-16 units");
+                    }
+                }
             }
             catch (Exception e)
             {
-                try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                try { if (created) File.Delete(tmp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                 if (e is SaveFormatException) throw;
                 throw new SaveFormatException(SaveErrorCode.IoFailure, e.GetType().Name + ": " + e.Message, null, null, 0, e);
             }

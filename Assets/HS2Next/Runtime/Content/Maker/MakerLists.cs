@@ -427,9 +427,6 @@ namespace HS2Next.Content.Maker
             return l;
         }
 
-        /// <summary>The headPresetInfo entry of a head's preset, or null (vanilla heads and heads without an entry).</summary>
-        public HeadPresetEntry PresetEntryOf(ListRow head) => HeadPresets.FindEntry(Source, head);
-
         // ---------- names ----------
 
         /// <summary>

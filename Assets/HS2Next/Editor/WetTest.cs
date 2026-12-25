@@ -44,7 +44,7 @@ public static partial class WetTest
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perGroup = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
     static readonly List<string> measurements = new List<string>();
-    static string[] only;
+    static TestOnly only;
 
     /// <summary>Catalog and Studio lists, built once by a run (shared by every host; never disposed by a part).</summary>
     static RuntimeServices services;
@@ -103,12 +103,13 @@ public static partial class WetTest
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perGroup.Clear(); measurements.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
     }
 
     static void End(string path, Stopwatch sw, string title)
     {
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perGroup.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -255,14 +256,14 @@ public static partial class WetTest
             for (int i = 0; i < n; i++) App.Frame(dt);
         }
 
-        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Info("host dispose threw: " + e.Message); } }
+        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Warn("host dispose threw: " + e); } }
     }
 
     static string UserDataDir => Path.Combine(OutDir, "userdata");
     static string OutputDir => Path.Combine(OutDir, "out");
 
     /// <summary>A fresh test host: counting ids; the parts' frames step every built character with AutoStep.</summary>
-    static Host NewHost(ulong seed = DefaultSeed)
+    static Host NewHost()
     {
         HS2Next.Motion.Face.FaceSetup.Seed = 0x5eed;
         var s = AppSettings.Defaults(Array.Empty<string>());
@@ -270,7 +271,7 @@ public static partial class WetTest
         s.UserData = UserDataDir;
         s.Bridge.OutputDir = OutputDir;
         var o = services.NewSessionOptions();
-        o.Ids = new CountingIdSource(seed);
+        o.Ids = new CountingIdSource(DefaultSeed);
         return new Host { App = AppCore.ForTests(services, s, null, o) };
     }
 
@@ -290,6 +291,8 @@ public static partial class WetTest
 
     static JObject pLast;
     static string pLastText;
+    /// <summary>Set while a play part has render.ssr on; PlayMain turns it off after the part if the part did not.</summary>
+    static bool pSsrOn;
 
     static bool POk => pLast?.Value<bool?>("ok") == true;
 
@@ -323,6 +326,7 @@ public static partial class WetTest
     static IEnumerator PlayMain()
     {
         Begin();
+        pSsrOn = false;
         var sw = Stopwatch.StartNew();
         rep.AppendLine($"WetTest.play (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}, screen {Screen.width}x{Screen.height})");
         try { LoadTargets(); }
@@ -335,12 +339,37 @@ public static partial class WetTest
             IEnumerator body = null;
             try { body = (IEnumerator)p.Invoke(null, null); }
             catch (Exception e) { Check("part " + p.Name + " started", false, (e.InnerException ?? e).ToString()); }
-            while (body != null)
+            // the part's nested coroutines run here by hand, so an exception in any of them is a FAIL of the part and the row goes on to write its report
+            var stack = new Stack<IEnumerator>();
+            if (body != null) stack.Push(body);
+            while (stack.Count > 0)
             {
                 object cur;
-                try { if (!body.MoveNext()) break; cur = body.Current; }
-                catch (Exception e) { Check("part " + p.Name + " ran without an exception", false, e.ToString()); break; }
+                try { if (!stack.Peek().MoveNext()) { stack.Pop(); continue; } cur = stack.Peek().Current; }
+                catch (Exception e)
+                {
+                    Check("part " + p.Name + " ran without an exception", false, e.ToString());
+                    // dispose what is left on the stack, innermost first, so the part's finally blocks run before the next part
+                    while (stack.Count > 0)
+                    {
+                        var en = stack.Pop();
+                        try { (en as IDisposable)?.Dispose(); }
+                        catch (Exception de) { Debug.LogWarning("PlayMain dispose: " + de.Message); }
+                    }
+                    break;
+                }
+                if (cur is IEnumerator inner) { stack.Push(inner); continue; }
                 yield return cur;
+            }
+            // a part that stopped with render.ssr on: off before the next part (a finally block cannot yield the call)
+            if (pSsrOn)
+            {
+                pSsrOn = false;
+                if (AppCore.Current != null && AppCore.Current.Bridge != null)
+                {
+                    Info("part " + p.Name + " left render.ssr on: turned off");
+                    yield return PCall(AppCore.Current, new { cmd = "app.options", render = new { ssr = "off" } });
+                }
             }
         }
         End(PlayReport, sw, "WetTest.RunPlay (play mode)");

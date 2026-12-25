@@ -356,9 +356,9 @@ public static partial class UiShellTest
             "T7 ProjectSettings: resizable window, windowed 1600 x 900, full-screen switch allowed");
 #endif
         float scale0 = c.Host.Settings.scale;
-        int rebuilds0 = sh.ResizeRebuilds;
         foreach (float k in new[] { 0.8f, 1.25f })
         {
+            int step0 = sh.ResizeRebuilds;
             c.Host.Settings.scale = scale0 * k;
             yield return Frames(6);
             var rb = root.worldBound;
@@ -367,8 +367,8 @@ public static partial class UiShellTest
             bool fills = Mathf.Abs(lb2.xMin - rb.xMin) < 1 && Mathf.Abs(rpb.xMax - rb.xMax) < 1 && vpb.width >= 320 && vpb.height >= 240 && Mathf.Abs(stb.yMax - rb.yMax) < 1 && Inside(tb, rb) && Inside(stb, rb)
                          && lb2.xMax <= vpb.xMin + 0.5f && vpb.xMax <= rpb.xMin + 0.5f;
             var tabsOut = new[] { left, right }.SelectMany(r => r.Strip.Children().Where(x => !Inside(x.worldBound, r.Strip.worldBound))).Count();
-            c.Check(fills && tabsOut == 0 && sh.ResizeRebuilds > rebuilds0,
-                $"T7 panel scale ×{k}: root {R(rb)}, left {R(lb2)}, viewport {R(vpb)}, right {R(rpb)}, status bar {R(stb)}; tabs outside {tabsOut}; rebuilds {sh.ResizeRebuilds - rebuilds0}");
+            c.Check(fills && tabsOut == 0 && sh.ResizeRebuilds > step0,
+                $"T7 panel scale ×{k}: root {R(rb)}, left {R(lb2)}, viewport {R(vpb)}, right {R(rpb)}, status bar {R(stb)}; tabs outside {tabsOut}; rebuilds {sh.ResizeRebuilds - step0} (this step)");
         }
         c.Host.Settings.scale = scale0;
         yield return Frames(4);

@@ -26,9 +26,6 @@ namespace HS2Next.App.Plugins
 {
     public static class PluginRequests
     {
-        /// <summary>The envelope members a Request may carry besides the arguments (cmd is refused).</summary>
-        static readonly string[] EnvelopeNames = { "id", "strict", "undo", "waitFrames", "timeout", "as" };
-
         static readonly JsonSerializer Writer = JsonSerializer.Create(new JsonSerializerSettings
         {
             ContractResolver = new ArgResolver(),
@@ -88,8 +85,6 @@ namespace HS2Next.App.Plugins
             var env = new JObject { ["cmd"] = request.Command };
             foreach (var kv in request.Args)
             {
-                if (kv.Key == "cmd" || Array.IndexOf(EnvelopeNames, kv.Key) >= 0)
-                    throw new ArgumentException("'" + kv.Key + "' is an envelope member: set it through the request's properties");
                 env[kv.Key] = Value(kv.Value);
             }
             if (request.Id != null) env["id"] = Value(request.Id);

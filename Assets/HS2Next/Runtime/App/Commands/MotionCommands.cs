@@ -128,10 +128,8 @@ namespace HS2Next.App.Commands
             if (autoStep != null) { m.AutoStep = autoStep.Value; rec.AutoStep = given.AutoStep = autoStep; }
             if (physics != null)
             {
-                MotionOverrides.SetPhysics(m, physics.Value);
-                rec.Physics = given.Physics = physics;
-                rec.Stages.Remove(MotionOverrides.PhysicsStageDynBone);
-                rec.Stages.Remove(MotionOverrides.PhysicsStageBust);
+                ov.SetPhysicsRecorded(id, m, physics.Value);   // the same record as rec (GetOrCreate above); the UI's view.physics takes this path too
+                given.Physics = physics;
             }
             if (look != null)
             {
@@ -145,6 +143,7 @@ namespace HS2Next.App.Commands
                 MotionOverrides.SetStage(m, name, on);
                 rec.Stages[name] = on;
                 given.Stages[name] = on;
+                if (name == MotionOverrides.CorrectStage) rec.Master = null;
             }
 
             // ---- correction
@@ -152,6 +151,8 @@ namespace HS2Next.App.Commands
             {
                 MotionOverrides.SetStage(m, MotionOverrides.CorrectStage, master.Value);
                 rec.Master = given.Master = master;
+                rec.Stages.Remove(MotionOverrides.CorrectStage);
+                given.Stages.Remove(MotionOverrides.CorrectStage);
             }
             if (flags != null)
                 CommandKit.Check(c.Session.Set(id, "chara.correction", flags, CommandKit.Exec(c, "Joint correction")), "correction.flags");
@@ -160,6 +161,7 @@ namespace HS2Next.App.Commands
             if (reset)
             {
                 MotionOverrides.RestoreDefaults(m, before, given, c.Runtime.Settings.ManualStepping);
+                MotionOverrides.Apply(m, given);   // RestoreDefaults compares member by member; this call's switches win again
                 ov.Set(id, given);
                 m.ResetAll();
             }

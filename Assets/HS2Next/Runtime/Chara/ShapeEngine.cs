@@ -148,7 +148,7 @@ namespace HS2Next.Chara
             {
                 if (raw.Trim().Length == 0) continue;
                 var c = raw.Split('\t');
-                int mask = c[0] == "always" ? 31 : c[0].StartsWith("0x") ? Convert.ToInt32(c[0], 16) : int.Parse(c[0]);
+                int mask = c[0] == "always" ? 31 : c[0].StartsWith("0x", StringComparison.Ordinal) ? Convert.ToInt32(c[0], 16) : int.Parse(c[0]);
                 if (!dstCache.TryGetValue(c[1], out var t)) dstCache[c[1]] = t = CharaAssembler.Find(root, c[1]);
                 if (!t) { missingDst++; continue; }
                 var args = SplitTop(c[3]);

@@ -23,6 +23,9 @@ public static partial class AdvancedPoseTest
         yield return PlayModeHarness.WaitUntil(() => AppCore.Current != null && AppCore.Current.Stage != AppStage.Starting, 240, ready);
         var app = AppCore.Current;
         if (!Check("the app runs with its bridge and runtime", ready[0] && app != null && app.Stage == AppStage.Ready && app.Bridge != null && app.Runtime != null, app?.Stage.ToString())) yield break;
+        // the switches FM5P changes are global: back as they were at the end of this part
+        yield return PCall(app, new { cmd = "app.options" });
+        var options0 = POk ? pLast : null;
         float old = Time.captureDeltaTime;
         Time.captureDeltaTime = Dt;
         try
@@ -31,6 +34,8 @@ public static partial class AdvancedPoseTest
             if (POpen("FM5P", "the mouth width bone, real frames")) yield return FM5P(app);
             if (POpen("FM3P", "a channel one state writes and another does not, real frames")) yield return FM3P(app);
             yield return PCall(app, new { cmd = "scene.new" });
+            if (options0 != null)
+                yield return PCall(app, new Newtonsoft.Json.Linq.JObject { ["cmd"] = "app.options", ["ext"] = options0["ext"], ["fk"] = options0["fk"], ["correctionAllOn"] = options0["correctionAllOn"] }.ToString());
         }
         finally { Time.captureDeltaTime = old; }
     }

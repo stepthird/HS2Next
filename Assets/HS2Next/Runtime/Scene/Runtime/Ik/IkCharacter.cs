@@ -110,7 +110,18 @@ namespace HS2Next.Scenes.Runtime
         internal void UpdateApplied(CharaIkState ik)
         {
             Enabled = ik.Enabled;
+            bool wasRunning = Stage.Enabled;
             for (int g = 0; g < IkGroupInfo.Count; g++) Stage.Applied[g] = ik.Enabled && Flag(ik.Groups, (IkGroup)g);
+            if (!Suspended && wasRunning && !Stage.AnyApplied)
+            {
+                // the release below writes IK's inputs back only to the bones that still hold its write: the corrections, the driven values and
+                // the body come off first, in the order of CharaPoseDrivers.SuspendAll. AdvancedPoseDriver.AfterChanges applies the corrections
+                // again in the same apply; the driven values and the body come back at the next step. While a group stays applied the step's
+                // latch takes the bones back instead.
+                AdvancedPoseDriver.RestoreNow(Realization);
+                DrivenPoseDriver.RestoreNow(Realization);
+                RagdollDriver.RestoreNow(Realization);
+            }
             if (!Suspended) Stage.Refresh();
             else Stage.Enabled = Stage.AnyApplied;
         }
@@ -175,7 +186,7 @@ namespace HS2Next.Scenes.Runtime
         {
             if (IkOptions.MissingTargetsFirstFrame && FirstFrame != null) return (IkTargetValue[])FirstFrame.Clone();
             var v = new IkTargetValue[IkGroupInfo.TargetCount];
-            if (Running && Stage.HasLastInput)
+            if (Running && Stage.LastInputCurrent)
             {
                 Array.Copy(Stage.LastInput, v, v.Length);
                 return v;

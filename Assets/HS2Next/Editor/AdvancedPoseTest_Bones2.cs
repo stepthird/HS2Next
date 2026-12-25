@@ -9,9 +9,12 @@
 //   AB9   the thumbnail scope: no delta inside, back after it
 //   AB10  a body slider edit and a correction on an unbound shape bone: after clearing the bone equals a fresh build at the new slider
 //   AB11  another animation row with a correction on a bound bone: after clearing the bone equals a run that never had the correction
-//   AB12  the later writers: 600 steps with time and 600 without: no drift; shown as stated
+//   AB12  the later writers: 600 steps with time and 600 without: no drift; shown as stated. IK-owned bones (right arm, left leg)
+//         with the animation stage off and IK on: IK's input equals the twin's, and the latches are lost as often as on the twin
 //   AB13  saves: entry for entry but for the block after clearing; a load gives the values back
 //   AB15  duplicate, delete and undo
+//   AB16  IK switched off without a clip under a rotation correction on an IK-owned arm bone: the bone = the twin's local with the
+//         correction composed, the other arm bones = the twin's
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -21,6 +24,7 @@ using System.Text;
 using HS2Next.Motion;
 using HS2Next.Motion.AdvancedPose;
 using HS2Next.Motion.DynamicBones;
+using HS2Next.Motion.Ik;
 using HS2Next.Save;
 using HS2Next.Scenes;
 using HS2Next.Scenes.Runtime;
@@ -45,6 +49,7 @@ public static partial class AdvancedPoseTest
         Group("AB12", "the later writers", AB12);
         Group("AB13", "saves", AB13);
         Group("AB15", "duplicate, delete, undo", AB15);
+        Group("AB16", "IK off under a correction", AB16);
     }
 
     // ------------------------------------------------------------ helpers
@@ -57,13 +62,14 @@ public static partial class AdvancedPoseTest
     static void CheckComposed(Twins f, string what, IEnumerable<string> bones, BoneCorrection c)
     {
         double wp = 0, wr = 0, ws = 0; string w = "";
-        int n = 0;
+        int requested = 0, compared = 0;
         foreach (var bone in bones)
         {
-            Composed(f.RA, f.RB, bone, c, bone != "cf_J_MouthMove", ref wp, ref wr, ref ws, ref w);
-            n++;
+            if (Composed(f.RA, f.RB, bone, c, bone != "cf_J_MouthMove", ref wp, ref wr, ref ws, ref w)) compared++;
+            requested++;
         }
-        Check(what + ": composed", n > 0 && wp <= 1e-5 && wr <= 0.01 && ws <= 1e-5, $"{n} bones, pos {wp:G3} rot {wr:G3} scale {ws:G3} ({w})");
+        Check(what + ": composed", compared == requested && compared > 0 && wp <= 1e-5 && wr <= 0.01 && ws <= 1e-5,
+            $"{compared} of {requested} bones, pos {wp:G3} rot {wr:G3} scale {ws:G3} ({w})");
     }
 
     static string OtherRow(Host h, string key, string path, string current)
@@ -382,7 +388,17 @@ public static partial class AdvancedPoseTest
             Check("the probe leaves the bones as they were", wp <= 1e-6 && wr <= 0.001 && ws <= 1e-6, $"pos {wp:G3} rot {wr:G3} scale {ws:G3}");
             var ia = IkDriver.Of(f.RA)?.AnimationPose();
             var ib = IkDriver.Of(f.RB)?.AnimationPose();
-            Check("the IK copy's probe reads what the twin's reads", ia != null && ib != null);
+            int bad = 0, wi = -1; double dp = 0, dr = 0;
+            for (int i = 0; ia != null && ib != null && ia.Length == ib.Length && i < ia.Length; i++)
+            {
+                if (ia[i].Has != ib[i].Has) { bad++; wi = i; continue; }
+                if (!ia[i].Has) continue;
+                double p = Dist(ia[i].Pos, ib[i].Pos), r = Angle(Quaternion.Euler(ia[i].Rot), Quaternion.Euler(ib[i].Rot));
+                if (p > dp) { dp = p; wi = i; }
+                if (r > dr) { dr = r; wi = i; }
+            }
+            Check("the IK copy's probe reads what the twin's reads", ia != null && ib != null && ia.Length == ib.Length && ia.Length > 0 && bad == 0 && dp <= 1e-4 && dr <= 0.01,
+                $"{ia?.Length} / {ib?.Length} targets, {bad} differ in presence, pos {dp:G3} rot {dr:G3} deg (target {wi})");
             f.Step(60);
             CheckComposed(f, "60 steps after the probes", bones, Full);
         }
@@ -513,14 +529,7 @@ public static partial class AdvancedPoseTest
 
     // ------------------------------------------------------------ AB12
 
-    /// <summary>One case of AB12: the bone's value now.</summary>
-    static double[] Values(Transform t)
-    {
-        var (p, q, s) = Local(t);
-        return new double[] { p.x, p.y, p.z, q.x, q.y, q.z, q.w, s.x, s.y, s.z };
-    }
-
-    static void Drift(Twins f, string what, string bone, float dt1, int steps, ref double worstPos, ref double worstRot, ref double worstScale)
+    static void Drift(Twins f, string bone, float dt1, int steps, ref double worstPos, ref double worstRot, ref double worstScale)
     {
         var t = Bone(f.RA, bone);
         var (p0, q0, s0) = Local(t);
@@ -529,6 +538,38 @@ public static partial class AdvancedPoseTest
         worstPos = Math.Max(worstPos, Dist(p0, p1));
         worstRot = Math.Max(worstRot, Angle(q0, q1));
         worstScale = Math.Max(worstScale, Dist(s0, s1));
+    }
+
+    /// <summary>Right before IK's step: counts the bones IK owned last solve that no longer hold its write bit for bit (the latch it will lose).</summary>
+    sealed class LatchWatch : IMotionStage
+    {
+        readonly IkStage stage;
+        readonly bool[] ownedPrev;
+        readonly Quaternion[] outRot;
+        public int Held, Lost;
+        public LatchWatch(IkStage stage)
+        {
+            this.stage = stage;
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            ownedPrev = (bool[])typeof(IkStage).GetField("ownedPrev", flags).GetValue(stage);
+            outRot = (Quaternion[])typeof(IkStage).GetField("outRot", flags).GetValue(stage);
+        }
+        public MotionPhase Phase => MotionPhase.Ik - 1;
+        public string Name => "test.latchwatch";
+        public bool Enabled { get; set; } = true;
+        public void Reset() { }
+        public void Step(in MotionFrame frame)
+        {
+            if (!stage.Enabled || stage.Suspended || !stage.AnyApplied) return;
+            var slots = stage.Bones.Slots;
+            for (int s = 0; s < ownedPrev.Length; s++)
+            {
+                if (!ownedPrev[s] || !slots[s]) continue;
+                Held++;
+                var q = slots[s].localRotation; var o = outRot[s];
+                if (q.x != o.x || q.y != o.y || q.z != o.z || q.w != o.w) Lost++;
+            }
+        }
     }
 
     static void AB12()
@@ -550,10 +591,10 @@ public static partial class AdvancedPoseTest
             foreach (var (bone, shownExpected, why) in new[] { (eye, false, "the eye look writes after it"), (twistLeg, false, "the twist row writes after it"), (twistArm, false, "the twist row writes after it"), (mouth, false, "the mouth width writes scale x") })
             {
                 double wp = 0, wr = 0, ws = 0;
-                Drift(f, "with time", bone, Dt, 600, ref wp, ref wr, ref ws);
+                Drift(f, bone, Dt, 600, ref wp, ref wr, ref ws);
                 Check(bone + ": 600 steps with time, no drift", wp <= 1e-4 && wr <= 0.01 && ws <= 1e-4, $"pos {wp:G3} rot {wr:G3} scale {ws:G3}");
                 wp = wr = ws = 0;
-                Drift(f, "without time", bone, 0f, 600, ref wp, ref wr, ref ws);
+                Drift(f, bone, 0f, 600, ref wp, ref wr, ref ws);
                 Check(bone + ": 600 steps without time, no drift", wp <= 1e-4 && wr <= 0.01 && ws <= 1e-4, $"pos {wp:G3} rot {wr:G3} scale {ws:G3}");
                 var e = AdvancedPoseDriver.Of(f.RA).Set.Of(bone);
                 Check(bone + ": shown " + shownExpected + " (" + why + ")", BoneCorrections.Shown(e) == shownExpected, "shown " + BoneCorrections.Shown(e));
@@ -569,7 +610,7 @@ public static partial class AdvancedPoseTest
             foreach (var bone in new[] { twistLeg, twistArm })
             {
                 double wp = 0, wr = 0, ws = 0;
-                Drift(f, "row off", bone, Dt, 600, ref wp, ref wr, ref ws);
+                Drift(f, bone, Dt, 600, ref wp, ref wr, ref ws);
                 Check(bone + ", the row off: 600 steps, no drift", wp <= 1e-4 && wr <= 0.01 && ws <= 1e-4, $"pos {wp:G3} rot {wr:G3} scale {ws:G3}");
                 var e = AdvancedPoseDriver.Of(f.RA).Set.Of(bone);
                 Check(bone + ", the row off: shown", BoneCorrections.Shown(e));
@@ -579,18 +620,19 @@ public static partial class AdvancedPoseTest
         }
         finally { f.Dispose(); }
 
+        AB12Ik(rotOnly);
+
         // physics on: a bust chain bone and a hair chain bone
         var g = NewTwins(femaleRel, "female", "AB12 physics", physics: true);
         try
         {
             var bust = g.RA.Motion.Get<BustStage>()?.All.FirstOrDefault();
             var dyn = g.RA.Motion.Get<DynamicBoneStage>();
-            Transform bb = null; DynamicBoneChain chain = null; Transform hb = null;
+            Transform bb = null; Transform hb = null;
             for (int i = 0; bust != null && i < bust.ParticleCount && !bb; i++) if (i > 0) bb = bust.ParticleTransform(i);
             foreach (var c in dyn?.Chains ?? new List<DynamicBoneChain>())
             {
                 if (c.Category != DynamicBoneCategory.Hair || c.ParticleCount < 2) continue;
-                chain = c;
                 hb = c.ParticleTransform(1);
                 if (hb) break;
             }
@@ -631,6 +673,64 @@ public static partial class AdvancedPoseTest
             }
         }
         finally { g.Dispose(); }
+    }
+
+    // IK-owned bones with the animation stage off: nothing rewrites them between two steps, so IK's latch is what keeps its input
+    static void AB12Ik(BoneCorrection rotOnly)
+    {
+        var f = NewTwins(femaleRel, "female", "AB12 IK");
+        try
+        {
+            foreach (var k in new[] { f.A, f.B })
+            {
+                f.H.Ok(new { cmd = "chara.motion", key = k, stages = new Dictionary<string, bool> { ["anim"] = false } }, "the animation stage off");
+                f.H.Ok(new { cmd = "ik.enable", key = k, on = true }, "ik.enable");
+            }
+            f.Step(3);
+            var sa = IkDriver.Of(f.RA)?.Stage; var sb = IkDriver.Of(f.RB)?.Stage;
+            if (!Check("both characters have IK", sa != null && sb != null)) return;
+            var target = IkDriver.Of(f.RA).Effective(IkTargetId.RightHand);
+            if (!Check("the right hand's target is set", target.Has)) return;
+            // a target off the pose that moves on both: IK's output differs from its input, so a lost latch shows as another input
+            int tick = 0;
+            void Move()
+            {
+                tick++;
+                var v = target.Pos + new Vector3(0.1f, 0.05f + 0.05f * Mathf.Sin(tick * 0.1f), 0.1f);
+                sa.SetOverridePos(IkTargetId.RightHand, true, v);
+                sb.SetOverridePos(IkTargetId.RightHand, true, v);
+            }
+            Move();
+            f.Step(3);
+            var slots = new[] { "cf_J_ArmUp00_R", "cf_J_ArmLow01_R", "cf_J_Hand_R", "cf_J_LegUp00_L", "cf_J_LegLow01_L" };
+            int owned = slots.Count(b => Bone(f.RA, b) && sa.Owned.Contains(Bone(f.RA, b)));
+            Check("the corrected bones are IK's", owned == slots.Length, owned + " of " + slots.Length);
+            SetBones(f.H, f.A, Map(slots.Select(b => (b, rotOnly)).ToArray()));
+            var wa = new LatchWatch(sa); var wb = new LatchWatch(sb);
+            f.RA.Motion.Add(wa); f.RB.Motion.Add(wb);
+            double wp = 0, wr = 0; string wn = "";
+            int compared = 0;
+            f.H.Rt.ApplyNow();
+            for (int i = 0; i < 600; i++)
+            {
+                Move();
+                f.RA.Motion.Step(Dt); f.RB.Motion.Step(Dt);
+                var ia = sa.LastInput; var ib = sb.LastInput;
+                for (int t = 0; t < ia.Length; t++)
+                {
+                    if (!ia[t].Has || !ib[t].Has) continue;
+                    double p = Dist(ia[t].Pos, ib[t].Pos), r = Angle(Quaternion.Euler(ia[t].Rot), Quaternion.Euler(ib[t].Rot));
+                    if (p > wp) { wp = p; wn = IkTargets.Names[t]; }
+                    if (r > wr) { wr = r; wn = IkTargets.Names[t]; }
+                    compared++;
+                }
+            }
+            f.RA.Motion.Remove(wa); f.RB.Motion.Remove(wb);
+            Check("IK-owned corrected bones, the animation stage off: IK's input stays the twin's", compared > 0 && wp <= 1e-5 && wr <= 0.01, $"{compared} compared, pos {wp:G3} rot {wr:G3} deg ({wn})");
+            Check("a restore never costs IK its latch: lost as often as on the twin", wa.Lost == wb.Lost, $"{wa.Lost} against {wb.Lost}");
+            Info($"AB12 IK: latches lost {wa.Lost} of {wa.Held} held, on the twin {wb.Lost} of {wb.Held}");
+        }
+        finally { f.Dispose(); }
     }
 
     // ------------------------------------------------------------ AB13
@@ -689,7 +789,7 @@ public static partial class AdvancedPoseTest
             foreach (var t in ja.Descendants().OfType<JProperty>().Where(x => x.Name == "advancedPose").ToList()) { t.Remove(); removed++; }
             Check("the block is in the file once, and the rest of the scene document is the same", removed == 1 && JToken.DeepEquals(ja, jb), "blocks " + removed);
             h.Ok(new { cmd = "scene.new" }, "scene.new");
-            var rl = h.Ok(new { cmd = "scene.load", path = pa }, "load");
+            h.Ok(new { cmd = "scene.load", path = pa }, "load");
             h.Rt.ApplyNow();
             var id = h.Rt.Charas().FirstOrDefault()?.NodeId;
             Check("the character is back with its block", id != null && Block(h, id)?.ToJson() == block, Short(h.LastText));
@@ -758,6 +858,54 @@ public static partial class AdvancedPoseTest
             CheckComposed(f, "after delete and undo", bones, Full);
             f.Step(60);
             CheckComposed(f, "60 steps later", bones, Full);
+        }
+        finally { f.Dispose(); }
+    }
+
+    // ------------------------------------------------------------ AB16
+
+    static void AB16()
+    {
+        var f = NewTwins(femaleRel, "female", "AB16");
+        try
+        {
+            const string bone = "cf_J_ArmUp00_R";
+            var others = new[] { "cf_J_ArmLow01_R", "cf_J_Hand_R" };
+            var c = Corr(rot: new Vec3(12f, -20f, 7f));
+            f.Step(2);
+            // no clip: nothing rewrites the arm between two steps, so what IK off leaves on a bone stays there
+            foreach (var k in new[] { f.A, f.B }) f.H.Session.Set(k, "chara.anime.ref", null);
+            f.Step(2);
+            var input = Bone(f.RB, bone).localRotation;
+            foreach (var k in new[] { f.A, f.B }) f.H.Ok(new { cmd = "ik.enable", key = k, on = true }, "ik.enable");
+            f.Step(3);
+            var sa = IkDriver.Of(f.RA)?.Stage; var sb = IkDriver.Of(f.RB)?.Stage;
+            if (!Check("both characters have IK", sa != null && sb != null)) return;
+            var target = IkDriver.Of(f.RA).Effective(IkTargetId.RightHand);
+            if (!Check("the right hand's target is set", target.Has)) return;
+            var v = target.Pos + new Vector3(0.1f, 0.05f, 0f);
+            sa.SetOverridePos(IkTargetId.RightHand, true, v);
+            sb.SetOverridePos(IkTargetId.RightHand, true, v);
+            f.Step(3);
+            // the check below can fail only when IK moved the bone away from its input
+            double moved = Angle(Bone(f.RB, bone).localRotation, input);
+            Check("the arm bone is IK's and IK moved it", sa.Owned.Contains(Bone(f.RA, bone)) && moved > 1, $"{moved:G3} deg");
+            SetBones(f.H, f.A, Map((bone, c)));
+            f.Step(2);
+            foreach (var k in new[] { f.A, f.B }) f.H.Ok(new { cmd = "ik.enable", key = k, on = false }, "ik.enable off");
+            f.Step(3);
+            double wp = 0, wr = 0, ws = 0; string w = "";
+            bool cmp = Composed(f.RA, f.RB, bone, c, true, ref wp, ref wr, ref ws, ref w);
+            Check("IK off: the corrected bone is the twin's with the correction composed", cmp && wr <= 0.01 && wp <= 1e-5 && ws <= 1e-5, $"pos {wp:G3} rot {wr:G3} deg scale {ws:G3}");
+            double op = 0, orr = 0; string ow = "";
+            foreach (var b in others)
+            {
+                var a = Bone(f.RA, b); var t = Bone(f.RB, b);
+                double p = Dist(a.localPosition, t.localPosition), r = Angle(a.localRotation, t.localRotation);
+                if (p > op) { op = p; ow = b; }
+                if (r > orr) { orr = r; ow = b; }
+            }
+            Check("IK off: the other arm bones are the twin's", op <= 1e-5 && orr <= 0.01, $"pos {op:G3} rot {orr:G3} deg ({ow})");
         }
         finally { f.Dispose(); }
     }

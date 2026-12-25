@@ -34,7 +34,13 @@ namespace HS2Next.Content
         readonly HashSet<string> keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly List<string> order = new List<string>();
         internal void AddKey(string key) { if (keys.Add(key)) order.Add(key); }
-        internal void RemoveKey(string key) { if (keys.Remove(key)) order.Remove(key); }
+        internal void RemoveKey(string key)
+        {
+            if (!keys.Remove(key)) return;
+            // the order list holds the first spelling of the key; match it with the set's comparer
+            int i = order.FindIndex(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
+            if (i >= 0) order.RemoveAt(i);
+        }
         internal List<string> KeysInOrder() => new List<string>(order);
         internal void ClearKeys() { keys.Clear(); order.Clear(); }
 
@@ -57,7 +63,6 @@ namespace HS2Next.Content
         {
             public string Key;
             public readonly List<BundleOwner> Owners = new List<BundleOwner>(2);   // live owners
-            public bool EverOwned;          // had an owner other than the thumbnails
             public long Resident, Objects;
             public int Busy;
             public long OpenedTick = -1;
@@ -213,7 +218,6 @@ namespace HS2Next.Content
             if (owner == null || !owner.Live) owner = Unscoped;
             var s = SlotOf(key);
             if (owner.Kind == BundleOwnerKind.Unscoped) UnscopedLoads++;
-            if (owner.Kind != BundleOwnerKind.Thumbs) s.EverOwned = true;
             if (!s.Owners.Contains(owner)) s.Owners.Add(owner);
             owner.AddKey(key);
             lru.Remove(key);
@@ -224,12 +228,10 @@ namespace HS2Next.Content
         public void Disown(string key, BundleOwner owner)
         {
             if (key == null || owner == null || !slots.TryGetValue(key, out var s)) return;
-            if (s.Owners.Remove(owner)) owner.RemoveKey(key);
+            if (!s.Owners.Remove(owner)) return;
+            owner.RemoveKey(key);
             if (s.Owners.Count == 0) EnterLru(s);
         }
-
-        /// <summary>True when the bundle had an owner other than the thumbnails (the CAB rule's "handed out").</summary>
-        public bool EverOwned(string key) => key != null && slots.TryGetValue(key, out var s) && s.EverOwned;
 
         /// <summary>True when one of the bundle's live owners is <paramref name="owner"/>.</summary>
         public bool IsOwnedBy(string key, BundleOwner owner) => key != null && slots.TryGetValue(key, out var s) && s.Owners.Contains(owner);
@@ -311,7 +313,7 @@ namespace HS2Next.Content
             foreach (var key in owner.KeysInOrder())
             {
                 if (!slots.TryGetValue(key, out var s)) continue;
-                s.Owners.Remove(owner);
+                if (!s.Owners.Remove(owner)) continue;
                 if (s.Owners.Count == 0) { EnterLru(s); n++; }
             }
             owner.ClearKeys();

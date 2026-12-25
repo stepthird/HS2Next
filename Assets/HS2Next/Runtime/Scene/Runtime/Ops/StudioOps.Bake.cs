@@ -10,7 +10,8 @@
 //                procedure that cannot run (cut.badStep) named in the message
 //   unavailable  a character or item that is not built; a capture without a graphics device; nothing visible (bake.empty); blobs that cannot be had
 //                (bake.missing); a store that is busy, unreadable or cannot be written (bake.busy, bake.storeUnreadable, bake.storeWrite)
-//   busy         as every edit
+//   busy         as every edit, and a capture of a character whose garment is held by the drape tool (cloth.busyTool); a drape session that runs
+//                without a held press (a relax, a command's points) commits first, so the capture reads its drape
 // Captures (a bake, the source of a cut of a character or a plain item) need a graphics device and run on the main thread; a cut of a bake or a piece
 // runs on the CPU. The panel steps a cut one mesh per frame: CutPrepare, then the plan's Steps, then CutCommit; the commands run the same to the end.
 using System;
@@ -191,7 +192,7 @@ namespace HS2Next.Scenes.Runtime
     /// <summary>A cut made ready: its source and its procedure. Run <see cref="Steps"/> (one mesh per step) or let the commit run them.</summary>
     public sealed class CutPlan : IDisposable
     {
-        internal string TargetId, TargetName, Name, PieceId;
+        internal string TargetId, TargetName, Name;
         internal bool Hide, IsEdit;
         internal BakeJob Job;
         internal BakeMain SourceMain;
@@ -320,6 +321,14 @@ namespace HS2Next.Scenes.Runtime
             return c;
         }
 
+        // A capture reads the character's garments as drawn: a drape session of it commits first (a relax, a command's points); a press held in the view answers busy.
+        OpResult BakeDrapeHeld(CharaRealization c, string arg)
+        {
+            var cloth = rt.GetPart<ClothPart>();
+            if (cloth == null || cloth.FinishSessionNow(c.NodeId)) return null;
+            return OpResult.Fail(CommandCodes.Busy, DrapeFindings.BusyTool + ": a garment of character " + c.NodeId + " is held by the drape tool; release it or cancel the drape first", arg);
+        }
+
         static OpResult BakeNoDevice(string arg) =>
             OpResult.Unavailable("a capture needs a graphics device; a stored bake loads and a cut of a bake runs without one", arg, "NoDevice");
 
@@ -412,7 +421,7 @@ namespace HS2Next.Scenes.Runtime
         /// Bakes characters (label «Bake to item», one entry): per character the whole of it, the chosen parts as one bake, or one bake per part; each
         /// bake's blobs go into the scene's resources and, with Store, into the store; an item node per bake at its pose; the characters hidden with
         /// Hide. Value = a <see cref="BakeMakeResult"/>; NewIds = the items. A part a character lacks is skipped; a store that cannot be written leaves the
-        /// bake in the scene with a warning.
+        /// bake in the scene with a warning. An entry that fails after the store took its rows takes them back out (<see cref="BakeStore.Remove"/>).
         /// </summary>
         public OpResult BakeMake(IReadOnlyList<string> nodeIds, BakeMakeOptions opt = null, ExecuteOptions o = default)
         {
@@ -465,6 +474,11 @@ namespace HS2Next.Scenes.Runtime
                 }
             }
             if (plan.Count == 0) return BakeEmpty("parts", "the characters have none of the parts");
+            foreach (var c in built)
+            {
+                var held = BakeDrapeHeld(c, "key");
+                if (held != null) return held;
+            }
 
             var jobs = new List<(int chara, string label, BakeJob job)>();
             try
@@ -489,7 +503,9 @@ namespace HS2Next.Scenes.Runtime
 
                 var made = new BakeMakeResult();
                 var warnings = new List<string>();
-                bool several = charas.Count > 1, stored = false;
+                bool several = charas.Count > 1;
+                // the store rows this bake added, in order: an entry that fails after them takes them back out (7.4a)
+                var added = new List<int>();
                 var store = opt.Store ? OpenBakeStore() : null;
                 if (opt.Store && store == null) warnings.Add(BakeFindings.StoreWrite + ": there is no UserData folder; the bakes stay in the scene");
                 var r = BakeEntry(Labels.BakeMake, o, step =>
@@ -507,7 +523,7 @@ namespace HS2Next.Scenes.Runtime
                             try
                             {
                                 using (store.Hold()) no = store.Add(job.Row(name), job.AllBlobs()).Number;
-                                stored = true;
+                                added.Add(no.Value);
                             }
                             catch (BakeStoreException e) { warnings.Add(e.Code + ": " + e.Message + "; the bake stays in the scene"); }
                             catch (ArgumentException e) { warnings.Add(BakeFindings.StoreWrite + ": " + e.Message + "; the bake stays in the scene"); }
@@ -526,7 +542,14 @@ namespace HS2Next.Scenes.Runtime
                         }
                     return OpResult.Success();
                 });
-                if (stored) BakeRowsChanged();
+                if (!r.Ok)
+                    // the entry was taken back: so are its store rows, newest first (each gives its number back)
+                    for (int k = added.Count - 1; k >= 0; k--)
+                    {
+                        try { store.Remove(added[k]); added.RemoveAt(k); }
+                        catch (BakeStoreException e) { warnings.Add(e.Code + ": row " + added[k] + " of the refused bake stays in the store: " + e.Message); }
+                    }
+                if (added.Count > 0) BakeRowsChanged();
                 r.Warnings.AddRange(warnings);
                 if (!r.Ok) return r;
                 made.Ms = sw.Elapsed.TotalMilliseconds;
@@ -591,7 +614,9 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>
         /// Renames a store row (the index only); the scene's items of that bake whose name is the old one take the new one in one entry «Rename bake»
-        /// (undo renames the items back; the store keeps the new name). Value = a <see cref="BakeRenameResult"/>.
+        /// (undo renames the items back; the store keeps the new name). Value = a <see cref="BakeRenameResult"/>. With items to rename the store is
+        /// renamed inside the entry after them (7.4a): an entry that cannot open or a refused name leaves the row as it was, and a commit that fails
+        /// gives the row its old name back.
         /// </summary>
         public OpResult BakeRename(int? no, string bakeId, string name, ExecuteOptions o = default)
         {
@@ -599,29 +624,57 @@ namespace HS2Next.Scenes.Runtime
             name = name.Trim();
             var row = BakeRow(no, bakeId, out var fail);
             if (row == null) return fail;
-            string old;
-            try { old = OpenBakeStore().Rename(row.Number, name); }
-            catch (BakeStoreException e) { return BakeStoreFailed(e); }
-            if (old == null) return OpResult.NotFound("the store has no row " + row.Number, "no");
-            var res = new BakeRenameResult { Name = name, Old = old };
-            BakeRowsChanged();
+            var store = OpenBakeStore();
+            string old = row.Name;
             var items = new List<(string, string, string)>();
             foreach (var n in Model.PreOrder())
                 if (n.State is ItemNodeState s && s.Bake != null) items.Add((n.Id, n.Label, s.Bake.Id));
-            res.Items.AddRange(BakeStore.RenameTargets(items, row.Id, old));
-            OpResult r = OpResult.NothingToDo();
-            if (old != name && res.Items.Count > 0)
-                r = BakeEntry(Labels.BakeRename, o, step =>
+            var targets = BakeStore.RenameTargets(items, row.Id, old);
+            // the store's own rename; null when it failed (fail set)
+            string RenameRow(out OpResult failed)
+            {
+                failed = null;
+                string was;
+                try { was = store.Rename(row.Number, name); }
+                catch (BakeStoreException e) { failed = BakeStoreFailed(e); return null; }
+                if (was == null) failed = OpResult.NotFound("the store has no row " + row.Number, "no");
+                return was;
+            }
+            if (old == name || targets.Count == 0)
+            {
+                string was = RenameRow(out var failed);
+                if (was == null) return failed;
+                BakeRowsChanged();
+                var alone = OpResult.NothingToDo();
+                var same = new BakeRenameResult { Name = name, Old = was };
+                same.Items.AddRange(targets);
+                alone.Value = same;
+                return alone;
+            }
+            var res = new BakeRenameResult { Name = name, Old = old };
+            res.Items.AddRange(targets);
+            bool renamed = false;
+            var r = BakeEntry(Labels.BakeRename, o, step =>
+            {
+                var x = OpResult.Success();
+                foreach (var id in res.Items)
                 {
-                    var x = OpResult.Success();
-                    foreach (var id in res.Items)
-                    {
-                        var s = Session.Set(id, "name", name, step);
-                        if (!s.Ok) return OpResult.From(s, "name");
-                        x.Record(id, "name", s.Status);
-                    }
-                    return x;
-                });
+                    var s = Session.Set(id, "name", name, step);
+                    if (!s.Ok) return OpResult.From(s, "name");
+                    x.Record(id, "name", s.Status);
+                }
+                // the store last: a refusal before this leaves the row as it was
+                if (RenameRow(out var failed) == null) return failed;
+                renamed = true;
+                return x;
+            });
+            if (renamed && !r.Ok)
+            {
+                // the commit failed after the store was renamed: the row takes its old name back
+                try { store.Rename(row.Number, old); }
+                catch (BakeStoreException e) { r.Warnings.Add(e.Code + ": row " + row.Number + " keeps the new name: " + e.Message); }
+            }
+            if (renamed) BakeRowsChanged();
             if (!r.Ok) return r;
             r.Value = res;
             return r;
@@ -652,18 +705,21 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>
         /// Removes the deleted rows and every blob no remaining row lists (the set to keep read from the index alone); refused while a bake is written
-        /// or imported (bake.busy) and while the index cannot be read. Value = a <see cref="BakePurgeResult"/>.
+        /// or imported (bake.busy) and while the index cannot be read. A file that cannot be removed stays and is a bake.storeWrite warning (a later purge
+        /// removes it). Value = a <see cref="BakePurgeResult"/>.
         /// </summary>
         public OpResult BakePurge()
         {
             var store = OpenBakeStore();
             var r = OpResult.NothingToDo();
             if (store == null) { r.Value = new BakePurgeResult(); return r; }
+            var findings = new FindingList();
             BakePurgeResult p;
-            try { p = store.Purge(); }
+            try { p = store.Purge(findings); }
             catch (BakeStoreException e) { return BakeStoreFailed(e); }
             if (p.Rows > 0) BakeRowsChanged();
             if (p.Rows > 0 || p.Blobs > 0 || p.Leftovers > 0) r = OpResult.Success();
+            foreach (var f in findings) r.Warnings.Add(f.Code + ": " + f.Message);
             r.Value = p;
             return r;
         }
@@ -904,7 +960,7 @@ namespace HS2Next.Scenes.Runtime
             var holder = rt.HolderOf(n.Id);
             if (!holder) return OpResult.Unavailable("piece " + n.Id + " has no place in the scene", "key", "NotRealized");
             var own = BakeBlobSet.Gather(st.Bake, BakeRes, OpenBakeStore(), new FindingList(), n.Id);
-            var root = holder.localToWorldMatrix * CutMarkers.Matrix(CutPieces.SourceRootLocal(own.Status == BakeBlobSet.Result.Ok ? own.Main : null));
+            var root = holder.localToWorldMatrix * CutMarkers.Matrix(CutPieces.SourceRootLocal(own.Status == BakeBlobSet.Result.Ok ? own.Main : null, st.Cut));
             var b = CutShapeInfo.BaseSize(k);
             var scale = new Vector3(b.X != 0 ? (float)(last.Size.X / b.X) : 1f, b.Y != 0 ? (float)(last.Size.Y / b.Y) : 1f, b.Z != 0 ? (float)(last.Size.Z / b.Z) : 1f);
             var world = root * Matrix4x4.TRS(UnityObjects.V(last.Pos), UnityObjects.Q(last.Rot).normalized, scale);
@@ -914,9 +970,9 @@ namespace HS2Next.Scenes.Runtime
         // ------------------------------------------------------------ cuts
 
         /// <summary>The kind of a cut: a marker's or a given shape's; the step made in the source's root space.</summary>
-        CutStep CutStepOf(string markerId, CutShapeGiven shape, Matrix4x4 sourceRootWorld, string keep, CutRagParams ragged, bool clothesOnly, out CutKind kind, out OpResult fail)
+        CutStep CutStepOf(string markerId, CutShapeGiven shape, Matrix4x4 sourceRootWorld, string keep, CutRagParams ragged, bool clothesOnly, out OpResult fail)
         {
-            kind = CutKind.None;
+            CutKind kind = CutKind.None;
             fail = null;
             if (markerId != null)
             {
@@ -969,7 +1025,7 @@ namespace HS2Next.Scenes.Runtime
         /// The pose a re-cut of a piece takes: the pose its last step was decided at (the piece's nodes hold it), with the piece's own FK values over
         /// it when its FK is on (spec 8.2 "Per-step pose").
         /// </summary>
-        static SortedDictionary<string, Vec3> CutPoseOfPiece(ItemNodeState s, BakeMain pieceMain) =>
+        static SortedDictionary<string, Vec3> CutPoseOfPiece(ItemNodeState s) =>
             CutPieces.ReCutPose(s.Cut, s.Fk != null && s.Fk.Enabled, s.Fk?.Bones);
 
         /// <summary>The FK a piece takes: on with the pose's values of its own FK bones when the source showed a pose; null otherwise.</summary>
@@ -1016,6 +1072,8 @@ namespace HS2Next.Scenes.Runtime
                         var c = BakeBuiltChara(n, "key", out fail);
                         if (c == null) return fail;
                         if (!BakeHasDevice) return BakeNoDevice("key");
+                        var held = BakeDrapeHeld(c, "key");
+                        if (held != null) return held;
                         job = BakeJob.OfChara(c, new BakeOptions());
                     }
                     else
@@ -1059,11 +1117,11 @@ namespace HS2Next.Scenes.Runtime
                             return OpResult.Unavailable(BakeFindings.Missing + ": the piece's source or result cannot be had", "key", BakeFindings.Missing);
                         plan.SourceMain = src.Main;
                         plan.BlobOf = src.Get;
-                        pose = CutPoseOfPiece(ist, own.Main);
-                        plan.SourceRootWorld = holder.localToWorldMatrix * CutMarkers.Matrix(CutPieces.SourceRootLocal(own.Main));
+                        pose = CutPoseOfPiece(ist);
+                        plan.SourceRootWorld = holder.localToWorldMatrix * CutMarkers.Matrix(CutPieces.SourceRootLocal(own.Main, ist.Cut));
                     }
                 }
-                var step = CutStepOf(req.Marker, req.Shape, plan.SourceRootWorld, keeps[0], req.Ragged, req.ClothesOnly, out _, out fail);
+                var step = CutStepOf(req.Marker, req.Shape, plan.SourceRootWorld, keeps[0], req.Ragged, req.ClothesOnly, out fail);
                 if (step == null) return fail;
                 plan.Block = ist?.Cut != null ? CutPieces.Chain(ist.Cut, step, pose, req.Section) : CutPieces.NewBlock(CutSource.Of(sourceBlock), pose, new[] { step }, section.Color, section.OwnInside);
                 if (plan.Block.Steps.Count > BakeLimits.MaxSteps)
@@ -1158,6 +1216,7 @@ namespace HS2Next.Scenes.Runtime
             {
                 case BakeFindings.CutRange: return "a ragged value out of its range was clamped where it acted";
                 case BakeFindings.CutLimit: return "steps over the limit were not applied";
+                case BakeFindings.CutMeshMissing: return "a renderer's mesh was missing or unreadable: it was not cut and is kept whole in every piece";
                 default: return "met while cutting";
             }
         }
@@ -1188,6 +1247,8 @@ namespace HS2Next.Scenes.Runtime
             if (req.Marker != null && req.Shape != null) return OpResult.BadArgs("marker", "a marker or a shape", "marker and shape cannot stand together");
             var cut = st.Cut.Clone();
             if (cut.Steps.Count == 0) return OpResult.BadArgs("key", null, BakeFindings.CutBadStep + ": the piece's procedure has no step");
+            if (cut.Steps.Count > BakeLimits.MaxSteps)
+                return OpResult.BadArgs("key", null, BakeFindings.CutLimit + ": the piece's procedure has " + cut.Steps.Count + " steps, over the limit of " + BakeLimits.MaxSteps + "; the steps past it are not run, so it cannot be edited");
             var last = cut.Steps[cut.Steps.Count - 1];
             var kind = CutShapeInfo.KindOf(last.Shape);
             if (req.Marker != null || req.Shape != null)
@@ -1212,14 +1273,14 @@ namespace HS2Next.Scenes.Runtime
             if (src.Status != BakeBlobSet.Result.Ok) return OpResult.Unavailable(BakeFindings.Missing + ": the piece's source cannot be had", "key", BakeFindings.Missing);
             var own = BakeBlobSet.Gather(st.Bake, res, store, findings, n.Id);
             var holder = rt.HolderOf(n.Id);
-            var plan = new CutPlan { TargetId = n.Id, PieceId = st.Bake.Id, IsEdit = true, SourceMain = src.Main, BlobOf = src.Get, Keeps = null, Ids = new[] { st.Bake.Id } };
+            var plan = new CutPlan { TargetId = n.Id, IsEdit = true, SourceMain = src.Main, BlobOf = src.Get, Keeps = null, Ids = new[] { st.Bake.Id } };
             plan.OldMainSha = BakeBlob.ShaOf(st.Bake.Main);
             plan.OldCutJson = st.Cut.ToJson();
-            if (holder) plan.SourceRootWorld = holder.localToWorldMatrix * CutMarkers.Matrix(CutPieces.SourceRootLocal(own.Status == BakeBlobSet.Result.Ok ? own.Main : null));
+            if (holder) plan.SourceRootWorld = holder.localToWorldMatrix * CutMarkers.Matrix(CutPieces.SourceRootLocal(own.Status == BakeBlobSet.Result.Ok ? own.Main : null, st.Cut));
             if (req.Marker != null || req.Shape != null)
             {
                 if (!holder) return OpResult.Unavailable("piece " + n.Id + " has no place in the scene", "key", "NotRealized");
-                var step = CutStepOf(req.Marker, req.Shape, plan.SourceRootWorld, keep, null, last.ClothesOnly, out _, out fail);
+                var step = CutStepOf(req.Marker, req.Shape, plan.SourceRootWorld, keep, null, last.ClothesOnly, out fail);
                 if (step == null) return fail;
                 last.Shape = step.Shape;
                 last.Pos = step.Pos;
@@ -1276,7 +1337,8 @@ namespace HS2Next.Scenes.Runtime
                         if (holder)
                         {
                             CutMarkers.PiecePose(plan.SourceRootWorld, p, out var pos, out var rot, out _);
-                            if ((pos - holder.position).sqrMagnitude > 1e-12f || Quaternion.Angle(rot, holder.rotation) > 1e-4f)
+                            var hr = holder.rotation;
+                            if ((pos - holder.position).sqrMagnitude > 1e-12f || HS2Next.Scenes.Ragdoll.RagdollMath.AngleDeg(rot.x, rot.y, rot.z, rot.w, hr.x, hr.y, hr.z, hr.w) > 1e-3)
                             {
                                 var a = rt.AttachTransformFor(n.Parent?.Id, n.Point);
                                 var lp = a ? a.InverseTransformPoint(pos) : pos;

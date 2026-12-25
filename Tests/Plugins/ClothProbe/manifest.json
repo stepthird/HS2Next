@@ -1,0 +1,12 @@
+{
+  "manifestVersion": 1,
+  "guid": "stp3.test.clothprobe",
+  "name": "Cloth probe",
+  "version": "0.1.0",
+  "apiVersion": "1.4",
+  "assemblies": ["Stp3.Test.ClothProbe.dll"],
+  "commandPrefixes": ["clothprobe."],
+  "author": "stp3",
+  "license": "CC0-1.0",
+  "description": "Test plugin of the cloth services: colliders that follow a scene node, the read of a character's cloth instances and their positions, and the settle events."
+}

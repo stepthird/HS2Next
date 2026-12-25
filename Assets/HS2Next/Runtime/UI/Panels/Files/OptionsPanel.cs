@@ -1,23 +1,27 @@
 // File ▸ Options (U32): every option of OptionDefs in its section (General, Camera, Gizmo,
-// Add, View, Kinematics), one control per kind (toggle, slider with a typed field for numbers, drop-down for choices),
+// Add, View), one control per kind (toggle, slider with a typed field for numbers, drop-down for choices),
 // written through UiOptions.Set (options.json, debounced; Changed tells the shell, camera, gizmos and panels). A value
 // the command line fixes is shown locked with the source in its tooltip. The General section also lists key-map
 // conflicts (ui.keymapConflict) and offers "Key bindings…" and "Reset layout". The Rendering section holds the screenshot
 // options (Phase 3.6) and, from the app's `render` block, the view's clear colour (option render.backgroundColor: a colour
 // swatch + picker, "" = the settings file's colour; RenderOptionsModule applies it) and the pause's shader-time scope
-// (render.sceneShaderTime); the other render settings stay with `app.options render` (a note says so). The dialog box is
+// (render.sceneShaderTime); 7.4a: the other render settings too (render.aa … render.ssr, OptionDefs.RenderFileKeys): a row
+// that was never set shows the value in use (the settings file's, or what `app.options render` set since), its ↺ removes the
+// option (the settings file again), and its tooltip says so; the note that pointed at `app.options` is gone. The dialog box is
 // sized (hs-dialog--options: 760 px or 92 % of the window wide, at most 85 % of its height): the section list and the
 // scrolling options fill it, so nothing draws outside the box. v0.3 trial 2: a row's label takes a fixed share of the row and
 // wraps onto further lines (a long label pushed its control out of the row), the control the rest; a slider's number field
 // is wide enough for its longest value (1/60 s shows as 0.01666667); an Int option with a range wider than LargeIntRange (the
-// render size cap) is a typed number field. Phase 5.3: four more sections - Folders, Content, Automation, Advanced - show keys of
-// the settings file (OptionsSettingsSections: written into that file, applied at the next start, Restart now).
+// render size cap) is a typed number field. Phase 5.3: the sections Folders, Content, Automation, Kinematics
+// and Advanced show keys of the settings file (OptionsSettingsSections: written into that file; the Kinematics keys apply at
+// once, the others at the next start, Restart now).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using HS2Next.UI.Core;
 using HS2Next.UI.Widgets;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -63,7 +67,14 @@ namespace HS2Next.UI.Panels
             Add(tabs);
             Add(scroll);
             ctx.Options.Changed += OnChanged;
-            RegisterCallback<DetachFromPanelEvent>(_ => { ctx.Options.Changed -= OnChanged; if (Open == this) Open = null; });
+            HS2Next.RenderOptions.Changed += OnRenderChanged;
+            RegisterCallback<DetachFromPanelEvent>(_ => { ctx.Options.Changed -= OnChanged; HS2Next.RenderOptions.Changed -= OnRenderChanged; if (Open == this) Open = null; });
+        }
+
+        // a row that follows the settings file shows the value in use: refreshed when RenderOptions change (the bridge, the module)
+        void OnRenderChanged(IReadOnlyCollection<string> keys)
+        {
+            foreach (var k in keys) OnChanged("render." + k);
         }
 
         /// <summary>Opens the options as a modal dialog.</summary>
@@ -124,14 +135,13 @@ namespace HS2Next.UI.Panels
                         : string.Join("\n", list.Select(c => L10n.Format("msg.keymapConflict", L10n.Get(ActionIds.LabelKey(c.ActionA)), L10n.Get(ActionIds.LabelKey(c.ActionB)), c.Chord.ToDisplay(ctx.Keys.Layout), L10n.Get("keys.scope." + c.Scope))));
                 }
                 Fill();
-                if (ctx.Keys != null) ctx.Keys.Changed += Fill;
+                if (ctx.Keys != null)
+                {
+                    Action fill = Fill;
+                    ctx.Keys.Changed += fill;
+                    RegisterCallback<DetachFromPanelEvent>(_ => ctx.Keys.Changed -= fill);
+                }
                 box.Add(conflicts);
-            }
-            if (s == "rendering")
-            {
-                var l = Loc.Label("options.renderingNote36");
-                l.AddToClassList("hs-hint");
-                box.Add(l);
             }
             return box;
         }
@@ -168,11 +178,16 @@ namespace HS2Next.UI.Panels
             return sw;
         }
 
+        /// <summary>The value in use of a render option that follows the settings file (RenderOptions' member of that name).</summary>
+        static JToken InUse(string key) => HS2Next.RenderOptions.ToJson()[key.Substring(key.IndexOf('.') + 1)];
+
         VisualElement Control(OptionDef d)
         {
             var row = new VisualElement { name = "option-" + d.Key };
             row.AddToClassList("hs-options__row");
             VisualElement control;
+            // 7.4a: a render option that follows the settings file shows the value in use (also before it is set here)
+            bool follows = OptionDefs.FollowsSettingsFile(d.Key);
             if (d.Key == OptionDefs.RenderBackgroundColor) control = ColourControl(d);   // Phase 3.6 integrator: a colour, stored as "#RRGGBB"
             else switch (d.Kind)
             {
@@ -181,7 +196,7 @@ namespace HS2Next.UI.Panels
                     var t = new Toggle { name = "option-control-" + d.Key };
                     Loc.Bind(t, d.LabelKey, (e, s) => ((Toggle)e).label = s);
                     t.RegisterValueChangedCallback(e => ctx.Options.Set(d.Key, e.newValue));
-                    refreshers[d.Key] = () => t.SetValueWithoutNotify(ctx.Options.Bool(d.Key));
+                    refreshers[d.Key] = () => t.SetValueWithoutNotify(follows ? (string)InUse(d.Key) == "on" : ctx.Options.Bool(d.Key));
                     control = t;
                     break;
                 }
@@ -192,7 +207,7 @@ namespace HS2Next.UI.Panels
                     f.formatListItemCallback = c => d.ChoiceLabelKey(c) is string k ? L10n.Get(k) : c;
                     f.formatSelectedValueCallback = f.formatListItemCallback;
                     f.RegisterValueChangedCallback(e => ctx.Options.Set(d.Key, e.newValue));
-                    refreshers[d.Key] = () => f.SetValueWithoutNotify(ctx.Options.String(d.Key) ?? d.Default as string);
+                    refreshers[d.Key] = () => f.SetValueWithoutNotify(follows ? (string)InUse(d.Key) : ctx.Options.String(d.Key) ?? d.Default as string);
                     control = f;
                     break;
                 }
@@ -221,7 +236,7 @@ namespace HS2Next.UI.Panels
                     var s = new Slider((float)(d.Min ?? 0), (float)(d.Max ?? 1)) { name = "option-control-" + d.Key, showInputField = true };
                     Loc.Bind(s, d.LabelKey, (e, t) => ((Slider)e).label = t);
                     s.RegisterValueChangedCallback(e => ctx.Options.Set(d.Key, (double)Math.Round(e.newValue, 4)));
-                    refreshers[d.Key] = () => s.SetValueWithoutNotify(ctx.Options.Float(d.Key));
+                    refreshers[d.Key] = () => s.SetValueWithoutNotify(follows ? (float)InUse(d.Key) : ctx.Options.Float(d.Key));
                     control = s;
                     break;
                 }
@@ -237,7 +252,8 @@ namespace HS2Next.UI.Panels
             }
             control.AddToClassList("hs-grow");
             row.Add(control);
-            var reset = new Button(() => ctx.Options.Set(d.Key, d.Default)) { name = "option-reset-" + d.Key, text = "↺" };
+            // a render option that follows the settings file: ↺ removes the value (the settings file's applies again)
+            var reset = new Button(() => ctx.Options.Set(d.Key, follows ? null : d.Default)) { name = "option-reset-" + d.Key, text = "↺" };
             reset.AddToClassList("hs-icon-button");
             Loc.Tooltip(reset, "common.default");
             row.Add(reset);
@@ -250,7 +266,9 @@ namespace HS2Next.UI.Panels
                 bool locked = source == "commandLine";
                 control.SetEnabled(!locked);
                 reset.SetEnabled(!locked);
-                row.tooltip = (d.Vanilla != null ? L10n.Format("options.vanilla", d.Vanilla) : "") + (locked ? "\n" + L10n.Get("options.lockedByCommandLine") : "");
+                string tip = (d.Vanilla != null ? L10n.Format("options.vanilla", d.Vanilla) : "") + (locked ? "\n" + L10n.Get("options.lockedByCommandLine") : "");
+                if (follows) tip = (tip.Length > 0 ? tip + "\n" : "") + L10n.Get(source == "default" ? "options.render.followsFile" : "options.render.setHere");
+                row.tooltip = tip;
             };
             refreshers[d.Key]();
             return row;

@@ -6,7 +6,8 @@
 // synthetic key events (text focus blocks, modal blocks), W widgets from schema rows (one entry per drag, typed merge,
 // Esc cancels), G gizmo drags (move / rotate / scale: expected world delta ±1e-4, one entry, Esc cancels), P picking
 // (character / item / empty space at known screen points), B ui.* bridge commands, U the v0.2 UI defects (UiShellTest_V02).
-// Run: & Tools\unity_batch.ps1 -Method UiShellTest.Run -NoQuit [-NoGraphics] [-MethodArgs @('-only','H+L')]
+// Run: & Tools\unity_batch.ps1 -Method UiShellTest.Run -NoQuit [-NoGraphics] [-MethodArgs @('-only','H+L')] ('-port', N: the
+// bridge's port instead of 17397, for a run beside other bridge users)
 // Report: Spike/out/ui/ui_shell_report.txt ("SUMMARY: N PASS, M FAIL").
 using System;
 using System.Collections;
@@ -20,6 +21,7 @@ using HS2Next.Scenes;
 using HS2Next.UI;
 using HS2Next.UI.Binding;
 using HS2Next.UI.Core;
+using HS2Next.UI.Panels;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -29,7 +31,15 @@ public static partial class UiShellTest
     static string OutDir => Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "ui");
     static string ReportPath => Path.Combine(OutDir, "ui_shell_report.txt");
     public static string Launch =>
-        "{\"app\":{\"autoStart\":true},\"ui\":{\"enabled\":true,\"language\":\"en\"},\"userData\":\"Spike/out/ui/userdata\",\"bridge\":{\"port\":" + Port + ",\"outputDir\":\"Spike/out/ui/out\",\"allowQuit\":false}}";
+        "{\"app\":{\"autoStart\":true},\"ui\":{\"enabled\":true,\"language\":\"en\"},\"userData\":\"Spike/out/ui/userdata\",\"bridge\":{\"port\":" + PortArg() + ",\"outputDir\":\"Spike/out/ui/out\",\"allowQuit\":false}}";
+
+    /// <summary>The bridge port: -port N on the command line (1024-65535), else <see cref="Port"/>.</summary>
+    static int PortArg()
+    {
+        var a = Environment.GetCommandLineArgs();
+        int i = Array.IndexOf(a, "-port");
+        return i >= 0 && i + 1 < a.Length && int.TryParse(a[i + 1], out int p) && p >= 1024 && p <= 65535 ? p : Port;
+    }
 
     public static void Run()
     {
@@ -46,7 +56,7 @@ public static partial class UiShellTest
         public readonly StringBuilder Rep = new StringBuilder();
         public int Pass, Fail, Warn;
         public string Group = "";
-        public HashSet<string> Only;
+        public TestOnly Only;
         public UiHost Host;
         public UiContext Ui => Host.Context;
         public AppCore App;
@@ -67,7 +77,7 @@ public static partial class UiShellTest
         var c = new Ctx();
         var args = Environment.GetCommandLineArgs();
         int oi = Array.IndexOf(args, "-only");
-        if (oi >= 0 && oi + 1 < args.Length) c.Only = new HashSet<string>(args[oi + 1].Split('+'));
+        if (oi >= 0 && oi + 1 < args.Length) c.Only = TestOnly.Of(args[oi + 1].Split('+'));
         c.Rep.AppendLine($"UiShellTest.play (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}, screen {Screen.width}x{Screen.height}, dpi {Screen.dpi})");
         var ok = new bool[1];
         yield return PlayModeHarness.WaitUntil(() => AppCore.Current != null && AppCore.Current.Stage != AppStage.Starting, 240, ok);
@@ -95,6 +105,7 @@ public static partial class UiShellTest
                 yield return e.Current;
             }
         }
+        if (c.Only?.Unknown.Count > 0) { c.Group = "-only"; c.Check(false, TestOnly.CheckName + ": " + c.Only.UnknownText); }
         Finish(c);
     }
 
@@ -105,9 +116,198 @@ public static partial class UiShellTest
         Groups.Add(("H", HostGroup));
         Groups.Add(("W", Widgets));
         AddMoreGroups();
+        Groups.Add(("FileControls", FileAndCameraControls));
+        Groups.Add(("FileSafety", FileSafety));
     }
 
     static partial void AddMoreGroups();
+
+    static IEnumerator FileSafety(Ctx c)
+    {
+        var ui = c.Ui;
+        string dir = Path.Combine(OutDir, "safe-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        Directory.CreateDirectory(dir);
+        var session = new SceneSession();
+        session.NewScene();
+        var opts = new HS2Next.Save.SaveOptions { Thumbnail = HS2Next.Save.ThumbnailMode.Placeholder };
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+        foreach (int length in new[] { 254, 255, 256, 259, 260 })
+        {
+            string path = Path.Combine(dir, new string('x', length - dir.Length - 1 - ".hs2nscene".Length) + ".hs2nscene");
+            string resolved = SceneLibrary.ResolveSaveName(dir, Path.GetFileName(path), out string why, out int excess);
+            var result = session.Save(path, opts);
+            bool read = result.Ok && session.Load(path).Ok;
+            c.Check(length <= 255 ? resolved == path && read : resolved == null && why == "pathLength" && excess == length - 255 &&
+                !result.Ok && !File.Exists(path), "Windows scene path " + length + ": validate before write and report excess " + excess);
+            if (result.Ok) File.Delete(path);
+        }
+        ui.Ops.NewScene();
+        string id = ui.Ops.AddCameraFromView(null, false, UiContext.User()).NewIds[0];
+        TimelineUiModule.EnsurePanel(ui);
+        ui.Shell.ShowPanel(TimelineUiModule.PanelId);
+        yield return Frames(4);
+        var timeline = c.Host.Root.Q<TimelinePanel>();
+        ui.Selection.Set(new[] { id });
+        timeline.Focus();
+        yield return Frames(2);
+        c.Check(timeline.focusController.focusedElement == timeline && timeline.SelectedKeys.Count == 0 && ui.Selection.Primary == id, "timeline focused with no selected keys");
+        int undos = Undos(ui);
+        for (int i = 0; i < 2; ++i)
+            using (var e = KeyDownEvent.GetPooled('\0', KeyCode.Delete, EventModifiers.None)) { e.target = timeline; timeline.SendEvent(e); }
+        using (var e = KeyUpEvent.GetPooled('\0', KeyCode.Delete, EventModifiers.None)) { e.target = timeline; timeline.SendEvent(e); }
+        yield return Frames(2);
+        c.Check(ui.Model.Find(id) != null && Undos(ui) == undos && !ui.Dialogs.IsModalOpen, "Delete and repeat in an empty timeline leave the camera untouched");
+        ui.Ops.NewScene();
+        var files = SceneFiles.Current;
+        var work = Path.Combine(dir, "edit.hs2nscene");
+        var image = Path.Combine(dir, "sample.jpg");
+        string oldRecent = files.Recent.ToJson();
+        string oldUnavailable = RecycleBin.TestUnavailable;
+        try
+        {
+            c.Check(files.SaveTo(work, "before"), "save an isolated scene");
+            var original = File.ReadAllBytes(work);
+            foreach (bool commit in new[] { false, true })
+            {
+                bool? saved = null;
+                using (var tx = ui.Session.Commands.Begin("file safety"))
+                {
+                    tx.Set(null, "title", "preview");
+                    files.Save(ok => saved = ok);
+                    var direct = ui.Ops.SaveScene(work, opts);
+                    yield return Frames(2);
+                    c.Check(saved == null && files.LastOutcome == "pending" && !direct.Ok && direct.Code == CommandCodes.Busy &&
+                        File.ReadAllBytes(work).SequenceEqual(original), "no preview written by queued Save or external SaveScene");
+                    if (commit) { tx.Set(null, "title", "final"); tx.Commit(); }
+                    else tx.Cancel();
+                }
+                yield return Frames(3);
+                c.Check(saved == true && session.Load(work).Ok && session.Model.Title == (commit ? "final" : "before"),
+                    "queued save uses the state after " + (commit ? "commit" : "cancel"));
+                original = File.ReadAllBytes(work);
+            }
+            var numbered = new HS2Next.Save.SaveOptions { Thumbnail = HS2Next.Save.ThumbnailMode.Placeholder, Collision = HS2Next.Save.SaveCollision.Number };
+            var second = session.Save(work, numbered);
+            c.Check(second.Ok && second.SavedPath == Path.Combine(dir, "edit_01.hs2nscene") &&
+                File.ReadAllBytes(work).SequenceEqual(original) && session.Load(second.SavedPath).Ok, "same automatic name keeps the first file and writes a readable sibling");
+            if (second.Ok) File.Delete(second.SavedPath);
+
+            var problems = new List<string>();
+            File.WriteAllBytes(image, Array.Empty<byte>());
+            var images = ImageBrowser.Scan(new[] { work, dir }, problems); // first root is a file, not a directory
+            c.Check(problems.Count == 1 && images.Count == 1 && images[0].FullPath == image, "skipped image root is reported, valid root is kept");
+            problems.Clear();
+            SceneLibrary.Scan(image, problems);
+            var scenes = SceneLibrary.Scan(dir, problems);
+            c.Check(problems.Count == 1 && scenes.Count == 1 && scenes[0].FullPath == work, "scene scan reports an invalid folder and keeps readable entries");
+            var browser = SceneBrowser.Show(ui, files, false);
+            yield return Frames(2);
+            RecycleBin.TestUnavailable = "unavailable for test";
+            string error = browser.DeleteNow(SceneLibrary.Read(work, dir));
+            c.Check(error == RecycleBin.TestUnavailable && File.Exists(work) && File.ReadAllBytes(work).SequenceEqual(original) &&
+                files.Recent.Files.Contains(work), "recycle failure keeps both scene and recent entry");
+            browser.Press("close");
+            yield return Frames(2);
+            bool? cancelled = null;
+            using (var tx = ui.Session.Commands.Begin("replace while waiting"))
+            {
+                files.Save(ok => cancelled = ok);
+                tx.Cancel();
+                ui.Ops.NewScene();
+            }
+            yield return Frames(3);
+            c.Check(cancelled == false && files.CurrentPath == null && !ui.Dialogs.IsModalOpen, "scene replacement cancels a pending save");
+        }
+        finally
+        {
+            RecycleBin.TestUnavailable = oldUnavailable;
+            if (ui.Dialogs.IsModalOpen) ui.Dialogs.Cancel();
+            files.Recent.Parse(oldRecent);
+            files.Recent.Save();
+            ui.Ops.NewScene();
+            File.Delete(work);
+            File.Delete(image);
+            Directory.Delete(dir);
+        }
+    }
+
+    // File menu, time field and camera row on the same panel that handles the shortcuts.
+    static IEnumerator FileAndCameraControls(Ctx c)
+    {
+        var ui = c.Ui;
+        var files = SceneFiles.Current;
+        int oldMax = ui.Options.Int(OptionDefs.RecentCount);
+        bool oldConfirm = ui.Options.Bool(OptionDefs.ConfirmDelete);
+        string before = files.Recent.ToJson();
+        try
+        {
+            ui.Options.Set(OptionDefs.RecentCount, 8);
+            files.Recent.Parse("{\"files\":[\"newest.hs2nscene\",\"older.hs2nscene\",\"oldest.hs2nscene\"]}");
+            ui.Options.Set(OptionDefs.RecentCount, 1);
+            c.Check(files.RecentMenu().Count == 1 && files.RecentMenu()[0].Text == "newest", "changing the recent limit takes effect before another file is opened");
+            ui.Options.Set(OptionDefs.RecentCount, 0);
+            c.Check(files.RecentMenu().Count == 1 && files.RecentMenu()[0].Id == "recent-none", "zero recent files hides every path immediately");
+
+            foreach (string name in new[] { "CON", "abc/Nul.txt", "COM1/demo", "LPT².ext", new string('x', 242), new string('x', 246) })
+                c.Check(SceneLibrary.ResolveSaveName(files.SceneDir, name, out var why) == null && why == (name.Length > 241 ? "length" : "device"), "Save As refuses an invalid Windows name (" + name.Length + " characters)");
+            c.Check(SceneLibrary.ResolveSaveName(files.SceneDir, "日本語/COM10", out _) == Path.Combine(files.SceneDir, "日本語", "COM10.hs2nscene"), "Save As allows an ordinary name in a subfolder");
+            c.Check(SceneLibrary.ResolveSaveName(Path.GetPathRoot(files.SceneDir), new string('x', 241), out _) != null, "the file name check leaves room for the extension and temporary suffix");
+            c.Check(TimelineText.TryParseTime("1:02:03,5", out double t) && t == 3723.5, "time field accepts hours and decimal comma");
+            foreach (string text in new[] { "NaN", "0:NaN", "1e308:0", "Infinity", "1:-2" })
+                c.Check(!TimelineText.TryParseTime(text, out double x) && x == 0, "invalid time does not seek: " + text);
+
+            ui.Ops.NewScene();
+            string a = ui.Ops.AddCameraFromView(null, false, UiContext.User()).NewIds[0];
+            string b = ui.Ops.AddCameraFromView(null, false, UiContext.User()).NewIds[0];
+            ui.Selection.Set(new[] { b });
+            ui.Options.Set(OptionDefs.ConfirmDelete, true);
+            ui.Shell.ShowPanel(CameraListPanel.PanelId);
+            yield return Frames(3);
+            var panel = ui.Shell.PanelRoot(CameraListPanel.PanelId)?.Q<CameraListPanel>();
+            // The list is virtualised and ordinarily refreshes on a 200 ms timer.
+            panel?.Refresh();
+            Button DeleteButton(string id) => panel?.Q("camera-row-" + id)?.Q<Button>("camera-delete");
+            var ready = new bool[1];
+            yield return PlayModeHarness.WaitUntil(() => DeleteButton(a) != null && DeleteButton(b) != null, 5, ready);
+            c.Check(ready[0], "both camera delete buttons are present");
+            if (!ready[0]) yield break;
+            void Submit(Button btn)
+            {
+                if (btn == null) { c.Check(false, "camera delete button visible"); return; }
+                using (var e = NavigationSubmitEvent.GetPooled()) { e.target = btn; btn.SendEvent(e); }
+            }
+            int n = Undos(ui);
+            Submit(DeleteButton(a));
+            yield return Frames(2);
+            c.Check(ui.Dialogs.IsModalOpen && ui.Model.Find(a) != null && Undos(ui) == n, "camera delete waits for confirmation");
+            if (ui.Dialogs.IsModalOpen)
+            {
+                c.Check(ui.Dialogs.Current.Spec.Message == L10n.Format("dialog.deleteCamera.message", ui.Model.Find(a)?.Label), "the prompt names the clicked camera");
+                ui.Dialogs.Cancel();
+                yield return Frames(2);
+                c.Check(ui.Model.Find(a) != null && ui.Model.Find(b) != null && Undos(ui) == n, "cancel leaves both cameras and the history intact");
+                Submit(DeleteButton(a));
+                yield return Frames(2);
+                ui.Dialogs.Accept();
+                yield return Frames(2);
+                c.Check(ui.Model.Find(a) == null && ui.Model.Find(b) != null && Undos(ui) == n + 1, "confirm deletes the clicked camera only");
+            }
+            ui.Options.Set(OptionDefs.ConfirmDelete, false);
+            panel.Refresh();
+            yield return Frames(3);
+            Submit(DeleteButton(b));
+            yield return Frames(2);
+            c.Check(!ui.Dialogs.IsModalOpen && ui.Model.Find(b) == null, "confirmation off keeps one-click camera delete");
+        }
+        finally
+        {
+            if (ui.Dialogs.IsModalOpen) ui.Dialogs.Cancel();
+            ui.Options.Set(OptionDefs.ConfirmDelete, oldConfirm);
+            ui.Options.Set(OptionDefs.RecentCount, oldMax);
+            files.Recent.Parse(before);
+            ui.Ops.NewScene();
+        }
+    }
 
     static void Finish(Ctx c)
     {
@@ -145,6 +345,14 @@ public static partial class UiShellTest
         ui.Shell.MovePanel("test.panel", LayoutRegions.Left);
         yield return PlayModeHarness.WaitFrames(1);
         c.Check(ui.Shell.RegionOf("test.panel") == LayoutRegions.Left && ui.Shell.Layout.RegionOf("test.panel") == LayoutRegions.Left, "move to left");
+        // a region's shown tab whose panel goes (a plugin's unload) stays in the layout and is shown again on its registration
+        ui.Shell.FocusPanel("test.panel");
+        ui.Registry.Panels.Unregister("test.panel");
+        yield return PlayModeHarness.WaitFrames(1);
+        c.Check(ui.Shell.Layout.Region(LayoutRegions.Left).Active == "test.panel", "an unregistered panel stays its region's active tab in the layout (" + ui.Shell.Layout.Region(LayoutRegions.Left).Active + ")");
+        ui.Registry.Panels.Register("test.panel", "panel.history", LayoutRegions.Right, x => new Label("test panel") { name = "test-panel-label" });
+        yield return PlayModeHarness.WaitFrames(1);
+        c.Check(ui.Shell.RegionOf("test.panel") == LayoutRegions.Left && ui.Shell.Regions[LayoutRegions.Left].Active == "test.panel", "registered again: shown as the active tab");
         ui.Shell.SetPanelVisible("test.panel", false);
         c.Check(ui.Shell.RegionOf("test.panel") == null && ui.Shell.Layout.Hidden.Contains("test.panel"), "hide");
         // dialogs and toasts
@@ -152,7 +360,7 @@ public static partial class UiShellTest
         ui.Dialogs.Confirm("dialog.delete.title", "dialog.delete.message", okk => pressed = okk ? "ok" : "cancel", 1);
         yield return PlayModeHarness.WaitFrames(1);
         c.Check(ui.Dialogs.IsModalOpen && root.Q("dialog-dialog.delete.title") != null, "a modal dialog is open");
-        // a modal blocks shortcuts: W does not change the tool, Esc cancels
+        // a modal blocks shortcuts: E does not change the tool, Esc cancels
         var toolBefore = ui.Tool;
         c.Host.Router.Handle("E", KeyMods.None, false);
         c.Check(ui.Tool == toolBefore, "modal: E blocked (tool " + ui.Tool + ")");

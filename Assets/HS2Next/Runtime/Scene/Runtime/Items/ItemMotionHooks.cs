@@ -1,13 +1,13 @@
 // The seam between item appearance (package A: ItemRealization, the material writer) and item motion (package B:
 // animation, item FK, dynamic bones). ItemRealization calls the hooks; the motion
-// package registers the handlers (from SceneRuntime.CreateDefault). While a hook is null the item does not move
-// (the 2.2 behaviour: the first active Animator enabled iff ItemComponent.isAnime, never stepped by HS2Next).
+// package registers the handlers (ItemMotion.Register, from the SceneRuntime constructor, so every runtime has them).
+// While a hook is null nothing is called.
 //
 //   Built      after the instance exists, its materials are owned and swapped, its lights prepared and its attach
 //              transform set, before the pattern textures / panel / colour write (HS2 build steps 3
 //              and 5): the motion is built from the fresh prefab pose (FK base pose) and the stored anime / FK /
 //              dynamic-bone state is applied. The realization exposes Instance, Component, Row, Animator (the first
-//              Animator of the active hierarchy, NOT enabled by package A when a Built handler exists), DynamicBones
+//              Animator of the active hierarchy; package A never enables it), DynamicBones
 //              (every DynamicBone of the active hierarchy) and Motion (free for the handler, e.g. the ItemMotion).
 //   Changed    changed field paths under item.fk, item.dynamicBones, item.anime (the canonical texts the runtime's
 //              ApplyChanges received, only those overlapping the three prefixes), after the realization applied its

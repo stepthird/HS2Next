@@ -79,6 +79,7 @@ public static partial class RagdollTest
         var ready = new bool[1];
         yield return PlayModeHarness.WaitUntil(() => AppCore.Current != null && AppCore.Current.Stage != AppStage.Starting, 240, ready);
         var app = AppCore.Current;
+        if (!ready[0] || app == null || app.Bridge == null || app.Runtime == null) { Check("the app runs with its bridge and runtime", false, app?.Stage.ToString()); yield break; }
         HS2Next.Motion.Face.FaceSetup.Seed = 0x5eed;
         yield return PCall(app, new { cmd = "scene.new" });
         yield return PCall(app, new { cmd = "chara.load", path = femaleRel, sex = "female" });

@@ -40,10 +40,10 @@ namespace HS2Next.Scenes.Scripts
             Source[role] = source;
         }
 
-        /// <summary>True when another role of this casting holds <paramref name="node"/>.</summary>
-        public bool Taken(string node, string exceptRole = null)
+        /// <summary>True when a role of this casting holds <paramref name="node"/>.</summary>
+        public bool Taken(string node)
         {
-            foreach (var kv in Cast) if (kv.Value == node && kv.Key != exceptRole) return true;
+            foreach (var kv in Cast) if (kv.Value == node) return true;
             return false;
         }
 
@@ -151,15 +151,6 @@ namespace HS2Next.Scenes.Scripts
             int? want = SexCode(r.Sex), have = SexOf(n);
             if (want.HasValue && have.HasValue && want.Value != have.Value)
                 casting.Warnings.Add("role " + r.Role + " is " + r.Sex + " and is cast to a " + (have.Value == 1 ? "female" : "male") + " character (" + n.Id + "): cast anyway");
-        }
-
-        /// <summary>The roles of the play's casting that differ from the scene script's cast (cast by (2) or (3), or recast): the cast to write.</summary>
-        public static SortedDictionary<string, string> CastToWrite(SceneScript s, ScriptCasting casting)
-        {
-            var after = new SortedDictionary<string, string>(StringComparer.Ordinal);
-            if (s?.Cast != null) foreach (var kv in s.Cast) after[kv.Key] = kv.Value;
-            foreach (var kv in casting.Cast) after[kv.Key] = kv.Value;
-            return after;
         }
 
         /// <summary>True when two casts hold the same entries.</summary>

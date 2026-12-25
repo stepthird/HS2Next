@@ -20,6 +20,19 @@
 //         current _MainTex and the character equals a fresh build of its documents (S2).
 //     MX8 the typed overrides (E6) refuse members (Protected, api.mosaicProtected), accept the body; the shader supply (E8)
 //         refuses AIT/mnpb and the mosaic shaders.
+//     MX9 wide-mosaic groups near the camera (MosaicWideFeature.Groups on a synthetic frame): a centre behind the camera whose
+//         sphere reaches past the near plane is kept with D at least the long side, a centre just in front of the camera
+//         gets a bounded anchor, a sphere wholly behind the near plane is left out, a group in front is unchanged.
+//     MX10 the mosaic materials made for a standalone added member: kept while another member holds them, destroyed once the
+//         last renderer that holds them is gone (no character).
+//     MX11 a mosaic renderer under an attached scene node's holder below BR-Chan's root stays a standalone member: no
+//         character owner, left out by the stage and the re-assert, its ordinary slot kept.
+//     MX12 five wide-mosaic groups (synthetic frame): the fifth, merged into the first, keeps its rectangle inside the quarter
+//         pass's scissor (MosaicWidePass.QuarterRect); four groups give the scissor of the per-group rectangles.
+//     MX13 the blended layers of BR-Chan's group (clothes hidden, front views at 1 m and 3 m, MosaicWideFeature.Groups on
+//         MosaicCamera.Apply's frame): o_eyelashes / o_namida are drawn blended and none is a layer; level with the hips 4 m in
+//         front the face is not behind the group and is no layer; after a stage run a blended quad and a blended skinned copy of
+//         o_mnpb in front of the patch are layers; the quad behind the group along the view is not a layer, as far in front it is.
 //     AM0-AM4 the rule of advanced pose (MosaicTest_AdvancedPose.cs).
 //     MO0-MO5, MO8 the rule of material edits (MosaicTest_Materials.cs).
 //   RunRender (graphics, own process; row MosaicTest.render): BR-Chan, clothes hidden, a code-made body composite whose
@@ -30,7 +43,8 @@
 //         composite): complete flat runs inside the footprint >= F - 1 px, F = max(4, ceil(L / 100)).
 //     MR3 (b): the coverage contains the footprint dilated by 1.5 blocks, complete flat runs inside it >= B - 1, the option
 //         off renders byte-identical to the renderer without the feature, a camera rendered inside another camera's render
-//         (a map mirror) gets no wide pass.
+//         (a map mirror) gets no wide pass; a camera render keeps another writer's entry in a member renderer's property
+//         block.
 //     MR4 the mosaic through ViewCapture, the scene thumbnail render and CharaThumbnail (view framing): 0 marker pixels, and
 //         the markers visible with the patches off.
 //     MR5 the procedural members' cells (the son object active) >= F - 1 px at 504 x 704 and 1920 x 1080.
@@ -40,7 +54,12 @@
 //         (not the mosaic); it is also the camera's warm-up. Then five views: a member hidden by clothes gives no
 //         pixel in (a) and no coverage / changed pixel in (b); a visible member is covered by (b). The same views with the
 //         clothes hidden: no skin under a patch shows (the composite flat green inside the patches' UV area, the
-//         patches flat (1, 0, 1): 0 green pixels), counted also for a plain material without the member's depth placement.
+//         patches flat (1, 0, 1): 0 green pixels), counted also for a plain material without the member's depth placement;
+//         judged on BR-Chan only (HERO107's parts have no composite under them: an INFO line).
+//     MR8 the layer pass (BR-Chan, clothes hidden, front views at 1 m and 3 m and level with the hips 4 m in front, the wide pass
+//         on): no face renderer is a layer and the layer pass is not enqueued; a blended quad and a blended skinned copy of o_mnpb in
+//         front of the patch are layers and drawn; with the copy off, the quad behind the group along the view: no layer pass; as
+//         far in front: a layer, drawn.
 //     MO6 the skin on a transparent candidate and on one without _MainTex (MosaicTest_RenderMaterials.cs).
 //   RunTiming (graphics, own process; row MosaicTest.timing): MR6 the camera step per character (ZU4, target 0.05 ms) and
 //     the wide pass at 2560 x 1440 with two characters (ZU3, target 0.5 ms).
@@ -103,13 +122,18 @@ public static partial class MosaicTest
             if (Want("MX5")) Guard("MX5 patch guard", () => Mx5(h));
             if (Want("MX6")) Guard("MX6 edits = fresh build", () => Mx6(h));
             if (Want("MX8")) Guard("MX8 typed overrides and shader supply", () => Mx8(h));
+            if (Want("MX9")) Guard("MX9 wide groups near the camera", Mx9);
+            if (Want("MX10")) Guard("MX10 standalone materials freed", Mx10);
+            if (Want("MX11")) Guard("MX11 attached scene nodes", () => Mx11(h));
+            if (Want("MX12")) Guard("MX12 five wide groups", Mx12);
+            if (Want("MX13")) Guard("MX13 blended layers of a group", () => Mx13(h));
             AdvancedPoseGroups(h);
             ModifierGroups();
             MaterialGroups();
             ConstraintGroups();
         }
         finally { h.Dispose(); }
-        Finish("mosaic_report.txt", "MosaicTest (headless): MX1-MX6, MX8, AM0-AM4, MO0-MO5, MO8", sw, "MOSAIC TEST");
+        Finish("mosaic_report.txt", "MosaicTest (headless): MX1-MX6, MX8-MX13, AM0-AM4, MO0-MO5, MO8", sw, "MOSAIC TEST");
     }
 
     static void Mx1(MakerCoreTest.Harness h)
@@ -314,7 +338,7 @@ public static partial class MosaicTest
                     m == null ? "missing" : $"restored {m.Restored}, mode {m.Mode}, bones {smr?.bones.Length}");
             }
             Check("MX5 finding mosaic.patchesRestored", st.Findings.Has(MosaicSet.RestoredCode) && st.Restored == 2, string.Join("; ", st.Findings.Select(x => x.ToString())));
-            var rep2 = RunStage(ctx);
+            RunStage(ctx);
             Check("MX5 a second run restores nothing and keeps the restored patches as members", MosaicSet.StateOf(ctx).Restored == 0 && Patches.All(p => Member(ctx, p)?.Restored == true), "");
         }
     }
@@ -371,14 +395,353 @@ public static partial class MosaicTest
             var ok = MaterialOverrides.SetFloat(body, 0, "_Gloss", 0.25f, fl);
             Check("MX8 E6: an override on the body skin is applied", ok == OverrideResult.Applied && Mathf.Approximately(ctx.BodyDraw.GetFloat("_Gloss"), 0.25f), ok.ToString());
             ctx.BodyDraw.SetFloat("_Gloss", g0);
-            var refused = new[] { ("AIT/mnpb", "HS2Next/AIT Item"), ("MosaicTest/Plain", MosaicSet.ShaderName), (MosaicSet.ShaderName, "HS2Next/AIT Item"), (MosaicSet.LegacyShader, "HS2Next/AIT Item") }
-                .Select(p => (p, ok: ShaderMap.Supply(p.Item1, p.Item2, out string why), why)).ToList();
-            Check("MX8 E8: the shader supply refuses AIT/mnpb and the mosaic shaders", refused.All(x => !x.ok) && !ShaderMap.Fitted.ContainsKey("MosaicTest/Plain"),
-                string.Join("; ", refused.Select(x => $"{x.p.Item1} -> {x.p.Item2}: {(x.ok ? "accepted" : x.why)}")));
-            Check("MX8 E8: AIT/mnpb still maps to HS2Next/Mosaic", ShaderMap.TryResolve("AIT/mnpb", null, out var rn) && rn == MosaicSet.ShaderName, rn ?? "none");
-            bool accepted = ShaderMap.Supply("MosaicTest/Other", "HS2Next/AIT Item", out _);
-            Check("MX8 E8: another shader is accepted", accepted && ShaderMap.Fitted.TryGetValue("MosaicTest/Other", out var v) && v == "HS2Next/AIT Item", "");
-            ShaderMap.Fitted.Remove("MosaicTest/Other");
+            // the probed keys of the static table come back as they were, also when a refusal regressed
+            var probed = new[] { "AIT/mnpb", "MosaicTest/Plain", MosaicSet.ShaderName, MosaicSet.LegacyShader, "MosaicTest/Other" };
+            var saved = probed.Distinct().Select(k => (k, had: ShaderMap.Fitted.TryGetValue(k, out var v0), v: v0)).ToList();
+            try
+            {
+                var refused = new[] { ("AIT/mnpb", "HS2Next/AIT Item"), ("MosaicTest/Plain", MosaicSet.ShaderName), (MosaicSet.ShaderName, "HS2Next/AIT Item"), (MosaicSet.LegacyShader, "HS2Next/AIT Item") }
+                    .Select(p => (p, ok: ShaderMap.Supply(p.Item1, p.Item2, out string why), why)).ToList();
+                Check("MX8 E8: the shader supply refuses AIT/mnpb and the mosaic shaders", refused.All(x => !x.ok) && !ShaderMap.Fitted.ContainsKey("MosaicTest/Plain"),
+                    string.Join("; ", refused.Select(x => $"{x.p.Item1} -> {x.p.Item2}: {(x.ok ? "accepted" : x.why)}")));
+                Check("MX8 E8: AIT/mnpb still maps to HS2Next/Mosaic", ShaderMap.TryResolve("AIT/mnpb", null, out var rn) && rn == MosaicSet.ShaderName, rn ?? "none");
+                bool accepted = ShaderMap.Supply("MosaicTest/Other", "HS2Next/AIT Item", out _);
+                Check("MX8 E8: another shader is accepted", accepted && ShaderMap.Fitted.TryGetValue("MosaicTest/Other", out var v) && v == "HS2Next/AIT Item", "");
+            }
+            finally
+            {
+                foreach (var (k, had, v) in saved)
+                {
+                    if (had) ShaderMap.Fitted[k] = v;
+                    else ShaderMap.Fitted.Remove(k);
+                }
+            }
+        }
+    }
+
+    static void Mx9()
+    {
+        const int W = 1920, H = 1080;
+        var go = new GameObject("mx9_cam");
+        try
+        {
+            // a camera at the origin looking along +z
+            var cam = go.AddComponent<Camera>();
+            cam.orthographic = false;
+            cam.fieldOfView = 60f; cam.nearClipPlane = 0.3f; cam.farClipPlane = 1000f;
+            cam.aspect = W / (float)H;
+            List<MosaicWideGroup> One(Vector3 centre, float radius)
+            {
+                var f = new MosaicCameraFrame { Camera = cam, Width = W, Height = H };
+                f.Groups.Add(new MosaicGroup { Centre = centre, Radius = radius });   // no members, no record: no layers
+                return MosaicWideFeature.Groups(f, cam, W, H);
+            }
+            string Text(List<MosaicWideGroup> l) => l.Count + " groups" + string.Concat(l.Select(g => $"; anchor ({g.Anchor.x:G6}, {g.Anchor.y:G6}), D {g.Diameter:G6}, B {g.Block:G4}"));
+
+            var a = One(new Vector3(0f, 0f, -0.2f), 0.6f);
+            Check("MX9 a centre behind the camera whose sphere reaches past the near plane is kept, D at least the long side, the anchor bounded",
+                a.Count == 1 && a[0].Diameter >= W && a[0].Anchor.x >= -W && a[0].Anchor.x <= 2 * W && a[0].Anchor.y >= -H && a[0].Anchor.y <= 2 * H, Text(a));
+            var b = One(new Vector3(0.05f, 0f, 1e-4f), 0.5f);
+            Check("MX9 a centre just in front of the camera gets a bounded anchor (within one frame width of the centre)",
+                b.Count == 1 && Mathf.Abs(b[0].Anchor.x - W / 2f) <= W, Text(b));
+            var c = One(new Vector3(0f, 0f, -2f), 0.5f);
+            Check("MX9 a sphere wholly behind the near plane is left out", c.Count == 0, Text(c));
+            var d = One(new Vector3(0f, 0f, 2f), 0.2f);
+            float want = 2f * 0.2f * MosaicCamera.PixelsPerUnit(cam.projectionMatrix, false, H, 2f);
+            Check("MX9 a group in front of the near plane is unchanged: anchor at the screen centre within 1 px, D the projected diameter within 1e-3",
+                d.Count == 1 && Mathf.Abs(d[0].Anchor.x - W / 2f) <= 1f && Mathf.Abs(d[0].Anchor.y - H / 2f) <= 1f && Mathf.Abs(d[0].Diameter - want) <= 1e-3f * want,
+                Text(d) + $"; want D {want:G6}");
+        }
+        finally { Object.DestroyImmediate(go); }
+    }
+
+    // Five groups: four large ones at the screen centre and a small one to the right of their rectangles. The small one (the smallest
+    // block) joins the first group; the quarter pass's scissor must still cover its rectangle.
+    static void Mx12()
+    {
+        const int W = 1920, H = 1080, QW = (W + 3) / 4, QH = (H + 3) / 4;
+        var go = new GameObject("mx12_cam");
+        try
+        {
+            var cam = go.AddComponent<Camera>();
+            cam.orthographic = false;
+            cam.fieldOfView = 60f; cam.nearClipPlane = 0.3f; cam.farClipPlane = 1000f;
+            cam.aspect = W / (float)H;
+            var big = new Vector3(0f, 0f, 1f);
+            var small = new Vector3(2f, 0f, 3f);
+            List<MosaicWideGroup> Of(int bigOnes, bool withSmall)
+            {
+                var f = new MosaicCameraFrame { Camera = cam, Width = W, Height = H };
+                for (int i = 0; i < bigOnes; i++) f.Groups.Add(new MosaicGroup { Centre = big, Radius = 0.3f });   // no members, no record: no layers
+                if (withSmall) f.Groups.Add(new MosaicGroup { Centre = small, Radius = 0.05f });
+                return MosaicWideFeature.Groups(f, cam, W, H);
+            }
+            string R(Rect r) => $"({r.xMin:G6}, {r.yMin:G6})-({r.xMax:G6}, {r.yMax:G6})";
+
+            var alone = Of(0, true);
+            var four = Of(4, false);
+            var five = Of(4, true);
+            if (!Check("MX12 the groups", alone.Count == 1 && four.Count == 4 && five.Count == 4, alone.Count + " / " + four.Count + " / " + five.Count)) return;
+            var fb = alone[0].Bounds;
+            Check("MX12 the small group's block is the smallest and its rectangle lies outside the four's", alone[0].Block < four[0].Block && fb.xMin > four[0].Bounds.xMax,
+                "small " + R(fb) + " B " + alone[0].Block + ", large " + R(four[0].Bounds) + " B " + four[0].Block);
+            var q = MosaicWidePass.QuarterRect(five, QW, QH);
+            float x0 = Mathf.Clamp(Mathf.Floor(fb.xMin / 4f), 0, QW), y0 = Mathf.Clamp(Mathf.Floor(fb.yMin / 4f), 0, QH);
+            float x1 = Mathf.Clamp(Mathf.Ceil(fb.xMax / 4f), 0, QW), y1 = Mathf.Clamp(Mathf.Ceil(fb.yMax / 4f), 0, QH);
+            Check("MX12 the merged group's rectangle lies inside the quarter pass's scissor", q.xMin <= x0 && q.yMin <= y0 && q.xMax >= x1 && q.yMax >= y1,
+                "scissor " + R(q) + ", the merged group's quarter rectangle " + R(Rect.MinMaxRect(x0, y0, x1, y1)));
+            // control: four groups give the scissor of the per-group rectangle (the projected sphere and two blocks around it)
+            float rx0 = QW, ry0 = QH, rx1 = 0, ry1 = 0;
+            foreach (var g in four)
+            {
+                float half = 0.5f * g.Diameter * 1.1f + 2f * g.Block + 4f;
+                rx0 = Mathf.Min(rx0, (g.Anchor.x - half) / 4f); ry0 = Mathf.Min(ry0, (g.Anchor.y - half) / 4f);
+                rx1 = Mathf.Max(rx1, (g.Anchor.x + half) / 4f); ry1 = Mathf.Max(ry1, (g.Anchor.y + half) / 4f);
+            }
+            var want = Rect.MinMaxRect(Mathf.Clamp(Mathf.Floor(rx0), 0, QW), Mathf.Clamp(Mathf.Floor(ry0), 0, QH), Mathf.Clamp(Mathf.Ceil(rx1), 0, QW), Mathf.Clamp(Mathf.Ceil(ry1), 0, QH));
+            var q4 = MosaicWidePass.QuarterRect(four, QW, QH);
+            Check("MX12 four groups: the scissor is the groups' rectangles", q4 == want, "scissor " + R(q4) + ", want " + R(want));
+        }
+        finally { Object.DestroyImmediate(go); }
+    }
+
+    static bool IsFaceLayer(Renderer r)
+    {
+        if (!r) return false;
+        string n = r.name.Replace("(Clone)", "").Replace("(Instance)", "").Trim();
+        return n == "o_eyelashes" || n == "o_namida";
+    }
+
+    static string Names(IEnumerable<Renderer> rs) { var l = rs.Select(r => r ? r.name : "null").ToList(); return l.Count == 0 ? "none" : string.Join(", ", l); }
+
+    /// <summary>The group of <paramref name="ctx"/>'s record in a camera frame (null when it has none).</summary>
+    static MosaicGroup GroupOf(MosaicCameraFrame f, CharaContext ctx) => f?.Groups.FirstOrDefault(g => g.State != null && g.State.Chara == ctx);
+
+    /// <summary>The character's forward made horizontal (world forward when it is vertical).</summary>
+    static Vector3 LevelDir(CharaContext ctx)
+    {
+        var d = Vector3.ProjectOnPlane(ctx.Root.transform.forward, Vector3.up);
+        return d.sqrMagnitude > 1e-6f ? d.normalized : Vector3.forward;
+    }
+
+    static float ViewDepth(Camera cam, Vector3 p) => -cam.worldToCameraMatrix.MultiplyPoint(p).z;
+
+    /// <summary>True when every face renderer's root bone (its transform without one) lies nearer than the group's farthest view depth
+    /// (the view depth of the group's centre plus its radius plus 0.5 units, as MosaicWideFeature.Layers takes it).</summary>
+    static bool FaceNotBehind(Camera cam, List<Renderer> face, MosaicGroup g, out string text)
+    {
+        if (g == null || face.Count == 0) { text = g == null ? "no group record of hers" : "no face renderer"; return false; }
+        float far = ViewDepth(cam, g.Centre) + g.Radius + 0.5f;
+        var parts = new List<string>();
+        bool ok = true;
+        foreach (var r in face)
+        {
+            var t = r is SkinnedMeshRenderer s && s.rootBone ? s.rootBone : r.transform;
+            float z = ViewDepth(cam, t.position);
+            ok &= z < far;
+            parts.Add($"{r.name} root bone {z:0.###}");
+        }
+        text = $"view depths: {string.Join(", ", parts)}; the group's farthest {far:0.###}";
+        return ok;
+    }
+
+    /// <summary>The quad moved to the group's centre -/+ k <paramref name="n"/> (behind / in front for a camera looking down -n), k = the
+    /// group's radius + 0.5 + the half-depth of the quad's world box along n + 0.1: every box corner beyond the group's farthest view depth
+    /// (behind) or the box's centre nearer than the group's centre (in front), the box centre k from the group's centre. False without a
+    /// group, or when k reaches the sphere test's limit of MosaicWideFeature.Layers (the box's half-diagonal + the radius + 0.5).</summary>
+    static bool PlaceQuad(GameObject quad, MosaicGroup g, Vector3 n, bool behind, out string text)
+    {
+        text = "no group record of hers";
+        if (!quad || g == null) return false;
+        n = n.normalized;
+        var ext = quad.GetComponent<Renderer>().bounds.extents;
+        float half = Mathf.Abs(n.x) * ext.x + Mathf.Abs(n.y) * ext.y + Mathf.Abs(n.z) * ext.z;
+        float k = g.Radius + 0.5f + half + 0.1f;
+        quad.transform.position = g.Centre + (behind ? -k : k) * n;
+        text = $"quad {k:0.###} from the group's centre (radius {g.Radius:0.###}), box half-depth {half:0.###}, half-diagonal {ext.magnitude:0.###}";
+        return half + 0.1f < ext.magnitude;
+    }
+
+    /// <summary>Two blended renderers of the character in front of its patch, under its root (URP Unlit, renderQueue 3000): a quad 0.3 units in
+    /// front of the patch centre <paramref name="c"/> along <paramref name="n"/>, 1.5 units wide, facing back along n; and
+    /// mosaic_test_layer_skin, a SkinnedMeshRenderer beside o_mnpb with its mesh, bones, root bone and local bounds (null without o_mnpb).
+    /// The caller destroys the three objects.</summary>
+    static (GameObject quad, GameObject skin, Material mat) LayerObjects(CharaContext ctx, Vector3 c, Vector3 n)
+    {
+        var mat = new Material(Shader.Find("Universal Render Pipeline/Unlit")) { name = "mosaic_test_layer", renderQueue = 3000 };
+        var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        Object.DestroyImmediate(quad.GetComponent<Collider>());
+        quad.name = "mosaic_test_layer_quad";
+        quad.layer = ctx.Root.layer;
+        quad.transform.SetParent(ctx.Root.transform, false);
+        quad.transform.SetPositionAndRotation(c + n.normalized * 0.3f, Quaternion.LookRotation(-n.normalized, Vector3.up));
+        quad.transform.localScale = Vector3.one * 1.5f;
+        quad.GetComponent<MeshRenderer>().sharedMaterial = mat;
+        GameObject skin = null;
+        if (Find(ctx, "o_mnpb") is SkinnedMeshRenderer src && src.sharedMesh)
+        {
+            skin = new GameObject("mosaic_test_layer_skin") { layer = src.gameObject.layer };
+            skin.transform.SetParent(src.transform.parent, false);
+            var s = skin.AddComponent<SkinnedMeshRenderer>();
+            s.sharedMesh = src.sharedMesh; s.bones = src.bones; s.rootBone = src.rootBone; s.localBounds = src.localBounds;
+            s.sharedMaterials = Enumerable.Repeat(mat, Mathf.Max(1, src.sharedMesh.subMeshCount)).ToArray();
+        }
+        return (quad, skin, mat);
+    }
+
+    // BR-Chan with her clothes and accessories hidden, a camera 1 m and 3 m in front of the patch (MosaicWideFeature.Groups on
+    // MosaicCamera.Apply's frame of that camera, 1920 x 1080): her face renderers o_eyelashes / o_namida are blended candidates and none of
+    // them is a layer of her group; a camera level with the hips 4 m in front (LevelDir): the face root bones nearer than the group's
+    // farthest view depth and no face layer; after a stage run, LayerObjects' quad and skinned copy of o_mnpb are layers of her group at
+    // 1 m, and the quad moved behind the group along the view (PlaceQuad) is not a layer while the quad as far in front is.
+    static void Mx13(MakerCoreTest.Harness h)
+    {
+        const int W = 1920, H = 1080;
+        using (var f = new Disposer(h.Build(FemaleCard)))
+        {
+            if (!Check("MX13 BR-Chan builds", f.B.Ok, f.B.Error ?? "")) return;
+            var ctx = f.B.Context;
+            HideClothes(ctx);
+            var go = new GameObject("mx13_cam");
+            (GameObject quad, GameObject skin, Material mat) lo = default;
+            try
+            {
+                var cam = go.AddComponent<Camera>();
+                cam.orthographic = false;
+                cam.fieldOfView = Fov; cam.nearClipPlane = 0.3f; cam.farClipPlane = 2000f;
+                cam.aspect = W / (float)H;
+                MosaicGroup mg = null;
+                List<Renderer> LayersOf()
+                {
+                    var frame = MosaicCamera.Apply(cam, false);
+                    mg = GroupOf(frame, ctx);
+                    var groups = MosaicWideFeature.Groups(frame, cam, W, H);
+                    var mine = groups.Where(g => g.Renderers.Any(r => r && r.transform.IsChildOf(ctx.Root.transform))).ToList();
+                    return mine.Count == 0 ? null : mine.Where(g => g.Layers != null).SelectMany(g => g.Layers).ToList();
+                }
+                string Text(List<Renderer> ls) => ls == null ? "no group of hers" : "layers " + Names(ls);
+                var face = BlendedOf(ctx).Where(IsFaceLayer).ToList();
+                Check("MX13 BR-Chan's o_eyelashes / o_namida are drawn blended", face.Count > 0, Names(face));
+                var (c, n) = PatchPose(ctx);
+                foreach (var d in new[] { 10f, 30f })
+                {
+                    Aim(cam, c, n, d);
+                    var ls = LayersOf();
+                    Check($"MX13 front {d / 10f:0.#} m, nothing worn: her group has no face renderer among its layers", ls != null && !ls.Any(IsFaceLayer), Text(ls));
+                }
+                {
+                    Aim(cam, c, LevelDir(ctx), 40f);
+                    var ls = LayersOf();
+                    bool notBehind = FaceNotBehind(cam, face, mg, out string depths);
+                    Check("MX13 level with the hips, 4 m in front: her face is not behind her group and is not among its layers", ls != null && notBehind && !ls.Any(IsFaceLayer),
+                        Text(ls) + "; " + depths);
+                }
+                RunStage(ctx);
+                lo = LayerObjects(ctx, c, n);
+                Aim(cam, c, n, 10f);
+                var lq = LayersOf();
+                Check("MX13 front 1 m: a blended quad of hers in front of the patch is a layer of her group", lq != null && lq.Any(r => r && r.gameObject == lo.quad), Text(lq));
+                Check("MX13 front 1 m: a blended skinned copy of o_mnpb is a layer of her group", lo.skin && lq != null && lq.Any(r => r && r.gameObject == lo.skin), Text(lq));
+                {
+                    bool placed = PlaceQuad(lo.quad, mg, n, true, out string where);
+                    var lb = placed ? LayersOf() : null;
+                    placed = placed && PlaceQuad(lo.quad, mg, n, false, out _);
+                    var lf = placed ? LayersOf() : null;
+                    Check("MX13 front 1 m: the quad behind her group along the view is not a layer, the same quad as far in front is",
+                        placed && lb != null && !lb.Any(r => r && r.gameObject == lo.quad) && lf != null && lf.Any(r => r && r.gameObject == lo.quad),
+                        where + "; behind: " + Text(lb) + "; in front: " + Text(lf));
+                }
+            }
+            finally
+            {
+                if (lo.quad) Object.DestroyImmediate(lo.quad);
+                if (lo.skin) Object.DestroyImmediate(lo.skin);
+                if (lo.mat) Object.DestroyImmediate(lo.mat);
+                Object.DestroyImmediate(go);
+            }
+        }
+    }
+
+    static void Mx11(MakerCoreTest.Harness h)
+    {
+        var mosaic = Shader.Find(MosaicSet.ShaderName);
+        var item = Shader.Find("HS2Next/AIT Item");
+        if (!Check("MX11 the mosaic and the item shaders exist", mosaic && item, "")) return;
+        using (var f = new Disposer(h.Build(FemaleCard)))
+        {
+            if (!Check("MX11 BR-Chan builds", f.B.Ok, f.B.Error ?? "")) return;
+            var ctx = f.B.Context;
+            var plain = new Material(item) { name = "mx11_plain" };
+            var mosaicMat = new Material(mosaic) { name = "mx11_mosaic" };
+            GameObject holder = null;
+            try
+            {
+                // a scene node attached to the character: its holder below the character's root, an item with a mosaic slot in it
+                holder = new GameObject("mx11_holder");
+                holder.AddComponent<SceneNodeHolder>();
+                holder.transform.SetParent(ctx.Root.transform, false);
+                var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Object.DestroyImmediate(go.GetComponent<Collider>());
+                go.name = "mx11_item";
+                go.transform.SetParent(holder.transform, false);
+                var r = go.GetComponent<MeshRenderer>();
+                r.sharedMaterials = new[] { plain, mosaicMat };
+                MosaicSet.Track(r);
+                var owner = MosaicSet.OwnerOf(r);
+                Check("MX11 an attached node's renderer has no character owner", owner == null, owner == null ? "" : "owned by " + (owner.Chara?.Root ? owner.Chara.Root.name : "a character"));
+                Check("MX11 it is a standalone member with its ordinary slot kept", MosaicSet.Standalone().Exists(m => m.Renderer == r) && r.sharedMaterials[0] == plain,
+                    "slot 0 " + (r.sharedMaterials[0] ? r.sharedMaterials[0].name : "null"));
+                RunStage(ctx);
+                var st = MosaicSet.StateOf(ctx);
+                Check("MX11 the character's stage leaves it out (not in its record, no slot the character owns, the ordinary slot kept)",
+                    st != null && !st.Members.Exists(m => m.Renderer == r) && r.sharedMaterials[0] == plain && !r.sharedMaterials.Any(ctx.OwnedMaterials.Contains),
+                    st == null ? "no record" : string.Join(", ", r.sharedMaterials.Select(x => x ? x.name : "null")));
+                var paths = MosaicUnit.Reassert(ctx, "mx11");
+                Check("MX11 the re-assert leaves it out", !paths.Any(p => p != null && p.Contains("mx11_item")) && st != null && !st.Members.Exists(m => m.Renderer == r), string.Join(", ", paths));
+            }
+            finally
+            {
+                if (holder) Object.DestroyImmediate(holder);
+                MosaicSet.Standalone();
+                Object.DestroyImmediate(plain);
+                Object.DestroyImmediate(mosaicMat);
+            }
+        }
+    }
+
+    static void Mx10()
+    {
+        var mosaic = Shader.Find(MosaicSet.ShaderName);
+        var item = Shader.Find("HS2Next/AIT Item");
+        if (!Check("MX10 the mosaic and the item shaders exist", mosaic && item, "")) return;
+        var c = new Material(item) { name = "mx10_c" };
+        Renderer a = null, b = null;
+        var units = Array.Empty<Material>();
+        try
+        {
+            a = new GameObject("mx10_a").AddComponent<MeshRenderer>();
+            a.sharedMaterials = new[] { c };
+            MosaicSet.Add(a);
+            units = a.sharedMaterials;
+            if (!Check("MX10 the added renderer draws mosaic materials the unit made", units.Length == 1 && units.All(MosaicUnit.IsUnitMaterial),
+                string.Join(", ", units.Select(x => x ? x.name : "null")))) return;
+            b = new GameObject("mx10_b").AddComponent<MeshRenderer>();
+            b.sharedMaterials = units;
+            MosaicSet.Add(b);
+            Object.DestroyImmediate(a.gameObject);
+            MosaicSet.Standalone();
+            Check("MX10 a unit material another member holds is kept", units.All(u => u), "");
+            Object.DestroyImmediate(b.gameObject);
+            MosaicSet.Standalone();
+            Check("MX10 the unit materials of a dropped added member are destroyed", units.All(u => !u), units.Count(u => u) + " of " + units.Length + " alive");
+        }
+        finally
+        {
+            if (a) Object.DestroyImmediate(a.gameObject);
+            if (b) Object.DestroyImmediate(b.gameObject);
+            MosaicSet.Standalone();
+            foreach (var u in units) if (u) Object.DestroyImmediate(u);
+            Object.DestroyImmediate(c);
         }
     }
 
@@ -422,13 +785,16 @@ public static partial class MosaicTest
         // read back through the GPU read-back queue (a CPU texture of a 4K float frame overflows the D3D12 upload buffer)
         var req = AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBAHalf);
         req.WaitForCompletion();
-        var px = new Color[w * h];
-        if (!req.hasError)
+        // a failed read-back fails the caller's group instead of handing it a black frame to judge
+        if (req.hasError)
         {
-            var d = req.GetData<ushort>();
-            for (int i = 0; i < px.Length; i++)
-                px[i] = new Color(Mathf.HalfToFloat(d[4 * i]), Mathf.HalfToFloat(d[4 * i + 1]), Mathf.HalfToFloat(d[4 * i + 2]), Mathf.HalfToFloat(d[4 * i + 3]));
+            rt.Release(); Object.DestroyImmediate(rt);
+            throw new InvalidOperationException($"GPU read-back failed ({w} x {h})");
         }
+        var px = new Color[w * h];
+        var d = req.GetData<ushort>();
+        for (int i = 0; i < px.Length; i++)
+            px[i] = new Color(Mathf.HalfToFloat(d[4 * i]), Mathf.HalfToFloat(d[4 * i + 1]), Mathf.HalfToFloat(d[4 * i + 2]), Mathf.HalfToFloat(d[4 * i + 3]));
         rt.Release(); Object.DestroyImmediate(rt);
         return px;
     }
@@ -704,6 +1070,7 @@ public static partial class MosaicTest
                         if (Want("MR2")) Guard("MR2 block floor", () => Mr2(ctx));
                         if (Want("MR3")) Guard("MR3 wide mosaic", () => Mr3(ctx, wf));
                         if (Want("MR5")) Guard("MR5 procedural cells", () => Mr5(ctx));
+                        if (Want("MR8")) Guard("MR8 blended layers", () => Mr8(ctx, wf));
                     }
                 }
                 if (Want("MR4")) Guard("MR4 capture paths", () => Mr4(h));
@@ -716,7 +1083,7 @@ public static partial class MosaicTest
             }
             finally { Cleanup(); h.Dispose(); }
         }
-        Finish("mosaic_render_report.txt", "MosaicTest.render: MR1-MR5, MR7, MO6 (images in memory only)", sw, "MOSAIC TEST");
+        Finish("mosaic_render_report.txt", "MosaicTest.render: MR1-MR5, MR7, MR8, MO6 (images in memory only)", sw, "MOSAIC TEST");
     }
 
     static void Mr1(CharaContext ctx)
@@ -845,6 +1212,7 @@ public static partial class MosaicTest
                 foreach (var (label, w, hh, k) in sizes)
                 {
                     float floor = Mathf.Max(4f, Mathf.Ceil(Mathf.Max(w, hh) / 100f));
+                    int judged = 0;
                     foreach (var d in dists)
                     {
                         // the quad fills 80 % of the view height at distance d, facing the camera
@@ -872,7 +1240,9 @@ public static partial class MosaicTest
                         if (runs.Count == 0) { Info($"MR2 quad {label} {d / 10f:0.#} m: no complete block ({fp.Count(x => x)} px)"); continue; }
                         Check($"MR2 quad {label} {d / 10f:0.#} m: complete flat runs >= F - {k} (F {floor})", runs[0] >= floor - k,
                             $"min {runs[0]}, median {runs[runs.Count / 2]}, {runs.Count} runs; block {qmem?.BlockPx / k:F1} output px ({qmem?.BlockUv:0.######} UV), HS2 cell {qmem?.CellPx / k:F1} px");
+                        judged++;
                     }
+                    Check($"MR2 quad {label}: at least one distance judged (a complete block on screen)", judged >= 1, $"{judged} of {dists.Length} distances judged");
                 }
             }
             finally { Object.DestroyImmediate(quad); RunStage(ctx); }
@@ -886,6 +1256,7 @@ public static partial class MosaicTest
         var (c, n) = PatchPose(ctx);
         const int W = 1280, H = 720;
         var cam = NewCam(true, AntialiasingMode.None);
+        int runsJudged = 0;
         foreach (var d in new[] { 3f, 10f, 30f })
         {
             Aim(cam, c, n, d);
@@ -922,9 +1293,14 @@ public static partial class MosaicTest
             var px = Render(cam, W, H);
             var runs = Runs(px, cov.Select(x => x.r > 0.5f).ToArray(), W, H);
             runs.Sort();
-            if (runs.Count > 0) Check($"MR3 {d / 10f:0.#} m: complete flat runs in the covered area >= B - 1", runs[0] >= B - 1, $"min {runs[0]}, median {runs[runs.Count / 2]}, {runs.Count} runs");
+            if (runs.Count > 0)
+            {
+                Check($"MR3 {d / 10f:0.#} m: complete flat runs in the covered area >= B - 1", runs[0] >= B - 1, $"min {runs[0]}, median {runs[runs.Count / 2]}, {runs.Count} runs");
+                runsJudged++;
+            }
             else Info($"MR3 {d / 10f:0.#} m: no complete block run");
         }
+        Check("MR3 complete flat runs judged at least at one distance", runsJudged >= 1, $"{runsJudged} of 3 distances judged");
         // off = byte-identical to the renderer without the feature
         Aim(cam, c, n, 3f);
         MosaicWide.Enabled = false;
@@ -956,6 +1332,95 @@ public static partial class MosaicTest
         finally { RenderPipelineManager.beginCameraRendering -= Begin; MosaicWide.Enabled = false; }
         Check("MR3 a nested camera (map mirror) gets no wide pass; the outer camera does (ZU3)", outerCount == 1, $"enqueued {outerCount} for 2 camera renders");
         Info("ZU3 map mirror cameras: CameraType.Game rendered inside the view camera's callback (MapMirrors); the wide pass skips nested camera renders");
+        // the per-camera block is written into the renderer's block, not over it: another writer's entry (the map's hull
+        // probe) survives a camera render
+        var fm = MosaicSet.StateOf(ctx).Members.FirstOrDefault(x => x.Renderer && x.Renderer.enabled && x.Renderer.gameObject.activeInHierarchy);
+        if (Check("MR3 a drawn member for the property-block check", fm != null, ""))
+        {
+            var fr = fm.Renderer;
+            var before = new MaterialPropertyBlock();
+            fr.GetPropertyBlock(before);
+            try
+            {
+                var b = new MaterialPropertyBlock();
+                fr.GetPropertyBlock(b);
+                b.SetFloat("_HS2TestForeign", 7f);
+                fr.SetPropertyBlock(b);
+                Render(cam, W, H);
+                fr.GetPropertyBlock(b);
+                float foreign = b.GetFloat("_HS2TestForeign"), blockUv = b.GetFloat("_MosaicBlockUv");
+                Check("MR3 the per-camera block keeps other entries of the renderer's block", foreign == 7f && blockUv > 0f,
+                    $"{fr.name}: foreign entry {foreign} (7 written), _MosaicBlockUv {blockUv}");
+            }
+            finally { fr.SetPropertyBlock(before.isEmpty ? null : before); }
+        }
+    }
+
+    /// <summary>MR8: BR-Chan (clothes hidden), the camera 1 m and 3 m in front of the patch and level with the hips 4 m in front (LevelDir),
+    /// the wide pass on: the pass runs, none of her face renderers is a layer and the layer pass is not enqueued (at 4 m her face root bones
+    /// nearer than the group's farthest view depth); after a stage run, LayerObjects' quad and skinned copy of o_mnpb are layers and the
+    /// layer pass records draws; the copy off and the quad moved behind the group along the view (PlaceQuad): no layer pass; the quad as far
+    /// in front: a layer, drawn.</summary>
+    static void Mr8(CharaContext ctx, MosaicWideFeature wf)
+    {
+        const int W = 1280, H = 720;
+        var face = BlendedOf(ctx).Where(IsFaceLayer).ToList();
+        Check("MR8 BR-Chan's o_eyelashes / o_namida are drawn blended", face.Count > 0, Names(face));
+        var (c, n) = PatchPose(ctx);
+        var cam = NewCam(true, AntialiasingMode.None);
+        (bool ran, bool layerPass, List<Renderer> layers, int draws) Frame()
+        {
+            MosaicWide.Enabled = true;
+            int e0 = MosaicWideFeature.EnqueuedCount;
+            try { Render(cam, W, H); }
+            finally { MosaicWide.Enabled = false; }
+            bool ran = MosaicWideFeature.EnqueuedCount > e0 && MosaicWideFeature.LastCamera == cam;
+            bool lp = MosaicWideFeature.LastLayerPassEnqueued;
+            var ls = MosaicWideFeature.LastGroups.Where(g => g.Layers != null).SelectMany(g => g.Layers).ToList();
+            return (ran, lp, ls, lp && wf.LayerPass != null && wf.LayerPass.LastRecorded ? wf.LayerPass.LastDraws : 0);
+        }
+        string Text((bool ran, bool layerPass, List<Renderer> layers, int draws) a) =>
+            $"wide pass {(a.ran ? "ran" : "did not run")}, layer pass {(a.layerPass ? "enqueued" : "not enqueued")} ({a.draws} draws), layers {Names(a.layers)}";
+        foreach (var d in new[] { 10f, 30f })
+        {
+            Aim(cam, c, n, d);
+            var a = Frame();
+            Check($"MR8 front {d / 10f:0.#} m, nothing worn: no face renderer is a layer, the layer pass is not enqueued", a.ran && !a.layers.Any(IsFaceLayer) && !a.layerPass, Text(a));
+        }
+        {
+            Aim(cam, c, LevelDir(ctx), 40f);
+            bool notBehind = FaceNotBehind(cam, face, GroupOf(MosaicCamera.Apply(cam, false), ctx), out string depths);
+            var a = Frame();
+            Check("MR8 level with the hips, 4 m in front: her face is not behind her group, no face renderer is a layer, the layer pass is not enqueued",
+                a.ran && notBehind && !a.layers.Any(IsFaceLayer) && !a.layerPass, Text(a) + "; " + depths);
+        }
+        (GameObject quad, GameObject skin, Material mat) lo = default;
+        try
+        {
+            RunStage(ctx);
+            lo = LayerObjects(ctx, c, n);
+            Aim(cam, c, n, 10f);
+            var b = Frame();
+            Check("MR8 front 1 m: a blended quad and a blended skinned copy of o_mnpb of hers in front of the patch are layers, the layer pass draws them",
+                b.ran && b.layerPass && b.draws > 0 && b.layers.Any(r => r && r.gameObject == lo.quad) && lo.skin && b.layers.Any(r => r && r.gameObject == lo.skin), Text(b));
+            // the skinned copy off: the quad is the only blended renderer near the members
+            if (lo.skin) lo.skin.SetActive(false);
+            var grp = GroupOf(MosaicCamera.Apply(cam, false), ctx);
+            bool placed = PlaceQuad(lo.quad, grp, n, true, out string where);
+            var bb = placed ? Frame() : default;
+            placed = placed && PlaceQuad(lo.quad, grp, n, false, out _);
+            var bf = placed ? Frame() : default;
+            Check("MR8 front 1 m, the skinned copy off: with the quad behind her group along the view the layer pass is not enqueued, with the same quad as far in front it is a layer and drawn",
+                placed && bb.ran && !bb.layerPass && !bb.layers.Any(r => r && r.gameObject == lo.quad) && bf.ran && bf.layerPass && bf.draws > 0 && bf.layers.Any(r => r && r.gameObject == lo.quad),
+                where + "; behind: " + (bb.layers == null ? "not rendered" : Text(bb)) + "; in front: " + (bf.layers == null ? "not rendered" : Text(bf)));
+        }
+        finally
+        {
+            if (lo.quad) Object.DestroyImmediate(lo.quad);
+            if (lo.skin) Object.DestroyImmediate(lo.skin);
+            if (lo.mat) Object.DestroyImmediate(lo.mat);
+            RunStage(ctx);
+        }
     }
 
     static void Mr5(CharaContext ctx)
@@ -976,6 +1441,7 @@ public static partial class MosaicTest
             foreach (var (label, w, hh) in new[] { ("504 x 704", 504, 704), ("1920 x 1080", 1920, 1080) })
             {
                 float floor = Mathf.Max(4f, Mathf.Ceil(Mathf.Max(w, hh) / 100f));
+                int judged = 0;
                 foreach (var d in new[] { 3f, 10f, 30f })
                 {
                     Aim(cam, c, n, d);
@@ -985,7 +1451,9 @@ public static partial class MosaicTest
                     if (runs.Count == 0) { Info($"MR5 {label} {d / 10f:0.#} m: no complete cell (footprint {fp.Count(x => x)} px)"); continue; }
                     bool ok = RunsOk(runs, floor, out string det);
                     Check($"MR5 {label} {d / 10f:0.#} m: procedural cells: median >= F, p25 >= F - 1 (F {floor})", ok && dan.CellPx >= floor, $"{det}; cell {dan.CellPx:F1} px");
+                    judged++;
                 }
+                Check($"MR5 {label}: at least one distance judged (a complete cell)", judged >= 1, $"{judged} of 3 distances judged");
             }
         }
         finally
@@ -1192,9 +1660,17 @@ public static partial class MosaicTest
                         hiddenViews++;
                         if (cov > 0 || changed > 0) badViews++;
                     }
-                    else if (cov == 0) badViews++;
+                    else
+                    {
+                        // 73f: a visible member needs (b) where it seeds a block by the judge's own count (a 3D member's pixel, or a
+                        // surface member's visible share of its block >= SeedK); a block below it needs none
+                        var sc = new SeedCount { Ran = enq, Block = enq ? g.Block : 0f };
+                        if (enq) SeededPixels(cam, W, H, ctx, g.Block, g.Anchor, sc);
+                        Info($"MR7 {label} {v.name}: {sc}");
+                        if (sc.Seeds > 0 ? cov == 0 : cov > 0) badViews++;
+                    }
                 }
-                Check($"MR7 {label} clothed: members hidden by clothes give no (a) pixel and no (b) coverage; visible ones are covered",
+                Check($"MR7 {label} clothed: members hidden by clothes give no (a) pixel and no (b) coverage; visible ones are covered where they seed a block (73f)",
                     badViews == 0, $"{hiddenViews} of {views.Length} views with the members hidden, {badViews} views wrong");
                 // the same views with the clothes hidden: the composite flat green inside the patches' UV area (1 texel in); the members
                 // drawn flat (1, 0, 1) - with their own depth placement and with a plain material - so a green pixel is skin from
@@ -1214,7 +1690,8 @@ public static partial class MosaicTest
                         lossTotal += loss; fpTotal += no; leakTotal += leak; leakPlain += leakP;
                         Info($"MR7 {label} unclothed {v.name} at {dist / 10f:0.##} m: member px {no} (plain {np}, only with the depth placement {loss}); skin from under the patches: {leak} px (plain {leakP})");
                     }
-                Check($"MR7 {label} unclothed: no skin from under the patches shows", leakTotal == 0, $"{leakTotal} px (a plain material without the depth placement: {leakPlain} px); {lossTotal} of {fpTotal} member pixels win only by the placement");
+                if (male) Info($"MR7 {label} unclothed: skin from under the patches not measured (the male parts have no composite under them); {lossTotal} of {fpTotal} member pixels win only by the placement");
+                else Check($"MR7 {label} unclothed: no skin from under the patches shows", leakTotal == 0, $"{leakTotal} px (a plain material without the depth placement: {leakPlain} px); {lossTotal} of {fpTotal} member pixels win only by the placement");
             }
     }
 
@@ -1275,32 +1752,85 @@ public static partial class MosaicTest
                 {
                     if (Check("MR6 two BR-Chan build", a.B.Ok && b.B.Ok, (a.B.Error ?? "") + (b.B.Error ?? "")))
                     {
-                        HideClothes(a.B.Context); HideClothes(b.B.Context);
-                        b.B.Root.transform.position = new Vector3(6f, 0f, 0f);
-                        NewLight();
-                        var (c, n) = PatchPose(a.B.Context);
-                        var cam = NewCam(true, AntialiasingMode.SubpixelMorphologicalAntiAliasing);
-                        Aim(cam, c + new Vector3(3f, 0f, 0f), n, 30f);
-                        // ZU4: the camera step per character (property blocks of the drawn members)
-                        var cpu = new List<double>();
-                        for (int i = 0; i < 200; i++) { var t = Stopwatch.StartNew(); MosaicCamera.Apply(cam, false); cpu.Add(t.Elapsed.TotalMilliseconds); }
-                        var fr = MosaicCamera.Last;
-                        double per = Median(cpu) / Math.Max(1, fr.Groups.Count);
-                        Target($"MR6 ZU4 (a) camera step per character ({fr.Groups.Count} characters, {fr.DrawnMembers} drawn members)", per, 0.05);
-                        // ZU3: the wide pass at 2560 x 1440 with two characters (wall clock of synchronized renders, on - off)
-                        var rt = new RenderTexture(2560, 1440, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
-                        cam.targetTexture = rt;
-                        cam.aspect = 2560f / 1440f;
-                        double On() { MosaicWide.Enabled = true; return GpuMs(() => cam.Render(), rt, 30); }
-                        double Off() { MosaicWide.Enabled = false; return GpuMs(() => cam.Render(), rt, 30); }
-                        Off(); On();
-                        double off1 = Off(), on1 = On(), off2 = Off(), on2 = On();
-                        double delta = Math.Max(0, (on1 + on2 - off1 - off2) / 2);
-                        Info($"MR6 frame at 2560 x 1440: off {F(off1)} / {F(off2)}, on {F(on1)} / {F(on2)} ms; groups {MosaicWideFeature.LastGroups.Count}, B {string.Join(", ", MosaicWideFeature.LastGroups.Select(g => g.Block))}");
-                        Target("MR6 ZU3 (b) wide pass at 2560 x 1440, two characters", delta, 0.5);
-                        cam.targetTexture = null;
-                        rt.Release(); Object.DestroyImmediate(rt);
-                        ReleaseFence();
+                        Guard("MR6 timing", () =>
+                        {
+                            HideClothes(a.B.Context); HideClothes(b.B.Context);
+                            b.B.Root.transform.position = new Vector3(6f, 0f, 0f);
+                            NewLight();
+                            var (c, n) = PatchPose(a.B.Context);
+                            var cam = NewCam(true, AntialiasingMode.SubpixelMorphologicalAntiAliasing);
+                            Aim(cam, c + new Vector3(3f, 0f, 0f), n, 30f);
+                            // ZU4: the camera step per character (property blocks of the drawn members)
+                            var cpu = new List<double>();
+                            for (int i = 0; i < 200; i++) { var t = Stopwatch.StartNew(); MosaicCamera.Apply(cam, false); cpu.Add(t.Elapsed.TotalMilliseconds); }
+                            var fr = MosaicCamera.Last;
+                            double per = Median(cpu) / Math.Max(1, fr.Groups.Count);
+                            Target($"MR6 ZU4 (a) camera step per character ({fr.Groups.Count} characters, {fr.DrawnMembers} drawn members)", per, 0.05);
+                            // ZU3: the wide pass at 2560 x 1440 with two characters (wall clock of synchronized renders, on - off)
+                            RenderTexture rt = null;
+                            try
+                            {
+                                rt = new RenderTexture(2560, 1440, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
+                                cam.targetTexture = rt;
+                                cam.aspect = 2560f / 1440f;
+                                double On() { MosaicWide.Enabled = true; return GpuMs(() => cam.Render(), rt, 30); }
+                                double Off() { MosaicWide.Enabled = false; return GpuMs(() => cam.Render(), rt, 30); }
+                                Off(); On();
+                                // the reading (73f, the lead's ruling of 2026-11-12 00:15): the median of 7 measurements in this process, each the
+                                // on - off difference of two medians of 30 synchronized frames (single values spread 0.41-0.94 ms on one tree).
+                                // A measurement counts only when it shows the pass at work (the lead's ruling of 02:3x): the pass enqueued in all 30
+                                // "on" frames with groups and in none of the 30 "off" frames, and a debug-view frame after it (not timed) shows
+                                // coverage; one that does not is repeated, not counted (at most 14 tries)
+                                int Covered()
+                                {
+                                    MosaicWide.Enabled = true;
+                                    MosaicWide.DebugView = true;
+                                    cam.Render();
+                                    MosaicWide.DebugView = false;
+                                    var req = AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32);
+                                    req.WaitForCompletion();
+                                    if (req.hasError) return -1;
+                                    var d = req.GetData<byte>();
+                                    int n = 0;
+                                    for (int i = 0; i < d.Length; i += 4) if (d[i] > 127) n++;
+                                    return n;
+                                }
+                                var deltas = new List<double>();
+                                var tried = new List<string>();
+                                double off1 = 0, on1 = 0, off2 = 0, on2 = 0;
+                                int tries = 0, repeated = 0;
+                                while (deltas.Count < 7 && tries < 14)
+                                {
+                                    tries++;
+                                    int e0 = MosaicWideFeature.EnqueuedCount;
+                                    double fOff = Off();
+                                    int e1 = MosaicWideFeature.EnqueuedCount;
+                                    double fOn = On();
+                                    int e2 = MosaicWideFeature.EnqueuedCount, groups = MosaicWideFeature.LastGroups.Count, covered = Covered();
+                                    bool valid = e1 - e0 == 0 && e2 - e1 == 30 && groups > 0 && covered > 0;
+                                    tried.Add($"off {F(fOff)} / on {F(fOn)} ms (pass in {e1 - e0} off and {e2 - e1} on frames, groups {groups}, coverage {covered} px){(valid ? "" : " REPEATED")}");
+                                    if (!valid) { repeated++; continue; }
+                                    if (deltas.Count == 0) { off1 = fOff; on1 = fOn; } else if (deltas.Count == 1) { off2 = fOff; on2 = fOn; }
+                                    deltas.Add(Math.Max(0, fOn - fOff));
+                                }
+                                Info($"MR6 ZU3 the measurements as taken (median of 30 frames each side): {string.Join("; ", tried)}");
+                                Check("MR6 ZU3 the reading: 7 measurements in which the pass ran in every 'on' frame with groups and drew coverage, and in no 'off' frame",
+                                    deltas.Count == 7, $"{deltas.Count} valid of {tries} taken, {repeated} repeated");
+                                string seven = string.Join(", ", deltas.Select(x => F(x)));
+                                Info($"MR6 ZU3 layer candidates gathered during the measurements: {MosaicWideFeature.LayerCacheBuilds} times (in this process)");
+                                double delta = Median(deltas);
+                                Info($"MR6 ZU3 the 7 measurements in order (on - off, ms, 30 frames each side): {seven}; median {F(delta)}");
+                                Info($"MR6 frame at 2560 x 1440: off {F(off1)} / {F(off2)}, on {F(on1)} / {F(on2)} ms; groups {MosaicWideFeature.LastGroups.Count}, B {string.Join(", ", MosaicWideFeature.LastGroups.Select(g => g.Block))}");
+                                Target("MR6 ZU3 (b) wide pass at 2560 x 1440, two characters", delta, 0.5);
+                            }
+                            finally
+                            {
+                                cam.targetTexture = null;
+                                if (rt) { rt.Release(); Object.DestroyImmediate(rt); }
+                                MosaicWide.DebugView = false;
+                                ReleaseFence();
+                            }
+                        });
                     }
                 }
             }

@@ -28,10 +28,12 @@ namespace HS2Next.Content
             "bridge.enabled", "bridge.port", "bridge.token", "bridge.outputDir", "bridge.allowQuit",
             "plugins.enabled", "plugins.dir", "plugins.disabled",
             "studio.accessoryItems",
+            "cloth.settleFrameMs", "cloth.toolFrameMs", "cloth.toolRelaxSteps", "cloth.coverReach", "cloth.takeoffSteps", "cloth.followQuietMs",
+            "cloth.lookRefreshMs", "cloth.shotRayMs",
         };
 
         /// <summary>The object blocks whose members are checked one by one.</summary>
-        public static readonly IReadOnlyList<string> Blocks = new[] { "maps", "render", "kinematics", "ui", "app", "bridge", "plugins", "content", "studio" };
+        public static readonly IReadOnlyList<string> Blocks = new[] { "maps", "render", "kinematics", "ui", "app", "bridge", "plugins", "content", "studio", "cloth" };
 
         /// <summary>The flat option aliases of the `ui` block (the options layer) with the alias each one repeats, if any.</summary>
         public static readonly IReadOnlyDictionary<string, string> UiAliases = new Dictionary<string, string>(StringComparer.Ordinal)

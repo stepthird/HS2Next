@@ -159,6 +159,7 @@ namespace HS2Next.Save.Tests
             public int Flags;
             public uint? CrcOverride;
             public uint? USizeOverride, CSizeOverride, LhoOverride;
+            public byte[] RawPayload;     // when set: written as the entry's data as given (no deflate), sizes and CRC still from Data
         }
 
         public static RawItem Item(string name, string text, int method = 0) => new RawItem { Name = Encoding.UTF8.GetBytes(name), Data = Utf8(text), Method = method };
@@ -174,8 +175,8 @@ namespace HS2Next.Save.Tests
             var comp = new List<byte[]>();
             foreach (var it in items)
             {
-                byte[] payload = it.Data;
-                if (it.Method == 8)
+                byte[] payload = it.RawPayload ?? it.Data;
+                if (it.RawPayload == null && it.Method == 8)
                 {
                     var c = new MemoryStream();
                     using (var ds = new DeflateStream(c, CompressionLevel.Optimal, true)) ds.Write(it.Data, 0, it.Data.Length);

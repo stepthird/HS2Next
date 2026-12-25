@@ -933,7 +933,6 @@ public static partial class UiPanelsTest
                 var mk = markers.First(h => (int)h["set"] == 0);
                 string sub = (string)mk["sub"];
                 var mp = MhPanel(mk);
-                var swHit = Stopwatch.StartNew();
                 MhPointer(c, "down", mp);
                 yield return PlayModeHarness.WaitFrames(1);
                 MhPointer(c, "up", mp);
@@ -1125,7 +1124,7 @@ public static partial class UiPanelsTest
                     c.Check(r2.Ok && Mathf.Abs(tr.Y - 210f) < 1e-4f && c.UndoLabel == "Copy accessory", "«調整①を左右反転» to slot " + MaNN(t10) + " after rotation y 30 → 210 (" + tr.Y + ")");
                 }
                 // an occupied target asks first
-                var r3 = tab.CopyAccessorySlot("copyToSlot");
+                tab.CopyAccessorySlot("copyToSlot");
                 yield return PlayModeHarness.WaitFrames(2);
                 bool asked = ui.Dialogs != null && ui.Dialogs.IsModalOpen && ui.Dialogs.Current?.Spec.Id == "maker.acc.overwriteTitle";
                 int uo = UndoCount(c);
@@ -1187,7 +1186,6 @@ public static partial class UiPanelsTest
             var row21 = MfQ<VisualElement>(tab, "acc-slot-21");
             c.Check(r20.Ok && s20 != null && row21?.Q<Label>("badge")?.text == "21" && s20.NotLoaded == !extraOn && MhShown(row21?.Q<Label>("notLoaded")) == !extraOn,
                 "a slot ≥ 20 is listed as «21», the MoreAccessories badge follows the switch (on: " + extraOn + ")");
-            var sw = Stopwatch.StartNew();
             tab.AccessorySlots.SetSlots(tab.AccessorySlots.Slots.ToList(), tab.AccessorySlots.SelectedId);
             double rebuild = tab.AccessorySlots.LastRebuildMs;
             c.Check(tab.AccessorySlots.Slots.Count >= 20 && rebuild <= 2 * AccListTargetMs, $"XU4: the slot list rebuild with {tab.AccessorySlots.Slots.Count} worn slots {rebuild:0.000} ms (≤ {2 * AccListTargetMs})");

@@ -395,6 +395,8 @@ namespace HS2Next.UI.Panels
         void Prepared(OpResult r, bool edit)
         {
             pending = false;
+            // the panel was removed in the frames before: the plan's capture is freed, nothing runs
+            if (panel == null) { (r?.Value as CutPlan)?.Dispose(); dirty = true; return; }
             ctx.ShowResult(r);
             if (!r.Ok || !(r.Value is CutPlan p))
             {
@@ -426,8 +428,11 @@ namespace HS2Next.UI.Panels
             }
             if (more)
             {
-                Stepped++;
-                progress.text = ctx.L10n.Format("cut.cutting", Stepped);
+                if (plan.Outcome?.Pending == null)   // the frames spent waiting for the pieces' encoding are not meshes
+                {
+                    Stepped++;
+                    progress.text = ctx.L10n.Format("cut.cutting", Stepped);
+                }
                 return;
             }
             var p = plan;
@@ -470,10 +475,18 @@ namespace HS2Next.UI.Panels
             ctx.SceneCleared -= MarkDirty;
             ctx.SceneLoaded -= OnLoaded;
             ctx.SelectionChanged -= OnSelection;
-            if (tool != null) ctx.Tools.End(tool);
-            plan?.Dispose();
-            plan = null;
-            steps = null;
+            // a layout rebuild detaches and re-attaches the panel at once: the tool and the cut under way go on
+            bool relayout = ctx.Shell != null && ctx.Shell.Rebuilding;
+            if (tool != null && !relayout) ctx.Tools.End(tool);
+            if (!relayout)
+            {
+                // a real removal abandons the cut under way: its plan freed, the progress line cleared
+                plan?.Dispose();
+                plan = null;
+                steps = null;
+                pending = false;
+                progress.text = "";
+            }
         }
 
         void OnLoaded(SceneLoadedArgs a) => dirty = true;

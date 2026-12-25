@@ -448,9 +448,6 @@ namespace HS2Next.Save.Tests
             return CanonicalJsonWriter.ToBytes(j, SceneDocument.EntryName);
         }
 
-        static bool SameDocument(byte[] a, byte[] b) =>
-            JToken.DeepEquals(DocReader.Parse(a, SceneDocument.EntryName), DocReader.Parse(b, SceneDocument.EntryName));
-
         static void CF3(TestRunner t)
         {
             // One entry through the document reader: its findings, kept, written back.
@@ -751,6 +748,7 @@ namespace HS2Next.Save.Tests
             var now = FixtureScene().ToBytes(FixtureOptions());
             foreach (var e in ContainerReader.Read(fixture).Entries)
                 t.Check(Same(e.Data, EntryBytes(now, e.Name)), "CF5: the fixture's " + e.Name + " is what this writer writes for it");
+            t.Equal(string.Join(",", ContainerReader.Read(fixture).Entries.Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal)), string.Join(",", ContainerReader.Read(now).Entries.Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal)), "CF5: this writer writes the fixture's entries and no others");
             t.Equal(4, FormatOf(fixture), "CF5: the fixture is revision 4");
             t.Equal("nodes,scene,timeline,constraints", Names(Entry(fixture, "scene.json")), "CF5: the fixture holds an object and an array, in order");
 

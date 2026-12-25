@@ -60,7 +60,16 @@ namespace HS2Next.UI.Viewport
         /// <summary>The running tool's hint for the status line, or null.</summary>
         public string HintText => tool != null && !string.IsNullOrEmpty(options.Hint) ? ctx.L10n.Get(options.Hint) : null;
         /// <summary>What shows in the view beside a tool, with or without one: called once per frame of the view camera, never for a capture.</summary>
-        public event Action<IToolDraw> ViewDraw;
+        public event Action<IToolDraw> ViewDraw
+        {
+            add { if (value != null) viewDraws.Add(value); }
+            remove { int i = viewDraws.LastIndexOf(value); if (i >= 0) viewDraws.RemoveAt(i); }
+        }
+
+        // the ViewDraw subscribers, called one by one so a subscriber that throws does not stop the others or the gizmo pass
+        readonly List<Action<IToolDraw>> viewDraws = new List<Action<IToolDraw>>();
+        // the subscribers whose throw was logged (once each)
+        readonly HashSet<string> viewDrawFaults = new HashSet<string>(StringComparer.Ordinal);
 
         // ------------------------------------------------------------ IViewportTools
 
@@ -279,7 +288,7 @@ namespace HS2Next.UI.Viewport
         internal void Draw(GizmoPass into, Camera cam)
         {
             var t = tool;
-            if (t == null && ViewDraw == null) return;
+            if (t == null && viewDraws.Count == 0) return;
             pass = into;
             drawCam = cam;
             drawn = labelsUsed = 0;
@@ -290,7 +299,16 @@ namespace HS2Next.UI.Viewport
                     try { t.Draw(this); }
                     catch (Exception e) { Fault(t, nameof(ViewportTool.Draw), e); }
                 }
-                ViewDraw?.Invoke(this);
+                for (int i = 0; i < viewDraws.Count; i++)
+                {
+                    var d = viewDraws[i];
+                    try { d(this); }
+                    catch (Exception e)
+                    {
+                        string who = d.Method.DeclaringType?.Name + "." + d.Method.Name;
+                        if (viewDrawFaults.Add(who)) Debug.LogError("[ui] a ViewDraw subscriber threw (" + who + "): " + e);
+                    }
+                }
             }
             finally
             {

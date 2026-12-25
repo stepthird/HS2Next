@@ -18,9 +18,6 @@ namespace HS2Next.Content
 
         public bool Contains(string key) => key != null && map.ContainsKey(key);
 
-        /// <summary>The bytes recorded for <paramref name="key"/> (0 when it is not in the LRU).</summary>
-        public long BytesOf(string key) => key != null && map.TryGetValue(key, out var e) ? e.Bytes : 0;
-
         /// <summary>Puts <paramref name="key"/> at the head (most recent) with <paramref name="bytes"/>; a key already in it moves.</summary>
         public void AddHead(string key, long bytes)
         {
@@ -63,7 +60,7 @@ namespace HS2Next.Content
             return l;
         }
 
-        /// <summary>The keys from the head (the most recent) to the tail, as a copy.</summary>
+        /// <summary>The keys from the head (the most recent) to the tail, as a copy (a test hook; the product reads FromTail).</summary>
         public List<string> FromHead() => new List<string>(order);
 
         public void Clear()

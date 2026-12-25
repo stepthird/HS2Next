@@ -1,6 +1,6 @@
-// Draws nothing (M8): the target of shaders that cannot be drawn yet, e.g. KriptoFX's
-// grab-pass distortion until Phase 3.3 provides an opaque texture (a URP/Lit fallback would draw them as opaque quads).
-// Its only pass has a light mode no URP renderer draws; the material keeps the original's values for a later replacement.
+// Draws nothing (M8): a material slot that must draw nothing, today the
+// submeshes of a wet film renderer other than the film (Runtime/Scene/Runtime/Wet/WetFilm.cs). Until Phase 3.3 it was the
+// ShaderMap target of KriptoFX's grab-pass distortion. Its only pass has a light mode no URP renderer draws.
 Shader "HS2Next/Hidden/NoDraw"
 {
     Properties { }

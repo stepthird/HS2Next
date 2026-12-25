@@ -73,7 +73,7 @@ public static partial class UiPanelsTest
         public readonly StringBuilder Rep = new StringBuilder();
         public int Pass, Fail, Warn;
         public string Group = "";
-        public HashSet<string> Only;
+        public TestOnly Only;
         public UiHost Host;
         public UiContext Ui => Host.Context;
         public AppCore App;
@@ -126,7 +126,7 @@ public static partial class UiPanelsTest
         var args = Environment.GetCommandLineArgs();
         int oi = Array.IndexOf(args, "-only");
         string[] onlyOrder = null;
-        if (oi >= 0 && oi + 1 < args.Length) { onlyOrder = args[oi + 1].Split('+'); c.Only = new HashSet<string>(onlyOrder); }
+        if (oi >= 0 && oi + 1 < args.Length) { onlyOrder = args[oi + 1].Split('+'); c.Only = TestOnly.Of(onlyOrder); }
         c.Rep.AppendLine($"UiPanelsTest.play (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}, screen {Screen.width}x{Screen.height})");
         var ok = new bool[1];
         yield return PlayModeHarness.WaitUntil(() => AppCore.Current != null && AppCore.Current.Stage != AppStage.Starting, 240, ok);
@@ -170,6 +170,7 @@ public static partial class UiPanelsTest
             AllocByGroup.Add((g.id, used.gcs, used.bytes));
         }
         AllocReport(c);
+        if (c.Only?.Unknown.Count > 0) { c.Group = "-only"; c.Check(false, TestOnly.CheckName + ": " + c.Only.UnknownText); }
         Finish(c);
     }
 
@@ -200,8 +201,6 @@ public static partial class UiPanelsTest
         SceneFiles.Current.NewNow();
         yield return PlayModeHarness.WaitFrames(2);
     }
-
-    static string FirstItemRef(Ctx c) => StudioDb.FallbackItem.ToString();
 
     static IEnumerator WaitFor(Func<bool> done, double sec, bool[] ok) => PlayModeHarness.WaitUntil(done, sec, ok);
 
@@ -313,17 +312,28 @@ public static partial class UiPanelsTest
         // isolate (view only)
         if (chara != null)
         {
+            bool AllOff(string id) { var l = VisibilityApplier.OwnRenderers(ui.Runtime.HolderOf(id)); return l.Count > 0 && l.All(r => r.forceRenderingOff); }
+            bool NoneOff(string id) => VisibilityApplier.OwnRenderers(ui.Runtime.HolderOf(id)).All(r => !r.forceRenderingOff);
             var other = ui.Ops.AddItem(StudioDb.FallbackItem, null, null, -1, User);
             yield return PlayModeHarness.WaitFrames(5);
+            string otherId = other.NewIds.FirstOrDefault();
             ui.Selection.Set(new[] { chara });
             byte[] before = ui.Model.CanonicalBytes();
             ui.Registry.Run(ActionIds.ViewIsolate, "test");
-            int hidden = Isolate.HiddenCount;
-            c.Check(ws.IsIsolated && hidden > 0, "isolate hides other renderers (" + hidden + ")");
+            int hidden = Isolate.HiddenCount(ui);
+            c.Check(ws.IsIsolated && hidden > 0 && AllOff(otherId), "isolate hides other renderers (" + hidden + ")");
             c.Check(before.SequenceEqual(ui.Model.CanonicalBytes()), "isolate does not change the document");
+            // the runtime owns the filter: a node added while isolated (outside the isolated subtree) is not drawn
+            var late = ui.Ops.AddItem(StudioDb.FallbackItem, null, null, -1, User);
+            yield return PlayModeHarness.WaitFrames(5);
+            string lateId = late.NewIds.FirstOrDefault();
+            c.Check(AllOff(lateId), "a node added while isolated is hidden");
+            ui.Ops.SetVisible(new[] { otherId }, false, User);
+            yield return PlayModeHarness.WaitFrames(2);
             ui.Registry.Run(ActionIds.ViewIsolate, "test");
-            c.Check(!ws.IsIsolated && Isolate.HiddenCount == 0, "isolate off restores");
-            ui.Ops.Delete(other.NewIds, User);
+            yield return PlayModeHarness.WaitFrames(2);
+            c.Check(!ws.IsIsolated && Isolate.HiddenCount(ui) == 0 && AllOff(otherId) && NoneOff(lateId), "isolate off: a node hidden meanwhile stays hidden, the others show");
+            ui.Ops.Delete(other.NewIds.Concat(late.NewIds).ToArray(), User);
         }
 
         // delete (no confirmation by default, U17), undo
@@ -361,8 +371,32 @@ public static partial class UiPanelsTest
             ws.Click(itemId, false, false);
             CInput.TestHeldKeys = null;
             c.Check(ui.Model.Find(itemId).Parent == null && ui.Selection.Primary == itemId, "hs2studio O+click detaches to the root (" + ui.Keys.PresetName + ")");
+            // the viewport runs the tree's modifier clicks: P+Ctrl+click puts the others and the clicked node under the primary
+            string fa = ui.Ops.AddFolder(null, null, -1, User).NewIds[0], fb = ui.Ops.AddFolder(null, null, -1, User).NewIds[0], fc = ui.Ops.AddFolder(null, null, -1, User).NewIds[0];
+            ui.Selection.Set(new[] { fa, fb });
+            CInput.TestHeldKeys = new HashSet<string> { "P" };
+            ui.Viewport.Picker.Apply(fc, KeyMods.Ctrl);
+            CInput.TestHeldKeys = null;
+            c.Check(ui.Model.Find(fb)?.Parent?.Id == fa && ui.Model.Find(fc)?.Parent?.Id == fa && ui.Selection.Count == 1 && ui.Selection.Primary == fc,
+                "hs2studio P+Ctrl+click in the viewport: the others and the clicked node go under the primary (tree rule, K7; parents " + ui.Model.Find(fb)?.Parent?.Id + ", " + ui.Model.Find(fc)?.Parent?.Id + ", selection " + string.Join(",", ui.Selection.Ids) + ")");
+            ui.Ops.Delete(new[] { fa, fb, fc }, User);
             ui.Options.Set(OptionDefs.KeyPreset, Keymap.DefaultPreset);
             yield return PlayModeHarness.WaitFrames(2);
+        }
+
+        // isolate ends with the scene: File > New leaves nothing hidden and the new scene's nodes are drawn
+        if (chara != null)
+        {
+            ui.Selection.Set(new[] { chara });
+            ui.Registry.Run(ActionIds.ViewIsolate, "test");
+            c.Check(ws.IsIsolated, "isolate on before a new scene");
+            yield return NewScene(c);
+            c.Check(!ws.IsIsolated && Isolate.HiddenCount(ui) == 0, "a new scene ends isolate (hidden " + Isolate.HiddenCount(ui) + ")");
+            var fresh = ui.Ops.AddItem(StudioDb.FallbackItem, null, null, -1, User);
+            yield return PlayModeHarness.WaitFrames(5);
+            var holder = fresh.Ok ? ui.Runtime.HolderOf(fresh.NewIds.FirstOrDefault()) : null;
+            var own = holder != null ? holder.GetComponentsInChildren<Renderer>(true) : new Renderer[0];
+            c.Check(own.Length > 0 && own.All(r => !r.forceRenderingOff), "a node of the new scene is drawn (" + own.Length + " renderers)");
         }
         c.Info("tree rebuilds " + ws.RebuildCount + ", last " + ws.LastRebuildMs.ToString("0.0") + " ms");
     }
@@ -429,8 +463,10 @@ public static partial class UiPanelsTest
             items.List.SetSelection(0);
             var r = items.ActivateSelected();
             c.Check(r != null && r.Ok && ui.Model.Find(ui.Selection.Primary)?.Kind == NodeKind.Item && c.UndoLabel == OpLabels.AddItem, "activate adds the item, selected, entry " + c.UndoLabel);
-            items.SelectGroup(items.Index.Rows.Count > 0 ? items.Index.Rows[0].Group.ToString() : null);
-            c.Check(items.Index.Indices.All(i => items.Index.Rows[i].Group == items.Index.Rows[items.Index.Indices[0]].Group), "group facet filters");
+            items.Search("");
+            int g = items.Index.Rows.Count > 0 ? items.Index.Rows[0].Group : 0;
+            items.SelectGroup(items.Index.Rows.Count > 0 ? g.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+            c.Check(items.Index.Rows.Count > 0 && items.Index.Indices.Count > 0 && items.Index.Indices.All(i => items.Index.Rows[i].Group == g), "group facet filters (group " + g + ": " + items.Index.Indices.Count + " rows)");
             items.SelectGroup(null);
         }
         Panel<VisualElement>(c, "add.anime");
@@ -458,7 +494,6 @@ public static partial class UiPanelsTest
             yield return PlayModeHarness.WaitFrames(10);
             anime.SelectRow(row);
             var r = anime.ActivateSelected();
-            var st = ui.Model.Find(ch.NewIds.FirstOrDefault())?.State as CharaNodeState;
             c.Check(r != null && r.Ok && c.UndoLabel == OpLabels.Animation, "animation applied to the selected character (" + row?.Name + "), entry " + c.UndoLabel);
         }
     }
@@ -595,7 +630,9 @@ public static partial class UiPanelsTest
         c.Check(path != null && File.Exists(path) && files.CurrentPath == path && !files.IsDirty, "file.saveAs {name} writes the file (" + res + ")");
         c.Check(ui.Model.Title == "C test", "title stored");
         ui.Registry.RunWith(ActionIds.FileSaveAs, new ActionInvocation { Source = "test", Args = new Dictionary<string, object> { ["name"] = "c_test_scene" } }, out res);
-        c.Check(path != null && (res as string) == path, "saving to the current file again is allowed");
+        c.Check((res as string) == "exists", "Save As does not overwrite the current file implicitly");
+        ui.Registry.RunWith(ActionIds.FileSaveAs, new ActionInvocation { Source = "test", Args = new Dictionary<string, object> { ["name"] = "c_test_scene", ["overwrite"] = true } }, out res);
+        c.Check(path != null && (res as string) == path, "explicit overwrite of the current file is allowed");
         c.Check(files.Recent.Files.Count > 0 && string.Equals(files.Recent.Files[0], path, StringComparison.OrdinalIgnoreCase), "recent files updated");
         ui.Registry.Run(ActionIds.AddFolder, "test");
         c.Check(files.IsDirty, "dirty after a change");
@@ -607,15 +644,28 @@ public static partial class UiPanelsTest
         files.Load(path);
         yield return PlayModeHarness.WaitFrames(5);
         c.Check(ui.Model.Count == ids.Count && ids.All(x => ui.Model.Find(x) != null) && files.CurrentPath == path, "open → the saved nodes (" + ui.Model.Count + ")");
+        // a scene replaced outside the File menu (the session paths of the bridge's scene.load / scene.new) moves the current file
+        string path2 = Path.Combine(Path.GetDirectoryName(path), "c_test_scene_ext" + Path.GetExtension(path));
+        File.Copy(path, path2, true);
+        var extLoad = ui.Ops.LoadScene(path2);
+        yield return PlayModeHarness.WaitFrames(2);
+        c.Check(extLoad.Ok && files.CurrentPath == Path.GetFullPath(path2) && ui.CurrentFile == files.CurrentPath, "a load outside the File menu (scene.load) makes that file current (" + files.CurrentPath + ")");
+        ui.Ops.NewScene();
+        yield return PlayModeHarness.WaitFrames(2);
+        c.Check(files.CurrentPath == null && ui.CurrentFile == null, "a new scene outside the File menu (scene.new) is untitled");
+        files.Load(path);
+        yield return PlayModeHarness.WaitFrames(5);
+        try { File.Delete(path2); } catch (Exception) { }
         var imp = files.Import(path);
         c.Check(imp != null && imp.Ok && ui.Model.Count == 2 * ids.Count && c.UndoLabel == OpLabels.ImportScene && ui.Selection.Count == imp.NewIds.Count, "import merges with new ids, one entry " + c.UndoLabel);
         ui.Session.Commands.Undo();
         c.Check(ui.Model.Count == ids.Count, "undo import");
         // Ctrl+S on a titled scene overwrites (both presets, U17)
-        long t0 = File.GetLastWriteTimeUtc(path).Ticks;
+        byte[] before = File.ReadAllBytes(path);
         ui.Registry.Run(ActionIds.AddFolder, "test");
         ui.Registry.Run(ActionIds.FileSave, "test");
-        c.Check(File.GetLastWriteTimeUtc(path).Ticks >= t0 && !files.IsDirty, "file.save overwrites the current file");
+        byte[] after = File.Exists(path) ? File.ReadAllBytes(path) : null;
+        c.Check(after != null && !after.SequenceEqual(before) && !files.IsDirty, "file.save overwrites the current file (" + before.Length + " -> " + (after?.Length ?? -1) + " bytes)");
         // scene browser
         ui.Registry.Run(ActionIds.FileOpen, "test");
         var sb = SceneBrowser.Open;
@@ -677,6 +727,13 @@ public static partial class UiPanelsTest
             c.Check(File.Exists(ui.Keys.FilePath), "keymap.json written");
             ko.ResetToPreset(id);
             c.Check(ui.Keys.ChordText(id) == before && !ui.Keys.Overrides.Bindings.ContainsKey(id), "reset to preset");
+            // the user's bindings are validated: an unknown action id is reported once as ui.keymapInvalid
+            var prev = ui.Keys.Overrides;
+            int n0 = ui.Findings.CountOf("ui.keymapInvalid");
+            ui.Keys.SetOverrides(KeymapOverrides.FromJson("{\"bindings\":{\"zz.notAnAction\":\"Ctrl+F12\"}}", new List<string>()));
+            int n1 = ui.Findings.CountOf("ui.keymapInvalid");
+            ui.Keys.SetOverrides(prev);
+            c.Check(n1 == n0 + 1 && ui.Findings.CountOf("ui.keymapInvalid") == n1, "keymap.json overrides are validated (ui.keymapInvalid " + n0 + " → " + n1 + ", once)");
             ui.Dialogs.Press("close");
         }
     }

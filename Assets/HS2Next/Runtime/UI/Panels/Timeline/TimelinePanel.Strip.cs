@@ -1,5 +1,5 @@
 // The Timeline panel's body: the track list beside the key strip. Ruler: a click or a drag scrubs (each move one seek, no
-// history); ticks by zoom; the wheel over the strip zooms around the pointer, Shift + wheel scrolls. Lanes: keys drawn by
+// history; 7.4a: Esc during the drag seeks back to the time of the press); ticks by zoom; the wheel over the strip zooms around the pointer, Shift + wheel scrolls. Lanes: keys drawn by
 // ease (◆ inout, ■ step, ▲ linear, ◢ in, ◣ out); a click selects (Shift / Ctrl add); a drag moves the selected keys,
 // snapped to 0.01 s (Alt: free), committed on release as one entry «Move keys», Esc cancels; a double click on a lane seeks
 // there and keys that track; right click on a key: Ease ▸, Set to the shown value, Delete. Track rows: the label, the
@@ -36,8 +36,10 @@ namespace HS2Next.UI.Panels
         EventCallback<KeyDownEvent> dragEsc;
         VisualElement dragEscRoot;
 
-        // ruler scrub, row drag
+        // ruler scrub (the time at its press, its pointer), row drag
         bool scrubbing;
+        double scrubFrom;
+        int scrubPointer = -1;
         int rowDragFrom = -1;
         float rowDragStartY;
         bool rowDragMoving;
@@ -60,6 +62,7 @@ namespace HS2Next.UI.Panels
             ruler.RegisterCallback<PointerDownEvent>(OnRulerDown);
             ruler.RegisterCallback<PointerMoveEvent>(OnRulerMove);
             ruler.RegisterCallback<PointerUpEvent>(OnRulerUp);
+            ruler.RegisterCallback<PointerCaptureOutEvent>(_ => scrubbing = false);
             ruler.RegisterCallback<WheelEvent>(OnWheel);
             ruler.RegisterCallback<GeometryChangedEvent>(_ => DrawRuler());
 
@@ -73,6 +76,8 @@ namespace HS2Next.UI.Panels
             tracksCol.style.width = TrackColumnWidth;
             tracksCol.RegisterCallback<PointerMoveEvent>(OnRowsMove);
             tracksCol.RegisterCallback<PointerUpEvent>(OnRowsUp);
+            // a drag whose capture is lost ends as with Esc: nothing is recorded
+            tracksCol.RegisterCallback<PointerCaptureOutEvent>(e => { if (e.pointerId == rowDragPointer) CancelRowDrag(); });
             lanesCol = new VisualElement { name = "timeline-lanes" };
             lanesCol.AddToClassList("hs-tl__lanes");
             headLine = new VisualElement { name = "timeline-head-line", pickingMode = PickingMode.Ignore };
@@ -80,6 +85,7 @@ namespace HS2Next.UI.Panels
             lanesCol.RegisterCallback<PointerDownEvent>(OnLanesDown);
             lanesCol.RegisterCallback<PointerMoveEvent>(OnLanesMove);
             lanesCol.RegisterCallback<PointerUpEvent>(OnLanesUp);
+            lanesCol.RegisterCallback<PointerCaptureOutEvent>(e => { if (e.pointerId == dragPointer) CancelKeyDrag(); });
             lanesCol.RegisterCallback<WheelEvent>(OnWheel);
             lanesCol.RegisterCallback<GeometryChangedEvent>(_ =>
             {
@@ -173,14 +179,22 @@ namespace HS2Next.UI.Panels
             var doc = Doc;
             if (doc == null || trackRows.Count != doc.Tracks.Count) return;
             var svc = Svc;
+            // Channels driven by an earlier track, in one pass (the same answer as doc.IsShadowed(i) for each row).
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < doc.Tracks.Count; i++)
             {
                 var tr = doc.Tracks[i];
+                bool shadowed = false;
+                if (tr != null)
+                {
+                    string ch = tr.ChannelKey;
+                    if (ch != null && !seen.Add(ch)) shadowed = true;
+                }
                 var row = trackRows[i];
                 var mark = row.Q<Label>("timeline-track-" + i + "-mark");
                 string text = "", tip = null;
                 bool grey = false, warn = false;
-                if (!tr.IsKnownType || doc.IsShadowed(i)) { grey = true; text = "–"; tip = L10n.Get("timeline.inactive"); }
+                if (!tr.IsKnownType || shadowed) { grey = true; text = "–"; tip = L10n.Get("timeline.inactive"); }
                 else if (!TimelineUiService.TargetExists(ctx.Model, tr)) { grey = true; text = "?"; tip = L10n.Get("timeline.missing"); }
                 else
                 {
@@ -249,6 +263,10 @@ namespace HS2Next.UI.Panels
         {
             var doc = Doc;
             if (doc == null || index >= doc.Tracks.Count) return;
+            // a new press starts fresh: a drag whose release was missed is dropped, nothing recorded
+            CancelKeyDrag();
+            CancelRowDrag();
+            scrubbing = false;
             if (e.target is Toggle || (e.target as VisualElement)?.GetFirstAncestorOfType<Toggle>() != null) return;
             string id = doc.Tracks[index].Id;
             if (e.button == 1)
@@ -288,13 +306,16 @@ namespace HS2Next.UI.Panels
         void OnRowsUp(PointerUpEvent e)
         {
             if (rowDragFrom < 0) return;
+            // the state is cleared before the capture is released, so the release's own capture-out finds no drag to cancel
+            int from = rowDragFrom;
+            bool moving = rowDragMoving;
+            rowDragFrom = -1;
+            rowDragMoving = false;
+            rowDragPointer = -1;
+            foreach (var r in trackRows) r.RemoveFromClassList("hs-tl__track--drop");
             if (tracksCol.HasPointerCapture(e.pointerId)) tracksCol.ReleasePointer(e.pointerId);
             UnhookDragEsc();
-            int from = rowDragFrom;
-            rowDragFrom = -1;
-            foreach (var r in trackRows) r.RemoveFromClassList("hs-tl__track--drop");
-            if (!rowDragMoving) return;
-            rowDragMoving = false;
+            if (!moving) return;
             int to = RowAt(tracksCol.WorldToLocal(e.position).y);
             MoveTrack(from, to);
         }
@@ -350,7 +371,7 @@ namespace HS2Next.UI.Panels
                 if (cur == null) return;
                 var c = cur.Clone();
                 s = s.Trim();
-                c.Label = s.Length == 0 || s == TimelineText.Label(ctx.Model, WithoutLabel(cur)) ? null : s.Length > TimelineLimits.MaxText ? s.Substring(0, TimelineLimits.MaxText) : s;
+                c.Label = s.Length == 0 || s == TimelineText.Label(ctx.Model, WithoutLabel(cur)) ? null : s.Length > TimelineLimits.MaxText ? SceneScript.Cut(s, TimelineLimits.MaxText) : s;
                 if (c.Label != cur.Label) Show(Svc.ReplaceTrack(c, TimelineEditCommand.LabelTrack));
             });
         }
@@ -532,8 +553,13 @@ namespace HS2Next.UI.Panels
         void OnRulerDown(PointerDownEvent e)
         {
             if (e.button != 0 || Doc == null) return;
+            CancelKeyDrag();
+            CancelRowDrag();
+            scrubFrom = Svc.Time;
+            scrubPointer = e.pointerId;
             scrubbing = true;
             ruler.CapturePointer(e.pointerId);
+            HookDragEsc();
             ScrubTo(ruler.WorldToLocal(e.position).x);
             e.StopPropagation();
         }
@@ -548,7 +574,21 @@ namespace HS2Next.UI.Panels
         {
             if (!scrubbing) return;
             scrubbing = false;
+            scrubPointer = -1;
             if (ruler.HasPointerCapture(e.pointerId)) ruler.ReleasePointer(e.pointerId);
+            UnhookDragEsc();
+        }
+
+        /// <summary>Esc during a ruler scrub (7.4a): the time goes back to where the press found it; the later moves and the release
+        /// do nothing.</summary>
+        void CancelScrub()
+        {
+            if (!scrubbing) return;
+            scrubbing = false;
+            if (scrubPointer >= 0 && ruler.HasPointerCapture(scrubPointer)) ruler.ReleasePointer(scrubPointer);
+            scrubPointer = -1;
+            UnhookDragEsc();
+            if (Show(Svc.Seek(scrubFrom))) UpdatePlayHead();
         }
 
         void ScrubTo(float x)
@@ -614,6 +654,10 @@ namespace HS2Next.UI.Panels
         {
             var doc = Doc;
             if (doc == null) return;
+            // a new press starts fresh: a drag whose release was missed is dropped (keys drawn in place), nothing recorded
+            CancelKeyDrag();
+            CancelRowDrag();
+            scrubbing = false;
             var local = lanesCol.WorldToLocal(e.position);
             var (lane, key) = Hit(local);
             if (lane < 0 || lane >= doc.Tracks.Count) return;
@@ -705,7 +749,7 @@ namespace HS2Next.UI.Panels
         void OnLanesUp(PointerUpEvent e)
         {
             if (dragKeys == null || e.pointerId != dragPointer) return;
-            if (lanesCol.HasPointerCapture(e.pointerId)) lanesCol.ReleasePointer(e.pointerId);
+            // EndKeyDrag clears the state before it releases the capture, so the release's own capture-out finds no drag to cancel
             var keys = dragKeys;
             bool moved = dragMoving && Math.Abs(dragDelta) > 1e-9;
             double delta = dragDelta;
@@ -721,10 +765,11 @@ namespace HS2Next.UI.Panels
             if (dragEscRoot == null) return;
             dragEsc = ev =>
             {
-                if (ev.keyCode != KeyCode.Escape || (dragKeys == null && rowDragFrom < 0)) return;
+                if (ev.keyCode != KeyCode.Escape || (dragKeys == null && rowDragFrom < 0 && !scrubbing)) return;
                 ev.StopPropagation();
                 if (dragKeys != null) CancelKeyDrag();
-                else CancelRowDrag();
+                else if (rowDragFrom >= 0) CancelRowDrag();
+                else CancelScrub();
             };
             dragEscRoot.RegisterCallback(dragEsc, TrickleDown.TrickleDown);
         }
@@ -738,11 +783,12 @@ namespace HS2Next.UI.Panels
 
         void EndKeyDrag()
         {
-            if (dragPointer >= 0 && lanesCol.HasPointerCapture(dragPointer)) lanesCol.ReleasePointer(dragPointer);
+            int pointer = dragPointer;
             dragKeys = null;
             dragMoving = false;
             dragDelta = 0;
             dragPointer = -1;
+            if (pointer >= 0 && lanesCol.HasPointerCapture(pointer)) lanesCol.ReleasePointer(pointer);
             UnhookDragEsc();
         }
 

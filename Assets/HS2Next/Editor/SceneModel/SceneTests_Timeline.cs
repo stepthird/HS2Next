@@ -1,11 +1,12 @@
 // The Timeline engine without the engine (TL1-TL7): the five eases exact in double; the segment rule (before the first
 // key, at a key, between, after the last, one key, no key); the values per type (vectors, colours with alpha, rotations on
 // the shorter arc, a 180° pair, the camera, the depth of field with its on / off fade, size carry, blur and focus blend);
-// the crossings of the play head (play from 0, resume, wrap, the 100-pass cap, not looping, seek and pause fire none, a
-// step); the playback state machine against a recording sink (play idempotent, pause, stop releases every value, seek
-// from stopped, autoplay, a document change, missing targets, the authoring suspension); the timeline.build input
-// (camera and dof carry-over, the dof defaults and the sharp / full conversion, eases, the step types, the refusals);
-// the four compositions of Tests/Timeline/compositions (17 tracks / 120 keys with their eases; every type of all_types).
+// the crossings of the play head (play from 0, resume, a pause before the first advance keeps the start and a seek ends
+// it, wrap, the 100-pass cap, not looping, seek and pause fire none, a step); the playback state machine against a
+// recording sink (play idempotent, pause, stop releases every value, seek from stopped, autoplay, a document change,
+// missing targets, the authoring suspension); the timeline.build input (camera and dof carry-over, the dof defaults and
+// the sharp / full conversion, eases, the step types, the refusals); the four compositions of
+// Tests/Timeline/compositions (17 tracks / 120 keys with their eases; every type of all_types).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -370,6 +371,25 @@ namespace HS2Next.Scenes.Tests
             looped.Play();
             looped.Tick(150.25);
             t.Check(looped.SkippedPasses == 50 && looped.Warnings.Count == 1 && looped.EventsFired == 100, "TL4 player: the cap's warning and the skipped passes");
+            // A pause before the first advance keeps the start; a seek ends it.
+            var s2 = MakeSink();
+            var p2 = new TimelinePlayer(s2);
+            p2.SetTimeline(new CompiledTimeline(4, true, false, null, events));
+            p2.Play();
+            p2.Pause();
+            p2.Tick(0);
+            p2.Play();
+            p2.Tick(0.5);
+            t.Check(s2.Fired.Count == 1 && s2.Fired[0].Id == "e0", "TL4 a pause before the first advance keeps the start: the event at 0 runs");
+            var s3 = MakeSink();
+            var p3 = new TimelinePlayer(s3);
+            p3.SetTimeline(new CompiledTimeline(4, true, false, null, events));
+            p3.Play();
+            p3.Pause();
+            p3.Seek(0);
+            p3.Play();
+            p3.Tick(0.5);
+            t.Check(s3.Fired.Count == 0, "TL4 a seek ends the start: a resume after it runs nothing at 0");
         }
 
         static TimelineEventInput Ev(string id, float tt, string json) => new TimelineEventInput { Id = id, T = tt, Do = JObject.Parse(json) };
@@ -531,7 +551,6 @@ namespace HS2Next.Scenes.Tests
             p.Play();
             p.Tick(0);
             t.Check(p.SuspendedCount == 0 && s.Has(P, "transform.pos"), "TL5 play ends the suspension");
-            int dirtyBefore = s.Sets;
             p.Pause();
             p.OnModelChanged(new SceneChangeBatch(ChangeOrigin.Undo, CommandSource.User, new[] { new SceneChange(SceneChangeKind.NodeAdded, P) }));
             t.Check(p.Dirty, "TL5 a structural change marks the values dirty");

@@ -39,28 +39,14 @@ keys.scope.Viewport	Viewport	ビュー	视图	zh?
 keys.scope.Tree	Workspace	ワークスペース	工作区	zh?
 keys.scope.Inspector	Inspector	インスペクター	检查器	zh?
 keys.scope.Browser	Browsers	ブラウザー	浏览器	zh?
-keys.group.edit	Edit	編集	编辑	zh?
-keys.group.tool	Tools	ツール	工具	zh?
-keys.group.view	View	表示	视图	zh?
-keys.group.camera	Camera	カメラ	相机	zh?
-keys.group.file	File	ファイル	文件	zh?
-keys.group.app	Application	アプリ	应用	zh?
-keys.group.add	Add	追加	添加	zh?
-keys.group.help	Help	ヘルプ	帮助	zh?
-keys.group.ui	Interface	画面	界面	zh?
-keys.group.tree	Workspace	ワークスペース	工作区	zh?
-keys.group.gizmo	Gizmo	ギズモ	控件	zh?
-keys.group.click	Click modifiers	クリック修飾	单击修饰键	zh?
 msg.keymapConflict	{0} and {1} share {2} ({3})	{0} と {1} が同じキー {2} を使っています ({3})	{0} 与 {1} 使用了同一按键 {2}（{3}）	zh?
 msg.layoutInvalid	The layout file could not be read; the default layout is used.	レイアウトファイルを読めなかったため既定のレイアウトを使います。	无法读取布局文件，已使用默认布局。	zh?
 msg.optionsInvalid	The options file could not be read; defaults are used.	オプションファイルを読めなかったため既定値を使います。	无法读取选项文件，已使用默认值。	zh?
-msg.l10nMissing	Missing text: {0}	未翻訳の文字列: {0}	缺少文本：{0}	zh?
 search.placeholder	Search (space = AND, guid#id)	検索 (スペース区切りで AND、guid#id)	搜索（空格 = 且，guid#id）	zh?
 search.results	{0} of {1}	{1} 件中 {0} 件	{1} 项中的 {0} 项	zh?
 sort.name	Name	名前	名称	zh?
 sort.date	Date	日付	日期	zh?
 sort.file	File	ファイル	文件	zh?
-sort.source	Source	提供元	来源	zh?
 sort.ascending	Ascending	昇順	升序	zh?
 sort.descending	Descending	降順	降序	zh?
 panel.workspace	Workspace	ワークスペース	工作区	zh?
@@ -158,10 +144,10 @@ action.gizmo.snapHold	Snap while dragging (hold)	ドラッグ中にスナップ 
 action.gizmo.precisionHold	Precise dragging (hold)	精密ドラッグ (押しながら)	精确拖动（按住）	zh?
 action.gizmo.resize	Gizmo size (hold + right drag)	ギズモの大きさ (押しながら右ドラッグ)	控件大小（按住并右键拖动）	zh?
 action.click.parent	Click: put the primary under the clicked object	クリック: 主選択をクリック先の子にする	单击：将主选对象设为所点对象的子级	zh?
-action.click.parentAll	Click: put the selection under the clicked object	クリック: 選択をクリック先の子にする	单击：将所选设为所点对象的子级	zh?
+action.click.parentAll	Click: put the selection and the clicked object under the primary	クリック: 選択とクリック先を主選択の子にする	单击：将所选和所点对象设为主选对象的子级	zh?
 action.click.detach	Click: detach the clicked object	クリック: クリック先の親子付けを解除	单击：解除所点对象的父子关系	zh?
 action.click.detachAll	Click: detach the selection	クリック: 選択の親子付けを解除	单击：解除所选的父子关系	zh?
-action.click.copyTransform	Click: copy the transform to the clicked object	クリック: トランスフォームをクリック先へコピー	单击：将变换复制到所点对象	zh?
+action.click.copyTransform	Click: copy the primary's transform to the selection and the clicked object	クリック: 主選択のトランスフォームを選択とクリック先へコピー	单击：将主选对象的变换复制到所选和所点对象	zh?
 action.dialog.accept	OK	OK	确定	zh?
 action.dialog.cancel	Cancel	キャンセル	取消	zh?
 action.text.blur	Leave the text field	入力欄から抜ける	离开输入框	zh?
@@ -214,7 +200,6 @@ option.gizmo.hs2SnapStep	HS2 snap step (V)	HS2 スナップ幅 (V)	HS2 吸附步
 option.gizmo.fkSize	FK handle size	FK ハンドルの大きさ	FK 手柄大小	zh?
 option.gizmo.ikSize	IK handle size	IK ハンドルの大きさ	IK 手柄大小	zh?
 option.gizmo.lookSize	Look target size	視線ターゲットの大きさ	视线目标大小	zh?
-option.view.spheres	Selection spheres	選択用の球を表示	选择球	zh?
 option.view.planes	Plane handles	平面ハンドル	平面手柄	zh?
 option.kinematics.fkColors	FK handle colours	FK ハンドルの色	FK 手柄颜色	zh?
 option.kinematics.fkColors.palette	One colour per group	グループごとの色	每组一种颜色	zh?
@@ -235,10 +220,6 @@ option.view.lightHelpers.none	None	なし	无	zh?
 option.view.cameraIcons	Camera icons	カメラアイコン	相机图标	zh?
 option.view.kinematicHandles	FK / IK handles	FK / IK ハンドル	FK / IK 手柄	zh?
 option.view.fps	Frame rate in the status bar	ステータスバーにフレームレート	状态栏显示帧率	zh?
-option.kinematics.exclusive	FK and IK exclusive	FK と IK を排他にする	FK 与 IK 互斥	zh?
-option.kinematics.rotationLimits	IK rotation limits	IK の回転制限	IK 旋转限制	zh?
-option.kinematics.limitMinInterior	Minimum interior angle (°)	最小内角 (°)	最小内角（°）	zh?
-option.kinematics.missingTargetsFirstFrame	Missing IK targets from the first frame	欠けた IK ターゲットを最初のフレームから補う	从首帧补全缺失的 IK 目标	zh?
 enum.clothesState.on	On	着衣	穿着	zh?
 enum.clothesState.half	Half	半脱ぎ	半脱	zh?
 enum.clothesState.off	Off	脱衣	脱下	zh?
@@ -402,7 +383,6 @@ light.type.point	Point light	ポイントライト	点光源	zh?
 light.type.spot	Spot light	スポットライト	聚光灯	zh?
 light.type.directional	Directional light	平行光源	平行光	zh?
 inspector.chara.pose.browse	Poses…	ポーズ…	姿势…	zh?
-inspector.chara.pose.load	Load pose	ポーズを読み込む	读取姿势	zh?
 inspector.chara.pose.save	Save pose…	ポーズを保存…	保存姿势…	zh?
 inspector.chara.correction.leftArm	Left arm (upper arm, elbow, wrist)	左腕 (上腕・肘・手首)	左臂（上臂、肘、手腕）	zh?
 inspector.chara.correction.rightArm	Right arm (upper arm, elbow, wrist)	右腕 (上腕・肘・手首)	右臂（上臂、肘、手腕）	zh?
@@ -595,9 +575,6 @@ history.empty	No history	履歴なし	没有历史记录	zh?
 history.origin	(start)	(最初)	（开始）	zh?
 dialog.delete.title	Delete	削除	删除	zh?
 dialog.delete.message	Delete {0} selected object(s)?	選択中の {0} 個を削除しますか?	删除所选的 {0} 个对象？	zh?
-dialog.rename.title	Rename	名前の変更	重命名	zh?
-dialog.quit.title	Quit	終了	退出	zh?
-dialog.quit.message	The scene has unsaved changes. Quit anyway?	シーンに保存していない変更があります。終了しますか?	场景有未保存的更改。仍要退出吗？	zh?
 dialog.about.message	HS2Next {0}\nUnity {1}	HS2Next {0}\nUnity {1}	HS2Next {0}\nUnity {1}	
 dialog.update.title	HS2Next updates	HS2Next の更新	HS2Next 更新	zh?
 dialog.update.newer	HS2Next {0} is available. You are using {1}.\nThe download page opens in your web browser.	HS2Next {0} が公開されています。お使いの版は {1} です。\nダウンロードのページはブラウザで開きます。	HS2Next {0} 已发布。当前使用的版本为 {1}。\n下载页面将在浏览器中打开。	zh?
@@ -607,11 +584,7 @@ dialog.update.open	Open the download page	ダウンロードのページを開�
 dialog.update.skip	Skip this version	この版は知らせない	跳过此版本	zh?
 dialog.update.later	Later	後で	稍后	zh?
 msg.opFailed	{0}: {1}	{0}: {1}	{0}：{1}	zh?
-msg.saved	Saved {0}	{0} を保存しました	已保存 {0}	zh?
 msg.transformCopied	Transform copied	トランスフォームをコピーしました	已复制变换	zh?
-msg.noBrowser	No file browser is available	ファイルブラウザーがありません	没有可用的文件浏览器	zh?
-msg.noOptionsPanel	The options panel is not available	オプションパネルがありません	选项面板不可用	zh?
-msg.actionNeedsArg	This action needs the argument "{0}"	この操作には引数「{0}」が必要です	此操作需要参数“{0}”	zh?
 #C
 attach.group.0	Hair	髪	头发	zh?
 attach.group.1	Head	頭	头部	zh?
@@ -755,16 +728,17 @@ dialog.unsaved.message	Save the changes to {0}?	{0} の変更を保存します�
 dialog.unsaved.quit	Save the changes to {0} before quitting?	終了する前に {0} の変更を保存しますか?	退出前是否保存对 {0} 的更改？	zh?
 dialog.overwrite.title	Replace the file?	ファイルを置き換えますか?	替换文件？	zh?
 dialog.overwrite.message	{0} already exists. Replace it?	{0} は既にあります。置き換えますか?	{0} 已存在。是否替换？	zh?
-dialog.deletePose.title	Delete pose	ポーズを削除	删除姿势	zh?
-dialog.deletePose.message	Delete the pose file {0}?	ポーズファイル {0} を削除しますか?	是否删除姿势文件 {0}？	zh?
-dialog.deleteScene.message	Delete the scene file {0}?	シーンファイル {0} を削除しますか?	是否删除场景文件 {0}？	zh?
+dialog.deleteScene.message	Move the scene file {0} to the recycle bin?	シーンファイル「{0}」をごみ箱に移動しますか？	是否将场景文件“{0}”移到回收站？	zh?
+files.recycleFailed	Could not move the scene to the recycle bin ({0}).	シーンをごみ箱に移動できませんでした（{0}）。	无法将场景移到回收站（{0}）。	zh?
+files.savePending	The scene will be saved when the current edit ends.	編集中です。編集の確定またはキャンセル後に保存します。	当前编辑确认或取消后将保存场景。	zh?
+files.badName.pathLength	Shorten the full path by at least {0} characters, including folders.	フォルダーを含む保存先のパスをあと {0} 文字以上短くしてください。	请将包含文件夹的完整保存路径至少缩短 {0} 个字符。	zh?
+browser.skippedFolders	Skipped {0} folder(s). First issue: {1}	フォルダーを {0} 件除外しました。最初の理由は「{1}」です。	已跳过 {0} 个文件夹。首个原因是“{1}”。	zh?
 msg.saveFailed	Save failed: {0}	保存に失敗しました: {0}	保存失败：{0}	zh?
 msg.thumbnailUnreadable	Thumbnail not readable: {0}	サムネイルを読めません: {0}	无法读取缩略图：{0}	zh?
 sort.newest	Newest first	新しい順	最新优先	zh?
 options.noConflicts	No key conflicts	キーの重複はありません	没有按键冲突	zh?
 options.vanilla	HS2 option: {0}	HS2 のオプション: {0}	HS2 选项：{0}	zh?
 options.lockedByCommandLine	Set on the command line for this session	このセッションではコマンドラインで指定されています	本次会话由命令行指定	zh?
-options.renderingNote	Rendering options (anti-aliasing, grading, …) are set through the bridge command app.options in 3.5.	描画オプション (アンチエイリアス、グレーディングなど) は 3.5 ではブリッジのコマンド app.options で設定します。	渲染选项（抗锯齿、调色等）在 3.5 中通过桥接命令 app.options 设置。	zh?
 keys.pressKey	Press a key… (Esc cancels)	キーを押してください… (Esc で取消)	请按键…（Esc 取消）	zh?
 keys.recording	Recording a key for {0}	{0} のキーを記録中	正在为 {0} 录制按键	zh?
 files.recent	Recent	最近使ったファイル	最近的文件	zh?
@@ -788,8 +762,6 @@ inspector.item.notBuilt	Item not built ({0}): rows that depend on its features a
 inspector.item.optionN	Option {0}	オプション {0}	选项 {0}	zh?
 inspector.opaque	This object is kept as stored (no inspector).	このオブジェクトは保存されたまま保持されます（インスペクターなし）。	此对象按原样保留（无检查器）。	zh?
 inspector.route.placeholder	Routes are edited in Phase 3.6.	ルートの編集は Phase 3.6 で対応します。	路线编辑将在 Phase 3.6 提供。	zh?
-inspector.pending.op	Not available yet: the operation is still to be added.	未対応: 操作がまだ用意されていません。	暂不可用：该操作尚未添加。	zh?
-inspector.pending.saveChara	Saving a character from the inspector is not available yet.	インスペクターからのキャラ保存はまだ使えません。	暂不能从检查器保存角色。	zh?
 inspector.chara.anime.choose	Choose…	選択…	选择…	zh?
 inspector.chara.anime.copied	Animation copied	アニメをコピーしました	已复制动画	zh?
 inspector.chara.state.accessorySlot	Slot {0}: {1}	スロット {0}: {1}	槽位 {0}：{1}	zh?
@@ -807,12 +779,10 @@ inspector.chara.character.source	Source: {0}	元データ: {0}	来源：{0}	zh?
 inspector.chara.character.stored	character data in the scene	シーン内のキャラデータ	场景中的角色数据	zh?
 inspector.chara.character.changeHint	Pick the new character in the character browser, then press Change character	キャラ一覧で新しいキャラを選び、「キャラ変更」を押してください	请在角色列表中选择新角色，然后按“更换角色”	zh?
 inspector.scene.section.effects	Screen effects	画面効果	画面效果	zh?
-inspector.scene.section.background	Background / frame	背景・フレーム	背景 / 边框	zh?
-inspector.scene.background.placeholder	Background and frame images arrive in Phase 3.6.	背景とフレームの画像は Phase 3.6 で対応します。	背景和边框图片将在 Phase 3.6 提供。	zh?
 inspector.scene.map.change	Change…	変更…	更改…	zh?
 inspector.scene.map.none	(no map)	（マップなし）	（无地图）	zh?
 inspector.scene.pickNode	Pick	選ぶ	拾取	zh?
-inspector.scene.pickNode.hint	Click a node in the tree or the viewport	ツリーかビューでオブジェクトをクリックしてください	请在树或视图中点击一个对象	zh?
+inspector.scene.pickNode.hint	Click a node in the tree or the viewport (Esc cancels)	ツリーかビューでオブジェクトをクリックしてください (Esc で取り消し)	请在树或视图中点击一个对象（Esc 取消）	zh?
 inspector.scene.cameraSlots.slot	Slot {0}	カメラ {0}	相机 {0}	zh?
 inspector.scene.cameraSlots.saved	saved	登録済み	已保存	zh?
 inspector.scene.cameraSlots.empty	empty	空き	空	zh?
@@ -845,9 +815,6 @@ action.route.playAll	Play all routes	全て再生	全部播放	zh?
 action.route.restartAll	Restart all routes	全て最初から再生	全部从头播放	zh?
 action.route.stopAll	Stop all routes	全て停止	全部停止	zh?
 action.view.routes	Show routes	ルートを表示	显示路径	zh?
-keys.group.time	Scene time	シーンの時間	场景时间	zh?
-keys.group.capture	Screenshot	スクリーンショット	截图	zh?
-keys.group.route	Routes	ルート	路径	zh?
 option.routes.timing	Route timing	ルートの所要時間	路径计时	zh?
 option.routes.timing.hs2	As HS2 (scenes keep their speed)	HS2 と同じ（シーンの速度を保つ）	与 HS2 相同（保持场景速度）	zh?
 option.routes.timing.length	Constant speed (curve length)	一定の速さ（曲線の長さ）	匀速（曲线长度）	zh?
@@ -1447,7 +1414,6 @@ maker.acc.copyNoTarget	Choose the target slot first	先にコピー先のスロ�
 maker.acc.copySameSlot	The target is the source slot	コピー先がコピー元と同じです	目标与来源相同	zh?
 maker.acc.copyNeedsSet	Both slots need this adjustment	両方のスロットにこの調整が必要です	两个槽位都需要此调整	zh?
 maker.acc.copyNeedsOccupied	The target slot holds no accessory	コピー先のスロットにアクセサリがありません	目标槽位没有饰品	zh?
-maker.acc.rate	Step	移動量	步长	zh?
 maker.acc.rate.fine	Fine	小	小	zh?
 maker.acc.rate.normal	Normal	中	中	zh?
 maker.acc.rate.coarse	Coarse	大	大	zh?
@@ -1458,7 +1424,6 @@ maker.acc.handleMove	Move	移動	移动	zh?
 maker.acc.handleRotate	Rotate	回転	旋转	zh?
 maker.acc.handleTip	The handle of this adjustment in the viewport (move or rotate)	ビューポートのこの調整の操作軸（移動 / 回転）	视口中此调整的操作轴（移动 / 旋转）	zh?
 maker.acc.parentDefault	the item's default ({0})	品目の初期値（{0}）	物品默认（{0}）	zh?
-maker.acc.parentFixed	This item's parent is fixed	この品目の親は固定です	此物品的父级固定	zh?
 option.maker.accessoryHandles	Accessory handles (Maker)	アクセサリの操作軸（キャラ編集）	饰品操作轴（角色编辑）	zh?
 option.maker.accessoryMirrorParent	Swap the left / right parent on accessory copies (Maker)	アクセサリのコピーで左右の親を変更（キャラ編集）	复制饰品时交换左右父级（角色编辑）	zh?
 option.maker.copyAccessoryPluginData	Copy plugin data with an accessory slot (Maker)	アクセサリのスロットのコピーでプラグインのデータも写す（キャラ編集）	复制饰品槽位时一并复制插件数据（角色编辑）	zh?
@@ -1560,6 +1525,7 @@ option.view.thumbSize.body	Thumbnail size: Maker body lists (px)	サムネイル
 option.view.thumbSize.hair	Thumbnail size: Maker hair lists (px)	サムネイルの大きさ: キャラ編集の髪 (px)	缩略图大小：角色编辑的头发（像素）	zh?
 option.view.thumbSize.clothes	Thumbnail size: Maker clothes lists (px)	サムネイルの大きさ: キャラ編集の服 (px)	缩略图大小：角色编辑的服装（像素）	zh?
 option.view.thumbSize.accessories	Thumbnail size: Maker accessory lists (px)	サムネイルの大きさ: キャラ編集のアクセサリ (px)	缩略图大小：角色编辑的饰品（像素）	zh?
+option.view.thumbSize.coord	Thumbnail size: outfit cards (px)	サムネイルの大きさ: コーデカード (px)	缩略图大小：服装卡（像素）	zh?
 #R2T2 (v0.3 trial 2 package R: the pose browser while names are read, the camera list, the camera actions)
 browser.pose.reading	{0} of {1} · reading {2} more files…	{1} 件中 {0} 件 · 残り {2} ファイルを読み込み中…	{1} 项中的 {0} 项 · 正在读取其余 {2} 个文件…	zh?
 panel.cameras	Cameras	カメラ	相机	zh?
@@ -1619,6 +1585,7 @@ setup.migrate.notNow	Not now	今はしない	暂不	zh?
 setup.migrate.progress	Copying: {0} of {1} files	コピー中: {1} 個中 {0} 個	正在复制：{0}/{1} 个文件	zh?
 setup.migrate.done	Copied {0} files ({1} MB). {2} conflicts kept as they were. The old folder was not changed; you may delete it after checking.	{0} 個のファイル（{1} MB）をコピーしました。食い違う {2} 個はそのままです。元のフォルダーは変更していません。確かめた後に消してかまいません。	已复制 {0} 个文件（{1} MB）。{2} 个冲突保持原样。旧文件夹未被修改；检查后可以删除。	zh?
 setup.migrate.refused	{0} links were not followed.	{0} 個のリンクはたどりませんでした。	未跟随 {0} 个链接。	zh?
+setup.migrate.notCopied	{0} files could not be copied.	{0} 個のファイルはコピーできませんでした。	{0} 个文件未能复制。	zh?
 setup.migrate.failed	Nothing was copied: {0}	何もコピーしませんでした: {0}	未复制任何文件：{0}	zh?
 setup.hs2.text	Choose the folder of your Honey Select 2 install (the folder that holds abdata, mods and HoneySelect2.exe). HS2Next reads cards, coordinates and poses there in place and writes nothing into it, except that a file you delete from a list yourself goes to the Windows recycle bin.	Honey Select 2 のインストールのフォルダー（abdata・mods・HoneySelect2.exe があるフォルダー）を選びます。HS2Next はカード・コーデ・ポーズをその場で読み、一覧から削除を選んだファイルを Windows のごみ箱へ移すとき以外は、そこに書き込みません。	选择你的 Honey Select 2 安装文件夹（包含 abdata、mods 和 HoneySelect2.exe 的文件夹）。HS2Next 在原处读取角色卡、服装和姿势；除了将你在列表中选择删除的文件移到 Windows 回收站之外，从不向其中写入。	zh?
 setup.hs2.suggestions	Found on this computer	このコンピューターで見つかったもの	在此电脑上找到	zh?
@@ -1700,16 +1667,16 @@ option.section.content	Content	中身	内容	zh?
 option.section.automation	Automation	自動操作	自动化	zh?
 option.section.advanced	Advanced	詳細	高级	zh?
 settings.sectionNote	These settings are kept in the settings file and apply at the next start.	これらの設定は設定ファイルに書き、次の起動から効きます。	这些设置保存在设置文件中，下次启动时生效。	zh?
+settings.sectionNoteAtOnce	These settings are kept in the settings file and apply at once.	これらの設定は設定ファイルに書き、すぐに効きます。	这些设置保存在设置文件中，立即生效。	zh?
 settings.unreadable	The settings file {0} cannot be read: {1}	設定ファイル {0} を読めません: {1}	无法读取设置文件 {0}：{1}	zh?
 settings.writeFailed	The settings file {0} could not be written: {1}	設定ファイル {0} に書けませんでした: {1}	无法写入设置文件 {0}：{1}	zh?
 settings.restartNow	Restart now	今すぐ再起動	立即重新启动	zh?
-settings.restartPending	Changed settings apply after a restart.	変えた設定は再起動の後に効きます。	更改的设置在重新启动后生效。	zh?
 settings.restartMessage	HS2Next restarts with the same arguments and the changed settings.	HS2Next を同じ引数と変えた設定で再起動します。	HS2Next 将以相同的参数和更改后的设置重新启动。	zh?
-settings.restartDirty	HS2Next restarts with the changed settings. The scene has unsaved changes: they are lost.	HS2Next を変えた設定で再起動します。シーンに保存していない変更があり、それは失われます。	HS2Next 将以更改后的设置重新启动。场景有未保存的更改，这些更改将丢失。	zh?
 settings.locked	set on the command line	コマンドラインで指定	已在命令行中指定	zh?
 settings.afterRestart	changed: applies after restart	変更済み: 再起動で効く	已更改：重新启动后生效	zh?
 settings.restartMark	applies after restart	再起動で効く	重新启动后生效	zh?
 settings.afterRestartTip	Kept in the settings file; the app reads it at start.	設定ファイルに書きます。アプリは起動時に読みます。	保存在设置文件中；应用在启动时读取。	zh?
+settings.atOnceTip	Kept in the settings file; applies at once.	設定ファイルに書きます。すぐに効きます。	保存在设置文件中；立即生效。	zh?
 settings.dataRoot	Data folder: {0} ({1})	データのフォルダー: {0}（{1}）	数据文件夹：{0}（{1}）	zh?
 settings.mode.editor	the project folder	プロジェクトのフォルダー	项目文件夹	zh?
 settings.mode.portable	portable mode, next to HS2Next.exe	ポータブルモード、HS2Next.exe の隣	便携模式，位于 HS2Next.exe 旁边	zh?
@@ -1761,6 +1728,10 @@ settings.key.plugins.disabled	Plugins turned off	切ったプラグイン	已关
 settings.key.maps.maxMirrors	Mirrors drawn per frame	1 フレームに描く鏡の数	每帧绘制的镜子数	zh?
 settings.key.mapAudioLink	Map audio link into the game data (development)	マップの音のためのゲームデータへのリンク（開発用）	指向游戏数据的地图音频链接（开发用）	zh?
 settings.key.content.unloadUnusedMinSec	Seconds between unused-asset sweeps	使わない資産の片付けの最短間隔（秒）	清理未使用资源的最短间隔（秒）	zh?
+settings.key.kinematics.exclusive	FK and IK exclusive	FK と IK を排他にする	FK 与 IK 互斥	zh?
+settings.key.kinematics.rotationLimits	IK rotation limits	IK の回転制限	IK 旋转限制	zh?
+settings.key.kinematics.limitMinInterior	Minimum interior angle (°)	最小内角 (°)	最小内角（°）	zh?
+settings.key.kinematics.missingTargetsFirstFrame	Missing IK targets from the first frame	欠けた IK ターゲットを最初のフレームから補う	从首帧补全缺失的 IK 目标	zh?
 msg.migrationOffer	An earlier HS2Next folder holds your files: {0}. File ▸ Options ▸ Folders ▸ "Copy files from an earlier HS2Next folder…" copies them here (the old folder is not changed).	以前の HS2Next のフォルダーにあなたのファイルがあります: {0}。ファイル ▸ オプション ▸ フォルダー ▸「以前の HS2Next のフォルダーからファイルをコピー…」でここへコピーできます（元のフォルダーは変えません）。	以前的 HS2Next 文件夹中有你的文件：{0}。可通过 文件 ▸ 选项 ▸ 文件夹 ▸“从以前的 HS2Next 文件夹复制文件…”复制到这里（旧文件夹不会被修改）。	zh?
 setup.restart.unsaved	Save the changes to {0} before HS2Next restarts?	HS2Next を再起動する前に {0} の変更を保存しますか?	重新启动 HS2Next 前是否保存对 {0} 的更改？	zh?
 #L v1.2 package L: favourites, «Recently added» and the right-click menu of the browsers
@@ -1841,7 +1812,6 @@ action.timeline.playPause	Play / pause the Timeline	タイムラインを再生 
 action.timeline.stop	Stop the Timeline	タイムラインを停止	停止时间轴	zh?
 action.timeline.key	Key the selected tracks	選択中のトラックにキーを打つ	为所选轨道添加关键帧	zh?
 action.timeline.export	Export frames…	連番画像を書き出す…	导出序列帧…	zh?
-keys.group.timeline	Timeline	タイムライン	时间轴	zh?
 panel.timeline	Timeline	タイムライン	时间轴	zh?
 timeline.new	New Timeline	タイムラインを作成	新建时间轴	zh?
 timeline.empty	A Timeline moves objects, characters and the camera over time. It is saved with the scene.	タイムラインは、物やキャラやカメラを時間に沿って動かします。シーンと一緒に保存されます。	时间轴可让物体、角色和相机随时间运动，并随场景一起保存。	zh?
@@ -2561,3 +2531,376 @@ history.script.load	Load script	台本を読み込む	载入脚本	zh?
 history.script.prepare	Prepare script	台本を準備する	准备脚本	zh?
 history.script.capture	Save edits into script	編集を台本に書き戻す	将编辑保存到脚本	zh?
 history.script.borrow	Borrow	借りる	借用	zh?
+#U71 (Phase 7.1 package C: the history labels of the cloth and hair physics edits)
+history.cloth.edit	Cloth	布の物理	布料物理	zh?
+history.cloth.drape	Drape	着付け	着装	zh?
+history.hair.physics	Hair physics	髪の物理	头发物理	zh?
+#U72 (Phase 7.2 package U: the Drape panel and action, the section «Cloth» of the State tab, the drape tool, its modes, hints and status lines, the history labels of the drape edits; a pin stroke's entry is the ragdoll pin's «Pin»)
+action.drape.panel	Drape panel	着付けパネル	着装面板	zh?
+panel.drape	Drape	着付け	着装	zh?
+drape.section	Cloth	布の物理	布料物理	zh?
+drape.noGarments	No worn garment.	身に着けている服がありません。	没有穿着的服装。	zh?
+drape.openPanel	Open in panel	パネルで開く	在面板中打开	zh?
+drape.selectCharacter	Select a character.	キャラを選んでください。	请选择角色。	zh?
+drape.primaryOnly	Shows the primary character; several selected edit nothing.	主に選んだキャラを表示します。複数選択では編集しません。	显示主选角色；多选时不进行编辑。	zh?
+drape.section.garments	Garments	服	服装	zh?
+drape.section.tools	Tools	道具	工具	zh?
+drape.section.settle	Settle	落ち着かせる	稳定	zh?
+drape.section.garment	This garment	この服	此服装	zh?
+drape.section.fabric	Fabric	生地	布料参数	zh?
+drape.section.definition	Definition	服の定義	服装定义	zh?
+drape.state.notCloth	Not cloth	布ではない	非布料	zh?
+drape.state.cloth	Cloth	布	布料	zh?
+drape.state.live	Live	動く布	动态布料	zh?
+drape.state.hidden	Hidden by its clothes state	服の状態で隠れている	被服装状态隐藏	zh?
+drape.state.unreadable	Cannot be read	読めない	无法读取	zh?
+drape.unreadable	This build cannot read the garment's mesh, so it stays as it is.	このビルドではこの服のメッシュを読めないため、布にできません。	此版本无法读取该服装的网格，因此保持原样。	zh?
+drape.make	Make cloth	布にする	设为布料	zh?
+drape.takeBack	Take back	元に戻す	恢复原样	zh?
+drape.reset	Reset garment	着付けを消す	重置服装	zh?
+drape.field.ready	Body field: ready	体の当たり: 準備済み	身体场：已就绪	zh?
+drape.field.baking	Baking {0} %	体の当たりを計算中 {0} %	烘焙中 {0} %	zh?
+drape.field.none	Not baked	体の当たり: 未計算	未烘焙	zh?
+drape.field.cancel	Cancel	中止	取消	zh?
+drape.bake	Bake	計算する	烘焙	zh?
+drape.voxel.normal	Normal	標準	标准	zh?
+drape.voxel.fine	Fine	細かい	精细	zh?
+drape.setup.flaps	Remove inner flaps	内側の垂れを消す	移除内侧垂片	zh?
+drape.mode.off	Off	使わない	不使用	zh?
+drape.mode.drag	Drag	引く	拖拽	zh?
+drape.mode.freeze	Freeze	固める	冻结	zh?
+drape.mode.pin	Pin	留める	固定	zh?
+drape.mode.push	Push	押し出す	推出	zh?
+drape.mode.smooth	Smooth	なめらかに	平滑	zh?
+drape.mode.restore	Restore	元の形へ	还原	zh?
+drape.mode.button	Button	ボタン	纽扣	zh?
+drape.size	Size (cm)	大きさ（cm）	大小（cm）	zh?
+drape.strength	Strength	強さ	强度	zh?
+drape.frontOnly	Front only	手前だけ	仅前面	zh?
+drape.freezeAll	Freeze all	すべて固める	全部冻结	zh?
+drape.thawAll	Thaw all	すべて解く	全部解冻	zh?
+drape.mendAll	Mend all	すべて直す	全部修复	zh?
+drape.tool.hint.drag	Drag the garment. Wheel: depth. Alt at release: keep without relaxing. Right click or Esc: undo the drag. [ ]: size.	服を引く。ホイール: 奥行き。離す時に Alt: 落ち着かせない。右クリックか Esc: 引いた分を戻す。[ ]: 大きさ。	拖拽服装。滚轮：深度。松开时按 Alt：不稳定。右键或 Esc：撤销拖拽。[ ]：大小。	zh?
+drape.tool.hint.freeze	Paint to freeze the cloth where it is; right drag thaws. Right click or Esc: undo the stroke. [ ]: size.	なぞって布をその場に固める。右ドラッグ: 解く。右クリックか Esc: なぞった分を戻す。[ ]: 大きさ。	涂抹以将布料冻结在原处；右键拖动：解冻。右键或 Esc：撤销这一笔。[ ]：大小。	zh?
+drape.tool.hint.pin	Paint to pin the cloth to the body; right drag unpins. Right click or Esc: undo the stroke. [ ]: size. Shift+[ ]: strength.	なぞって布を体に留める。右ドラッグ: 外す。右クリックか Esc: なぞった分を戻す。[ ]: 大きさ。Shift+[ ]: 強さ。	涂抹以将布料固定到身体；右键拖动：取消固定。右键或 Esc：撤销这一笔。[ ]：大小。Shift+[ ]：强度。	zh?
+drape.tool.hint.push	Paint to push the cloth out of the body; right drag pushes it in. Alt at release: keep without relaxing. Right click or Esc: undo the stroke. [ ]: size. Shift+[ ]: strength.	なぞって布を体の外へ押し出す。右ドラッグ: 内へ押す。離す時に Alt: 落ち着かせない。右クリックか Esc: なぞった分を戻す。[ ]: 大きさ。Shift+[ ]: 強さ。	涂抹以将布料推出身体；右键拖动：向内推。松开时按 Alt：不稳定。右键或 Esc：撤销这一笔。[ ]：大小。Shift+[ ]：强度。	zh?
+drape.tool.hint.smooth	Paint to smooth the folds. Alt at release: keep without relaxing. Right click or Esc: undo the stroke. [ ]: size. Shift+[ ]: strength.	なぞってしわをならす。離す時に Alt: 落ち着かせない。右クリックか Esc: なぞった分を戻す。[ ]: 大きさ。Shift+[ ]: 強さ。	涂抹以抚平褶皱。松开时按 Alt：不稳定。右键或 Esc：撤销这一笔。[ ]：大小。Shift+[ ]：强度。	zh?
+drape.tool.hint.restore	Paint to bring the cloth back to the garment's own shape. Alt at release: keep without relaxing. Right click or Esc: undo the stroke. [ ]: size. Shift+[ ]: strength.	なぞって布を服の元の形へ戻す。離す時に Alt: 落ち着かせない。右クリックか Esc: なぞった分を戻す。[ ]: 大きさ。Shift+[ ]: 強さ。	涂抹以使布料回到服装原本的形状。松开时按 Alt：不稳定。右键或 Esc：撤销这一笔。[ ]：大小。Shift+[ ]：强度。	zh?
+drape.tool.hint.button	Drag from one point of the garment to another: a button pulls the two together and holds them. Shift at the press: a seam that keeps their distance. Right click near an end: remove it. [ ]: size.	服の一点から別の一点へドラッグ: ボタンで 2 点を引き寄せて留める。押す時に Shift: 今の間隔のまま縫い目でつなぐ。端の近くを右クリック: 外す。[ ]: 大きさ。	从服装的一点拖到另一点：用纽扣把两点拉拢并扣住。按下时按 Shift：以当前间距用接缝连接。在端点附近右键：移除。[ ]：大小。	zh?
+drape.status.notCloth	Not cloth: make it cloth first	布になっていません。先に「布にする」を押してください	不是布料：请先设为布料	zh?
+drape.status.baking	The body field is baking ({0} %)	体の当たりを計算中です（{0} %）	身体场烘焙中（{0} %）	zh?
+drape.status.live	A live garment is not draped by hand	動く布は手で着付けできません	动态布料不能手动着装	zh?
+drape.status.bakeFirst	Bake the body field first	先に体の当たりを計算してください	请先烘焙身体场	zh?
+drape.status.pause	Pause to drape	着付けるには動きを止めてください	请暂停后再着装	zh?
+drape.status.buttonOff	Release on another point of the same garment to make a button or a seam	同じ服の別の点で離すと、ボタンか縫い目になります	在同一件服装的另一点松开，即可添加纽扣或接缝	zh?
+drape.status.buttonApart	The two points could not be brought together	2 点を引き寄せられませんでした	无法将这两点拉拢	zh?
+drape.resettle	Re-settle	落ち着かせ直す	重新稳定	zh?
+drape.letFall	Let it fall	重力で落とす	让其下落	zh?
+drape.letFall.hint	Lets gravity act: the garment may drop up to its max distance (5 cm) each time.	重力をかけます。押すたびに最大で動ける距離（5 cm）まで下がることがあります。	施加重力：每次服装最多可能下落其可移动距离（5 cm）。	zh?
+drape.resettleAuto	Re-settle after pose changes	ポーズを変えたら落ち着かせ直す	姿势改变后重新稳定	zh?
+drape.last.settled	{0} steps, settled, {1} s	{0} ステップで落ち着きました（{1} 秒）	{0} 步，已稳定，{1} 秒	zh?
+drape.last.open	{0} steps, not settled, {1} s	{0} ステップで止めました。落ち着いていません（{1} 秒）	{0} 步，未稳定，{1} 秒	zh?
+drape.flaps	Inner flaps removed	内側の垂れを消した	已移除内侧垂片	zh?
+drape.flaps.remove	Remove now	今消す	立即移除	zh?
+drape.flaps.restore	Restore all faces	すべての面を戻す	恢复所有面	zh?
+drape.islands	Attach small parts	小さな部品を付ける	附着小部件	zh?
+drape.weld	Weld seams	縫い目をつなぐ	焊接接缝	zh?
+drape.avoidOthers	Avoid other garments	ほかの服を避ける	避开其他服装	zh?
+drape.doubleSided	Double-sided	両面	双面	zh?
+drape.selfCollision	Self-collision	自己衝突	自碰撞	zh?
+drape.selfCollision.cost	about 5× slower	約 5 倍遅い	约慢 5 倍	zh?
+drape.shrink	Shrink (%)	縮み（%）	收缩（%）	zh?
+drape.movedOnly	Only what moved	動いた所だけ	仅移动部分	zh?
+drape.compression	Give when compressed	縮む時の逃げ	压缩时的让度	zh?
+drape.maxDistance	Max distance (cm)	動ける距離（cm）	可移动距离（cm）	zh?
+drape.bend	Bend softness	曲げのやわらかさ	弯曲柔度	zh?
+drape.friction	Friction	摩擦	摩擦	zh?
+drape.thickness	Thickness (mm)	厚み（mm）	厚度（mm）	zh?
+drape.default	Back to the default	既定に戻す	恢复默认	zh?
+drape.layers	Layers	重ね順	层次	zh?
+drape.layer.inner	Inner	内側へ	向内	zh?
+drape.layer.outer	Outer	外側へ	向外	zh?
+drape.masks	Body masks	体の隠し	身体遮罩	zh?
+drape.mask.upper	Upper body	上半身	上半身	zh?
+drape.mask.lower	Lower body	下半身	下半身	zh?
+drape.mask.bra	Bra	ブラ	胸罩	zh?
+drape.mask.game	Game	ゲームどおり	按游戏	zh?
+drape.mask.off	Off	切	关	zh?
+drape.mask.coverage	Coverage	覆う所から	按覆盖	zh?
+drape.mask.unavailable	Coverage needs the graphics device; the game's mask is used.	覆う所からの隠しには描画の装置が要ります。ゲームの隠しを使います。	按覆盖需要图形设备；使用游戏的遮罩。	zh?
+drape.weights	Weights	ウェイト	权重	zh?
+drape.weights.original	Garment itself	服そのもの	服装本身	zh?
+drape.weights.body	Body	体	身体	zh?
+drape.weights.top	Reference top	参照のトップス	参考上衣	zh?
+drape.weights.bottom	Reference bottom	参照のボトムス	参考下装	zh?
+drape.weights.repaint	Re-paint	塗り直す	重新绘制	zh?
+drape.weights.last	{0} vertices from {1}, {2} bones added, mean {3} cm	{1}から {0} 頂点、骨を {2} 本追加、平均 {3} cm	从{1}取 {0} 个顶点，添加 {2} 根骨骼，平均 {3} cm	zh?
+drape.def.save	Save to store	置き場に保存	保存到存储	zh?
+drape.def.apply	Apply	当てる	应用	zh?
+drape.def.delete	Delete	削除	删除	zh?
+drape.def.name	The saved definition's name (empty: the renderer's)	保存する定義の名前（空なら部品の名前）	保存的定义名称（为空则使用部件名）	zh?
+drape.def.none	No saved definition of this garment.	この服の保存した定義はありません。	此服装没有已保存的定义。	zh?
+history.cloth.drag	Drag	引く	拖拽	zh?
+history.cloth.freeze	Freeze	固める	冻结	zh?
+history.cloth.push	Push	押し出す	推出	zh?
+history.cloth.smooth	Smooth	なめらかにする	平滑	zh?
+history.cloth.restore	Restore	元の形へ戻す	还原	zh?
+history.cloth.button	Button	ボタン	纽扣	zh?
+history.cloth.flaps	Inner flaps	内側の垂れ	内侧垂片	zh?
+history.cloth.weights	Weights	ウェイト	权重	zh?
+history.cloth.masks	Body masks	体の隠し	身体遮罩	zh?
+history.cloth.doubleSided	Double-sided	両面	双面	zh?
+#U73 (Phase 7.3 package U: the Drape panel's section «Undress, tear, grab», the drape tool's modes Slide, Tear, Cut and Grab, their hints and status lines, the State tab's «Take off» and «Put back on», the history labels of undressing, tearing and grabbing; «Mend all tears» is drape.mendTears, the Button mode's drape.mendAll stays #U72's)
+drape.section.undress	Undress, tear, grab	脱がす・破る・つかむ	脱下·撕破·抓取	zh?
+drape.mode.slide	Slide	ずらす	挪动	zh?
+drape.mode.tear	Tear	破る	撕破	zh?
+drape.mode.cut	Cut	切る	剪开	zh?
+drape.mode.grab	Grab	つかむ	抓取	zh?
+drape.opening.waist	Waist	腰	腰口	zh?
+drape.opening.hem	Hem	裾	下摆	zh?
+drape.opening.neck	Neck	首	领口	zh?
+drape.opening.sleeve_L	Left sleeve	左袖	左袖	zh?
+drape.opening.sleeve_R	Right sleeve	右袖	右袖	zh?
+drape.opening.leg_L	Left leg	左脚	左裤腿	zh?
+drape.opening.leg_R	Right leg	右脚	右裤腿	zh?
+drape.opening.other	Opening {0}	開口 {0}	开口 {0}	zh?
+drape.opening.main	main	主	主	zh?
+drape.slide.up	Up 5 cm	上へ 5 cm	向上 5 cm	zh?
+drape.slide.down	Down 5 cm	下へ 5 cm	向下 5 cm	zh?
+drape.slide.shoulder	To the shoulder 5 cm	肩の方へ 5 cm	向肩部 5 cm	zh?
+drape.slide.hand	To the hand 5 cm	手先の方へ 5 cm	向手部 5 cm	zh?
+drape.slide.hint	Sliding back is not an undo: Ctrl+Z gives the shape before the slide back, and «Reset garment» clears the drape.	ずらして戻しても元の形にはなりません。ずらす前の形は Ctrl+Z で、着付けをすべて消すには «着付けを消す» で戻せます。	挪回去并不等于撤销：Ctrl+Z 恢复挪动前的形状，«重置服装»清除着装。	zh?
+drape.noOpening	No opening found	開口が見つかりません	未找到开口	zh?
+drape.takeoff	Take off	脱がす	脱下	zh?
+drape.takeoff.hint	Slides it off, lets it fall to the floor and makes it an item there.	体から外して床に落とし、そこでアイテムにします。	从身上脱下，落到地上，并在那里变成物品。	zh?
+drape.putBackOn	Put back on	着せ直す	重新穿上	zh?
+drape.loosen	Loosen (cm)	ゆるめる（cm）	放松（cm）	zh?
+drape.tearable	Tears when pulled	引っぱると破れる	拉扯时撕裂	zh?
+drape.tearLimit	Tears at ×	破れる伸び（倍）	撕裂伸长（倍）	zh?
+drape.tearOpen	Tear opening (mm)	破れの開き（mm）	裂口宽度（mm）	zh?
+drape.mendLast	Mend the last tear	最後の破れを直す	修补最后一处	zh?
+drape.mendTears	Mend all tears	破れをすべて直す	全部修补	zh?
+drape.pieces	Loose pieces: {0}	外れた切れ端: {0}	脱落碎片：{0}	zh?
+drape.piece	Piece {0}	切れ端 {0}	碎片 {0}	zh?
+drape.piece.takeoff	Take off piece	切れ端を外す	取下碎片	zh?
+drape.grabs	Grabs	つかんでいる所	抓取点	zh?
+drape.grab.release	Release	離す	松开	zh?
+drape.grab.missing	(target gone)	（相手がいません）	（目标不存在）	zh?
+drape.target.handL	{0}'s left hand	{0} の左手	{0} 的左手	zh?
+drape.target.handR	{0}'s right hand	{0} の右手	{0} 的右手	zh?
+drape.target.bone	{0}: {1}	{0}: {1}	{0}: {1}	zh?
+drape.target.item	{0} (item)	{0}（アイテム）	{0}（物品）	zh?
+drape.target.point	a point in space	空間の点	空间中的点	zh?
+drape.item.name	{0} (taken off)	{0}（脱いだ服）	{0}（脱下的衣服）	zh?
+drape.status.stuck	Stuck at the {0}: pull it by hand, or take it off	{0} で引っかかりました。手で引くか、«脱がす»を使ってください	卡在{0}：请用手拉，或使用«脱下»	zh?
+drape.status.grabbed	Held by {0}	{0} がつかんでいます	由{0}抓住	zh?
+drape.status.following	Following the grab	つかんだ所に合わせています	正在跟随抓取点	zh?
+drape.status.followPlays	The grab follows when the motion stops ({0})	動きを止めると、つかんだ所に合わせます（{0}）	动作停止后跟随抓取点（{0}）	zh?
+drape.status.forced	{0}: taken off through the body (the limb had not come out)	{0}: 手足が抜けきらないので、体を通して外しました	{0}：肢体未完全抽出，已穿过身体脱下	zh?
+drape.status.noItem	Taken off without an item: {0}	アイテムを作らずに脱がしました: {0}	已脱下但未生成物品：{0}	zh?
+drape.status.notWorn	Not worn now (its clothes state is off)	今は着ていません（服の状態が「脱ぐ」）	当前未穿着（服装状态为脱下）	zh?
+drape.status.takingOff	Taking off… {0} %	脱がしています… {0} %	正在脱下… {0} %	zh?
+drape.status.slideCatchUp	Finishing the slide to where you let go	離した所までずらしています	正在挪动到松开的位置	zh?
+drape.status.followEndless	Following {0}: it does not stand still. Esc stops it; «Release» ends the grab.	{0} に合わせ続けています（止まりません）。Esc で止める、«離す»でつかむのをやめる。	正在跟随{0}（它不停止）。Esc 停止；«松开»结束抓取。	zh?
+drape.status.flapsTorn	{0} is torn: remove inner flaps before tearing, or mend its tears first	{0} は破れています。内側の垂れは破る前に消すか、破れを直してから消してください	{0}已撕裂：请在撕裂前移除内侧垂片，或先修补	zh?
+drape.status.crossed	Passed through {0}	{0} を通り抜けました	穿过了{0}	zh?
+drape.status.atEnd	At the feet	足もとまで下ろしました	已放到脚边	zh?
+drape.status.nothingTouched.stroke	Nothing touched: no part of {0} lies under the stroke; nothing was torn	何にも触れていません: なぞった所に {0} がありません。破れていません	未触及任何部分：笔画下没有{0}；未撕破	zh?
+drape.status.nothingTouched.line	Nothing touched: no part of {0} lies under the line; nothing was cut	何にも触れていません: 線の下に {0} がありません。切れていません	未触及任何部分：线下没有{0}；未剪开	zh?
+drape.status.nothingTouched.hole	Nothing touched: the hole reaches no part of {0}; nothing was cut	何にも触れていません: 穴が {0} に届きません。切れていません	未触及任何部分：孔未触及{0}；未剪开	zh?
+drape.status.tearArmed	Pull it hard to tear it (more than {0}×)	強く引くと破れます（{0} 倍を超えた所）	用力拉会撕裂（超过 {0} 倍）	zh?
+drape.tool.hint.slide	Drag along the body: the nearest opening moves with the garment. Shift: the opening alone. Right click or Esc: undo the drag.	体に沿ってドラッグすると、近い開口が服ごと動きます。Shift: 開口だけ。右クリックか Esc: 戻す。	沿身体拖动：最近的开口随服装一起移动。Shift：仅开口。右键或 Esc：撤销拖动。	zh?
+drape.tool.hint.tear	Drag across the garment to tear it there.	破りたい所をなぞってください。	在服装上拖动即可在那里撕破。	zh?
+drape.tool.hint.cut	Drag a line to cut along it; click for a hole. [ ]: size.	線を引くとそこを切ります。クリックで穴。[ ]: 大きさ。	拖出一条线即沿线剪开；单击开孔。[ ]：大小。	zh?
+drape.tool.hint.grab	Drag the garment and release it on a hand, an item or in the air: it stays held there. Right click on a handle: release.	服を引いて、手、アイテム、空中で離すと、そこでつかんだままになります。持ち手を右クリック: 離す。	拖动服装并在手、物品或空中松开：它会一直被抓在那里。右键单击把手：松开。	zh?
+history.cloth.slide	Slide	ずらす	挪动	zh?
+history.cloth.takeoff	Take off	脱がす	脱下	zh?
+history.cloth.tear	Tear	破る	撕破	zh?
+history.cloth.cut	Cut cloth	布を切る	剪开布料	zh?
+history.cloth.hole	Hole	穴	开孔	zh?
+history.cloth.mend	Mend tears	破れを直す	修补	zh?
+history.cloth.grab	Grab	つかむ	抓取	zh?
+history.cloth.release	Release grab	つかむのをやめる	松开抓取	zh?
+history.cloth.follow	Grab follows	つかんだ所に合わせる	跟随抓取	zh?
+#U73f (73f package Q: the Drape panel's «Quick tear» (a few tears and holes at random places in one click), its status lines, its history label)
+drape.quickTear	Quick tear	おまかせで破る	一键撕破	zh?
+drape.status.quickTearNothing	Quick tear: no place on {0} could take a tear; nothing was torn	おまかせで破る: {0} に破れる所がありません。破れていません	一键撕破：{0}上没有可撕破的位置；未撕破	zh?
+history.cloth.quickTear	Quick tear	おまかせで破る	一键撕破	zh?
+#U73a (Phase 7.3a: the look of torn clothes - package C's two option rows first (the Options page's rendering section; the Ragdoll panel mirrors them), then package U's rows)
+option.studio.shotHoles	Shots make holes in clothes	撃つと服に穴があく	射击会在衣服上留下孔	zh?
+option.studio.shotHoleSize	Shot hole size (mm)	撃った穴の大きさ（mm）	弹孔大小（mm）	zh?
+drape.section.look	Tear look	破れの見た目	破损外观	zh?
+drape.look.on	Show the frayed look	ほつれた見た目にする	显示磨边外观	zh?
+drape.look.frayWidth	Fray width (mm)	ほつれの幅（mm）	磨边宽度（mm）	zh?
+drape.look.threads	Threads (%)	残る糸（%）	线头密度（%）	zh?
+drape.look.threadPitch	Thread spacing (mm)	糸の間隔（mm）	线间距（mm）	zh?
+drape.look.threadLength	Thread length spread (%)	糸の長さのばらつき（%）	线长变化（%）	zh?
+drape.look.ragged	Raggedness (mm)	ぎざぎざ（mm）	锯齿幅度（mm）	zh?
+drape.look.raggedSize	Ragged size (mm)	ぎざぎざの大きさ（mm）	锯齿尺寸（mm）	zh?
+drape.look.edgeTint	Edge colour	縁の色	边缘颜色	zh?
+drape.look.edgeTint.tip	Left: darker. Right: lighter, like loose fibres.	左で暗く、右で明るく（ほぐれた繊維のように）	向左变暗，向右变亮（像散开的纤维）	zh?
+drape.look.edgeBand	Edge band (mm)	厚みの帯（mm）	厚度带（mm）	zh?
+drape.look.frayHems	Fray the hems	裾もほつれさせる	下摆也磨边	zh?
+drape.look.sameForAll	Same look for all garments of {0}	{0} の服すべてを同じ見た目に	{0}的所有服装使用相同外观	zh?
+drape.look.bold	Bold	くっきり	醒目	zh?
+drape.look.bold.tip	Reads at a full-length view	全身を写しても分かる見た目	全身视图也清晰可见	zh?
+drape.look.fine	Fine	こまかく	精细	zh?
+drape.look.fine.tip	For close-ups	寄りで見る見た目	适合特写	zh?
+drape.look.holes	Small holes: {0} / 64	小さな穴: {0} / 64	小孔：{0} / 64	zh?
+drape.look.removeHoles	Remove small holes	小さな穴を消す	移除小孔	zh?
+drape.look.hint	The look of tears on this garment. Drag the sliders and watch the tears.	この服の破れの見た目です。スライダーを動かして破れを見てください。	此服装破损的外观。拖动滑块即可查看破口。	zh?
+drape.look.weak.shader	{0}: this shader cannot draw the frayed look; tears show as plain cuts and small holes are not drawn	{0}: このシェーダーはほつれを描けません。破れはただの切れ目になり、小さな穴は出ません	{0}：此着色器无法绘制磨边；破口只显示为切口，不显示小孔	zh?
+drape.look.weak.substitute	{0}: drawn by the substitute shader (URP/Lit); tears show as plain cuts, no fray	{0}: 代わりのシェーダー（URP/Lit）で描いています。破れはただの切れ目で、ほつれは出ません	{0}：由替代着色器（URP/Lit）绘制；破口只显示为切口，无磨边	zh?
+drape.look.weak.backCull	{0} hides its inside: turn on «Double-sided» to see the inside through tears	{0} は裏側を描きません。破れから内側を見るには «両面» を入れてください	{0}不绘制内侧：要透过破口看到内侧，请打开«双面»	zh?
+drape.look.weak.unreadable	{0}: its mesh cannot be read; no small holes or frayed hems	{0}: メッシュを読めないので、小さな穴と裾のほつれは作れません	{0}：无法读取网格；不能制作小孔和下摆磨边	zh?
+drape.look.weak.full	{0}: 64 small holes; new ones merge with the nearest	{0}: 小さな穴が 64 個になりました。新しい穴は近い穴とまとまります	{0}：小孔已达 64 个；新孔会与最近的孔合并	zh?
+drape.damage	Damage	破れの量	破损量	zh?
+drape.damage.light	Light	少し	轻微	zh?
+drape.damage.medium	Medium	中くらい	中等	zh?
+drape.damage.heavy	Heavy	ひどく	严重	zh?
+drape.damage.notCloth	«Make cloth» first to choose the amount; «Quick tear» now uses {0} %	«布にする» の後で量を選べます。今の «おまかせで破る» は {0} % です	先«设为布料»才能选择破损量；现在«一键撕破»按 {0} % 撕破	zh?
+drape.status.quickTearLevel	Quick tear ({0} %): tears {1}, holes {2}, small holes {3}, pieces torn away {4}	おまかせで破りました（{0} %）: 破れ {1}、穴 {2}、小さな穴 {3}、ちぎれた切れ端 {4}	一键撕破（{0} %）：裂口 {1}，孔 {2}，小孔 {3}，撕掉碎片 {4}	zh?
+drape.status.noWeakSpots	No weak spots: {0} takes no damage	破れやすい所がありません: {0} は破れません	没有易破处：{0}不会破损	zh?
+drape.mode.mend	Mend	直す	修补	zh?
+drape.tool.hint.mend	Paint over tears to mend them, with any tear that grew from them. [ ]: size.	破れをなぞると直します（そこから続いた破れも）。[ ]: 大きさ。	涂抹破口即可修补（包括由其延伸的破口）。[ ]：大小。	zh?
+drape.mode.weakSpots	Weak spots	破れやすい所	易破处	zh?
+drape.tool.hint.weakSpots	Paint where this garment tears easily; Shift or a right drag paints it back. «Quick tear» tears there first.	破れやすい所を塗ります。Shift か右ドラッグで戻します。«おまかせで破る» はそこから破ります。	涂抹此服装容易破损的地方；按住 Shift 或右键拖动可擦除。«一键撕破» 会优先撕破这些地方。	zh?
+drape.tool.hint.cutSmall	A click smaller than the cloth's triangles makes a small drawn hole.	布の三角形より小さいクリックは、描いた小さな穴になります。	小于布料三角形的点击会生成绘制的小孔。	zh?
+drape.status.mended	Mended {0} tears and {1} small holes ({2} later tears depended on them)	破れ {0} 個と小さな穴 {1} 個を直しました（そこから続いた破れ {2} 個も）	已修补 {0} 处破口和 {1} 个小孔（另有 {2} 处由其延伸的破口）	zh?
+drape.status.smallHole	Small hole: drawn on the garment, its mesh is not cut	小さな穴: 服に描いた穴です（メッシュは切っていません）	小孔：绘制在服装上（网格未切开）	zh?
+ragdoll.shots.holes	Shots make holes in clothes	撃つと服に穴があく	射击会在衣服上留下孔	zh?
+ragdoll.shots.holeSize	Shot hole size (mm)	撃った穴の大きさ（mm）	弹孔大小（mm）	zh?
+ragdoll.status.holes	Shot holes: {0}	撃った穴: {0}	弹孔：{0}	zh?
+history.cloth.look	Tear look	破れの見た目	破损外观	zh?
+history.cloth.weakSpots	Weak spots	破れやすい所	易破处	zh?
+drape.status.noFlapPlace	No place on this garment for a hole with flaps.	この服には、めくれた布の付く穴をあけられる場所がありません。	这件衣服上没有可以开出带翻起布片的破洞的位置。	zh?
+#U74 (Phase 7.4 package U: the hair physics panel and action, the State tab's section «Hair physics», the Scene panel's section «Wind», the paint tool, the finding sentences, the Drape line of a still drape's other renderers, the history labels of the hair edits; «Hair physics» itself is #U71's history.hair.physics)
+panel.chains	Hair physics	髪の物理	头发物理	zh?
+action.chains.panel	Hair physics…	髪の物理…	头发物理…	zh?
+chains.section	Hair physics	髪の物理	头发物理	zh?
+chains.section.parts	Parts that swing	揺れる部分	摆动的部位	zh?
+chains.section.part	This part	この部分	此部位	zh?
+chains.section.paint	Paint	塗る	绘制	zh?
+chains.section.wind	Wind	風	风	zh?
+chains.part.game	Game	ゲームのまま	游戏原样	zh?
+chains.part.new	New physics	新しい物理	新物理	zh?
+chains.part.open	Open in panel	パネルで開く	在面板中打开	zh?
+chains.none	This character has nothing that swings.	このキャラには揺れる部分がありません。	此角色没有会摆动的部位。	zh?
+chains.status	New physics · {0} chains · {1} points · neighbours: {2}	新しい物理 · 鎖 {0} 本 · 点 {1} 個 · 隣: {2}	新物理 · {0} 条链 · {1} 个点 · 相邻: {2}	zh?
+chains.rule.ring	ring of {0}	{0} 本の輪	{0} 条成环	zh?
+chains.rule.bundle	{0} pairs	{0} 組	{0} 对	zh?
+chains.rule.definition	from the saved definition	保存した定義から	来自已保存的定义	zh?
+chains.rule.none	none	なし	无	zh?
+chains.value.shape	Stiffness	形の硬さ	形状硬度	zh?
+chains.value.angle	Movable angle	動ける角度	可动角度	zh?
+chains.value.damping	Settling	揺れの収まり	阻尼	zh?
+chains.value.inertia	Follows the body	体の動きについていく	跟随身体	zh?
+chains.value.gravity	Weight	重さ	重量	zh?
+chains.value.sag	Extra droop	垂れ下がり	下垂	zh?
+chains.value.radius	Thickness	太さ	粗细	zh?
+chains.value.lateral	Keep together	まとまり	聚拢	zh?
+chains.value.lateralBand	Spread allowed	広がりの余裕	允许散开	zh?
+chains.value.lateralReach	Neighbour reach	隣を探す距離	邻近范围	zh?
+chains.value.windResponse	Wind response	風の受けやすさ	受风程度	zh?
+chains.value.maxSpeed	Speed limit (0 = none)	速さの上限（0 = なし）	速度上限（0 = 无）	zh?
+chains.value.collideBody	Collide with the body	体に当たる	碰撞身体	zh?
+chains.value.collideClothes	Collide with the clothes	服に当たる	碰撞衣服	zh?
+chains.compare	Compare with the game's swing	ゲームの揺れと比べる	与游戏的摆动比较	zh?
+chains.compare.on	Showing the game's swing	ゲームの揺れを表示中	正在显示游戏的摆动	zh?
+chains.reset	Reset values	値を戻す	恢复数值	zh?
+chains.mode.paintShape	Paint stiffness	硬さを塗る	绘制硬度	zh?
+chains.mode.paintAngle	Paint movable angle	動ける角度を塗る	绘制可动角度	zh?
+chains.brush.stiffer	Stiffer	硬く	更硬	zh?
+chains.brush.softer	Softer	柔らかく	更软	zh?
+chains.brush.narrower	Narrower	狭く	更窄	zh?
+chains.brush.wider	Wider	広く	更宽	zh?
+chains.brush.set	Set	値にする	设为	zh?
+chains.brush.erase	Erase	消す	擦除	zh?
+chains.brush.radius	Brush size	筆の大きさ	笔刷大小	zh?
+chains.brush.value	Value	値	数值	zh?
+chains.hint.paint	Drag over the chains to paint. Esc ends.	鎖の上をドラッグして塗ります。Esc で終わります。	在链上拖动进行绘制。按 Esc 结束。	zh?
+chains.wind.on	Wind	風	风	zh?
+chains.wind.speed	Speed	速さ	风速	zh?
+chains.wind.direction	Direction	向き	方向	zh?
+chains.wind.pitch	Up and down	上下の向き	上下方向	zh?
+chains.wind.gust	Gusts	突風	阵风	zh?
+chains.wind.gustPeriod	Gust interval	突風の間隔	阵风间隔	zh?
+chains.wind.turbulence	Turbulence	乱れ	紊流	zh?
+chains.wind.scale	Swirl size	渦の大きさ	涡旋大小	zh?
+chains.wind.map	Add the map's wind	マップの風を加える	加入地图的风	zh?
+chains.wind.offNote	The wind is off.	風は止まっています。	风已停止。	zh?
+chains.finding.noNeighbours	No neighbouring strands were found; each strand swings on its own.	隣の髪の束が見つかりません。束ごとに独立して揺れます。	未找到相邻的发束；每束独立摆动。	zh?
+chains.finding.degenerate	{0} points sit on top of the point before them and move with it.	点 {0} 個が前の点に重なっていて、一緒に動きます。	{0} 个点与前一个点重合，随之移动。	zh?
+chains.finding.tree	Some strands branch; a branching bone follows the average of its branches.	枝分かれする束があります。枝分かれする骨は枝の平均の向きに従います。	有分叉的发束；分叉的骨骼跟随各分支的平均方向。	zh?
+chains.finding.updateMode	Some chains were made for a fixed physics rate; at high frame rates they swing a little stiffer than in the game.	一定の物理の速さ向けに作られた鎖があります。フレームレートが高いと、ゲームより少し硬く揺れます。	有些链是为固定物理频率制作的；高帧率下比游戏中略硬。	zh?
+chains.finding.sharedBones	Another part moves the same bones; the later part in the list wins.	ほかの部分が同じ骨を動かしています。一覧で後の部分が勝ちます。	其他部位驱动相同的骨骼；列表中靠后的部位优先。	zh?
+chains.finding.fieldPending	Preparing the body for collisions…	体の当たりを準備しています…	正在准备身体碰撞…	zh?
+chains.finding.surfaceSkipped	{0} cannot be collided with (its mesh cannot be read).	{0} には当たりません（メッシュを読めません）。	无法与 {0} 碰撞（无法读取其网格）。	zh?
+chains.finding.shaderHoles	Small holes drawn on {0} do not let hair through.	{0} に描いた小さな穴は髪を通しません。	{0} 上绘制的小孔不会让头发穿过。	zh?
+chains.finding.missing	This part changed; its settings are kept until it is worn again.	この部分は変わりました。もう一度着るまで設定を残します。	此部位已更换；设置将保留到再次穿戴。	zh?
+chains.finding.paintMismatch	Painted values of {0} no longer fit its chain and are not used.	{0} の塗った値は鎖に合わなくなったので使いません。	{0} 的绘制值已不适合其链，不再使用。	zh?
+chains.finding.riding	{0} points sit too close to the point before them to collide; they follow it.	{0} 個の点は前の点に近すぎるため、それ自体は体や服に当たらず、前の点について動きます。	{0} 个点与前一个点过近，无法碰撞；它们跟随前一个点。	zh?
+drape.sharedBones	These pieces stop swinging while this garment is cloth: {0}	この服を布にしている間、次の部分は揺れません: {0}	此服装为布料时，以下部分停止摆动：{0}	zh?
+history.hair.paintShape	Paint hair stiffness	髪の硬さを塗る	绘制头发硬度	zh?
+history.hair.paintAngle	Paint movable angle	動ける角度を塗る	绘制可动角度	zh?
+history.hair.wind	Wind	風	风	zh?
+history.hair.neighbors	Hair neighbours	髪の隣どうし	头发相邻关系	zh?
+#U74a-V (Phase 7.4a package V: the chords in the toolbar's tooltips, «Physics on / off» of the selected characters, the «Messages» panel and the localised headline of a failed operation)
+toolbar.tooltipChord	{0} ({1})	{0} ({1})	{0} ({1})
+tooltip.view.physics	Swing of the selected characters' hair, clothes, accessories and bust on or off, «Hair physics» parts included; not saved	選択キャラの髪・服・アクセサリ・胸の揺れをオン・オフします（「髪の物理」の部分も）。保存されません	开关所选角色的头发、服装、饰品和胸部的摆动（包括“头发物理”的部分）；不保存	zh?
+msg.physicsOff	Physics off: {0} character(s)	物理をオフにしました（{0} 人）	已关闭物理：{0} 个角色	zh?
+msg.physicsOn	Physics on: {0} character(s)	物理をオンにしました（{0} 人）	已开启物理：{0} 个角色	zh?
+msg.opFailedHeadline	{0} — {1}: {2}	{0} — {1}: {2}	{0} — {1}：{2}
+msg.code.bad_args	Invalid input	入力が正しくありません	输入无效	zh?
+msg.code.not_found	Not found	見つかりません	未找到	zh?
+msg.code.wrong_kind	Wrong kind of object	対象の種類が違います	对象类型不符	zh?
+msg.code.unsupported	Not supported	対応していません	不支持	zh?
+msg.code.busy	Busy, try again later	処理中のため実行できません	正忙，请稍后再试	zh?
+msg.code.internal	Internal error	内部エラー	内部错误	zh?
+panel.messages	Messages	メッセージ	消息	zh?
+action.messages.panel	Messages…	メッセージ…	消息…	zh?
+status.allMessages	All messages…	すべてのメッセージ…	全部消息…	zh?
+messages.filter	Show	表示	显示	zh?
+messages.filter.all	All	すべて	全部	zh?
+messages.filter.warning	Warnings and errors	警告とエラー	警告和错误	zh?
+messages.filter.error	Errors	エラーのみ	仅错误	zh?
+messages.copy	Copy	コピー	复制	zh?
+messages.copyAll	Copy all	すべてコピー	全部复制	zh?
+messages.clear	Clear	消去	清除	zh?
+messages.kind.info	Info	情報	信息	zh?
+messages.kind.warning	Warning	警告	警告	zh?
+messages.kind.error	Error	エラー	错误	zh?
+messages.empty	No messages	メッセージはありません	没有消息	zh?
+messages.count	{0} of {1}	{1} 件中 {0} 件	{1} 条中的 {0} 条	zh?
+messages.copied	Copied {0} line(s)	{0} 行をコピーしました	已复制 {0} 行	zh?
+messages.noneSelected	Select a row first	先に行を選んでください	请先选择一行	zh?
+messages.nodeTip	Select {0}	{0} を選択	选择 {0}	zh?
+#U74a-U
+option.render.aa	Anti-aliasing	アンチエイリアス	抗锯齿	zh?
+option.render.aa.smaa	SMAA	SMAA	SMAA	
+option.render.aa.taa	TAA (experimental)	TAA（試験的）	TAA（实验性）	zh?
+option.render.aa.fxaa	FXAA	FXAA	FXAA	
+option.render.aa.none	Off	なし	关闭	zh?
+option.render.taaQuality	TAA quality (experimental)	TAA の品質（試験的）	TAA 质量（实验性）	zh?
+option.render.taaQuality.veryLow	Very low	とても低い	很低	zh?
+option.render.taaQuality.low	Low	低い	低	zh?
+option.render.taaQuality.medium	Medium	中	中	zh?
+option.render.taaQuality.high	High	高い	高	zh?
+option.render.taaQuality.veryHigh	Very high	とても高い	很高	zh?
+option.render.grading	Colour grading	カラーグレーディング	调色	zh?
+option.render.grading.hs2	HS2 (LUT)	HS2（LUT）	HS2（LUT）	zh?
+option.render.grading.hdr	HDR (ACES, approximate)	HDR（ACES、近似）	HDR（ACES，近似）	zh?
+option.render.ambient	Ambient light	環境光	环境光	zh?
+option.render.ambient.hs2	HS2 (set by the app)	HS2（アプリが設定）	HS2（由程序设置）	zh?
+option.render.ambient.environment	From the environment	環境から	来自环境	zh?
+option.render.lightFalloff	Light falloff	ライトの減衰	灯光衰减	zh?
+option.render.lightFalloff.hs2	HS2	HS2	HS2	
+option.render.lightFalloff.urp	URP	URP	URP	
+option.render.shadowDistance	Shadow distance	影の距離	阴影距离	zh?
+option.render.ssr	Screen-space reflections	スクリーンスペース反射	屏幕空间反射	zh?
+options.render.followsFile	Not set here: the value of the settings file's render block is used.	ここでは未設定: 設定ファイルの render ブロックの値を使います。	此处未设置：使用设置文件 render 块中的值。	zh?
+options.render.setHere	Set here: overrides the settings file at every start. ↺ goes back to the settings file.	ここで設定済み: 起動のたびに設定ファイルより優先します。↺ で設定ファイルの値に戻ります。	已在此处设置：每次启动时优先于设置文件。↺ 恢复为设置文件的值。	zh?
+# Scene file names and camera deletion
+files.badName.device	This name is reserved by Windows. Choose another name.	Windows の予約名です。別の名前を入力してください。	此名称为 Windows 保留名称。请使用其他名称。	zh?
+files.badName.length	The name is too long to save. Shorten the file or folder name.	名前が長すぎます。ファイル名またはフォルダー名を短くしてください。	名称过长，无法保存。请缩短文件名或文件夹名。	zh?
+dialog.deleteCamera.message	Delete the camera “{0}”?	カメラ「{0}」を削除しますか？	删除摄像机“{0}”吗？	zh?

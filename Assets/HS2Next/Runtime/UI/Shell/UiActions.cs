@@ -1,20 +1,16 @@
-// The shell's actions: behaviours for the manifest ids package A owns — edit (undo /
-// redo, duplicate, delete, select all / none, transform copy / paste, move to pivot), tools, space, pivot, snap, view
-// toggles, camera, language, layout, help / about — plus minimal file and add behaviours with explicit
-// arguments (`ui.action file.saveAs {path|name}`, `add.female {path}`, …) that package C's flows replace with their
-// browsers and prompts (a later Register of the same id wins). Arguments: file.open / file.import {path},
-// file.saveAs {path} or {name} (in <UserData>/studio/scene), add.female / add.male {path} (card or .hs2nchara),
-// add.item / add.light {ref "guid#id"}, ui.language {language}.
+// The shell's actions: behaviours for the manifest ids the shell owns - undo / redo,
+// transform copy / paste, move to pivot, tools, space, pivot, snap, view toggles, camera, language and
+// layout, and view.physics (7.4a: the physics of the selected characters, as chara.motion {physics}). Edit, file, add and
+// help actions are registered by the Workspace, Files, Add and Setup modules. Arguments: tool.space {space}, view toggles
+// {on}, view.lightHelpers {mode}, ui.language {language}.
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using HS2Next.Content;
+using HS2Next.App.Commands;
 using HS2Next.Scenes;
 using HS2Next.Scenes.Runtime;
 using HS2Next.UI.Core;
 using HS2Next.UI.Viewport;
-using HS2Next.UI.Widgets;
 using UnityEngine;
 
 namespace HS2Next.UI
@@ -34,34 +30,16 @@ namespace HS2Next.UI
             object Show(OpResult r) { ctx.ShowResult(r); return r?.Ok ?? false; }
 
             // ---------------- edit
-            a.Register(ActionIds.Undo, _ => Show(OpResult.From(bus.Undo())), () => bus.CanUndo);
-            a.Register(ActionIds.Redo, _ => Show(OpResult.From(bus.Redo())), () => bus.CanRedo);
-            a.Register(ActionIds.Duplicate, _ =>
+            // the warnings of failed plugin history callbacks are taken here and shown as toasts, so none is left for a
+            // later bridge undo / redo reply
+            object UndoRedo(bool undo)
             {
-                var r = ctx.Ops.Duplicate(Sel(), UiContext.User());
-                if (r.Ok && r.NewIds.Count > 0) ctx.Ops.Select(r.NewIds);
+                var r = OpResult.From(undo ? bus.Undo() : bus.Redo());
+                r.Warnings.AddRange(bus.TakeWarnings());
                 return Show(r);
-            }, HasSel);
-            a.Register(ActionIds.Delete, _ =>
-            {
-                var ids = Sel();
-                if (ctx.Options.Bool(OptionDefs.ConfirmDelete))
-                {
-                    ctx.Dialogs.Confirm("dialog.delete.title", "dialog.delete.message", ok => { if (ok) ctx.ShowResult(ctx.Ops.Delete(ids, UiContext.User())); }, ids.Count);
-                    return null;
-                }
-                return Show(ctx.Ops.Delete(ids, UiContext.User()));
-            }, HasSel);
-            a.Register(ActionIds.SelectAll, _ => Show(ctx.Ops.Select(ctx.Model.PreOrder().Select(n => n.Id))));
-            a.Register(ActionIds.Deselect, _ => Show(ctx.Ops.Select(Array.Empty<string>())));
-            a.Register(ActionIds.Rename, _ =>
-            {
-                var p = ctx.Model.Find(ctx.Selection.Primary);
-                if (p == null) return null;
-                string id = p.Id;
-                ctx.Dialogs.Prompt("dialog.rename.title", p.Label, name => { if (name != null) ctx.ShowResult(ctx.Ops.Rename(id, name.Length == 0 ? null : name, UiContext.User())); });
-                return null;
-            }, HasSel);
+            }
+            a.Register(ActionIds.Undo, _ => UndoRedo(true), () => bus.CanUndo);
+            a.Register(ActionIds.Redo, _ => UndoRedo(false), () => bus.CanRedo);
             a.Register(ActionIds.CopyTransform, _ =>
             {
                 var n = ctx.Model.Find(ctx.Selection.Primary);
@@ -87,7 +65,7 @@ namespace HS2Next.UI
             a.Register(ActionIds.ToolSpace, call =>
             {
                 var s = call.Arg("space") as string;
-                ctx.Space = s != null && Enum.TryParse(s, true, out GizmoSpace sp) ? sp : (GizmoSpace)(((int)ctx.Space + 1) % 4);
+                ctx.Space = s != null && Enum.TryParse(s, true, out GizmoSpace sp) && Enum.IsDefined(typeof(GizmoSpace), sp) ? sp : (GizmoSpace)(((int)ctx.Space + 1) % 4);
                 return ctx.Space.ToString();
             });
             a.Register(ActionIds.ToolPivot, _ => { ctx.Pivot = ctx.Pivot == GizmoPivot.Individual ? GizmoPivot.SelectionCentre : GizmoPivot.Individual; return ctx.Pivot.ToString(); });
@@ -117,20 +95,6 @@ namespace HS2Next.UI
             });
             lh.IsChecked = () => ctx.Options.String(OptionDefs.ViewLightHelpers) != "none";
             a.Register(ActionIds.ViewPanels, _ => { ctx.Shell?.TogglePanels(); return true; });
-            a.Register(ActionIds.ViewHideSelected, _ => Show(ctx.Ops.SetVisible(Sel(), false, UiContext.User())), HasSel);
-            a.Register(ActionIds.ViewShowAll, _ => Show(ctx.Ops.SetVisible(ctx.Model.PreOrder().Select(n => n.Id), true, UiContext.User())));
-            a.Register(ActionIds.ViewIsolate, _ =>
-            {
-                // hide every node that is neither selected, nor an ancestor or descendant of a selected node
-                var sel = new HashSet<string>(Sel());
-                bool Related(TreeNode n)
-                {
-                    for (var p = n; p != null; p = p.Parent) if (sel.Contains(p.Id)) return true;
-                    foreach (var id in sel) for (var p = ctx.Model.Find(id)?.Parent; p != null; p = p.Parent) if (p == n) return true;
-                    return false;
-                }
-                return Show(ctx.Ops.SetVisible(ctx.Model.PreOrder().Where(n => !Related(n)).Select(n => n.Id).ToList(), false, UiContext.User()));
-            }, HasSel);
 
             // ---------------- camera
             a.Register(ActionIds.CameraReset, _ => { Cam()?.Reset(); return true; });
@@ -178,42 +142,7 @@ namespace HS2Next.UI
             a.Register(ActionIds.CameraRelease, _ => Show(ctx.Ops.SetActiveCamera(null, UiContext.User())),
                 () => ctx.Runtime?.GetPart<SceneViewCamera>()?.ActiveCameraId != null);
 
-            // ---------------- files (minimal; package C replaces these with its flows)
-            a.Register(ActionIds.FileNew, _ => { var r = ctx.Ops.NewScene(); if (r.Ok) ctx.CurrentFile = null; return Show(r); });
-            a.Register(ActionIds.FileOpen, call =>
-            {
-                var p = call.Arg("path") as string;
-                if (p == null) { ctx.Toasts.Show(ctx.L10n.Get("msg.noBrowser"), ToastKind.Warning); return null; }
-                var r = ctx.Ops.LoadScene(p);
-                if (r.Ok) ctx.CurrentFile = Path.GetFullPath(p);
-                return Show(r);
-            });
-            a.Register(ActionIds.FileImport, call =>
-            {
-                var p = call.Arg("path") as string;
-                return p == null ? null : Show(ctx.Ops.ImportScene(p, UiContext.User()));
-            });
-            a.Register(ActionIds.FileSaveAs, call => SaveAs(ctx, call.Arg("path") as string, call.Arg("name") as string));
-            a.Register(ActionIds.FileSave, _ => ctx.CurrentFile != null ? SaveAs(ctx, ctx.CurrentFile, null) : ctx.Registry.Run(ActionIds.FileSaveAs, "file.save") == ActionRunStatus.Ran);
-            a.Register(ActionIds.AppQuit, _ =>
-            {
-                if (bus.IsDirty)
-                    ctx.Dialogs.Confirm("dialog.quit.title", "dialog.quit.message", ok => { if (ok) Quit(); });
-                else Quit();
-                return null;
-            });
-
-            // ---------------- add (minimal; package C's browsers pass the content)
-            OpResult Placed(OpResult r) => r;
-            a.Register(ActionIds.AddFemale, call => AddChara(ctx, call.Arg("path") as string));
-            a.Register(ActionIds.AddMale, call => AddChara(ctx, call.Arg("path") as string));
-            a.Register(ActionIds.AddItem, call => ContentId.TryParse(call.Arg("ref") as string ?? "", out var cid) ? Show(Placed(ctx.Ops.AddItem(cid, null, null, -1, UiContext.User()))) : NeedsArg(ctx, "ref"));
-            a.Register(ActionIds.AddLight, call => ContentId.TryParse(call.Arg("ref") as string ?? "", out var cid) ? Show(ctx.Ops.AddLight(cid, null, null, -1, UiContext.User())) : NeedsArg(ctx, "ref"));
-            a.Register(ActionIds.AddCamera, _ => Show(ctx.Ops.AddCamera(null, null, -1, UiContext.User())));
-            a.Register(ActionIds.AddFolder, _ => Show(ctx.Ops.AddFolder(null, null, -1, UiContext.User())));
-            a.Register(ActionIds.AddRoute, _ => null, () => false);
-
-            // ---------------- ui, help
+            // ---------------- ui
             a.Register(ActionIds.UiLanguage, call =>
             {
                 string lang = call.Arg("language") as string;
@@ -226,76 +155,45 @@ namespace HS2Next.UI
                 return ctx.L10n.Language;
             });
             a.Register(ActionIds.UiResetLayout, _ => { ctx.Shell?.ResetLayout(); return true; });
-            a.Register(ActionIds.HelpKeys, _ => { ShowKeyList(ctx); return true; });
-            a.Register(ActionIds.HelpAbout, _ =>
-            {
-                ctx.Dialogs.Show(new DialogSpec { Id = "about", Title = "HS2Next", Message = ctx.L10n.Format("dialog.about.message", Application.version, Application.unityVersion) });
-                return true;
-            });
-            a.Register(ActionIds.FileOptions, _ => { ctx.Toasts.Show(ctx.L10n.Get("msg.noOptionsPanel"), ToastKind.Warning); return null; });
-            a.Register(ActionIds.ViewPhysics, _ => null, () => false);
+
+            // ---------------- physics of the selected characters: HS2's shape.physics through the path of chara.motion {physics}
+            var ph = a.Register(ActionIds.ViewPhysics, _ => TogglePhysics(ctx), () => PhysicsTargets(ctx).Count > 0);
+            ph.IsChecked = () => PhysicsTargets(ctx).Any(r => MotionOverrides.PhysicsOn(r.Motion));
         }
 
         static bool SetOpt(UiContext ctx, string key, bool on) { ctx.Options.Set(key, on); return on; }
 
-        static object NeedsArg(UiContext ctx, string arg)
+        /// <summary>The built characters of the selection (primary first) whose physics view.physics switches.</summary>
+        public static List<CharaRealization> PhysicsTargets(UiContext ctx)
         {
-            ctx.Toasts?.Show(ctx.L10n.Format("msg.actionNeedsArg", arg), ToastKind.Warning);
-            return null;
-        }
-
-        static object AddChara(UiContext ctx, string path)
-        {
-            if (path == null) return NeedsArg(ctx, "path");
-            var add = new CardAddOptions { UseCardState = ctx.Options.Bool(OptionDefs.AddUseCardState) };
-            var r = ctx.ShowResult(ctx.Ops.AddChara(path, null, null, -1, add, UiContext.User()));
-            return r.Ok ? (object)(r.NewIds.Count > 0 ? r.NewIds[0] : null) : null;
-        }
-
-        /// <summary>Saves to a path (or a name in the scene folder; default a timestamped name), asking before an overwrite.</summary>
-        public static object SaveAs(UiContext ctx, string path, string name)
-        {
-            if (path == null)
+            var l = new List<CharaRealization>();
+            var rt = ctx.Runtime;
+            if (rt == null) return l;
+            foreach (var id in ctx.Selection.Ids)
             {
-                string dir = ctx.App.Paths.SceneDir;
-                if (string.IsNullOrEmpty(name)) name = DateTime.Now.ToString("yyyy_MMdd_HHmm_ss_fff");
-                if (!name.EndsWith(".hs2nscene", StringComparison.OrdinalIgnoreCase) && !name.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) name += ".hs2nscene";
-                path = Path.Combine(dir, name);
+                var n = ctx.Model.Find(id);
+                if (n == null || n.Kind != NodeKind.Chara) continue;
+                var r = rt.FindChara(id);
+                if (r != null && r.State == RealizationState.Built && !r.InGraveyard && r.Root && r.Motion) l.Add(r);
             }
-            var r = ctx.Ops.SaveScene(path);
-            if (r.Ok)
-            {
-                ctx.CurrentFile = Path.GetFullPath(path);
-                ctx.Toasts?.Show(ctx.L10n.Format("msg.saved", Path.GetFileName(path)), ToastKind.Success);
-            }
-            ctx.ShowResult(r);
-            return r.Ok ? ctx.CurrentFile : null;
+            return l;
         }
 
-        static void Quit()
+        /// <summary>
+        /// view.physics: when any selected character has its physics on, all of them off, else all on (MotionOverrides.SetPhysicsRecorded, as
+        /// chara.motion {physics}: runtime only, not saved, no history entry; a scene load turns it on again). A toast says what was done.
+        /// Returns the new state, or null without a built character.
+        /// </summary>
+        static object TogglePhysics(UiContext ctx)
         {
-#if UNITY_EDITOR
-            UnityEditor.EditorApplication.isPlaying = false;
-#else
-            Application.Quit();
-#endif
-        }
-
-        /// <summary>The key binding list (package C replaces help.keys with the searchable, editable overlay).</summary>
-        static void ShowKeyList(UiContext ctx)
-        {
-            var list = new UnityEngine.UIElements.ScrollView { name = "keys-list" };
-            list.style.maxHeight = 480;
-            foreach (var d in ctx.Registry.Actions.All.OrderBy(x => x.Id, StringComparer.Ordinal))
-            {
-                string chords = ctx.Keys.ChordText(d.Id);
-                if (chords.Length == 0) continue;
-                var row = new UnityEngine.UIElements.Label(ctx.L10n.Get(d.LabelKey) + "    " + chords);
-                list.Add(row);
-            }
-            var s = new DialogSpec { Id = "keys", Title = ctx.L10n.Get("keys.title"), Content = list };
-            s.Buttons.Add(DialogButton.Of("close", "common.close", true, true));
-            ctx.Dialogs.Show(s);
+            var targets = PhysicsTargets(ctx);
+            if (targets.Count == 0) return null;
+            bool on = !targets.Any(r => MotionOverrides.PhysicsOn(r.Motion));
+            var ov = MotionOverrides.For(ctx.Runtime);
+            foreach (var r in targets) ov.SetPhysicsRecorded(r.NodeId, r.Motion, on);
+            ctx.Toasts?.Show(ctx.L10n.Format(on ? "msg.physicsOn" : "msg.physicsOff", targets.Count));
+            ctx.RaiseView("physics");
+            return on;
         }
     }
 }

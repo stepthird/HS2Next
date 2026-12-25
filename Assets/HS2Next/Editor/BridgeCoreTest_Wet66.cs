@@ -181,7 +181,7 @@ public static partial class BridgeCoreTest
         c.Check(probe.Args.First(a => a.Name == "points").Required && Equals(probe.Args.First(a => a.Name == "y").Default, 0f) && Equals(probe.Args.First(a => a.Name == "above").Default, 6f) &&
             Equals(probe.Args.First(a => a.Name == "below").Default, 30f), "WR1: ground.probe: points required, y 0, above 6, below 30");
         var live = reg.Specs.Where(s => s.Owner == BridgeOwners.Core || s.Owner == BridgeOwners.Bridge).ToList();
-        c.Check(live.Count == 265 && live.Count(s => (s.Flags & CommandFlags.Experimental) != 0) == 107, "WR1: 265 commands, 107 experimental", live.Count + "");
+        c.Check(live.Count == 313 && live.Count(s => (s.Flags & CommandFlags.Experimental) != 0) == 155, "WR1: 313 commands, 155 experimental", live.Count + "");
         c.Check(names.All(n => reg.Find(n).Name == n && reg.Find(n).Aliases.Count == 0), "WR1: no alias");
         foreach (var n in names)
         {
@@ -280,7 +280,7 @@ public static partial class BridgeCoreTest
         C45Refused(c, new { cmd = "wet.use", key = x.Chara, name = "nothing" }, "not_found", "name", "WR1: wet.use: a name no stain has");
         C45Refused(c, new { cmd = "wet.use", key = x.Chara, name = 3 }, "bad_args", "name", "WR1: wet.use: a number is no name");
         var r = W1History1(c, new { cmd = "wet.use", key = x.Chara, name = "water" }, "Start stain", "WR1: wet.use");
-        c.Check((string)r["status"] == "ok" && r.Properties().Any(p => p.Name == "status"), "WR1: the reply has status", Ctx.Short(c.LastText));
+        c.Check((string)r["status"] == "ok", "WR1: the reply has status", Ctx.Short(c.LastText));
         var st = C45St(x).Wet;
         c.Check(st.CurrentStain.Name == "water" && st.CurrentStain.Running && st.CurrentStain.T == 0f, "WR1: start defaults to true: it runs from 0");
         c.Check(st.Stains.Count == 2 && st.Puddles.Count == 2, "WR1: what is there stays");
@@ -388,6 +388,12 @@ public static partial class BridgeCoreTest
         c.Check(C45St(x).Wet.FindByName("water").Look.Amount == 0.125f && C45St(x).Wet.CurrentStain.Look.Amount == 0.5f, "WR2: that stain alone");
         W1History1(c, Set(("preset", "water")), "Stain", "WR2: a preset");
         c.Check(C45St(x).Wet.CurrentStain.Preset == "water" && C45St(x).Wet.CurrentStain.Look.Amount == 0.3f, "WR2: writes its values");
+        W1History1(c, Set(("look.amount", 0.5)), "Stain", "WR2: a value the preset wrote, edited");
+        W1History1(c, Set(("preset", "water")), "Stain", "WR2: the same preset again restores its values");
+        c.Check(C45St(x).Wet.CurrentStain.Preset == "water" && C45St(x).Wet.CurrentStain.Look.Amount == 0.3f, "WR2: the preset's values stand again");
+        undo = W1UndoCount(c);
+        r = c.Ok(Set(("preset", "water")), "WR2: the same preset on its own values");
+        c.Check((r["changed"] as JArray).Count == 0 && W1UndoCount(c) == undo, "WR2: nothing changed, no entry", Ctx.Short(c.LastText));
         W1History1(c, Set(("name", "renamed")), "Stain", "WR2: a name");
         c.Check(C45St(x).Wet.CurrentStain.Name == "renamed", "WR2: stands");
         W1History1(c, Set(("origin.down", 0.25)), "Move origin", "WR2: a path of the origin is «Move origin»");
@@ -630,7 +636,7 @@ public static partial class BridgeCoreTest
         C45Two(x);
         string sha = W1DocSha(c);
         int undo = W1UndoCount(c);
-        var ok = c.Ok(new
+        c.Ok(new
         {
             cmd = "batch",
             cmds = new object[]
@@ -656,8 +662,6 @@ public static partial class BridgeCoreTest
         if (!c.Check(pb != null, "WE: the playback")) return;
         C45Two(x);
         c.Ok(new { cmd = "obj.transform", key = x.Item, pos = new[] { 0, 0, 0 }, undo = true }, "WE: something on the history");
-        int undo = W1UndoCount(c);
-        string top = W1TopLabel(c);
         c.Ok(new
         {
             cmd = "timeline.build", duration = 1, tracks = new object[0], play = false,
@@ -721,12 +725,12 @@ public static partial class BridgeCoreTest
         c.Ok(new { cmd = "scene.pause", paused = true }, "(the pause)");
         c.Ok(new { cmd = "wet.start", key = x.Chara, undo = false }, "WE: a running stain");
         c.Ok(new { cmd = "scene.step", n = 5, dt = 0.1 }, "WE: half a second");
-        c.Ok(new { cmd = "scene.save", name = "c45_import", overwrite = true, clock = "2026-11-06T00:00:00Z" }, "WE: saved");
+        var saved = c.Ok(new { cmd = "scene.save", name = "c45_import", overwrite = true, clock = "2026-11-06T00:00:00Z" }, "WE: saved");
         c.Ok(new { cmd = "scene.pause", paused = false }, "(the pause ends)");
         c.Ok(new { cmd = "scene.new" }, "WE: the target scene");
         var s = x.App.Session;
         int undo = W1UndoCount(c), nodes = s.Model.Count;
-        var r = c.Ok(new { cmd = "scene.import", path = "c45_import.hs2nscene" }, "WE: scene.import");
+        c.Ok(new { cmd = "scene.import", path = "c45_import.hs2nscene" }, "WE: scene.import");
         c.Check(W1UndoCount(c) == undo + 1 && W1TopLabel(c) == "Import scene", "WE: one entry «Import scene»");
         var chara = s.Model.PreOrder().First(n => n.Kind == NodeKind.Chara);
         var block = ((CharaNodeState)chara.State).Wet;
@@ -736,5 +740,13 @@ public static partial class BridgeCoreTest
         c.Check(block.Puddles.Count == 0, "WE: puddles stay behind");
         c.Ok(new { cmd = "undo" }, "WE: undo");
         c.Check(s.Model.Count == nodes, "WE: one undo takes it");
+        DropSavedScene(saved);
+    }
+
+    /// <summary>Removes the file a check's scene.save wrote (its reply's path), so that no scene of a check stays in the host's
+    /// UserData (C26's way; C45, C48, C50, C54).</summary>
+    static void DropSavedScene(JObject saved)
+    {
+        try { if (saved?["path"] != null) System.IO.File.Delete((string)saved["path"]); } catch (Exception) { }
     }
 }

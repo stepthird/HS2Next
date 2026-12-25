@@ -77,7 +77,7 @@ namespace HS2Next.Save
             if (s == null) throw new ArgumentNullException(nameof(s));
             var bytes = Encoding.UTF8.GetBytes(s);
             var sb = new StringBuilder(bytes.Length + 8);
-            bool forceAll = s == "." || s == ".." || s.Length == 0;
+            bool forceAll = s == "." || s == "..";
             foreach (byte b in bytes)
             {
                 char c = (char)b;
@@ -113,8 +113,5 @@ namespace HS2Next.Save
 
         static int HexVal(char c) =>
             c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-
-        /// <summary>Ordinal byte comparison of entry names. Names are ASCII after validation, so char order equals byte order.</summary>
-        public static int CompareOrdinal(string a, string b) => string.CompareOrdinal(a, b);
     }
 }

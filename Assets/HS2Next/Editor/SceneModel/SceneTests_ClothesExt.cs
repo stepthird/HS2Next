@@ -3,7 +3,8 @@
 // leaves none); accessories mode: the parts and their ext are kept; all mode: the parts' ext follows and, when only the
 // parts' ext differs, the one reported path is `appearance.coord.ext` (no clothes part is swapped). Undo restores the
 // character's own part ext byte for byte. A scene whose character carries part ext saves as format 2 and loads it back;
-// without it the scene stays format 1. Synthetic namespaces only.
+// without it the scene stays format 1. The history size estimate of a coordinate load counts the coordinate-scope ext data
+// the entry keeps (the source's and the replaced). Synthetic namespaces only.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -27,6 +28,7 @@ namespace HS2Next.Scenes.Tests
             Mode(t, CoordinateApplyMode.Accessories);
             Mode(t, CoordinateApplyMode.All);
             Save(t);
+            HistorySize(t);
         }
 
         static CoordDocument Coord(SceneSession s, string id) => s.Model.Find(id).Appearance.Stored.Coord;
@@ -100,6 +102,18 @@ namespace HS2Next.Scenes.Tests
             t.Check(Kit.Same(before, SceneTests_Appearance.CoordBytes(s, id)) && AllPartExt(Coord(s, id)) == own, w + "undo restores the character's part data byte for byte");
             s.Commands.Redo();
             t.Equal(after, AllPartExt(Coord(s, id)), w + "redo gives them again");
+        }
+
+        static void HistorySize(TestRunner t)
+        {
+            var s = SceneTests_Appearance.GoldenChara(t, out string id);
+            s.Model.Find(id).Appearance.Stored.CoordExt.GetOrAdd("test.size").Files["data.bin"] = new byte[2 << 20];
+            var srcExt = new ExtScopeData(ExtScope.Coord);
+            srcExt.GetOrAdd("test.size").Files["data.bin"] = new byte[3 << 20];
+            var cmd = new SetCoordinateCommand(id, Source(t), srcExt);
+            Kit.Ok(t, s.Commands.Execute(cmd), "CE7 history: load a coordinate with ext data");
+            t.Check(cmd.EstimatedBytes >= 5L << 20,
+                "CE7 history: the entry's size estimate counts the ext data it keeps, the source's and the replaced (" + cmd.EstimatedBytes + " bytes)");
         }
 
         static void Save(TestRunner t)

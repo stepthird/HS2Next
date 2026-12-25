@@ -90,8 +90,11 @@ public static partial class BridgeCoreTest
         c.Check(e2 != null && !JToken.DeepEquals(e2["lq"], entry?["lq"]) && c.Call(new { cmd = "fk.list", key = fk })["fkEnabled"]?.Value<bool>() == false,
             "undo: FK off, the bone back at its base", Ctx.Short(e2?.ToString()));
 
-        var jam = Add(new { cmd = "item.add", @ref = "kky.AIStudio.JamSession#7" }, "item.add kky.AIStudio.JamSession#7 (FK + dynamic bones)");
-        if (jam == null) { c.Warn("the mod FK item with dynamic bones is not installed: fk.capture on it skipped"); return; }
+        var ja = c.Call(new { cmd = "item.add", @ref = "kky.AIStudio.JamSession#7" });
+        if ((string)ja["code"] == "not_found") { c.Warn("the mod FK item with dynamic bones is not installed: fk.capture on it skipped"); return; }
+        c.Check(ja.Value<bool?>("ok") == true, "item.add kky.AIStudio.JamSession#7 (FK + dynamic bones)", ja.Value<bool?>("ok") == true ? "" : Ctx.Short(c.LastText));
+        var jam = (string)ja["added"]?[0]?["key"];
+        if (jam == null) return;
         var lj = c.Ok(new { cmd = "fk.list", key = jam }, "fk.list on the mod item");
         c.Check(lj["dynamicBonesActive"]?.Value<bool>() == true, "FK off: its dynamic bones are active", Ctx.Short(c.LastText));
         W1History1(c, new { cmd = "fk.capture", key = jam }, "FK from pose", "fk.capture on an item");

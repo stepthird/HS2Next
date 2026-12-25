@@ -29,11 +29,6 @@ namespace HS2Next.Screenshots
             internal CaptureInfo Info;
             internal Stopwatch Clock;
             internal bool RenderedRaised, FinishedRaised;
-
-            /// <summary>Starting was raised.</summary>
-            public bool Started => Info != null;
-            /// <summary>The capture's description (null before Starting).</summary>
-            public CaptureInfo Capture => Info;
         }
 
         static int lastId;

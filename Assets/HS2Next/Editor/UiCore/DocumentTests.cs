@@ -92,6 +92,14 @@ namespace HS2Next.UI.Core.Tests
             t.Check(v9 != null && v9.Region("left").Size == 300 && problems.Any(p => p.Contains("newer")), "layout: a newer version is read with a note");
             problems.Clear();
             t.Check(LayoutDocument.Parse("{not json", problems) == null && problems.Count == 1, "layout: unreadable → null (ui.layoutInvalid, defaults)");
+            var draft = LayoutDocument.Parse("{\"panels\":{\"workspace\":\"right\"},\"sizes\":false}");
+            t.Check(draft.RegionOf("workspace") == "right" && draft.Region("right").Size == 380, "layout: ignore a malformed draft sizes block");
+            foreach (string size in new[] { "1e80", "Infinity", "NaN" })
+            {
+                var huge = LayoutDocument.Parse("{\"version\":2,\"regions\":{\"left\":{\"size\":" + size + "}}}");
+                huge.Normalize();
+                t.Equal(360.0, huge.Region("left").Size, "layout: size outside the UI's float range defaults: " + size);
+            }
             var r = d.Clone();
             r.Region("left").Panels.Clear();
             t.Check(d.Region("left").Panels.Count == 2, "layout: Clone is deep");
@@ -105,6 +113,10 @@ namespace HS2Next.UI.Core.Tests
             t.Check(OptionDefs.All.Count >= 35 && OptionDefs.All.Select(o => o.Key).Distinct().Count() == OptionDefs.All.Count, "options: " + OptionDefs.All.Count + " distinct keys");
             t.Check(OptionDefs.All.All(o => o.Key.IndexOf('.') > 0 && o.Section != null && o.Default != null), "options: keys are <section>.<name> with a section and a default");
             t.Check(OptionDefs.All.All(o => o.Coerce(o.Default) != null && Equals(o.Coerce(o.Default), o.Default)), "options: every default is valid for its kind");
+
+            var notes = new List<string>();
+            var odd = OptionsDocument.Parse("{\"version\":3000000000,\"general\":{\"language\":\"ja\"}}", notes);
+            t.Check(notes.Count == 1 && odd.Version == 0 && (string)odd.Get(OptionDefs.Language) == "ja", "options: an oversized version keeps readable options and reports the problem");
 
             // defaults
             var L = new OptionLayers();
@@ -153,6 +165,10 @@ namespace HS2Next.UI.Core.Tests
             probs.Clear();
             OptionsDocument.Parse("{oops", probs);
             t.Equal(1, probs.Count, "parse: unreadable file reported (defaults used)");
+            var lang = OptionDefs.Get(OptionDefs.Language);
+            t.Check((string)lang.Coerce("ja-JP") == "ja" && (string)lang.Coerce("JA") == "ja" && (string)lang.Coerce("zh-CN") == "zh-Hans"
+                && (string)lang.Coerce("en-US") == "en" && lang.Coerce("fr") == null && lang.Coerce("") == null,
+                "coerce: general.language takes locale forms (Localizer.Normalize)");
 
             // round trip with unknown members and the verbatim rendering section
             string src = "{\"version\":1,\"general\":{\"language\":\"ja\",\"futureFlag\":true},\"rendering\":{\"aa\":\"taa\",\"grading\":{\"mode\":2}},\"plugin\":{\"x\":[1,2]}}";

@@ -104,14 +104,22 @@ namespace HS2Next.App.Commands
             if (c.Args.Kind("kinematics") == ArgKind.Object)
             {
                 kin = KinematicsSettings.FromRuntime();
-                try { kin.Apply(Newtonsoft.Json.Linq.JObject.Parse(c.Args.RawJson("kinematics")), "kinematics", strict: true); }
+                try { kin.Apply((Newtonsoft.Json.Linq.JObject)CommandKit.ParseRaw(c.Args.RawJson("kinematics")), "kinematics", strict: true); }
                 catch (FormatException e) { throw new BridgeException(BridgeCodes.BadArgs, e.Message, new BridgeErrorDetail { Arg = "kinematics", Expected = "kinematics options", Candidates = KinematicsSettings.Members }); }
             }
             else if (c.Args.Has("kinematics")) throw CommandKit.BadArgs("kinematics", ArgTypes.Object);
+            // routes (Phase 3.6): validated all-or-nothing, applied with the other switches below
+            Action routes = null;
+            if (c.Args.Kind("routes") == ArgKind.Object) routes = ParseRoutes((Newtonsoft.Json.Linq.JObject)CommandKit.ParseRaw(c.Args.RawJson("routes")));
+            else if (c.Args.Has("routes")) throw CommandKit.BadArgs("routes", ArgTypes.Object);
+            // maker (Phase 4.6): validated all-or-nothing, applied with the other switches below
+            Action maker = null;
+            if (c.Args.Kind("maker") == ArgKind.Object) maker = ParseMaker((Newtonsoft.Json.Linq.JObject)CommandKit.ParseRaw(c.Args.RawJson("maker")));
+            else if (c.Args.Has("maker")) throw CommandKit.BadArgs("maker", ArgTypes.Object);
             if (c.Args.Kind("render") == ArgKind.Object)
             {
-                // validated and applied all-or-nothing before any other switch is applied (mosaicWide: MosaicWide, 5.M)
-                var ro = Newtonsoft.Json.Linq.JObject.Parse(c.Args.RawJson("render"));
+                // validated last and applied all-or-nothing before any other switch is applied (mosaicWide: MosaicWide, 5.M): nothing after it can refuse the call
+                var ro = (Newtonsoft.Json.Linq.JObject)CommandKit.ParseRaw(c.Args.RawJson("render"));
                 bool? wide = null;
                 if (ro.TryGetValue(MosaicWideMember, out var wt))
                 {
@@ -124,14 +132,6 @@ namespace HS2Next.App.Commands
                 if (wide.HasValue) MosaicWide.Enabled = wide.Value;
             }
             else if (c.Args.Has("render")) throw CommandKit.BadArgs("render", ArgTypes.Object);
-            // routes (Phase 3.6): validated all-or-nothing, applied with the other switches below
-            Action routes = null;
-            if (c.Args.Kind("routes") == ArgKind.Object) routes = ParseRoutes(Newtonsoft.Json.Linq.JObject.Parse(c.Args.RawJson("routes")));
-            else if (c.Args.Has("routes")) throw CommandKit.BadArgs("routes", ArgTypes.Object);
-            // maker (Phase 4.6): validated all-or-nothing, applied with the other switches below
-            Action maker = null;
-            if (c.Args.Kind("maker") == ArgKind.Object) maker = ParseMaker(Newtonsoft.Json.Linq.JObject.Parse(c.Args.RawJson("maker")));
-            else if (c.Args.Has("maker")) throw CommandKit.BadArgs("maker", ArgTypes.Object);
 
             var opts = c.Services.ExtOptions;
             if (extSet.Count > 0 && opts == null) c.Services.ExtOptions = opts = new CharaExtOptions();
@@ -280,11 +280,11 @@ namespace HS2Next.App.Commands
             new BridgeReply().With("exclusive", HS2Next.Motion.Ik.IkOptions.Exclusive).With("rotationLimits", HS2Next.Motion.Ik.IkOptions.RotationLimits)
                 .With("limitMinInterior", (double)HS2Next.Motion.Ik.IkOptions.LimitMinInterior).With("missingTargetsFirstFrame", HS2Next.Motion.Ik.IkOptions.MissingTargetsFirstFrame);
 
-        /// <summary>RenderOptions as a reply object.</summary>
         /// <summary>The member of app.options render that switches the wide mosaic (MosaicWide; not a RenderOptions setting:
         /// no settings key).</summary>
         public const string MosaicWideMember = "mosaicWide";
 
+        /// <summary>RenderOptions as a reply object.</summary>
         static BridgeReply RenderReply()
         {
             var bg = RenderOptions.BackgroundColor;

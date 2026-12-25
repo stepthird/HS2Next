@@ -19,6 +19,9 @@
 //              tearing (only while _Cutoff > 0) keeps Occlusion.B >= a threshold of AlphaEx (0.925 at AlphaEx <= 0;
 //              approximate, see below)
 //   back faces Cull Off; _NormalBackDirInvert 1 flips the normal on back faces
+//   HS2_TEAR_LOOK        the tear look of Phase 7.3a (HS2NextTearLook.hlsl): the look stream on TEXCOORD6, the clip in every pass and the
+//                        tint in the colour pass while the material carries the local dynamic-branch keyword _HS2_TEAR (set
+//                        with `#pragma dynamic_branch_local _HS2_TEAR` by the 21 garment shaders and the wet film only)
 #ifndef HS2NEXT_HANMEN_V3_INCLUDED
 #define HS2NEXT_HANMEN_V3_INCLUDED
 #include "HS2NextBRDF.hlsl"
@@ -47,13 +50,28 @@ CBUFFER_START(UnityPerMaterial)
     float _WetSplatsAlbedoOffset, _WetAlpha, _WetOpacitySplats, _WetOpacityStreaks, _WetGlossSplats, _WetBumpOffset;
     float _DitherSwitch, _DitherBlueNoise, _NormalBackDirInvert, _Translucency, _TransmissionStrength;
     float _TransNormalDistortion, _TransScattering, _TransDirect, _TransAmbient, _TransShadow;
+#if defined(HS2_TEAR_LOOK)
+    float4 _HS2TearFray, _HS2TearRag, _HS2TearMisc;   // the tear look's values (HS2NextTearLook.hlsl), hidden properties
+#endif
 CBUFFER_END
+#if defined(HS2_TEAR_LOOK)
+#include "HS2NextTearLook.hlsl"
+#endif
 
-struct HS2HmV3Attributes { float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0; };
+struct HS2HmV3Attributes
+{
+    float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0;
+#if defined(HS2_TEAR_LOOK)
+    float4 look : TEXCOORD6;   // the tear look's stream: rest position, edge distance (HS2NextTearLook.hlsl)
+#endif
+};
 struct HS2HmV3Varyings
 {
     float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float3 wpos : TEXCOORD1;
     float3 n : TEXCOORD2; float4 t : TEXCOORD3; float3 b : TEXCOORD4;
+#if defined(HS2_TEAR_LOOK)
+    float4 look : TEXCOORD5;
+#endif
 };
 
 HS2HmV3Varyings HS2HmV3Vert(HS2HmV3Attributes a)
@@ -65,6 +83,9 @@ HS2HmV3Varyings HS2HmV3Vert(HS2HmV3Attributes a)
     o.n = nn.normalWS; o.t = float4(nn.tangentWS, a.t.w * GetOddNegativeScale());
     o.b = cross(o.n, o.t.xyz) * o.t.w;   // Built-in surface shaders build the binormal per vertex
     o.uv = a.uv;
+#if defined(HS2_TEAR_LOOK)
+    o.look = a.look;
+#endif
     return o;
 }
 
@@ -264,8 +285,14 @@ half3 HS2HmV3Shade(HS2Surface s, half thickness, float3 positionWS, float2 scree
 half4 HS2HmV3Frag(HS2HmV3Varyings i, bool front : SV_IsFrontFace) : SV_Target
 {
     HS2HmV3Alpha(i.uv, i.pos);
+#if defined(HS2_TEAR_LOOK)
+    HS2TearResult tr = HS2TearApply(i.look, i.uv, i.pos);
+#endif
     HS2ShadowReceive = _RECEIVE_SHADOWS_OFF ? 0 : 1;   // set by ShaderMap.Swap for queues above 2500
     HS2HmV3Surface hs = HS2HmV3Surf(i, front);
+#if defined(HS2_TEAR_LOOK)
+    if (_HS2_TEAR) hs.albedo = HS2TearTint(hs.albedo, tr);
+#endif
     HS2Surface s = HS2SurfaceMetallic(hs.albedo, hs.metallic, hs.smoothness, hs.occlusion, hs.normalWS);
     half3 c = HS2HmV3Shade(s, hs.thickness, i.wpos, GetNormalizedScreenSpaceUV(i.pos));
     return half4(c + hs.emission, 1);
@@ -296,6 +323,9 @@ HS2HmV3Varyings HS2HmV3ShadowVert(HS2HmV3Attributes a)
 half4 HS2HmV3DepthFrag(HS2HmV3Varyings i) : SV_Target
 {
     HS2HmV3Alpha(i.uv, i.pos);
+#if defined(HS2_TEAR_LOOK)
+    HS2TearClip(i.look, i.uv, i.pos);
+#endif
     return 0;
 }
 #endif

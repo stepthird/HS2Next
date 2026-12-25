@@ -7,7 +7,9 @@
 //      part), HS2DofFeature]; the measurement asset has neither
 //      texture (the fit baseline stays as measured)
 //   T2 SceneTextures: _HS2NextSceneDepthValid / _HS2NextSceneOpaqueValid are 1 / 1 for a camera under the production asset,
-//      0 / 0 under the measurement asset and 0 for a camera that turns the texture off
+//      0 / 0 under the measurement asset and 0 for a camera that turns the texture off; a nested render (the mirrors'
+//      hidden cameras) through SceneTextures.Enter / Leave and TemporalAAControl.Enter / Leave gives 0 / 0 and dither 0
+//      inside and restores the outer camera's values afterwards, leaving LastDepthValid / LastOpaqueValid unchanged
 //   T3 shaders: the five shaders of the package compile without errors; ShaderMap maps KriptoFX/ME/Distortion to the new
 //      HS2Next/Compatible/KriptoFX/ME/Distortion (no longer to HS2Next/Hidden/NoDraw)
 //   T4 soft particles (U7): HS2Next/Legacy Shaders/Particles/Additive (Soft) in front of an opaque wall fades with HS2's
@@ -92,7 +94,7 @@ public static partial class SceneTexturesTest
         try
         {
             ShaderUtil.allowAsyncCompilation = false;
-            Run("T1", () => Settings(prod, spike));
+            if (Want("T1")) Run("T1", () => Settings(prod, spike));
             if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || !prod || !spike) Check("T2-T8", false, "no graphics device or asset");
             else
             {
@@ -108,7 +110,7 @@ public static partial class SceneTexturesTest
         finally
         {
             Cleanup();
-            SetPipeline(prevDefault); GraphicsSettings.defaultRenderPipeline = prevDefault; QualitySettings.renderPipeline = prevQuality;
+            GraphicsSettings.defaultRenderPipeline = prevDefault; QualitySettings.renderPipeline = prevQuality;
             ShaderUtil.allowAsyncCompilation = prevAsync;
         }
         string summary = $"SUMMARY: {pass} PASS, {fail} FAIL";
@@ -257,6 +259,25 @@ public static partial class SceneTexturesTest
         Capture(cam, 64, 36);
         bool pd = SceneTextures.LastDepthValid, po = SceneTextures.LastOpaqueValid;
         float gd = Shader.GetGlobalFloat(SceneTextures.DepthValidId), go = Shader.GetGlobalFloat(SceneTextures.OpaqueValidId);
+        // a nested render (the mirrors' hidden cameras): Enter sets the inner camera's values, Leave brings the outer ones back
+        var inner = NewCamera();
+        var innerData = inner.GetComponent<UniversalAdditionalCameraData>();
+        innerData.requiresDepthOption = CameraOverrideOption.Off; innerData.requiresColorOption = CameraOverrideOption.Off;
+        int ditherId = Shader.PropertyToID(TemporalAAControl.DitherFrameName);
+        Shader.SetGlobalFloat(ditherId, 3f);
+        float nd, no, nf;
+        SceneTextures.Enter(inner);
+        TemporalAAControl.Enter(inner);
+        try
+        {
+            nd = Shader.GetGlobalFloat(SceneTextures.DepthValidId); no = Shader.GetGlobalFloat(SceneTextures.OpaqueValidId);
+            nf = Shader.GetGlobalFloat(ditherId);
+        }
+        finally { TemporalAAControl.Leave(); SceneTextures.Leave(); }
+        float ad = Shader.GetGlobalFloat(SceneTextures.DepthValidId), ao = Shader.GetGlobalFloat(SceneTextures.OpaqueValidId), af = Shader.GetGlobalFloat(ditherId);
+        bool ld = SceneTextures.LastDepthValid, lo = SceneTextures.LastOpaqueValid;
+        Shader.SetGlobalFloat(ditherId, 0f);
+        Object.DestroyImmediate(inner.gameObject);
         var urp = cam.GetComponent<UniversalAdditionalCameraData>();
         urp.requiresDepthOption = CameraOverrideOption.Off; urp.requiresColorOption = CameraOverrideOption.Off;
         Capture(cam, 64, 36);
@@ -268,6 +289,8 @@ public static partial class SceneTexturesTest
         float sgd = Shader.GetGlobalFloat(SceneTextures.DepthValidId);
         SetPipeline(prod);
         Check("T2.production", pd && po && gd == 1f && go == 1f, $"production: depth {pd} opaque {po} (globals {gd} / {go})");
+        Check("T2.nested", nd == 0f && no == 0f && nf == 0f && ad == 1f && ao == 1f && af == 3f && ld == pd && lo == po,
+            $"inside Enter(hidden camera, depth / opaque off): {nd} / {no}, dither {nf} (want 0 / 0 / 0); after Leave: {ad} / {ao}, dither {af} (want 1 / 1 / 3); last values {ld} / {lo} (want {pd} / {po})");
         Check("T2.cameraOff", !od && !oo, $"camera overrides off: depth {od} opaque {oo}");
         Check("T2.spike", !sd && !so && sgd == 0f, $"measurement asset: depth {sd} opaque {so} (global {sgd})");
     }
@@ -362,7 +385,9 @@ public static partial class SceneTexturesTest
         var wq = Quad(new Vector3(0, 0, 6 - 0.03f), 1.5f, water);
         const int W = 320, H = 180;
         SetPipeline(prod);
+        wq.SetActive(false);
         var bg = Capture(cam, W, H);
+        wq.SetActive(true);
         var shallow = Capture(cam, W, H, "t8_water_shallow");
         wq.transform.position = new Vector3(0, 0, 6 - 2.5f);
         wq.transform.localScale = new Vector3(0.9f, 0.9f, 1);
@@ -373,7 +398,7 @@ public static partial class SceneTexturesTest
         var (dShallow, _) = Region(shallow, bg, W, H, 0.45f, 0.55f, 0.45f, 0.55f);
         var (dDeep, _) = Region(deep, bg2, W, H, 0.45f, 0.55f, 0.45f, 0.55f);
         Check("T8.waterDepth", dShallow < dDeep && !AnyNaN(shallow) && !AnyNaN(deep),
-            $"water 3 cm in front of the wall changes it by {dShallow * 255:F1} / 255 (edge fade), 2.5 m in front by {dDeep * 255:F1} / 255 (full surface)");
+            $"water 3 cm in front of the wall changes it by {dShallow * 255:F1} / 255 (edge fade), 2.5 m in front by {dDeep * 255:F1} / 255 (full surface), ratio {(dDeep > 0 ? dShallow / dDeep : 0):F2}");
         SetPipeline(spike);
         var sDeep = Capture(cam, W, H);
         SetPipeline(prod);

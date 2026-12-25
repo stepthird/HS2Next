@@ -381,7 +381,7 @@ public static partial class ConstraintTest
                 var slot = r.Context.Accessories.FirstOrDefault(s => s != null && r.AccessoryIdOf(s) == id);
                 if (Check("the accessory's slot", slot != null))
                 {
-                    var c = h.Ok(new { cmd = "chara.edit.accessory", key = a, op = "remove", accessory = id }, "remove the accessory");
+                    h.Ok(new { cmd = "chara.edit.accessory", key = a, op = "remove", accessory = id }, "remove the accessory");
                     h.Rt.ApplyNow();
                     Check("the entry stays, targetMissing", StateOf(h, eAcc) == ConstraintStates.TargetMissing, StateOf(h, eAcc));
                     Check("the others act", StateOf(h, body) == ConstraintStates.Active, StateOf(h, body));
@@ -889,7 +889,6 @@ public static partial class ConstraintTest
             Put(h, "entries on the character", e, ik, node);
             h.Frames(1);
             string path = (string)h.Ok(new { cmd = "scene.save", name = "cb10", overwrite = true, thumb = "placeholder", clock = SaveClockE }, "save")["path"];
-            int findings = h.Rt.Findings.Count(x => x.Code.StartsWith("constraint.", StringComparison.Ordinal));
 
             var loaded = h.Session.Load(path);
             Check("the load", loaded.Value != null);
@@ -901,7 +900,8 @@ public static partial class ConstraintTest
             Check("the character is built", h.Rt.FindChara(a)?.State == RealizationState.Built);
             foreach (var x in new[] { e, ik, node }) Check("active", StateOf(h, x) == ConstraintStates.Active, StateOf(h, x) + " " + Part(h).RowOf(x.Id)?.Detail);
             Check("the pass is on", Part(h).PassActive);
-            Check("no finding", h.Rt.Findings.Count(x => x.Code.StartsWith("constraint.", StringComparison.Ordinal)) == 0, findings.ToString());
+            int findings = h.Rt.Findings.Count(x => x.Code.StartsWith("constraint.", StringComparison.Ordinal));
+            Check("no finding", findings == 0, findings.ToString());
             h.Frames(2);
 
             // a new scene ends it all

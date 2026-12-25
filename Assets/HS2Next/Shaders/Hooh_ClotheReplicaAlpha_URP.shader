@@ -6,6 +6,10 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaAlpha"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         _Cutoff ("Mask Clip Value", Float) = 0.5
         _DetailNormalMap2 ("DetailNormalMap2", 2D) = "bump" {}
         _DetailNormalMap ("DetailNormalMap", 2D) = "bump" {}
@@ -65,6 +69,8 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaAlpha"
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
             #define HS2_HOOH_REPLICA
             #define HS2_HOOH_BLEND
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHooh.hlsl"
             ENDHLSL
         }
@@ -80,6 +86,8 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaAlpha"
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #define HS2_HOOH_REPLICA
             #define HS2_HOOH_BLEND
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHooh.hlsl"
             ENDHLSL
         }

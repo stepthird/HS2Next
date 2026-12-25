@@ -144,8 +144,6 @@ public static class AssetRedirectTest
 
     static ListEntry Row(ContentCatalog c, int category, int id) => c.GetEntry(category, ContentId.Vanilla(id));
 
-    static string Describe(AssetRedirect.Served s) => s.Describe();
-
     // ================================================================ Run
 
     public static void Run()
@@ -215,7 +213,13 @@ public static class AssetRedirectTest
             Check($"AR1: {guid} keeps {kept}", z != null && RelMod(z.Path) == kept, z == null ? "not loaded" : RelMod(z.Path) + " " + z.Version);
         }
         var order = on.ZipmodsInLoadOrder.Select(z => z.Guid).ToList();
-        Check("AR1: load order = GUIDs in lower-case ordinal order", order.Count == on.ZipmodsByGuid.Count && order.SequenceEqual(order.OrderBy(g => g, StudioCsv.LoadOrder)));
+        Check("AR1: load order = GUIDs in the invariant culture's order (Sideloader's, as the Maker lists)", order.Count == on.ZipmodsByGuid.Count && order.SequenceEqual(order.OrderBy(g => g, StudioCsv.GuidOrder)));
+        int unordered = Enumerable.Range(1, Math.Max(0, order.Count - 1)).Count(i => HS2Next.Content.Maker.MakerLists.CompareGuids(order[i - 1], order[i]) > 0);
+        Check("AR1: the GUID order equals the Maker lists' verified comparer", unordered == 0, $"{unordered} adjacent pairs out of order");
+        var lowerOrdinal = order.OrderBy(g => g, StudioCsv.LoadOrder).ToList();
+        int moved = Enumerable.Range(0, order.Count).Count(i => !string.Equals(order[i], lowerOrdinal[i], StringComparison.Ordinal));
+        int swapped = Enumerable.Range(1, Math.Max(0, order.Count - 1)).Count(i => StudioCsv.LoadOrder.Compare(order[i - 1], order[i]) > 0);
+        Info($"GUID order: {moved} of {order.Count} GUIDs change position against the lower-case ordinal order; {swapped} adjacent pairs swap");
         Check("AR1: the catalog log names the skipped zipmods", on.Log.Any(l => l.StartsWith("zipmod set", StringComparison.Ordinal) && GameSkipped.All(l.Contains)));
 
         // the lists with the set off: the game filter's rows only (the on catalog's side first, then its bundles unloaded:
@@ -843,6 +847,7 @@ public static class AssetRedirectTest
             var b0 = on.LoadBundle(new ListEntry { Zipmod = z }, csv);
             Check("AR11: a zipmod bundle that does not open is logged", !b0 && on.Log.Any(l => l.StartsWith("zipmod bundle did not open: ", StringComparison.Ordinal) && l.EndsWith("!" + csv, StringComparison.Ordinal)), csv);
         }
+        else Check("AR11: a zipmod that lists a .csv as a bundle path exists", false, "none in load order: the did-not-open log line is not checked");
         Release(on);
     }
 
@@ -1068,7 +1073,7 @@ public static class AssetRedirectTest
             if (classPerCard.TryGetValue(k, out var pc)) foreach (var oc in pc.Take(full ? int.MaxValue : 60)) Info($"{k} card: {oc.Key} ({oc.Value} lines)");
         foreach (var o in full ? others : others.Take(60)) Info("other: " + o);
         Check("S1 explain: every line the redirect changes is classified (redirect.body / bodyUncensor / hairCopy / kimono / modCopy); 0 other",
-              failed == 0 && missingOff == 0 && !cls.Lines.ContainsKey(ClsOther), $"other {cls.Count(ClsOther)} lines");
+              failed == 0 && missingOff == 0 && !cls.Lines.ContainsKey(ClsOther) && equalOff + differOff > 0, $"other {cls.Count(ClsOther)} lines; {equalOff + differOff} cards compared");
         Finish("asset_redirect_s1explain_report.txt", "AssetRedirectTest.RunS1Explain (the redirect's S1 classes)", sw, "ASSET REDIRECT S1");
     }
 

@@ -19,6 +19,8 @@
 //     HT9 digest: the hair materials / bones / chains sections change exactly when the rules say
 //     HT10 HairReport facts of every vanilla row = the census (Tools/survey/maker_hair_census.txt aggregates, worked examples)
 //          and = PartDefaults.TryHairBundles (the prefab read without instantiating it)
+//     HT12 a head swap by edit keeps the hair parts out of the same-name pose copy: a decoy named like a head-rig bone under
+//          a hair part keeps its pose; the rig bone = a fresh build
 //   RunRender (graphics): the hair materials after HT1 / HT4 edits draw with the replacement shaders and the mesh texture bound;
 //     the hair digest after selective edits = a fresh build's; a 64² RT of the front hair rendered twice hashes equal.
 //   RunTiming (graphics, its own Unity session): targets of A and UH2, UH4, UH6.
@@ -82,7 +84,8 @@ public static class MakerHairTest
         Directory.CreateDirectory(OutDir);
         File.WriteAllText(Path.Combine(OutDir, file), rep.ToString(), new UTF8Encoding(false));
         Debug.Log($"MAKER HAIR TEST DONE ({file}): {passes} PASS, {fails} FAIL, {warns} WARN");
-        // inside MakerBodyTest.RunSuite (-suite) the suite ends Unity; the reports carry the results
+        MakerTestKit.AddSuiteFails(fails);
+        // under -suite the suite runner ends Unity and counts this FAIL
         if (fails > 0 && !Flag("-suite")) TestExit.Exit(1);
     }
 
@@ -318,6 +321,7 @@ public static class MakerHairTest
                 if (Want("HT9")) Guard("HT9 digest", () => HT9(h));
                 if (Want("HT10")) Guard("HT10 facts = census", () => HT10(h));
                 if (Want("HT11")) Guard("HT11 HS2 compare findings (package E)", () => HT11(h));
+                if (Want("HT12")) Guard("HT12 head swap keeps parts out of the pose copy", () => HT12(h));
             }
         }
         finally { FaceSetup.Seed = fseed; DynBoneUnit.ReapplyBundlesAfterRestore = true; }
@@ -1080,9 +1084,159 @@ public static class MakerHairTest
                       table != null && rows > 0 && found.Count > 0 && missed.Count == 0 && extra.Count == 0,
                       $"hair rows {rows}, FK hair bones {found.Count} ({viaLegacy} on a transform spelled without the underscore), rows without a transform {notFound.Count}; " +
                       $"transforms HS2 renames {legacy}; missed {missed.Count} {string.Join(", ", missed.Take(8))}; extra {extra.Count} {string.Join(", ", extra.Take(8))}");
+                // (5) FK rediscovery after part swaps (FkDriver.Rediscover)
+                HT11FkRediscover(h, n);
             }
         }
         finally { h.Services.Db = keepDb; }
+        h.ReleaseBundles();
+    }
+
+    /// <summary>HT11 (5): FK on with a hips offset and no motion: two back hair swaps rediscover the FK bones and cf_J_Hips
+    /// stays base + hipsOffset (the old hips stage is released, not latched as the new base); a front hair bone posed by FK
+    /// (and its sync partner) returns to its build-time rest when the Hair group is switched off after a top swap (the rest is not taken from the
+    /// FK pose).</summary>
+    static void HT11FkRediscover(MakerCoreTest.Harness h, MakerEditTest.Node n)
+    {
+        const float dt = 1f / 60f, offset = 0.1f;
+        bool keepHips = HS2Next.Motion.Fk.FkOptions.HipsOffset;
+        try
+        {
+            HS2Next.Motion.Fk.FkOptions.HipsOffset = true;
+            bool SetFk(string path, object v)
+            {
+                var r = n.Session.Set(n.Id, path, v);
+                if (r != null && r.Ok) return true;
+                Check("HT11 FK rediscover: set " + path, false, r?.ToString());
+                return false;
+            }
+            if (!SetFk("chara.anime.ref", null) || !SetFk("chara.fk.enabled", true) || !SetFk("chara.fk.groups.body", true) || !SetFk("chara.fk.hipsOffset", offset)) return;
+            n.Runtime.ApplyNow();
+            n.Runtime.Tick(dt);
+            var fk0 = FkDriver.Of(n.Real);
+            if (!Check("HT11 FK rediscover: the node has its FK state", fk0 != null)) return;
+            var hips = fk0.Hips.Hips;
+            var base0 = fk0.Hips.Base;
+            float Lift() => hips.localPosition.y - base0.y;
+            if (!Check("HT11 FK rediscover hips: the offset applies once before the swaps", fk0.Hips.HasWritten && Mathf.Abs(Lift() - offset) <= 1e-5f, "lift " + G(Lift()))) return;
+            var o = new ExecuteOptions { Source = CommandSource.User };
+            var lifts = new List<string>();
+            bool once = true, rediscovered = true;
+            var prev = fk0;
+            foreach (var row in new[] { "illusion.hs2#2", "illusion.hs2#58" })
+            {
+                if (!Installed(h, 300, row, "HT11 FK rediscover hips")) return;
+                var res = n.Ops.ChangeItem(new[] { n.Id }, "appearance.chara.hair.back.item", row, o);
+                n.Apply();
+                n.Runtime.Tick(dt);
+                var fk = FkDriver.Of(n.Real);
+                bool fresh = fk != null && fk != prev;
+                rediscovered &= res != null && res.Ok && fresh;
+                prev = fk;
+                once &= Mathf.Abs(Lift() - offset) <= 1e-5f;
+                lifts.Add($"{row}: ok {res?.Ok}, new FK state {fresh}, lift {G(Lift())}");
+            }
+            Check($"HT11 FK rediscover hips: two back hair swaps rediscover the FK bones and cf_J_Hips stays base + hipsOffset {G(offset)} (no doubling)",
+                  rediscovered && once, string.Join("; ", lifts));
+
+            // a front hair bone posed by FK, the top swapped (the hair kept), then the Hair group off. Every front hair row of
+            // the Bone list is in a sync pair, so the FK bone carries its partner transform when the part has one: the
+            // partner is posed and reset with the bone and must return to its build-time rest as well.
+            var ctx = n.Real.Context;
+            var front = ctx.Hair[1];
+            var fkA = FkDriver.Of(n.Real);
+            var fb = front && fkA != null ? fkA.Table.Of(HS2Next.Motion.Fk.FkGroup.Hair).FirstOrDefault(b => b.Bone && b.Bone.IsChildOf(front.transform)) : null;
+            if (!Check("HT11 FK rediscover rest: a front hair FK bone", fb != null)) return;
+            string key = fb.Key;
+            var bone = fb.Bone;
+            var rest = fb.Rest;
+            var partner = fb.Partner;
+            var partnerRest = fb.PartnerRest;
+            string partnerKey = fb.PartnerKey;
+            var e = rest.eulerAngles;
+            if (!SetFk("chara.fk.groups.hair", true) || !SetFk("chara.fk.bones[\"" + key + "\"]", new Vec3(e.x + 10, e.y, e.z))) return;
+            n.Runtime.ApplyNow();
+            double posed = AngleDeg(bone.localRotation, rest);
+            if (!Check("HT11 FK rediscover rest: the front hair bone is posed by FK before the swap", posed > 5, $"{key} {posed:F2}° off its rest")) return;
+            string topPath = "appearance.coord.clothes." + ClothesSet.Names[0] + ".item";
+            FieldAccessor.TryGet(n.Session.Model, n.Id, topPath, out var curTop, out _);
+            var top = HS2Next.Content.Maker.MakerCatalog.For(h.Catalog).Rows(ClothesSet.FemaleCategories[0], 1).Select(r => r.Key.ToString()).FirstOrDefault(r => r != curTop as string);
+            if (top == null) { Warn("HT11 FK rediscover rest", "no other female top row: skipped"); return; }
+            var tr = n.Ops.ChangeItem(new[] { n.Id }, topPath, top, o);
+            n.Apply();
+            var fkB = FkDriver.Of(n.Real);
+            var nb = fkB?.Table.Find(key);
+            bool rediscoveredB = fkB != null && fkB != fkA, sameBone = nb != null && nb.Bone == bone && nb.Partner == partner;
+            if (!SetFk("chara.fk.groups.hair", false)) return;
+            n.Runtime.ApplyNow();
+            double off = AngleDeg(bone.localRotation, rest);
+            double partnerOff = partner ? AngleDeg(partner.localRotation, partnerRest) : 0;
+            Check("HT11 FK rediscover rest: after a top swap (FK rediscovered, the hair bone and its partner kept) the Hair group off returns them to their build-time rests",
+                  tr != null && tr.Ok && rediscoveredB && sameBone && off <= 0.01 && partnerOff <= 0.01,
+                  $"top {curTop} → {top} ok {tr?.Ok}, rediscovered {rediscoveredB}, same transforms {sameBone}; {key} {off:F3}° off its rest; " +
+                  (partner ? $"partner {partnerKey} {partnerOff:F3}° off its rest" : "no partner"));
+        }
+        finally { HS2Next.Motion.Fk.FkOptions.HipsOffset = keepHips; }
+    }
+
+    // ---------------------------------------------------------------- HT12
+
+    /// <summary>HT12: a head swap by edit keeps the hair parts out of the same-name pose copy. A decoy named like a head-rig
+    /// bone that the p_cf_head_bone reset copies (the first such bone after the hair part in the depth-first name order)
+    /// is put under the hair part: it keeps its pose through the swap, and the rig bone equals a fresh build.</summary>
+    static void HT12(MakerCoreTest.Harness h)
+    {
+        using (var bb = new Disposer(BuildOk(h, FemaleCard, "BR-Chan")))
+        {
+            var live = bb.B;
+            if (!live.Ok) return;
+            var ctx = live.Context;
+            var hb = ctx.HeadBone ? ctx.HeadBone.transform : null;
+            var o = hb ? ctx.Hair.FirstOrDefault(g => g && g.transform.IsChildOf(hb)) : null;
+            if (!Check("HT12 a hair part under the head bone", o != null)) return;
+            var hbPrefab = h.Catalog.LoadAsset<GameObject>("chara/oo_base.unity3d", "p_cf_head_bone");
+            if (!Check("HT12 p_cf_head_bone loads", hbPrefab != null)) return;
+            var prefabNames = EditContext.BoneDict(hbPrefab.transform);
+            var parts = ctx.Hair.Where(g => g).Select(g => g.transform).ToList();
+            foreach (var a in ctx.Accessories) if (a != null && a.Object) parts.Add(a.Object.transform);
+            if (ctx.Head) parts.Add(ctx.Head.transform);
+            var order = new List<Transform>();
+            void Walk(Transform t) { order.Add(t); for (int i = 0; i < t.childCount; i++) Walk(t.GetChild(i)); }
+            Walk(hb);
+            int at = order.IndexOf(o.transform);
+            var rig = order.Skip(at + 1).FirstOrDefault(t => t.name.StartsWith("cf_J_", StringComparison.Ordinal) && !parts.Any(p => t.IsChildOf(p))
+                                                           && ctx.HeadBones != null && ctx.HeadBones.TryGetValue(t.name, out var rb) && rb == t && prefabNames.ContainsKey(t.name));
+            if (rig == null) { Warn("HT12", $"no cf_J_ head-rig bone of p_cf_head_bone after {o.name} in the depth-first order: skipped"); return; }
+            string head0 = ctx.Chara.Face.Head;
+            var other = HS2Next.Content.Maker.MakerCatalog.For(h.Catalog).Rows(210, 1).Select(r => r.Key.ToString()).FirstOrDefault(r => r != head0);
+            if (other == null) { Info("HT12: only one female head row: skipped"); return; }
+            string name = rig.name;
+            var seven = new Vector3(7, 7, 7);
+            var decoy = new GameObject(name).transform;
+            decoy.SetParent(o.transform, false);
+            decoy.SetSiblingIndex(0);
+            decoy.localPosition = seven;
+            try
+            {
+                var fr = Set(live, "chara.face.head", () => ctx.Chara.Face.Head = other);
+                Check($"HT12 head {head0} → {other}: the decoy {name} under {o.name} keeps its pose (the hair part is out of the pose copy)",
+                      fr != null && fr.HeadSwapped && decoy && decoy.localPosition == seven, $"head swapped {fr?.HeadSwapped}; decoy {(decoy ? V(decoy.localPosition) : "destroyed")}");
+            }
+            finally { if (decoy) Object.DestroyImmediate(decoy.gameObject); }
+            ctx.HeadBones.TryGetValue(name, out var bone);
+            using (var fresh = new Disposer(h.Build(ContainerOf(live), "fresh")))
+            {
+                Transform fb = null;
+                if (fresh.B.Ok) fresh.B.Context.HeadBones?.TryGetValue(name, out fb);
+                bool QNear(Quaternion a, Quaternion b) => Mathf.Abs(a.x - b.x) <= 1e-5f && Mathf.Abs(a.y - b.y) <= 1e-5f && Mathf.Abs(a.z - b.z) <= 1e-5f && Mathf.Abs(a.w - b.w) <= 1e-5f;
+                Check($"HT12 the rig bone {name} after the swap = a fresh build of the edited documents (position, rotation, scale within 1e-5)",
+                      bone && fb && Near(bone.localPosition, fb.localPosition, 1e-5f) && QNear(bone.localRotation, fb.localRotation) && Near(bone.localScale, fb.localScale, 1e-5f),
+                      !fresh.B.Ok ? "fresh build failed: " + fresh.B.Error
+                      : bone && fb ? $"edit {V(bone.localPosition)} {V(bone.localEulerAngles)} {V(bone.localScale)}; fresh {V(fb.localPosition)} {V(fb.localEulerAngles)} {V(fb.localScale)}" : "bone missing");
+            }
+            Set(live, "chara.face.head", () => ctx.Chara.Face.Head = head0);
+            FreshOk("HT12 head set back", h, live);
+        }
         h.ReleaseBundles();
     }
 
@@ -1461,19 +1615,14 @@ public static class MakerHairTest
     // ================================================================ RunFuzzVanillaMesh (headless)
 
     /// <summary>MakerEditTest.RunFuzz with HairUnit.MeshOnEveryHair off (vanilla's prefab useMesh; the named switch must keep
-    /// edit = fresh build too). The report goes to maker_fuzz_report_vanillamesh.txt; a maker_fuzz_report.txt written
-    /// before is kept (copied aside first and put back). RunFuzz ends Unity on a failure: run it last in a suite.</summary>
+    /// edit = fresh build too). The report goes to maker_fuzz_report_vanillamesh.txt directly (maker_fuzz_report.txt is
+    /// not touched). RunFuzz ends Unity on a failure: run it last in a suite.</summary>
     public static void RunFuzzVanillaMesh()
     {
-        string main = Path.Combine(OutDir, "maker_fuzz_report.txt"), aside = Path.Combine(OutDir, "maker_fuzz_report_kept.txt");
-        bool had = File.Exists(main);
-        if (had) File.Copy(main, aside, true);
         bool keep = HairUnit.MeshOnEveryHair;
         HairUnit.MeshOnEveryHair = false;
-        try { MakerEditTest.RunFuzz(); }
+        try { MakerEditTest.RunFuzzTo("maker_fuzz_report_vanillamesh.txt"); }
         finally { HairUnit.MeshOnEveryHair = keep; }
-        File.Copy(main, Path.Combine(OutDir, "maker_fuzz_report_vanillamesh.txt"), true);
-        if (had) { File.Copy(aside, main, true); File.Delete(aside); }
     }
 
     // ================================================================ RunS1Explain (headless, for T)
@@ -1564,6 +1713,7 @@ public static class MakerHairTest
             if (cls.PerCard.TryGetValue(kc, out var pc))
                 foreach (var oc in pc) Info($"{kc} card: {oc.Key} ({oc.Value} lines)");
         foreach (var o in fullOther ? others : others.Take(40)) Info("other: " + o);
+        Check("S1 explain: every card has a baseline, at least one card compared", missing == 0 && equal + differ > 0, $"{equal + differ} compared, {missing} without a baseline");
         Check("S1 explain: every differing line is classified (mesh, deco, rendHair-empty, bundles-J6); 0 other", failed == 0 && !cls.Lines.ContainsKey("other"),
               $"other {(cls.Lines.TryGetValue("other", out var on) ? on : 0)} lines");
         Finish("maker_hair_s1explain_report.txt" .Replace(".txt", meshAll ? ".txt" : "_vanillamesh.txt"), "MakerHairTest.RunS1Explain", sw);

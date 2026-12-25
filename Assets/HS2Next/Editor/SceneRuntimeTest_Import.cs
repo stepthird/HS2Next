@@ -37,7 +37,6 @@ public static partial class SceneRuntimeTest
 
     static int ContainerCharas(byte[] scene, out int cardRefs, out bool provenance)
     {
-        var raw = ContainerReader.Read(scene);
         var probe = SceneContainer.Load(scene);
         cardRefs = probe.Ok ? probe.Value.Scene.Nodes.Count(n => n.Ext != null && n.Ext.Contains(CardRefNs)) : -1;
         provenance = probe.Ok && probe.Value.Charas.Count > 0 && probe.Value.Charas.Values.All(c => c.Import != null && c.Import.Sha256.Length == 64);
@@ -175,14 +174,20 @@ public static partial class SceneRuntimeTest
             var imported = ImportSetup.ImporterFor(services.Catalog).Import(new CardAppearanceSource { FullPath = cards[0], Sha256 = sha, ReadBytes = () => File.ReadAllBytes(cards[0]) }, new FindingList());
             var times = new List<double>();
             long size = 0;
+            // the timing counts only when every add succeeded: a refused add returns at once and would pass the bar
+            bool allOk = imported != null;
+            string firstFail = imported == null ? "import returned null" : null;
             for (int i = 0; i < 5; i++)
             {
+                if (imported == null) break;
                 var sw = Stopwatch.StartNew();
                 var ar = s.AddCharaFromContainer(imported);
                 times.Add(sw.Elapsed.TotalMilliseconds);
+                if (!ar.Ok) { allOk = false; firstFail ??= ar.ToString(); }
                 if (i == 0 && ar.Ok) size = CanonicalJsonWriter.ToBytes(CharaDocument.EntryName, imported.Chara.Write).Length + CanonicalJsonWriter.ToBytes(CoordDocument.EntryName, imported.Coord.Write).Length;
             }
-            Check("AddCharaFromContainer ≤ 20 ms (fails at 40 ms)", Median(times) <= 40, $"median {Median(times):F1} ms for {size / 1024} KiB of documents (+{imported.Res.TotalBytes / 1024} KiB res)");
+            Check("AddCharaFromContainer ≤ 20 ms (fails at 40 ms)", allOk && times.Count == 5 && Median(times) <= 40,
+                $"median {Median(times):F1} ms for {size / 1024} KiB of documents (+{(imported?.Res.TotalBytes ?? 0) / 1024} KiB res)" + (firstFail != null ? $"; first failure: {firstFail}" : ""));
         }
         finally
         {
@@ -234,32 +239,41 @@ public static partial class SceneRuntimeTest
     {
         Section("R12", "AddCharaFromFile (.hs2nchara)");
         var cards = TargetCards();
-        string dir = Path.Combine(Path.GetTempPath(), "hs2next_r12");
+        string dir = Path.Combine(Path.GetTempPath(), "hs2next_r12_" + Process.GetCurrentProcess().Id);
         Directory.CreateDirectory(dir);
-        string file = Path.Combine(dir, "female.hs2nchara"), broken = Path.Combine(dir, "female_missing_res.hs2nchara");
-        var importer = ImportSetup.ImporterFor(services.Catalog);
-        var fr = CharaFileImport.ImportToFile(importer, cards[0], file, services.Catalog, null);
-        Check("import to a character file (placeholder thumbnail headless)", fr.Ok && fr.Thumbnail == null, fr.ToString());
-        if (!fr.Ok) return;
-        // the same file with a skin overlay whose res name has no bytes
-        var c = CharaContainer.Load(file).Value;
-        c.Chara.Body.SkinOverlays.Add(new SkinOverlay { Target = "FaceOver", Image = "res/" + new string('0', 64) + ".png" });
-        var sr = c.Save(broken, new SaveOptions { Thumbnail = ThumbnailMode.Placeholder });
-        Check("save the file with a dangling res reference", sr.Ok, sr.ToString());
-        var s = NewSession(services, 0x1212UL);
-        var rt = new SceneRuntime(s, services, null, false).AddStandardParts();
         try
         {
-            var a = rt.Ops.AddCharaFromFile(file);
-            var ca = a.Ok ? rt.FindChara(a.NewId) : null;
-            Check("AddCharaFromFile → Built from documents", ca?.State == RealizationState.Built && ca.Builder == SubtreeCharaBuilder.Instance, a + " " + ca);
-            var b = rt.Ops.AddCharaFromFile(broken);
-            var cb = b.Ok ? rt.FindChara(b.NewId) : null;
-            Check("a res image without bytes → build.resMissing, the build continues", cb?.State == RealizationState.Built && s.Findings.Has("build.resMissing", b.NewId), b + " " + cb);
-            var bad = rt.Ops.AddCharaFromFile(Path.Combine(dir, "does_not_exist.hs2nchara"));
-            Check("an unreadable file → bad_args", bad.Status == CommandStatus.Error && bad.Code == CommandCodes.BadArgs, bad.ToString());
+            string file = Path.Combine(dir, "female.hs2nchara"), broken = Path.Combine(dir, "female_missing_res.hs2nchara");
+            var importer = ImportSetup.ImporterFor(services.Catalog);
+            var fr = CharaFileImport.ImportToFile(importer, cards[0], file, services.Catalog, null);
+            Check("import to a character file (placeholder thumbnail headless)", fr.Ok && fr.Thumbnail == null, fr.ToString());
+            if (!fr.Ok) return;
+            // the same file with a skin overlay whose res name has no bytes
+            var c = CharaContainer.Load(file).Value;
+            c.Chara.Body.SkinOverlays.Add(new SkinOverlay { Target = "FaceOver", Image = "res/" + new string('0', 64) + ".png" });
+            var sr = c.Save(broken, new SaveOptions { Thumbnail = ThumbnailMode.Placeholder });
+            Check("save the file with a dangling res reference", sr.Ok, sr.ToString());
+            var s = NewSession(services, 0x1212UL);
+            var rt = new SceneRuntime(s, services, null, false).AddStandardParts();
+            try
+            {
+                var a = rt.Ops.AddCharaFromFile(file);
+                var ca = a.Ok ? rt.FindChara(a.NewId) : null;
+                Check("AddCharaFromFile → Built from documents", ca?.State == RealizationState.Built && ca.Builder == SubtreeCharaBuilder.Instance, a + " " + ca);
+                var b = rt.Ops.AddCharaFromFile(broken);
+                var cb = b.Ok ? rt.FindChara(b.NewId) : null;
+                Check("a res image without bytes → build.resMissing, the build continues", cb?.State == RealizationState.Built && s.Findings.Has("build.resMissing", b.NewId), b + " " + cb);
+                var bad = rt.Ops.AddCharaFromFile(Path.Combine(dir, "does_not_exist.hs2nchara"));
+                Check("an unreadable file → bad_args", bad.Status == CommandStatus.Error && bad.Code == CommandCodes.BadArgs, bad.ToString());
+            }
+            finally { rt.Dispose(); }
         }
-        finally { rt.Dispose(); }
+        finally
+        {
+            try { Directory.Delete(dir, true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     // ================================================================ R13

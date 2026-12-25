@@ -4,7 +4,7 @@
 //   ScriptTest.RunPlay  play mode; the app is off unless a part starts it (PStartApp, port 17919 or -port); report Spike/out/script/script_play_report.txt
 // The checks live in partial files of this class found by name: a static method named Headless_<part>() (no arguments) is a part of Run, Play_<part>() (an
 // IEnumerator) a part of RunPlay; the parts run in ordinal order of their names and open their groups with Group(id, title, action) or POpen(id, title).
-// -only JP1+JX2 runs those groups; -report <path> writes the report there. Each part owns its file and builds its own hosts. A headless world lives in a
+// -only JP1+JX2 runs those groups; -report <path> writes the report there; RunPlay's -jr6Stress <N> [-jr6Route r] adds the group JR6s and -jr6Replay <N> [-jr6ReplaySubject s] the group JR6r (ScriptTest_Capture.cs). Each part owns its file and builds its own hosts. A headless world lives in a
 // preview scene: RagdollWorld.MakeScene is set for the run and put back at its end.
 using System;
 using System.Collections;
@@ -44,7 +44,7 @@ public static partial class ScriptTest
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perGroup = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
     static readonly List<string> measurements = new List<string>();
-    static string[] only;
+    static TestOnly only;
 
     /// <summary>Catalog and Studio lists, built once by Run or by the first play part that asks (shared by every host; never disposed by a part).</summary>
     static RuntimeServices services;
@@ -110,12 +110,13 @@ public static partial class ScriptTest
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perGroup.Clear(); measurements.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
     }
 
     static void End(string path, Stopwatch sw, string title)
     {
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perGroup.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -217,7 +218,7 @@ public static partial class ScriptTest
             for (int i = 0; i < n; i++) App.Frame(dt);
         }
 
-        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Info("host dispose threw: " + e.Message); } }
+        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Warn("host dispose threw: " + e); } }
     }
 
     /// <summary>The headless hosts' UserData (the script store lives under it) and output folder.</summary>
@@ -316,7 +317,9 @@ public static partial class ScriptTest
         var dir = Path.GetDirectoryName(PlayReport);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         File.WriteAllText(PlayReport, "SUMMARY: 0 PASS, 1 FAIL\nScriptTest.play: started, no result yet\n", new UTF8Encoding(false));
-        PlayModeHarness.Start("ScriptTest.PlayMain", PlayReport, 40, true, AppLaunch.Off);
+        // the play-mode guard: 40 min, plus Jr6StressGuardSec per moment with -jr6Stress <N> and Jr6ReplayGuardSec per sample with -jr6Replay <N>
+        double guardMin = 40 + Math.Ceiling(Jr6StressMoments * Jr6StressGuardSec / 60.0) + Math.Ceiling(Jr6ReplaySamples * Jr6ReplayGuardSec / 60.0);
+        PlayModeHarness.Start("ScriptTest.PlayMain", PlayReport, guardMin, true, AppLaunch.Off);
     }
 
     static IEnumerator PlayMain()
@@ -352,8 +355,10 @@ public static partial class ScriptTest
 
 // ScriptTest, package P's headless part (Phase 6.9): the compile (JM4), the preparation's entry (JE2), entries of replays and set-up
 // (JE3), a cast node deleted during play (JB2), the order of a play (JP1), the casting order (JP2), "once" (JP3), the table (JP4),
-// script.capture (JP5), timed commands through a script (JP6), the animation restart (JP7). The checks that need the script commands' slots
-// (JB1, JB3, JP8) and the build form (JM5) are in this file too and run when their parts exist. Scripts are added with ScriptEditCommand and
+// script.capture (JP5), timed commands through a script (JP6), the animation restart (JP7), steps and timed commands a script may never send
+// (JP14), script.capture after a partial play (JP12), a play the scene's replacement ends (JB5, JP13), a stop during a play's set-up wait
+// (JP11). The checks that need the script commands'
+// slots (JB1, JB3, JP8) and the build form (JM5) are in this file too and run when their parts exist. Scripts are added with ScriptEditCommand and
 // played with ScriptPlayer (the commands of package C call the same). Targets: BR-Chan in female roles, HERO107 in male roles.
 public static partial class ScriptTest
 {
@@ -374,7 +379,12 @@ public static partial class ScriptTest
         Group("JB2", "a cast node deleted during play; undo of the delete restores the role", JB2);
         Group("JB1", "a cast character rebuilt during play keeps its Timeline slots, its move and the follow", JB1);
         Group("JB3", "scene new and load release every script slot", JB3);
+        Group("JB5", "a scene new while a play waits in its set-up ends the play (unavailable); nothing reaches the new scene", JB5);
         Group("JP8", "stop: the Timeline stopped, the slots released; with reset the bodies released (the stains: the play row's JP8s)", JP8);
+        Group("JP14", "refused steps and timed commands (kept from a file) are not sent: counted in skipped, warned", JP14);
+        Group("JP12", "script.capture after a partial play keeps what the load left out (same ids)", JP12);
+        Group("JP13", "a scene load during a play's set-up wait, and a set-up step scene.new, end the play with unavailable", JP13);
+        Group("JP11", "a stop during a play's set-up wait ends the play (unavailable, detail {phase}); nothing after the wait is sent", JP11);
     }
 
     // ------------------------------------------------------------ fixture
@@ -923,6 +933,7 @@ public static partial class ScriptTest
             h.Frames(1);
             long seekBefore = tlp.EventsFired;
             tlp.Service.Seek(0.6);
+            h.Frames(1);   // the first advance after the seek must not run the skipped (0.1, 0.6]
             Check("JP6: a seek past 0.25 and 0.5 fires nothing", tlp.EventsFired == seekBefore);
             tlp.Service.Pause();
             long paused = tlp.EventsFired;
@@ -1057,9 +1068,24 @@ public static partial class ScriptTest
         return (skirt, all);
     }
 
-    /// <summary>The names of the restart's chain stages ("timeline.chains" and those it prefixes) on a character's motion.</summary>
+    /// <summary>The prefix of the restart's chain stages: the jump rule's one-shot stages.</summary>
+    const string ChainStagePrefix = "jumps.";
+
+    /// <summary>The names of the restart's chain stages ("jumps.*") on a character's motion.</summary>
     static List<string> ChainStageNames(CharaRealization c) =>
-        c != null && c.Motion ? c.Motion.Stages.Where(x => x.Name != null && x.Name.StartsWith("timeline.chains", StringComparison.Ordinal)).Select(x => x.Name).ToList() : new List<string>();
+        c != null && c.Motion ? c.Motion.Stages.Where(x => x.Name != null && x.Name.StartsWith(ChainStagePrefix, StringComparison.Ordinal)).Select(x => x.Name).ToList() : new List<string>();
+
+    /// <summary>JP7c's read-only probe at -2 (after the tick armed the restart's stages, before they run): it runs a read and writes nothing.</summary>
+    sealed class Jp7cProbe : HS2Next.Motion.IMotionStage
+    {
+        readonly Action read;
+        public Jp7cProbe(Action read) { this.read = read; }
+        public HS2Next.Motion.MotionPhase Phase => (HS2Next.Motion.MotionPhase)(-2);
+        public string Name => "test.jp7c.probe";
+        public bool Enabled { get; set; } = true;
+        public void Step(in HS2Next.Motion.MotionFrame frame) => read();
+        public void Reset() { }
+    }
 
     /// <summary>
     /// The swing of a pass: a's skirt chain in its holder's frame just before the turn (rot track 0 -> 120 degrees between 1.5 and 1.6 s) and at
@@ -1104,14 +1130,25 @@ public static partial class ScriptTest
             // the first play from the fresh load: the reference
             long cr0 = tlp.ChainResets;
             if (PlayOk(h, s.Id, null, "JP7c first play") == null) return;
-            var stagesBefore = ChainStageNames(h.Rt.FindChara(A));
-            h.Frames(1);
+            // the restart's one-shot stages live only inside the restart frame (armed at its tick, taken off after its motion): a read-only stage at -2 on
+            // a's motion reads their names there, after the tick and before they run; it writes nothing and goes in a finally
+            var stagesInFrame = new List<string>();
+            var ca0 = h.Rt.FindChara(A);
+            var probe = new Jp7cProbe(() =>
+            {
+                stagesInFrame.Clear();
+                foreach (var st in ca0.Motion.GetAll<HS2Next.Motion.IMotionStage>())
+                    if (st.Name != null && st.Name.StartsWith(ChainStagePrefix, StringComparison.Ordinal)) stagesInFrame.Add(st.Name);
+            });
+            if (ca0 != null && ca0.Motion) ca0.Motion.Add(probe);
+            try { h.Frames(1); }
+            finally { if (ca0 != null && ca0.Motion) ca0.Motion.Remove(probe); }
             var ca = h.Rt.FindChara(A);
             Check("JP7c: the first play's restart reset the cast's chains (a: resets " + (tlp.ChainResets - cr0) + ", last " + Labels(tlp.LastChainResets) + ")",
                 tlp.ChainResets == cr0 + 1 && tlp.LastChainResets.SequenceEqual(new[] { A }));
             var stagesAfter = ChainStageNames(ca);
-            Check("JP7c: the reset stages (\"timeline.chains*\") are off a's motion after the frame (before the frame " + Labels(stagesBefore) + ", after " + Labels(stagesAfter) + ")",
-                ca != null && ca.Motion && stagesAfter.Count == 0);
+            Check("JP7c: the restart's reset stages (\"" + ChainStagePrefix + "*\") are on a's motion in the restart frame and off it after (in the frame " + Labels(stagesInFrame) + ", after " + Labels(stagesAfter) + ")",
+                ca != null && ca.Motion && stagesInFrame.Count == 2 && stagesInFrame.Contains("jumps.restore") && stagesInFrame.Contains("jumps.reset") && stagesAfter.Count == 0);
             // AfterRestart counts the frame above as frame 1
             var refSkirt = new Dictionary<int, Vector3[]> { [1] = Particles(SkirtChains(ca)) };
             var refAll = new Dictionary<int, Vector3[]> { [1] = Particles(SkirtChains(ca, false)) };
@@ -1375,6 +1412,7 @@ public static partial class ScriptTest
                 Check("JP8 Present (" + tag + "): a body exists, the three owners hold slots (the stain is the play row's JP8s)", ragdolls.BodyOf(f.B) != null &&
                     Owned(h, "move") == 1 && Owned(h, "follow") == 1 && Owned(h, "dof") == 1,
                     "body " + (ragdolls.BodyOf(f.B) != null) + ", slots " + Owned(h, "move") + Owned(h, "follow") + Owned(h, "dof"));
+                float zShown = h.Rt.FindChara(f.A).Holder.position.z;
                 var stop = ScriptPlayer.Stop(h.App, reset);
                 h.Frames(2);
                 Check("JP8 (" + tag + "): the Timeline stopped, its slots and the three owners' released", f.Tl.Player.State == TimelinePlayState.Stopped && Owned(h, "timeline") == 0 &&
@@ -1384,7 +1422,8 @@ public static partial class ScriptTest
                 else
                     Check("JP8 (reset: false): the body stays", ragdolls.BodyOf(f.B) != null && stop.Ragdolls == 0 && stop.Dried == 0);
                 Check("JP8 (" + tag + "): the reply {state, released, ragdolls, dried}", stop.ToReply().Properties().Select(p => p.Name).SequenceEqual(new[] { "state", "released", "ragdolls", "dried" }));
-                Check("JP8 (" + tag + "): the move cut short wrote its shown position into the model", f.Model.Find(f.A).Doc.Transform.Pos.Z > 0.5f, "z " + F(f.Model.Find(f.A).Doc.Transform.Pos.Z));
+                float zModel = f.Model.Find(f.A).Doc.Transform.Pos.Z;
+                Check("JP8 (" + tag + "): the move cut short wrote its shown position into the model", zShown > 0.5f && Math.Abs(zModel - zShown) < 1e-3f, "shown z " + F(zShown) + ", model z " + F(zModel));
             }
         }
         finally { f.Dispose(); }
@@ -1423,6 +1462,216 @@ public static partial class ScriptTest
             h.Frames(2);
             var r = PlayOk(h, s.Id, null, "JB2 after undo");
             Check("JB2: undo of the delete restores the role (cast to the same node, its track active again)", r != null && r.Roles["b"] == f.B && tlp.Player.CountActiveTracks() == 2);
+        }
+        finally { f.Dispose(); }
+    }
+
+    // ------------------------------------------------------------ JB5, JP13 (a play the scene's replacement ends)
+
+    static void JB5()
+    {
+        var f = NewSFix(0x69ab0004UL, item: false);
+        try
+        {
+            var h = f.H;
+            var s = NewScript("held", CharaRole("a", "female"));
+            s.Cast["a"] = f.A;
+            s.Setup.Add(J("{\"wait\":5}"));
+            s.Setup.Add(J("{\"cmd\":\"obj.transform\",\"key\":\"$a\",\"pos\":[2,0,0]}"));
+            s.Timeline = ScriptTimeline(2f, true);
+            AddScripts(h, s);
+            var run = ScriptPlayer.Play(h.App, s.Id, new ScriptPlayOptions());
+            h.Frames(3);
+            Check("JB5 Present: the play is held by its wait", !run.IsDone);
+            h.Ok(new { cmd = "scene.new" }, "JB5: scene.new");
+            for (int i = 0; i < 20 && !run.IsDone; i++) h.App.Frame(Dt);
+            Check("JB5: the play ended unavailable", run.IsDone && run.Result.Error?.Code == BridgeCodes.Unavailable, run.IsDone ? run.Result.Error?.ToString() ?? "ok" : "not done");
+            Check("JB5: the new scene has no Timeline and no script slot", h.Session.Model.Timeline == null && Owned(h, "timeline") == 0 && Owned(h, "move") == 0,
+                "timeline " + (h.Session.Model.Timeline != null) + ", slots " + Owned(h, "timeline") + "/" + Owned(h, "move"));
+            var sp = h.Rt.GetPart<ScriptPlayback>();
+            Check("JB5: the old play left no result in the new scene", sp.LastPlay == null && sp.LastScriptId == null && sp.Running == null, "lastScript " + sp.LastScriptId);
+        }
+        finally { f.Dispose(); }
+    }
+
+    static void JP13()
+    {
+        // a scene load during the set-up's wait: the loaded scene (saved before the script was added) gets nothing of the play
+        var f = NewSFix(0x69ad0001UL, item: false);
+        try
+        {
+            var h = f.H;
+            h.Ok(new { cmd = "scene.save", name = "script_jp13", overwrite = true, thumb = "placeholder", clock = "2026-11-08T00:00:00Z" }, "JP13: scene.save");
+            var s = NewScript("held", CharaRole("a", "female"), CharaRole("b", "male"));
+            s.Cast["a"] = f.A;
+            s.Cast["b"] = f.B;
+            s.Setup.Add(J("{\"wait\":5}"));
+            s.Setup.Add(J("{\"cmd\":\"obj.transform\",\"key\":\"$a\",\"rot\":[0,20,0]}"));
+            s.Timeline = ScriptTimeline(2f, true, Track("pos", "$a", TimelineKey.OfVector(0f, new Vec3(1, 0, 0))));
+            AddScripts(h, s);
+            var run = ScriptPlayer.Play(h.App, s.Id, new ScriptPlayOptions());
+            h.Frames(3);
+            Check("JP13 Present: the play is held by its wait", !run.IsDone);
+            h.Ok(new { cmd = "scene.load", name = "script_jp13" }, "JP13: scene.load");
+            for (int i = 0; i < 60 && !run.IsDone; i++) h.App.Frame(Dt);
+            Check("JP13: the play ended unavailable (the app or its scene ended during the play)",
+                run.IsDone && run.Result.Error?.Code == BridgeCodes.Unavailable && run.Result.Error.Message.Contains("ended during the play"), run.IsDone ? run.Result.Error?.ToString() ?? "ok" : "not done");
+            var model = h.Session.Model;
+            Check("JP13: the loaded scene has no Timeline and no script", model.Timeline == null && (model.Scripts == null || model.Scripts.Count == 0),
+                "timeline " + (model.Timeline != null) + ", scripts " + (model.Scripts?.Count ?? 0));
+            var sp = h.Rt.GetPart<ScriptPlayback>();
+            Check("JP13: no lastPlay, no last script, no play in progress", sp.LastPlay == null && sp.LastScriptId == null && sp.Running == null, "lastScript " + sp.LastScriptId);
+        }
+        finally { f.Dispose(); }
+
+        // a set-up step that is itself scene.new: the play ends right after it
+        f = NewSFix(0x69ad0002UL, item: false);
+        try
+        {
+            var h = f.H;
+            var s = NewScript("renews", CharaRole("a", "female"), CharaRole("b", "male"));
+            s.Cast["a"] = f.A;
+            s.Cast["b"] = f.B;
+            s.Setup.Add(J("{\"cmd\":\"scene.new\"}"));
+            s.Setup.Add(J("{\"cmd\":\"obj.transform\",\"key\":\"$a\",\"rot\":[0,20,0]}"));
+            s.Timeline = ScriptTimeline(2f, true, Track("pos", "$a", TimelineKey.OfVector(0f, new Vec3(1, 0, 0))));
+            AddScripts(h, s);
+            var r = PlayScript(h, s.Id, null, out var refusal);
+            Check("JP13: a set-up step scene.new ends the play with unavailable after it (1 step sent)",
+                refusal == null && r != null && r.Error?.Code == BridgeCodes.Unavailable && r.SetupSent == 1, refusal?.ToString() ?? r?.Error?.ToString() + ", sent " + r?.SetupSent);
+            Check("JP13: the new scene has no Timeline", h.Session.Model.Timeline == null);
+            var sp = h.Rt.GetPart<ScriptPlayback>();
+            Check("JP13: no lastPlay after the step's scene.new", sp.LastPlay == null && sp.LastScriptId == null && sp.Running == null);
+        }
+        finally { f.Dispose(); }
+    }
+
+    // ------------------------------------------------------------ JP11 (a stop during a play's set-up wait)
+
+    static void JP11()
+    {
+        var f = NewSFix(0x69ab0011UL, item: false);
+        try
+        {
+            var h = f.H;
+            var s = NewScript("stopped", CharaRole("a", "female"), CharaRole("b", "male"));
+            s.Cast["a"] = f.A;
+            s.Cast["b"] = f.B;
+            s.Setup.Add(J("{\"cmd\":\"obj.transform\",\"key\":\"$a\",\"rot\":[0,10,0]}"));
+            s.Setup.Add(J("{\"wait\":5}"));
+            s.Setup.Add(J("{\"cmd\":\"obj.transform\",\"key\":\"$a\",\"rot\":[0,20,0]}"));
+            s.Timeline = ScriptTimeline(2f, true, Track("pos", "$a", TimelineKey.OfVector(0f, new Vec3(1, 0, 0))));
+            AddScripts(h, s);
+            var run = ScriptPlayer.Play(h.App, s.Id, new ScriptPlayOptions());
+            h.Frames(3);
+            Check("JP11 Present: the play is held by its wait", !run.IsDone);
+            var stop = ScriptPlayer.Stop(h.App, false);
+            Check("JP11: the stop answers", stop != null && stop.State != null, stop?.State);
+            for (int i = 0; i < 60 && !run.IsDone; i++) h.App.Frame(Dt);
+            var err = run.Result.Error;
+            string phase = err?.Detail?.Extra != null && err.Detail.Extra.TryGetValue("phase", out var ph) ? ph as string : null;
+            Check("JP11: the play ended unavailable, detail {phase: setup}, marked stopped",
+                run.IsDone && err?.Code == BridgeCodes.Unavailable && phase == ScriptPlayResult.PhaseSetup && err.Detail.Phase == ScriptPlayResult.PhaseSetup && run.Result.Stopped,
+                run.IsDone ? (err?.ToString() ?? "ok") + ", phase " + phase : "not done");
+            float rotY = f.Model.Find(f.A).Doc.Transform.Rot.Y;
+            Check("JP11: the step before the wait was sent, the step after it was not (rot y 10)", rotY == 10f && run.Result.SetupSent == 1, "rot y " + rotY + ", sent " + run.Result.SetupSent);
+            Check("JP11: the Timeline was not loaded", f.Model.Timeline == null && !run.Result.Order.Contains(ScriptPlayResult.PhaseLoad), "timeline " + (f.Model.Timeline != null) + ", order " + string.Join(",", run.Result.Order));
+            var sp = f.Sp;
+            Check("JP11: no play in progress, the stopped play is the last one", sp.Running == null && ReferenceEquals(sp.LastPlay, run.Result), "running " + (sp.Running != null));
+            BridgeError refusal = null;
+            ScriptPlayRun again = null;
+            try { again = ScriptPlayer.Play(h.App, s.Id, new ScriptPlayOptions()); }
+            catch (BridgeException e) { refusal = e.Error; }
+            Check("JP11: a new play is accepted afterwards", refusal == null && again != null, refusal?.ToString());
+            if (again != null)
+            {
+                ScriptPlayer.Stop(h.App, false);
+                for (int i = 0; i < 60 && !again.IsDone; i++) h.App.Frame(Dt);
+            }
+        }
+        finally { f.Dispose(); }
+    }
+
+    // ------------------------------------------------------------ JP14 (steps and timed commands a script may never send)
+
+    static void JP14()
+    {
+        var f = NewSFix(0x69aa0010UL, item: false);
+        try
+        {
+            var h = f.H;
+            var s = NewScript("refused", CharaRole("a", "female"), CharaRole("b", "male"));
+            s.Cast["a"] = f.A;
+            s.Cast["b"] = f.B;
+            s.Prepare.Add(J("{\"cmd\":\"obj.transform\",\"key\":\"$a\",\"rot\":[0,10,0]}"));
+            s.Setup.Add(J("{\"cmd\":\"obj.transform\",\"key\":\"$a\",\"rot\":[0,20,0]}"));
+            s.Timeline = ScriptTimeline(2f, true, Track("pos", "$a", TimelineKey.OfVector(0f, new Vec3(1, 0, 0))));
+            s.Timeline.Events.Add(Event(0.05f, "{\"cmd\":\"obj.transform\",\"key\":\"$b\",\"pos\":[5,0,1]}"));
+            AddScripts(h, s);
+            // the scene's script changed in place: it stands for a file read with "kept and never sent" (an edit would refuse new such steps)
+            var held = ScriptOf(h, s.Id);
+            held.Setup.Insert(0, J("{\"cmd\":\"script.remove\",\"script\":\"" + s.Id + "\"}"));
+            held.Setup.Add(J("{\"cmd\":\"timeline.clear\"}"));
+            held.Prepare.Add(J("{\"cmd\":\"ping\",\"id\":\"7\"}"));
+            held.Timeline.Events.Add(Event(0.1f, "{\"cmd\":\"script.stop\"}"));
+            var r = PlayOk(h, s.Id, null, "JP14");
+            if (r == null) return;
+            Check("JP14: the script is still in the scene (script.remove not sent)", ScriptOf(h, s.Id) != null);
+            Check("JP14: 3 refused steps and 1 refused timed command counted in skipped (4)", r.Skipped == 4, "skipped " + r.Skipped);
+            Check("JP14: only the allowed steps sent (set-up 1, preparation 1)", r.SetupSent == 1 && r.PrepareSent == 1, "set-up " + r.SetupSent + ", preparation " + r.PrepareSent);
+            string ws = string.Join("; ", r.Warnings);
+            Check("JP14: warnings name set-up steps 0 and 2, preparation step 1 and the timed script.stop",
+                r.Warnings.Any(w => w.Contains("set-up step 0")) && r.Warnings.Any(w => w.Contains("set-up step 2")) && r.Warnings.Any(w => w.Contains("preparation step 1")) && r.Warnings.Any(w => w.Contains("script.stop")), ws);
+            var tl = h.Session.Model.Timeline;
+            Check("JP14: the loaded Timeline holds the allowed timed command only (1 event)", tl != null && tl.Events.Count == 1, "" + tl?.Events.Count);
+            h.Frames(30);
+            Check("JP14: the Timeline keeps playing past 0.1 s (the timed script.stop never fires)", f.Tl.Player.State == TimelinePlayState.Playing, ScriptPlayer.StateName(f.Tl.Player.State));
+            string mark = ScriptOf(h, s.Id)?.Prepared;
+            Check("JP14: a refused preparation step does not withhold the mark (written over all steps)", ScriptText.IsHash16(mark), mark);
+            var r2 = PlayOk(h, s.Id, null, "JP14 second");
+            Check("JP14: a second play does not prepare again", r2 != null && !r2.Prepared && r2.PrepareSent == 0, "prepared " + r2?.Prepared + ", sent " + r2?.PrepareSent);
+        }
+        finally { f.Dispose(); }
+    }
+
+    // ------------------------------------------------------------ JP12 (script.capture after a partial play)
+
+    static void JP12()
+    {
+        var f = NewSFix(0x69aa0012UL, item: false);
+        try
+        {
+            var h = f.H;
+            var s = NewScript("partial capture", CharaRole("a", "female"), CharaRole("b", "male"));
+            s.Cast["a"] = f.A;
+            var posA = Track("pos", "$a", TimelineKey.OfVector(0f, new Vec3(1, 0, 0)));
+            var posB = Track("pos", "$b", TimelineKey.OfVector(0f, new Vec3(4, 0, 0)));
+            var dof = Track("dof", null, TimelineKey.OfDof(0f, new TimelineDof { On = true, Focus = TimelineFocus.OfNode("$a"), Size = 0.2f, Aperture = 0.5f }));
+            dof.Keys.Add(TimelineKey.OfDof(1f, new TimelineDof { On = true, Focus = TimelineFocus.OfNode("$b"), Size = 0.3f, Aperture = 0.6f }));
+            s.Timeline = ScriptTimeline(3f, true, posA, posB, dof);
+            var evA = Event(0.5f, "{\"cmd\":\"obj.transform\",\"key\":\"$a\",\"rot\":[0,5,0]}");
+            var evB = Event(0.6f, "{\"cmd\":\"obj.transform\",\"key\":\"$b\",\"rot\":[0,5,0]}");
+            s.Timeline.Events.Add(evA);
+            s.Timeline.Events.Add(evB);
+            AddScripts(h, s);
+            var stop = Event(1.5f, "{\"cmd\":\"script.stop\"}");
+            ScriptOf(h, s.Id).Timeline.Events.Add(stop);   // kept from a file: an edit would refuse it
+            var r = PlayOk(h, s.Id, new ScriptPlayOptions { Partial = true }, "JP12");
+            if (r == null) return;
+            Check("JP12 Present: the partial play left out b's track, b's dof key, b's timed command and the refused one (skipped 4)", r.Skipped == 4, "skipped " + r.Skipped);
+            var tl = h.Session.Model.Timeline.Clone();
+            tl.Tracks.Add(new TimelineTrack(JsonText.NewId(), "rot", f.A) { Keys = new List<TimelineKey> { TimelineKey.OfVector(1f, new Vec3(0, 45, 0)) } });
+            h.Rt.GetPart<TimelinePlayback>().Service.SetDocument(tl);
+            ScriptPlayer.Capture(h.App, s.Id);
+            var back = ScriptOf(h, s.Id).Timeline;
+            var bTrack = back.Tracks.FirstOrDefault(t => t.Id == posB.Id);
+            Check("JP12: b's pos track stays in the script (same id, \"$b\")", bTrack != null && bTrack.Key == "$b", string.Join(",", back.Tracks.Select(t => t.Type + ":" + t.Key)));
+            var bDof = back.Tracks.FirstOrDefault(t => t.Id == dof.Id);
+            Check("JP12: the dof track keeps both keys (focus $a at 0, $b at 1)", bDof != null && bDof.Keys.Count == 2 && bDof.Keys[0].Dof?.Focus?.Node == "$a" && bDof.Keys[1].Dof?.Focus?.Node == "$b",
+                bDof == null ? "no dof track" : string.Join(",", bDof.Keys.Select(k => k.T + ":" + k.Dof?.Focus?.Node)));
+            Check("JP12: b's timed command and the refused script.stop stay (same ids)", back.Events.Any(e => e.Id == evB.Id) && back.Events.Any(e => e.Id == stop.Id) && back.Events.Any(e => e.Id == evA.Id),
+                string.Join(",", back.Events.Select(e => e.T + ":" + ScriptSteps.CommandOf(e.Do))));
+            Check("JP12: the edit is captured (the new rot track as \"$a\")", back.Tracks.Any(t => t.Type == "rot" && t.Key == "$a"), string.Join(",", back.Tracks.Select(t => t.Type + ":" + t.Key)));
         }
         finally { f.Dispose(); }
     }

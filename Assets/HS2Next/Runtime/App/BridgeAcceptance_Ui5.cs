@@ -70,7 +70,7 @@ namespace HS2Next.App
         {
             public U4State S4;
             public UiContext Ui => S4.Ui;
-            public string F, M;
+            public string F;
             public int U1;
             public string Docs1, DocsEnd;
             public JObject Dig1, DigEnd;
@@ -335,12 +335,14 @@ namespace HS2Next.App
             {
                 string layout0 = U4Json(ui, id, paint + "layout"), rot0 = U4Json(ui, id, paint + "rotation");
                 string target = "illusion.hs2#2";
-                if (U5Ref(ui, id, paint + "layoutItem") == target) c.Info("UI5: paint 1 already has region 2; picked again (no entry expected)");
+                bool same = U5Ref(ui, id, paint + "layoutItem") == target;
+                if (same) c.Info("UI5: paint 1 already has region 2; picked again (no entry expected)");
                 int u = U4Undo(ui);
                 yield return U4ClickCell(c, s4, region, target, "the region cell «背中・うなじ» " + target);
                 for (int i = 0; i < 120 && U5Ref(ui, id, paint + "layoutItem") != target; i++) yield return c.Frames(1);
                 yield return c.Frames(3);
-                U4Entry(c, ui, u, HS2Next.UI.Core.OpLabels.ChangeItem, "the region pick");
+                if (same) U4NoEntry(c, ui, u, "the region pick");
+                else U4Entry(c, ui, u, HS2Next.UI.Core.OpLabels.ChangeItem, "the region pick");
                 c.Check(U5Ref(ui, id, paint + "layoutItem") == target && U4Json(ui, id, paint + "layout") == layout0 && U4Json(ui, id, paint + "rotation") == rot0,
                     $"body.paint[0].layoutItem = {U5Ref(ui, id, paint + "layoutItem")} ({target}); layout and rotation unchanged");
                 yield return U5RegionUv(c, ui, id, target);
@@ -540,7 +542,6 @@ namespace HS2Next.App
             if (!c.Check(c.Last != null && c.Last.Ok && !string.IsNullOrEmpty(id), "ui.action add.male {path} → a new character (HERO107)", AcceptanceCtx.Short(c.Last?.ToString()))) yield break;
             yield return U5WaitBuilt(c, ui, id);
             if (!c.Check(ui.Runtime.FindChara(id)?.State == HS2Next.Scenes.Runtime.RealizationState.Built, "the male character is built")) yield break;
-            s.M = id;
             var tab = new CharaEditTab[1];
             yield return U5OpenPage(c, s, id, "shape", tab);
             if (tab[0] == null) yield break;

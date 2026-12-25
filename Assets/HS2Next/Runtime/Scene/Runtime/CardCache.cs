@@ -48,22 +48,6 @@ namespace HS2Next.Scenes.Runtime
 
         public Entry Get(string sha256) => sha256 != null && bySha.TryGetValue(sha256, out var e) ? e : null;
 
-        /// <summary>
-        /// The parsed card of a source: from the cache, else re-read from <see cref="CardAppearanceSource.FullPath"/> (after a
-        /// release) when the file still has the same hash. Null when it cannot be had.
-        /// </summary>
-        public Card CardOf(CardAppearanceSource src)
-        {
-            if (src == null) return null;
-            var e = Get(src.Sha256);
-            if (e?.Card != null) return e.Card;
-            var bytes = BytesOf(src);
-            if (bytes == null) return null;
-            var card = Card.Load(bytes, src.FullPath);
-            Put(src.Sha256, src.FullPath, bytes, card);
-            return card;
-        }
-
         /// <summary>The card bytes of a source (cache, else the file when its hash still matches), or null.</summary>
         public byte[] BytesOf(CardAppearanceSource src)
         {

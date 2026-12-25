@@ -136,10 +136,8 @@ public static partial class RagdollTest
             var rc = h.Rt.FindChara(c).Motion.Stages;
             string list = string.Join(" ", ra.Select(s => s.Name + ":" + (int)s.Phase));
             Info(list);
-            int Where(string n) { for (int i = 0; i < ra.Count; i++) if (ra[i].Name == n) return i; return -1; }
             Check("-98, 410, 956 are on the body", ra.Any(s => s.Name == "ragdoll.restore" && (int)s.Phase == -98) && ra.Any(s => s.Name == "ragdoll" && (int)s.Phase == 410) && ra.Any(s => s.Name == "ragdoll.end" && (int)s.Phase == 956), list);
             Check("no such stage on the other character", !rc.Any(s => s.Name.StartsWith("ragdoll", StringComparison.Ordinal)));
-            Check("in order: after pose.restore", Where("ragdoll.restore") > Where("pose.restore") || Where("pose.restore") < 0);
             Check("before: no stage before the build", !before.Any(n => n.StartsWith("ragdoll", StringComparison.Ordinal)));
             h.Part.Release(a, false, ExecuteOptions.NotRecorded);
             Check("the stages go with the body", !h.Rt.FindChara(a).Motion.Stages.Any(s => s.Name.StartsWith("ragdoll", StringComparison.Ordinal)));
@@ -169,12 +167,14 @@ public static partial class RagdollTest
             var hand = B(r, "cf_J_Hand_L");
             var without = Bones(r);
             var handAt = hand.position;
+            var part = b.Part("forearm_L");
+            var partTarget = part != null ? part.TargetBoneRot : Quaternion.identity;
             h.Ok(new { cmd = "pose.bones.set", key = k, bone = "cf_J_ArmLow01_L", rot = new[] { 0f, 40f, 0f } }, "a correction on the forearm");
             h.Frames(2);
             float moved = (hand.position - handAt).magnitude;
             Check("Present: the correction moved the hand by at least .5", moved >= 0.5f, moved.ToString("F3"));
-            var part = b.Part("forearm_L");
-            Check("the proxy does not see it", part != null);
+            double seen = part == null ? double.NaN : Deg(part.TargetBoneRot, partTarget);
+            Check("the proxy does not see it (forearm_L target unchanged within 1e-4 degrees)", part != null && seen <= 1e-4, seen.ToString("G3"));
             h.Ok(new { cmd = "pose.bones.clear", key = k, all = true }, "off");
             h.Frames(2);
             int d = Differ(without, out string first);

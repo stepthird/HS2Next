@@ -162,7 +162,7 @@ namespace HS2Next.Save
         public const string BadEvent = "timeline.badEvent";
         /// <summary>Warning: a second track of one channel; kept, inactive (the first in file order is active).</summary>
         public const string DuplicateTrack = "timeline.duplicateTrack";
-        /// <summary>Warning: the excess over a limit is dropped (or a duration out of range repaired, a text shortened).</summary>
+        /// <summary>Warning: the excess over a limit is dropped (or a duration out of range repaired, a text shortened, a colour slot out of range dropped).</summary>
         public const string Limit = "timeline.limit";
     }
 
@@ -363,9 +363,6 @@ namespace HS2Next.Save
 
         // ---------- writing ----------
 
-        /// <summary>Writes the Timeline as one object (the caller names the member or finishes the document).</summary>
-        public void Write(CanonicalJsonWriter w) => WriteTo(w);
-
         internal override void WriteMembers(CanonicalJsonWriter w)
         {
             using (EnterRoleKeys(RoleKeys)) WriteKnown(w);
@@ -504,7 +501,7 @@ namespace HS2Next.Save
             if (Tracks == null) return "tracks is null";
             if (Events == null) return "events is null";
             if (Tracks.Count > TimelineLimits.MaxTracks) return "more than " + TimelineLimits.MaxTracks + " tracks";
-            if (KeyCountSafe() > TimelineLimits.MaxKeys) return "more than " + TimelineLimits.MaxKeys + " keys in all";
+            if (KeyCount > TimelineLimits.MaxKeys) return "more than " + TimelineLimits.MaxKeys + " keys in all";
             if (Events.Count > TimelineLimits.MaxEvents) return "more than " + TimelineLimits.MaxEvents + " events";
             var ids = new HashSet<string>(StringComparer.Ordinal);
             var counts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -526,7 +523,6 @@ namespace HS2Next.Save
                 if (before?.Tracks != null) foreach (var t in before.Tracks) if (t != null && t.ChannelKey == kv.Key) had++;
                 if (kv.Value > had) return "the channel has a track (" + Tracks[IndexOfChannel(kv.Key)].Describe() + ")";
             }
-            ids.Clear();
             for (int i = 0; i < Events.Count; i++)
             {
                 var e = Events[i];
@@ -540,13 +536,6 @@ namespace HS2Next.Save
                 if (mp != null) return "script: " + mp;
             }
             return null;
-        }
-
-        int KeyCountSafe()
-        {
-            int n = 0;
-            foreach (var t in Tracks) n += t?.Keys?.Count ?? 0;
-            return n;
         }
 
         /// <summary>
@@ -667,8 +656,9 @@ namespace HS2Next.Save
 
         /// <summary>
         /// The first rule this track breaks, or null: a valid id; for a known type the key node id valid or null, the label
-        /// within 256 characters, the slot 0–3 or null, keys non-null, ascending, no two at one time, with a value of the
-        /// type's form and a non-null ease. An unknown type needs its raw object.
+        /// within 256 characters, a colour track's slot 0–3 or null (the slot of another type is ignored, as for its channel),
+        /// keys non-null, ascending, no two at one time, with a value of the type's form and a non-null ease. An unknown type
+        /// needs its raw object.
         /// </summary>
         public string Problem() => Problem(false);
 
@@ -682,7 +672,7 @@ namespace HS2Next.Save
             if (Key != null && !JsonText.IsId(Key) && !(roleKeys && ScriptText.RoleOf(Key) != null))
                 return "key \"" + Key + "\" is not a node id" + (roleKeys ? " or a role" : "");
             if (Label != null && Label.Length > TimelineLimits.MaxText) return "label over " + TimelineLimits.MaxText + " characters";
-            if (Slot.HasValue && (Slot.Value < 0 || Slot.Value > 3)) return "slot " + Slot.Value + " outside 0–3";
+            if (Type == TimelineTypes.Color && Slot.HasValue && (Slot.Value < 0 || Slot.Value > 3)) return "slot " + Slot.Value + " outside 0–3";
             if (Keys == null) return "keys is null";
             var shape = Shape;
             for (int i = 0; i < Keys.Count; i++)
@@ -774,12 +764,17 @@ namespace HS2Next.Save
             Key = ReadNodeKey(r, "key", false);
             Bone = r.StrN("bone");
             Slot = r.IntN("slot");
+            if (Type == TimelineTypes.Color && Slot.HasValue && (Slot.Value < 0 || Slot.Value > 3))
+            {
+                r.Report(FindingSeverity.Warning, TimelineFindings.Limit, "slot", "slot " + Slot.Value + " outside 0–3; dropped");
+                Slot = null;
+            }
             Enabled = r.Bool("enabled", true);
             Label = r.StrN("label");
             if (Label != null && Label.Length > TimelineLimits.MaxText)
             {
                 r.Report(FindingSeverity.Warning, TimelineFindings.Limit, "label", "label of " + Label.Length + " characters shortened to " + TimelineLimits.MaxText);
-                Label = Label.Substring(0, TimelineLimits.MaxText);
+                Label = SceneScript.Cut(Label, TimelineLimits.MaxText);
             }
             var shape = Shape;
             var readers = r.ObjArray("keys");
@@ -1126,10 +1121,7 @@ namespace HS2Next.Save
 
         public TimelineFocus Clone() => new TimelineFocus { Kind = Kind, Node = Node, Bone = Bone, Offset = Offset, Point = Point, Dist = Dist, Unknown = Unknown?.Clone(), forms = 1 };
 
-        /// <summary>Why the focus is not exactly one valid form, or null.</summary>
-        public string Problem() => Problem(false);
-
-        /// <summary>As <see cref="Problem()"/>; with <paramref name="roleKeys"/> (a script's Timeline) the node may also be "$role".</summary>
+        /// <summary>Why the focus is not exactly one valid form, or null; with <paramref name="roleKeys"/> (a script's Timeline) the node may also be "$role".</summary>
         public string Problem(bool roleKeys)
         {
             if (forms > 1) return "a focus holds more than one of node, point, dist";
@@ -1211,6 +1203,11 @@ namespace HS2Next.Save
         /// <summary>Why this event may never fire (<see cref="CheckDo"/>), or null.</summary>
         public string Refusal => CheckDo(Do);
 
+        /// <summary>True for a command that replaces or edits the Timeline (timeline.build, .set, .events, .clear, timeline.track.*, timeline.key.*).</summary>
+        public static bool IsTimelineEdit(string cmd) =>
+            cmd == "timeline.build" || cmd == "timeline.set" || cmd == "timeline.events" || cmd == "timeline.clear" ||
+            (cmd != null && (cmd.StartsWith("timeline.track.", StringComparison.Ordinal) || cmd.StartsWith("timeline.key.", StringComparison.Ordinal)));
+
         /// <summary>
         /// Why a request object may not be a timed command, or null: no object, no <c>cmd</c> (a non-empty string), an
         /// <c>id</c> member, or a command that replaces or edits the Timeline (timeline.build, .set, .events, .clear,
@@ -1223,9 +1220,7 @@ namespace HS2Next.Save
             if (cmd == null || cmd.Type != JTokenType.String || ((string)cmd).Length == 0) return "the request has no cmd";
             if (request.Property("id") != null) return "the request carries an id member";
             string c = (string)cmd;
-            if (c == "timeline.build" || c == "timeline.set" || c == "timeline.events" || c == "timeline.clear" ||
-                c.StartsWith("timeline.track.", StringComparison.Ordinal) || c.StartsWith("timeline.key.", StringComparison.Ordinal))
-                return "the command " + c + " edits the Timeline";
+            if (IsTimelineEdit(c)) return "the command " + c + " edits the Timeline";
             return null;
         }
 
@@ -1236,12 +1231,20 @@ namespace HS2Next.Save
         /// The first rule the event breaks as stored data, or null: a valid id, a finite time, a request object within
         /// 64 KiB, a note within 256 characters. (Whether the request may run is <see cref="Refusal"/>.)
         /// </summary>
-        public string Problem()
+        public string Problem() => Problem(out _);
+
+        /// <summary>
+        /// <see cref="Problem()"/>, handing out the size it measured: <paramref name="doBytes"/> = <see cref="DoBytes"/>, or -1 when
+        /// it returned before measuring (the Timeline's compile uses it instead of measuring the request again).
+        /// </summary>
+        public string Problem(out int doBytes)
         {
+            doBytes = -1;
             if (!JsonText.IsId(Id)) return "no valid id";
             if (JsonText.IsNonFinite(T)) return "non-finite time";
             if (Do == null) return "no request object";
-            if (DoBytes > TimelineLimits.MaxDoBytes) return "the request is over " + TimelineLimits.MaxDoBytes + " bytes";
+            doBytes = DoBytes;
+            if (doBytes > TimelineLimits.MaxDoBytes) return "the request is over " + TimelineLimits.MaxDoBytes + " bytes";
             if (Note != null && Note.Length > TimelineLimits.MaxText) return "note over " + TimelineLimits.MaxText + " characters";
             return null;
         }
@@ -1271,7 +1274,7 @@ namespace HS2Next.Save
             if (Note != null && Note.Length > TimelineLimits.MaxText)
             {
                 r.Report(FindingSeverity.Warning, TimelineFindings.Limit, "note", "note of " + Note.Length + " characters shortened to " + TimelineLimits.MaxText);
-                Note = Note.Substring(0, TimelineLimits.MaxText);
+                Note = SceneScript.Cut(Note, TimelineLimits.MaxText);
             }
             int size = DoBytes;
             if (size > TimelineLimits.MaxDoBytes)

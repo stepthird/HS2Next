@@ -34,13 +34,6 @@ namespace HS2Next.Scenes.Runtime
                                EyesLook == null && NeckLook == null && Tears == null && Cheek == null;
     }
 
-    /// <summary>What <see cref="StudioOps.ChangeCharacter"/> keeps (U27: everything by default).</summary>
-    public sealed class KeepOptions
-    {
-        /// <summary>Keep the node's name (default true).</summary>
-        public bool Name = true;
-    }
-
     public sealed partial class StudioOps
     {
         List<TreeNode> Charas(IEnumerable<string> ids, string arg, out OpResult fail) => OfKind(ids, NodeKind.Chara, "character", arg, out fail);
@@ -382,9 +375,10 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>Several (kind, state) requests applied in order on every character (one entry "Clothes").</summary>
         public OpResult SetClothesStates(IEnumerable<string> ids, IReadOnlyList<(int kind, int state)> requests, bool next = true, ExecuteOptions o = default)
         {
+            requests = requests ?? Array.Empty<(int kind, int state)>();
             var nodes = Charas(ids, "key", out var fail);
             if (nodes == null) return fail;
-            foreach (var (k, s) in requests ?? Array.Empty<(int, int)>())
+            foreach (var (k, s) in requests)
             {
                 if (k < 0 || k >= ClothesStateSet.KindCount) return OpResult.BadArgs("states", "kinds 0–7");
                 if (s < 0 || s > 2) return OpResult.BadArgs("states." + ClothesStateSet.KindNames[k], "0–2 (on, half, off)");
@@ -580,7 +574,7 @@ namespace HS2Next.Scenes.Runtime
         /// against the new outfit's state types, the stored values kept) and name; any sex. Undo swaps the appearance back.
         /// Value = the import's findings (FindingList).
         /// </summary>
-        public OpResult ChangeCharacter(IEnumerable<string> ids, string path, KeepOptions keep = null, ExecuteOptions o = default)
+        public OpResult ChangeCharacter(IEnumerable<string> ids, string path, ExecuteOptions o = default)
         {
             var nodes = Charas(ids, "keys", out var fail);
             if (nodes == null) return fail;

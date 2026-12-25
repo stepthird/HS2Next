@@ -142,7 +142,9 @@ public static partial class UiShellTest
         float w2 = ModelFreeFov(ui);
         c.Check(Mathf.Abs(w1 - (23f - ViewFov.WheelStep)) < 1e-4f && Mathf.Abs(w2 - (23f + ViewFov.WheelStep)) < 1e-4f && Mathf.Abs(cc.Current.Distance - d0) < 1e-5f && Undos(ui) == u0,
             $"the wheel over the readout: up narrows to {Fv(w1)}, two notches down widen to {Fv(w2)} ({Fv(ViewFov.WheelStep)}° a notch), the camera does not dolly ({Fv(d0)} → {Fv(cc.Current.Distance)}), no entry");
-        c.Check(row.Slider.Value == w2 || Mathf.Abs((float)row.Slider.Value - w2) < 1e-4f || Refreshed(row, w2), $"the panel's row follows ({row.Slider.Value})");
+        var follows = new bool[1];
+        yield return PlayModeHarness.WaitUntil(() => row != null && Mathf.Abs((float)row.Slider.Value - w2) < 1e-4f, 1, follows);
+        c.Check(follows[0], $"the panel's row follows by itself (its 100 ms refresh, waited up to 1 s): {row?.Slider.Value} (want {Fv(w2)})");
         Ev(c, new { type = "pointer", target = "viewport-fov" });
         yield return Frames(3);
         var pop = vp.FovPopup;
@@ -161,6 +163,21 @@ public static partial class UiShellTest
             prow.Slider.Begin(); prow.Slider.Raise(EditPhase.Preview, 12); prow.Slider.End();
             yield return Settle(c);
             c.Check(Mathf.Abs(ModelFreeFov(ui) - 12f) < 1e-4f && fl.text == L10n.Format("viewport.fov", "12") && Undos(ui) == u0, $"the popup's slider sets 12 ({Fv(ModelFreeFov(ui))}, readout «{fl.text}»), no entry");
+            // a double click on the slider's track away from the default: the first press moves the value to the pointer, the
+            // second resets it and must not write the pointer's value back
+            var sb = prow.Slider.Slider.worldBound;
+            float px = sb.xMin + sb.width * 0.8f, py = sb.center.y;
+            Ev(c, new { type = "pointer", x = px, y = py, phase = "down", clicks = 1 });
+            Ev(c, new { type = "pointer", x = px, y = py, phase = "up", clicks = 1 });
+            float firstPress = ModelFreeFov(ui);
+            Ev(c, new { type = "pointer", x = px, y = py, phase = "down", clicks = 2 });
+            Ev(c, new { type = "pointer", x = px, y = py, phase = "up", clicks = 2 });
+            yield return Settle(c);
+            c.Check(Mathf.Abs(ModelFreeFov(ui) - ViewFov.Default) < 1e-4f && Undos(ui) == u0,
+                $"a double click on the popup's slider resets to the default, no entry ({Fv(ModelFreeFov(ui))}, want {Fv(ViewFov.Default)}; after the first press {Fv(firstPress)}; +{Undos(ui) - u0})");
+            // back to 12, so the readout's double click below starts away from the default
+            prow.Slider.Begin(); prow.Slider.Raise(EditPhase.Preview, 12); prow.Slider.End();
+            yield return Settle(c);
         }
         Ev(c, new { type = "key", key = "Escape" });
         yield return Frames(2);
@@ -293,8 +310,6 @@ public static partial class UiShellTest
         yield return Frames(2);
     }
 
-    static bool Refreshed(FovRow row, float want) { row.Refresh(); return Mathf.Abs((float)row.Slider.Value - want) < 1e-4f; }
-
     // ---------------- WR: empty-state and hint texts wrap
 
     static readonly string[] WrapClasses = { "hs-panel__empty", "hs-hint", "hs-inspector__note", "hs-browser__hint" };
@@ -351,7 +366,7 @@ public static partial class UiShellTest
         string lang0 = L10n.Language;
         string region = ui.Shell.RegionOf(CameraListPanel.PanelId) ?? LayoutRegions.Right;
         var reg = ui.Shell.Regions[region];
-        float size0 = reg.Pane.worldBound.width;
+        float size0 = ui.Shell.SizeOf(reg);
         foreach (var lang in new[] { "en", "ja", "zh-Hans" })
         {
             c.Host.SetLanguage(lang, save: false);
@@ -371,7 +386,8 @@ public static partial class UiShellTest
             if (p == null) continue;
             foreach (var w in new float?[] { null, 300f, 247f })
             {
-                if (w == 300f) ui.Shell.SetSize(reg, 300);
+                // the bottom region's size is its height: a panel there is narrowed itself
+                if (w == 300f) { if (region == LayoutRegions.Bottom) root.style.width = 300; else ui.Shell.SetSize(reg, 300); }
                 if (w == 247f) root.style.width = 247;
                 yield return Frames(4);
                 float pw = p.worldBound.width;
@@ -390,7 +406,7 @@ public static partial class UiShellTest
                     $"{lang}, panel {pw:0} px: the «{fs.LabelElement.text}» row on one line inside it (label {fs.LabelElement.worldBound.width:0}, slider {fs.Slider.worldBound.width:0}, field {fs.Field.worldBound.width:0}, ↺ {fs.ResetButton.worldBound.width:0} px)");
             }
             root.style.width = StyleKeyword.Null;
-            ui.Shell.SetSize(reg, size0);
+            if (size0 > 0) ui.Shell.SetSize(reg, size0);
             yield return Frames(3);
         }
         // every panel of the registry at 300 and 247 px, in ja (the CJK texts are the widest per character; en next)
@@ -409,10 +425,12 @@ public static partial class UiShellTest
                 if (root == null) continue;
                 string rid = ui.Shell.RegionOf(def.Id);
                 var r = rid != null && ui.Shell.Regions.TryGetValue(rid, out var rr) ? rr : null;
-                float rs0 = r?.Pane.worldBound.width ?? 0;
+                float rs0 = r != null ? ui.Shell.SizeOf(r) : 0;
+                bool bottom = rid == LayoutRegions.Bottom;
                 foreach (float w in new[] { 300f, 247f })
                 {
-                    if (r != null && w == 300f) ui.Shell.SetSize(r, 300);
+                    // the bottom region's size is its height: a panel there (or outside a region) is narrowed itself
+                    if (w == 300f) { if (bottom || r == null) root.style.width = 300; else ui.Shell.SetSize(r, 300); }
                     if (w == 247f) root.style.width = 247;
                     yield return Frames(4);
                     foreach (var l in root.Query<Label>().ToList())
@@ -428,7 +446,7 @@ public static partial class UiShellTest
                     }
                 }
                 root.style.width = StyleKeyword.Null;
-                if (r != null) ui.Shell.SetSize(r, rs0);
+                if (r != null && rs0 > 0) ui.Shell.SetSize(r, rs0);
                 yield return Frames(2);
             }
             foreach (var i in info.Distinct().Take(40)) c.Info($"WR {lang} a label wider than its box (not an empty-state or hint text): {i}");

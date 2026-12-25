@@ -27,16 +27,6 @@ namespace HS2Next.Scenes.Runtime
             }
         }
 
-        /// <summary>Icon renderers alive (all runtimes).</summary>
-        public static int Count
-        {
-            get
-            {
-                Prune();
-                return icons.Count;
-            }
-        }
-
         public static IEnumerable<Renderer> Renderers
         {
             get

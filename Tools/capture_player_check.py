@@ -16,6 +16,7 @@ capture.maxPixels raised to 33,177,600 on the command line so that the 8K case m
 The images are map / clothed-target screenshots; the check reads only their PNG headers (sizes), it never decodes them.
   python -I Tools/capture_player_check.py [--exe Builds/App/HS2Next.exe] [--out Spike/out/player/capture] [--port 17398]
          [--timeout-min 25] [--no-memory]
+The player runs with HS2NEXT_PRIVATE_OFF=1; --timeout-min bounds the wait for ready only.
 Report <out>/capture_player_report.txt ("SUMMARY: N PASS, M FAIL"), stats <out>/capture_player_stats.json; exit 0 pass,
 1 fail, 2 setup error.
 """
@@ -26,6 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 from hs2n_bridge import Bridge  # noqa: E402
+from player_checks import port_listeners  # noqa: E402
 
 CREATE_NO_WINDOW = 0x08000000
 STAMP = re.compile(r"^\d{17}\.png$")
@@ -92,7 +94,8 @@ def main():
     ap.add_argument("--exe", default=os.path.join(REPO, "Builds", "App", "HS2Next.exe"))
     ap.add_argument("--out", default=os.path.join(REPO, "Spike", "out", "player", "capture"))
     ap.add_argument("--port", type=int, default=17398)
-    ap.add_argument("--timeout-min", type=float, default=25)
+    ap.add_argument("--timeout-min", type=float, default=25,
+                    help="minutes to wait for the player's ping.appReady (the rest of the run is bound by each request's timeout)")
     ap.add_argument("--no-memory", action="store_true", help="skip R-M1 (the large renders)")
     a = ap.parse_args()
     a.exe, a.out = os.path.abspath(a.exe), os.path.abspath(a.out)
@@ -120,15 +123,24 @@ def main():
     lines.append("capture_player_check %s; player %s" % (time.strftime("%Y-%m-%d %H:%M"), a.exe))
     if not os.path.isfile(a.exe):
         lines.append("setup: no player " + a.exe); return finish(2)
+    busy = port_listeners(a.port)
+    if busy:
+        lines.append("setup: port %d is already in use (PID %s)" % (a.port, ", ".join(map(str, sorted(busy))))); return finish(2)
     settings = os.path.join(REPO, "Config", "settings.local.json")
     try:
-        hs2_root = json.load(open(settings, encoding="utf-8")).get("content", {}).get("hs2Root")
+        with open(settings, encoding="utf-8-sig") as f:
+            hs2_root = json.load(f).get("hs2Root")
     except Exception:
         hs2_root = None
-    hs2_cap = os.path.join(hs2_root, "UserData", "cap") if hs2_root else None
+    hs2_cap = os.path.join(os.path.abspath(os.path.join(REPO, hs2_root)), "UserData", "cap") if hs2_root else None
     hs2_cap0 = sorted(os.listdir(hs2_cap)) if hs2_cap and os.path.isdir(hs2_cap) else None
+    if hs2_cap0 is None:
+        info("HS2's UserData/cap check skipped: %s" % ("no hs2Root in Config/settings.local.json" if not hs2_root else "no folder " + hs2_cap))
     ud, bo, logf = os.path.join(a.out, "userdata"), os.path.join(a.out, "bridge_out"), os.path.join(a.out, "player.log")
     cap = os.path.join(ud, "cap")
+    ep = os.path.join(ud, "Bridge", "endpoint.json")   # deleted before the launch: after ready it must name the started player
+    if os.path.isfile(ep):
+        os.remove(ep)
     if os.path.isdir(cap):
         for f in os.listdir(cap):
             try: os.remove(os.path.join(cap, f))
@@ -141,7 +153,7 @@ def main():
     si.wShowWindow = 7   # SW_SHOWMINNOACTIVE
     t0 = time.time()
     proc = subprocess.Popen(args, cwd=os.path.dirname(a.exe), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            creationflags=CREATE_NO_WINDOW, startupinfo=si)
+                            creationflags=CREATE_NO_WINDOW, startupinfo=si, env=dict(os.environ, HS2NEXT_PRIVATE_OFF="1"))
     stats["pid"] = proc.pid
     info("player pid %d (windowed 1600 x 900, minimised)" % proc.pid)
     br = Bridge(url="http://127.0.0.1:%d/" % a.port, retries=2)
@@ -158,6 +170,16 @@ def main():
             if time.time() > deadline:
                 lines.append("setup: not ready"); return finish(2)
             time.sleep(0.5)
+        pid_seen = None
+        for _ in range(20):
+            try:
+                with open(ep, encoding="utf-8") as f:
+                    pid_seen = json.load(f).get("pid")
+                break
+            except (OSError, ValueError):
+                time.sleep(0.25)
+        if pid_seen != proc.pid:
+            lines.append("setup: endpoint.json names PID %s, the started player is PID %s" % (pid_seen, proc.pid)); return finish(2)
         info("ready %.1f s after the start" % (time.time() - t0))
         ui = br.call({"cmd": "ui.state"}, check=False)
         add(ui.get("ok") is True, "the Studio UI runs (ui.state)", "" if ui.get("ok") else json.dumps(ui)[:200])

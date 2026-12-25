@@ -28,7 +28,7 @@
 //      ran; the by-name number is reported beside it); lightmapped slots count on a lightmap path or an unlit replacement;
 //   M6 the Unreal heuristic (ShaderMap.UnrealInputs) on the junk-yard pack: after ApplyUrp every Unreal material that has a
 //      colour texture (a *_D / *_BaseColor / ... texture) draws it as _BaseMap; the normal map as _BumpMap;
-//   M7 the lightmap routing of package L (LightmapPaths.M7, called by reflection; reported as pending until it exists);
+//   M7 the lightmap routing of package L (LightmapPaths.M7, called directly);
 //   M8 the 5.2 routes per bundle copy: every copy of a 5.2 entry's original in mod_shader_props.json (its property names on an
 //      in-memory stand-in shader) resolves through ShaderMap.TryResolve; the main copy must take the entry's target, the
 //      route of every other copy is reported (a copy without the router's inputs keeps the fallback);
@@ -39,6 +39,8 @@
 //   M10 the compatible names: every shader under Assets/HS2Next/Shaders named HS2Next/Compatible/… is in exactly one family of
 //      ShaderMap.CompatibleFamilies and a replacement target; every family has at least one; no plain HS2Next/ name
 //      belongs to a family.
+//   M11 the URP/Lit fallback keeps only the keywords the player's Lit variants hold (ShaderMap.FallbackKeywords), after
+//      ShaderMap.ApplyFallback and after BakeMaterials.Build of a stored URP/Lit material.
 // Graphics part:
 //   M5 probe regressions: every Tests/FitCases/*_fit.txt with a manifest line
 //        # fit: shader="<original>" repl="<replacement>" item="<bundle:prefab or id:N>" [material="<name>"] rms=<max> [origFind]
@@ -113,6 +115,7 @@ public static class ModShaderTest
             Step("M8", () => M8(entries));
             Step("M9", M9);
             Step("M10", M10);
+            Step("M11", M11);
             if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null) Step("M5", M5);
             else if (Want("M5")) Info("no graphics device: M5 skipped");
         }
@@ -258,8 +261,10 @@ public static class ModShaderTest
             for (int i = 0; i < s.GetPropertyCount(); i++)
                 // a hidden placeholder of the family's shared constant buffer (described "Unused (shared buffer)") is no input, nor is
                 // the per-material fog-mode stamp of the transparent shaders (set from the original's fog variants when a material is
-                // switched, never read from a card or bundle)
-                if (!names.Contains(s.GetPropertyName(i)) && s.GetPropertyDescription(i) != "Unused (shared buffer)" && s.GetPropertyName(i) != "_HS2FogModes")
+                // switched, never read from a card or bundle), nor are the tear look's hidden properties (Phase 7.3a; set by the cloth
+                // runtime, never read from a card or bundle)
+                if (!names.Contains(s.GetPropertyName(i)) && s.GetPropertyDescription(i) != "Unused (shared buffer)" && s.GetPropertyName(i) != "_HS2FogModes"
+                    && !HS2Next.TearLookNames.IsProperty(s.GetPropertyName(i)))
                     diffs.Add(s.GetPropertyName(i) + " extra");
         }
         return diffs;
@@ -297,7 +302,7 @@ public static class ModShaderTest
         var diffs = CompareProps(shared, s, false).Where(d => !d.Contains(" default ")).ToList();
         var defaults = CompareProps(shared, s, false).Where(d => d.Contains(" default ")).ToList();
         var names = new HashSet<string>(orig.Select(p => p.Name), StringComparer.Ordinal);
-        var own = Enumerable.Range(0, s.GetPropertyCount()).Select(s.GetPropertyName).Where(n => !names.Contains(n)).ToList();
+        var own = Enumerable.Range(0, s.GetPropertyCount()).Select(s.GetPropertyName).Where(n => !names.Contains(n) && !HS2Next.TearLookNames.IsProperty(n)).ToList();
         Check($"{e.Orig} -> {e.Target} (5.2 {e.Block} router): the {shared.Count} inputs both declare agree in type and flags",
             shared.Count > 0 && diffs.Count == 0, $"{diffs.Count} differences: " + string.Join("; ", diffs.Take(10)));
         Info($"{e.Orig}: not drawn by the router ({orig.Count - shared.Count}): {string.Join(", ", orig.Where(p => s.FindPropertyIndex(p.Name) < 0).Select(p => p.Name).Take(40))}");
@@ -497,7 +502,8 @@ public static class ModShaderTest
             var union = new HashSet<string>(sl.SelectMany(c => c.Names), StringComparer.Ordinal);
             var extra = new List<string>();
             for (int i = 0; i < s.GetPropertyCount(); i++)
-                if (!union.Contains(s.GetPropertyName(i)) && s.GetPropertyName(i) != "_HS2FogModes") extra.Add(s.GetPropertyName(i) + " extra (in no served copy)");   // the fog-mode stamp: no input
+                if (!union.Contains(s.GetPropertyName(i)) && s.GetPropertyName(i) != "_HS2FogModes" && !HS2Next.TearLookNames.IsProperty(s.GetPropertyName(i)))
+                    extra.Add(s.GetPropertyName(i) + " extra (in no served copy)");   // the fog-mode stamp and the tear look's hidden properties (7.3a): no inputs
             if (partial && extra.Count > 0)
                 Info($"{target}: {extra.Count} properties in no served copy of this tree (the copy that declares them is named by a case that is not distributed): " +
                     string.Join(", ", extra.Select(x => x.Split(' ')[0])));
@@ -708,7 +714,7 @@ public static class ModShaderTest
             }
             Info($"{mats} Unreal materials in {gos.Count} items: {withColour} with a colour texture, {withNormal} with a normal map");
             Check($"every Unreal material with a colour texture draws it ({colourOk} of {withColour})", withColour > 0 && colourOk == withColour, string.Join("; ", bad.Take(6)));
-            Check($"every Unreal material with a normal map gets it as _BumpMap ({normalOk} of {withNormal})", normalOk == withNormal);
+            Check($"every Unreal material with a normal map gets it as _BumpMap ({normalOk} of {withNormal})", withNormal > 0 && normalOk == withNormal);
         }
         finally
         {
@@ -722,10 +728,7 @@ public static class ModShaderTest
     static void M7()
     {
         Section("M7 lightmap routing (package L: LightmapPaths.M7)");
-        var t = Type.GetType("LightmapPaths");
-        var mi = t?.GetMethod("M7", BindingFlags.Public | BindingFlags.Static);
-        if (mi == null) { Info("pending: LightmapPaths.M7(Action<string, bool, string> check, Action<string> info) not in the project yet"); return; }
-        mi.Invoke(null, new object[] { (Action<string, bool, string>)Check, (Action<string>)Info });
+        LightmapPaths.M7(Check, Info);
     }
 
     // ------------------------------------------------------------------ M8 the 5.2 routes per bundle copy (ST3)
@@ -848,6 +851,45 @@ public static class ModShaderTest
             && ShaderMap.CompatibleFamiliesOf(ShaderMap.CompatiblePrefix + n.Substring("HS2Next/".Length)).Count > 0).ToList();
         Check("no shader with a plain HS2Next/ name belongs to a family", plain.Count == 0, string.Join(", ", plain));
         Info("families: " + string.Join(", ", families.Select(kv => $"{kv.Key} {kv.Value}")));
+    }
+
+    // ------------------------------------------------------------------ M11 the keywords of the URP/Lit fallback
+
+    /// <summary>
+    /// M11: the URP/Lit fallback keeps only the keywords the player's Lit variants hold (ShaderMap.FallbackKeywords): a Standard
+    /// material with _EMISSION, _ALPHAPREMULTIPLY_ON, _PARALLAXMAP and _NORMALMAP keeps _NORMALMAP and _EMISSION (and the
+    /// _ALPHATEST_ON the fallback sets) after ShaderMap.ApplyFallback; BakeMaterials.Build of a stored URP/Lit material with
+    /// _PARALLAXMAP and _NORMALMAP keeps only _NORMALMAP.
+    /// </summary>
+    static void M11()
+    {
+        Section("M11 the keywords of the URP/Lit fallback (ShaderMap.FallbackKeywords)");
+        var std = Shader.Find("Standard");
+        Material m = null, b = null;
+        try
+        {
+            if (!std) { Check("the Standard shader is found", false); return; }
+            m = new Material(std) { name = "m11 standard" };
+            foreach (var k in new[] { "_EMISSION", "_ALPHAPREMULTIPLY_ON", "_PARALLAXMAP", "_NORMALMAP" }) m.EnableKeyword(k);
+            ShaderMap.ApplyFallback(m);
+            var kw = m.shaderKeywords ?? Array.Empty<string>();
+            Check("ApplyFallback of a Standard material: URP/Lit with only the fallback keywords (_NORMALMAP and _EMISSION kept, _ALPHAPREMULTIPLY_ON and _PARALLAXMAP dropped)",
+                m.shader && m.shader.name == "Universal Render Pipeline/Lit" && kw.All(k => ShaderMap.FallbackKeywords.Contains(k))
+                && kw.Contains("_NORMALMAP") && kw.Contains("_EMISSION"), string.Join(" ", kw));
+            var d = new HS2Next.Scenes.Bake.BakeData.MatData
+            {
+                Name = "m11 bake", Shader = HS2Next.Scenes.Bake.BakeMaterials.FallbackShader, Queue = 2000, Keywords = new[] { "_PARALLAXMAP", "_NORMALMAP" },
+            };
+            b = HS2Next.Scenes.Bake.BakeMaterials.Build(d, Array.Empty<Texture>(), null, null);
+            var bk = b ? b.shaderKeywords ?? Array.Empty<string>() : Array.Empty<string>();
+            Check("BakeMaterials.Build of a stored URP/Lit material keeps only the fallback keywords (_NORMALMAP)",
+                b && bk.Length == 1 && bk[0] == "_NORMALMAP", string.Join(" ", bk));
+        }
+        finally
+        {
+            if (m) Object.DestroyImmediate(m);
+            if (b) Object.DestroyImmediate(b);
+        }
     }
 
     // ------------------------------------------------------------------ M5 probe regressions (graphics)

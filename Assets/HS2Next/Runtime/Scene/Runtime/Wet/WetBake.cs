@@ -68,6 +68,7 @@ namespace HS2Next.Scenes.Runtime
         public static void Free(RenderTexture map)
         {
             if (!map) return;
+            if (RenderTexture.active == map) RenderTexture.active = null;
             map.Release();
             if (Application.isPlaying) Object.Destroy(map); else Object.DestroyImmediate(map);
         }

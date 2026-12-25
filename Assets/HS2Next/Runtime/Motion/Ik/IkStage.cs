@@ -58,6 +58,9 @@ namespace HS2Next.Motion.Ik
         /// the capture source while IK runs). Valid when <see cref="HasLastInput"/>.</summary>
         public readonly IkTargetValue[] LastInput = new IkTargetValue[IkGroupInfo.TargetCount];
         public bool HasLastInput { get; private set; }
+        /// <summary>A step read <see cref="LastInput"/> since the stage last released (disabled, suspended, nothing applied):
+        /// only then is it the input pose of the running stage.</summary>
+        public bool LastInputCurrent { get; private set; }
         /// <summary>The scene layer's per-character state (IkCharacter), for lookups through CharaMotion.Get&lt;IkStage&gt;().</summary>
         public object Owner;
 
@@ -137,7 +140,9 @@ namespace HS2Next.Motion.Ik
 
         // latch (slots of IkBones): inputs read and values written last step
         readonly Quaternion[] inRot = new Quaternion[IkBones.SlotCount], outRot = new Quaternion[IkBones.SlotCount];
-        readonly bool[] ownedPrev = new bool[IkBones.SlotCount], ownedNow = new bool[IkBones.SlotCount], restored = new bool[IkBones.SlotCount];
+        readonly bool[] ownedPrev = new bool[IkBones.SlotCount], ownedNow = new bool[IkBones.SlotCount];
+        // per slot: the last step found the bone as it had left it (the tests count lost latches from it)
+        readonly bool[] restored = new bool[IkBones.SlotCount];
         readonly bool[] run = new bool[IkGroupInfo.Count];
         Vector3 inPos, outPos;
         bool posHeld;
@@ -176,13 +181,15 @@ namespace HS2Next.Motion.Ik
             // input pose: capture source and snapshots of missing targets of the groups that run
             Bones.ReadTargets(LastInput);
             HasLastInput = true;
+            LastInputCurrent = true;
             for (int g = 0; g < IkGroupInfo.Count; g++)
             {
                 run[g] = IsApplied((IkGroup)g);
                 if (!run[g]) continue;
-                foreach (var t in IkGroupInfo.TargetsOf((IkGroup)g))
+                var tl = IkGroupInfo.TargetsOf((IkGroup)g);
+                for (int k = 0; k < tl.Count; k++)
                 {
-                    int i = (int)t;
+                    int i = (int)tl[k];
                     if (!Targets[i].Has && LastInput[i].Has) { Targets[i] = LastInput[i]; Targets[i].Snapshot = true; }
                     if (!Targets[i].Has) run[g] = false;
                 }
@@ -259,6 +266,7 @@ namespace HS2Next.Motion.Ik
                 if (posHeld && hips && Same(hips.localPosition, outPos)) hips.localPosition = inPos;
             }
             posHeld = false;
+            LastInputCurrent = false;
             Owned.Clear();
             LastSolve.Valid = false;
             if (fk != null) fk.Owned.Clear();

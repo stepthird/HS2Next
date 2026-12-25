@@ -6,9 +6,7 @@
 // realization's IAccessoryInfo by build slot, the prefab's IPartDefaults.TryAccessoryFacts) and the accessory switches; 4.6
 // the head names of the partial character load (IHeadNames, HeadNames with the vanilla names and the face / body rule).
 using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.Globalization;
 using HS2Next.Content;
 using HS2Next.Save;
 
@@ -24,8 +22,9 @@ namespace HS2Next.Scenes
         bool TryClothesColors(int category, string itemRef, out ClothesColor[] colors);
         /// <summary>The four colour sets an accessory item starts with (slots 0–2 and 3 = the alpha renderers).</summary>
         bool TryAccessoryColors(int category, string itemRef, out AccessoryColor[] colors);
-        /// <summary>The four decoration colours of a hair item (`acsDefColor`).</summary>
-        bool TryHairAccessoryColors(int category, string itemRef, out Color4[] colors);
+        /// <summary>The four decoration colours of a hair item (`acsDefColor`); the prefab is the row's MainAB / MainData,
+        /// MainData02 for males when set (<paramref name="sex"/> 0 male, 1 female; as the build and <see cref="TryHairBundles"/>).</summary>
+        bool TryHairAccessoryColors(int category, string itemRef, int sex, out Color4[] colors);
         /// <summary>
         /// The bundles of a hair item's prefab (`CmpHair.boneInfo` in order, one entry per
         /// boneInfo with or without a correction transform): limits, base pose and the default rates. The prefab is the row's
@@ -37,9 +36,10 @@ namespace HS2Next.Scenes
         /// The facts of a clothes row's prefab without a realization (the gates of a row that is not worn, the bridge, plain
         /// Mono fixtures): its CmpClothes flags, option parts, groups (renderers and material slots; no texture sizes and no
         /// creators), the defaults of the three colour sets as document values (as <see cref="TryClothesColors"/>) and the row's
-        /// `Coordinate`, `NotBra` and `StateType` columns. The prefab is the row's MainAB / MainData, MainData02 for the male
-        /// lists (1xx) when set, as the build loads it (<paramref name="sex"/> 0 male, 1 female). False when the row, its prefab
-        /// or its CmpClothes is unknown (the none rows' p_dummy).
+        /// `Coordinate`, `NotBra` and `StateType` columns. The prefab is the row's MainAB / MainData, MainData02 for a male
+        /// whenever set (any list), as the build loads it (EditContext.DataKey; <paramref name="sex"/> 0 male, 1 female). False
+        /// when the row, its prefab or its CmpClothes is unknown (the none rows' p_dummy). Reserved: no gate or command reads it yet (the clothes gates
+        /// read IClothesInfo.TryKind and fall back to ClothesKindFacts.None()).
         /// </summary>
         bool TryClothesFacts(int category, string itemRef, int sex, out ClothesKindFacts facts);
         /// <summary>
@@ -448,8 +448,6 @@ namespace HS2Next.Scenes
 
         /// <summary>The skin overlay targets of the face group (KSOX texture types of the face, the eyes, the eyebrows and the
         /// eyeline); every other target, an unknown one included, is of the body.</summary>
-        public static IReadOnlyCollection<string> FaceOverlayTargets => faceTargets;
-
         static readonly HashSet<string> faceTargets = new HashSet<string>(StringComparer.Ordinal)
         {
             "FaceOver", "FaceUnder", "FaceDetailOver", "FaceDetailUnder", "EyeUnderL", "EyeUnderR", "EyeOverL", "EyeOverR",

@@ -281,9 +281,10 @@ public static class MaterialLeakProbe
                 }
             }
         }
-        finally { HS2Next.Chara.CharaAssembler.OwnAllMaterials = true; HS2Next.MaterialCopies.KeepSerializedKeywords = true; }
-        gd.UnloadAll();
-        File.WriteAllText(Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "import", "material_keywords_probe.txt"), rep.ToString());
+        finally { HS2Next.Chara.CharaAssembler.OwnAllMaterials = true; HS2Next.MaterialCopies.KeepSerializedKeywords = true; gd.UnloadAll(); }
+        string outFile = Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "import", "material_keywords_probe.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(outFile));
+        File.WriteAllText(outFile, rep.ToString());
         Debug.Log("MATERIAL KEYWORDS PROBE DONE");
     }
 
@@ -348,6 +349,7 @@ public static class MaterialLeakProbe
         }
         gd.UnloadAll();
         string outFile = Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "import", "material_trigger_probe.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(outFile));
         File.WriteAllText(outFile, rep.ToString());
         Debug.Log("MATERIAL TRIGGER PROBE DONE");
     }

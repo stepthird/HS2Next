@@ -11,6 +11,8 @@
 //                   plugin's slots as overrides).
 //   plugin.enable   (Phase 6.1) enables a disabled, faulted or failed plugin while the app runs (PluginHost.Enable),
 //                   optionally removing it from plugins.disabled. A DLL that changed on disk loads after a restart.
+//                   With persist, a settings file that cannot be updated leaves persisted false with a warning; the
+//                   toggle stands.
 // The settings file is written atomically through the settings file code; nothing else is written.
 using System;
 using System.Collections.Generic;
@@ -43,7 +45,7 @@ namespace HS2Next.App.Plugins
                 .Return("enabled", ArgTypes.Bool, "plugins load in this run")
                 .Return("source", ArgTypes.String, "what decided the folder and the switch: settings, -pluginsDir, -noPlugins or env")
                 .Return("plugins", ArgTypes.ArrayOf(ArgTypes.Object), "every candidate: guid, name, version, apiVersion, dir, state, reason, assemblies, entryType, " +
-                    "commands, extNamespaces, events, history, overrides, hooks, supplies, ui, faults, lastError, enableError, updateMs, loadMs, unknown")
+                    "commands, extNamespaces, events, history, overrides, hooks, supplies, ui, itemGroups, clothColliders, faults, lastError, enableError, updateMs, loadMs, unknown")
                 .Return("diagnostics", ArgTypes.Object, "with diagnostics: managedBytes, gameObjects, materials, meshes, textures, renderTextures", always: false),
                 c =>
                 {
@@ -102,7 +104,15 @@ namespace HS2Next.App.Plugins
             // persist records the choice even when an enable fails (the plugin then loads at the next start)
             bool persisted = false;
             if (persist && (res.Ok || (enable && res.Error.Code == BridgeCodes.Unavailable)))
-                persisted = Persist(c, res.Guid ?? guid, disabled: !enable);
+            {
+                // the toggle has already happened: a settings file that cannot be updated is a warning, not the reply's error
+                try { persisted = Persist(c, res.Guid ?? guid, disabled: !enable); }
+                catch (BridgeException ex) when (ex.Code == BridgeCodes.IoDenied)
+                {
+                    persisted = false;
+                    c.Warn("plugins.disabled in the settings file was not updated: " + ex.Message);
+                }
+            }
             if (!res.Ok)
             {
                 if (persisted) c.Warn("plugins.disabled updated in the settings file: " + (enable ? "it loads at the next start" : "it stays disabled at the next start"));

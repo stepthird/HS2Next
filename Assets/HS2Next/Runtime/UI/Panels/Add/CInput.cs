@@ -1,6 +1,8 @@
 // Package C's access to the shell (package A): popup menus, chord texts, focus, panel activation, viewport picking and
-// the held-key state of the hs2studio click modifiers (P / O / X). One place, so the panels do not depend on the shell's
-// internals; tests can force the held keys (TestHeldKeys) because synthetic events do not reach Input.GetKey.
+// the held-key state of the hs2studio click modifiers (the chords of the key map), used by the tree's rows and by the
+// viewport. One place, so the panels do not depend on the shell's internals. Held keys are read from the shortcut router's
+// input source (scripted sources included), or from Input without a router; tests can force them (TestHeldKeys) because
+// synthetic events do not reach Input.GetKey.
 using System;
 using System.Collections.Generic;
 using HS2Next.UI.Core;
@@ -12,39 +14,54 @@ namespace HS2Next.UI.Panels
 {
     public static class CInput
     {
-        /// <summary>Tests: key names treated as held (null = ask Input).</summary>
+        /// <summary>Tests: key names treated as held (null = ask the input source).</summary>
         public static HashSet<string> TestHeldKeys;
 
-        static bool KeyDown(string key)
+        static bool KeyDown(UiContext ctx, string key)
         {
             if (TestHeldKeys != null) return TestHeldKeys.Contains(key);
             if (!Enum.TryParse(key, out KeyCode kc)) return false;
-            try { return UnityEngine.Input.GetKey(kc); } catch (Exception) { return false; }
+            try
+            {
+                var source = ctx?.Host?.Router?.Source;
+                return source != null ? source.GetKey(kc) : UnityEngine.Input.GetKey(kc);
+            }
+            catch (Exception) { return false; }
         }
 
-        static KeyMods HeldMods()
+        static KeyMods HeldMods(UiContext ctx)
         {
             var m = KeyMods.None;
-            if (KeyDown("LeftControl") || KeyDown("RightControl")) m |= KeyMods.Ctrl;
-            if (KeyDown("LeftShift") || KeyDown("RightShift")) m |= KeyMods.Shift;
-            if (KeyDown("LeftAlt") || KeyDown("RightAlt")) m |= KeyMods.Alt;
+            if (KeyDown(ctx, "LeftControl") || KeyDown(ctx, "RightControl")) m |= KeyMods.Ctrl;
+            if (KeyDown(ctx, "LeftShift") || KeyDown(ctx, "RightShift")) m |= KeyMods.Shift;
+            if (KeyDown(ctx, "LeftAlt") || KeyDown(ctx, "RightAlt")) m |= KeyMods.Alt;
             return m;
         }
 
-        /// <summary>True when a chord of the Modifier action <paramref name="actionId"/> is held now (exact modifiers).</summary>
-        public static bool ModifierHeld(UiContext ctx, string actionId)
+        /// <summary>True when a chord of the Modifier action <paramref name="actionId"/> is held now (exact modifiers:
+        /// <paramref name="mods"/>, or the modifier keys held now when null).</summary>
+        public static bool ModifierHeld(UiContext ctx, string actionId, KeyMods? mods = null)
         {
             var map = ctx.Keys?.Map;
             if (map == null) return false;
-            var mods = HeldMods();
+            var m = mods ?? HeldMods(ctx);
             foreach (var c in map.ChordsOf(actionId))
             {
                 var s = c.First;
                 if (s.Key == null) continue;
-                if (s.Mods != mods) continue;
-                if (KeyNames.ModifierKeys.Contains(s.Key) || KeyDown(s.Key)) return true;
+                if (s.Mods != m) continue;
+                if (KeyNames.ModifierKeys.Contains(s.Key) || KeyDown(ctx, s.Key)) return true;
             }
             return false;
+        }
+
+        /// <summary>The hs2studio click modifier held now (click.parentAll / detachAll / copyTransform / parent / detach, in
+        /// that order), or null; <paramref name="mods"/> as for <see cref="ModifierHeld"/>.</summary>
+        public static string HeldClickModifier(UiContext ctx, KeyMods? mods = null)
+        {
+            foreach (var id in new[] { ActionIds.ClickParentAll, ActionIds.ClickDetachAll, ActionIds.ClickCopyTransform, ActionIds.ClickParent, ActionIds.ClickDetach })
+                if (ModifierHeld(ctx, id, mods)) return id;
+            return null;
         }
 
         public static void ShowMenu(UiContext ctx, List<MenuItem> items, Vector2 at, string name)

@@ -12,7 +12,9 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>Id of the scene node (32 lowercase hex).</summary>
         public string NodeId;
 
-        /// <summary>True when <paramref name="t"/> carries a holder (it is the root of another node's realization).</summary>
-        public static bool IsHolder(Transform t) => t != null && t.GetComponent<SceneNodeHolder>() != null;
+        /// <summary>True when <paramref name="t"/> carries a holder (it is the root of another node's realization). Asked of
+        /// many transforms by edit flushes and hierarchy walks, nearly always with the answer false: TryGetComponent answers
+        /// a miss without the placeholder object GetComponent creates for a missing component in the Editor.</summary>
+        public static bool IsHolder(Transform t) => t != null && t.TryGetComponent<SceneNodeHolder>(out _);
     }
 }

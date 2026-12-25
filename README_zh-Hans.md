@@ -1,4 +1,4 @@
-# HS2Next 1.4.0
+# HS2Next 1.5.0
 
 HS2Next 是一个使用 Honey Select 2 内容的场景与角色编辑器，基于 Unity 6 全新编写。它把 HS2 Studio 的工作和游戏本体
 的角色编辑（捏人）放在同一个窗口中：角色、物品、地图、灯光、相机、动画、FK / IK、表情、画面效果，以及脸、身体、
@@ -42,7 +42,7 @@ English: [README.md](README.md) · 日本語: [README_ja.md](README_ja.md)
 
 ## 使用发布版
 
-发布的 zip（`HS2Next-1.4.0-win64.zip`，旁边附有其 SHA-256）就是程序本身。解压到任意位置后启动 `HS2Next.exe`，无需
+发布的 zip（`HS2Next-1.5.0-win64.zip`，旁边附有其 SHA-256）就是程序本身。解压到任意位置后启动 `HS2Next.exe`，无需
 安装程序。程序没有代码签名，因此 Windows SmartScreen 可能会询问一次（点击“更多信息”，再点击“仍要运行”）。首次运行
 向导会依次询问语言、Honey Select 2 文件夹、额外的 mod 文件夹和缓存文件夹，然后建立内容索引（根据 mod 数量和磁盘，
 需要几秒到几分钟）。
@@ -78,7 +78,7 @@ HS2Next 将设置、您的场景与角色以及缓存保存在 `%USERPROFILE%\Ap
 
 ## 测试
 
-`Tools/run_tests.ps1 -Quick` 运行日常测试集（约 65 行，大多是无界面的 Unity 任务，另有一些纯 Mono 测试）；`-Full`
+`Tools/run_tests.ps1 -Quick` 运行日常测试集（大多是无界面的 Unity 任务，另有一些纯 Mono 测试；行数由 `-Quick -List` 列出）；`-Full`
 加入耗时较长的行，`-Only <id>` 选择行，`-List` 列出行。大多数行需要游戏安装；有些行要与只存在于开发机器上的记录
 比较，没有这些记录时这些行报告 WARN 而不是 FAIL。各行的内容、所需条件和报告位置见
 [Tools/README_tests.md](Tools/README_tests.md)（英文）。

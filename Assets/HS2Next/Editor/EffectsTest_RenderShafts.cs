@@ -71,7 +71,44 @@ public static partial class EffectsTest
         return (d.Average(), d[(int)(d.Count * 0.99)], d[d.Count - 1]);
     }
 
+    /// <summary>What the SS body has changed and not yet put back; the wrapper restores it when the body throws.</summary>
+    sealed class ShaftsRestore
+    {
+        public bool Done;
+        public Color? Background;
+        public Transform Root;
+        public GameObject PreviewGo;
+        public RenderTexture PreviewRt, Vrt;
+    }
+
     static IEnumerator RenderGroup_SS(Transform stage)
+    {
+        // the body restores the state at its end; when it throws, the finally restores the same state for the later groups
+        var r = new ShaftsRestore();
+        var e = ShaftsBody(stage, r);
+        try { while (e.MoveNext()) yield return e.Current; }
+        finally
+        {
+            if (!r.Done)
+            {
+                if (r.PreviewRt) { r.PreviewRt.Release(); Object.Destroy(r.PreviewRt); }
+                if (r.PreviewGo) Object.Destroy(r.PreviewGo);
+                if (r.Vrt) { r.Vrt.Release(); Object.Destroy(r.Vrt); }
+                if (r.Root) Object.Destroy(r.Root.gameObject);
+                HS2SunShaftsFeature.Override = null;
+                HS2SunShaftsFeature.DebugView = false;
+                if (Fx != null) Fx.BaseGradeOverride = null;
+                if (r.Background.HasValue)
+                {
+                    var c = r.Background.Value;
+                    RenderOptions.Apply(new Newtonsoft.Json.Linq.JObject { ["backgroundColor"] = new Newtonsoft.Json.Linq.JArray(c.r, c.g, c.b, 1f) });
+                }
+                PostProcessing(true);
+            }
+        }
+    }
+
+    static IEnumerator ShaftsBody(Transform stage, ShaftsRestore r)
     {
         Section("SS sun shafts");
         var fx = Fx;
@@ -99,9 +136,11 @@ public static partial class EffectsTest
         SetView(Vector3.zero, new Vector3(0, 180, 0), 10f);
         yield return PlayModeHarness.WaitFrames(2);
         var bgBefore = RenderOptions.BackgroundColor;
+        r.Background = bgBefore;
         void Background(Color c) { RenderOptions.Apply(new Newtonsoft.Json.Linq.JObject { ["backgroundColor"] = new Newtonsoft.Json.Linq.JArray(c.r, c.g, c.b, 1f) }); }
         Background(new Color(0.95f, 0.85f, 0.7f, 1f));
         var root = new GameObject("shafts_stage").transform; root.SetParent(stage, false);
+        r.Root = root;
         float oh = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) * 5f;
         var occMat = Unlit(Color.black); occMat.SetFloat("_Cull", 0f);
         var occ = Prim(PrimitiveType.Quad, "occluder", root, Vector3.zero, Vector3.zero, Vector3.one, occMat);
@@ -131,16 +170,19 @@ public static partial class EffectsTest
         Check($"SS1 post-processing off: no pass ({HS2SunShaftsFeature.EnqueuedCount - n0} enqueued)", HS2SunShaftsFeature.EnqueuedCount == n0);
         PostProcessing(true);
         var prevGo = new GameObject("shafts_preview_cam");
+        r.PreviewGo = prevGo;
         var prev = prevGo.AddComponent<Camera>();
         prev.CopyFrom(cam);
         prev.cameraType = CameraType.Preview;
         prev.enabled = false;
         var prt = new RenderTexture(160, 90, 24);
+        r.PreviewRt = prt;
         prev.targetTexture = prt;
         n0 = HS2SunShaftsFeature.EnqueuedCount;
         prev.Render();
         Check($"SS1 a preview camera: no pass ({HS2SunShaftsFeature.EnqueuedCount - n0} enqueued)", HS2SunShaftsFeature.EnqueuedCount == n0);
         prev.targetTexture = null; prt.Release(); Object.Destroy(prt); Object.Destroy(prevGo);
+        r.PreviewRt = null; r.PreviewGo = null;
         n0 = HS2SunShaftsFeature.EnqueuedCount;
         CaptureAa(RW, RH, ViewCapture.None);
         Check($"SS1 block on, capture with post-processing: the pass runs ({HS2SunShaftsFeature.EnqueuedCount - n0} enqueued)", HS2SunShaftsFeature.EnqueuedCount > n0);
@@ -212,12 +254,12 @@ public static partial class EffectsTest
         HS2SunShaftsFeature.Override = new HS2SunShaftsFeature.Input { Enabled = false };
         for (int k = 0; k < 3; k++) tOff.Add(CaptureAa(2560, 1440, ViewCapture.Smaa).Ms);
         Info($"SS3 cost (rough): 2560 x 1440 capture (2 renders + readback) with shafts {F(tOn.Min())} ms, without {F(tOff.Min())} ms -> about {F((tOn.Min() - tOff.Min()) / 2)} ms per frame");
-        Check("SS3 cost measured", tOn.Count == 3 && tOff.Count == 3);
 
         // ---------------- SS4 capture parity (moderate light so nothing clips)
         var par = ShaftInput(1f);
         par.Colour = new Color(0.5f, 0.5f, 0.5f, 1f);
         var vrt = new RenderTexture(RW, RH, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+        r.Vrt = vrt;
         Shot ViewShot()
         {
             View.ApplySetup();
@@ -263,12 +305,14 @@ public static partial class EffectsTest
         Check($"SS4 view = capture at 1x: the shaft delta differs by mean {F(vsum / n)}, max {vmax} / 255", dsum / n > 2 && vsum / n <= 0.5 && vmax <= 2);
         Check($"SS4 2x capture reduced 2 x 2 = 1x: the shaft delta differs by mean {F(dsum2 / n)}, max {F(d2max)} / 255", dsum2 / n <= 1.5);
         vrt.Release(); Object.Destroy(vrt);
+        r.Vrt = null;
 
         HS2SunShaftsFeature.Override = null;
         HS2SunShaftsFeature.DebugView = false;
         fx.BaseGradeOverride = null;
         Background(bgBefore);
         Object.Destroy(root.gameObject);
+        r.Done = true;
         yield return PlayModeHarness.WaitFrames(1);
     }
 

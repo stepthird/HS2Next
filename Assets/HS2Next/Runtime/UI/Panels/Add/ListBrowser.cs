@@ -283,9 +283,49 @@ namespace HS2Next.UI.Panels
             Add(footer);
 
             Reload();
-            ctx.SelectionChanged += _ => UpdateButton();
-            Favorites.Changed += k => { if (k == null || k == spec.Id) FavoritesChanged(); };
+            favSeen = Favorites.Revision;
+            langSeen = L10n.Default.Language;
+            // the selection, the favourites and the language reach the browser only while it is on a panel (a hidden tab stays
+            // on it); back on a panel it catches up with what changed meanwhile
+            RegisterCallback<AttachToPanelEvent>(_ => Listen(true));
+            RegisterCallback<DetachFromPanelEvent>(_ => Listen(false));
             PanelKit.EveryFrame(this, Tick);
+        }
+
+        // what the browser last saw of the favourites and the language
+        int favSeen;
+        string langSeen;
+
+        void Listen(bool on)
+        {
+            ctx.SelectionChanged -= OnSelection;
+            Favorites.Changed -= OnFavorites;
+            L10n.Default.LanguageChanged -= OnLanguage;
+            if (!on) return;
+            ctx.SelectionChanged += OnSelection;
+            Favorites.Changed += OnFavorites;
+            L10n.Default.LanguageChanged += OnLanguage;
+            if (favSeen != Favorites.Revision) { favSeen = Favorites.Revision; FavoritesChanged(); }
+            if (langSeen != L10n.Default.Language) OnLanguage(L10n.Default.Language);
+            UpdateButton();
+        }
+
+        void OnSelection(SelectionChangedArgs _) => UpdateButton();
+
+        void OnFavorites(string k)
+        {
+            favSeen = Favorites.Revision;
+            if (k == null || k == spec.Id) FavoritesChanged();
+        }
+
+        /// <summary>The column titles, the facet rows and the status follow the UI language (the search keys stay as built until
+        /// the next <see cref="Reload"/>).</summary>
+        void OnLanguage(string _)
+        {
+            langSeen = L10n.Default.Language;
+            foreach (var (col, key) in columnTitles) col.title = L10n.Get(key);
+            PanelKit.FitHeaders(list);
+            Refresh();
         }
 
         const string CatSep = "\u0001";
@@ -418,16 +458,22 @@ namespace HS2Next.UI.Panels
             return lv;
         }
 
+        // the list's column titles and their string keys (the titles follow the UI language)
+        readonly List<(Column column, string key)> columnTitles = new List<(Column, string)>();
+        /// <summary>The list's columns and the string keys of their titles (tests).</summary>
+        public IReadOnlyList<(Column column, string key)> ColumnTitles => columnTitles;
+
         void AddColumn(string id, string titleKey, float width, Func<T, string> text)
         {
             // every column shrinks in proportion down to its minimum (v0.2: only the name column was stretchable, so in the
             // bottom region it shrank to Unity's 35 px minimum while the fixed columns kept 440 px)
             var c = new Column { name = id, title = L10n.Get(titleKey), width = width, minWidth = id == "name" ? 140 : 64, stretchable = true, sortable = spec.Sorts.ContainsKey(id) };
+            columnTitles.Add((c, titleKey));
             c.makeCell = () =>
             {
                 var l = new Label();
                 l.AddToClassList("hs-list-cell");
-                if (spec.Drag != null) DragController.MakeSource(l, _ => l.userData is T row ? spec.Drag(row) : null);
+                if (spec.Drag != null) DragController.MakeSource(l, () => l.userData is T row ? spec.Drag(row) : null);
                 // a right click selects the row; its menu opens on the release
                 l.RegisterCallback<PointerDownEvent>(ev => { if (ev.button == 1 && l.userData is T row && spec.Record != null) { SelectInList(row); ev.StopPropagation(); } });
                 l.RegisterCallback<PointerUpEvent>(ev => { if (ev.button == 1 && l.userData is T row && spec.Record != null) { ShowMenu(row, ev.position); ev.StopPropagation(); } });
@@ -474,6 +520,8 @@ namespace HS2Next.UI.Panels
             allGroupKeys.Clear();
             if (spec.GroupKey != null)
                 allGroupKeys.AddRange(rows.Select(spec.GroupKey).Distinct().OrderBy(k => spec.GroupOrder?.Invoke(k) ?? 0).ThenBy(k => k, StringComparer.Ordinal));
+            // a group that the new rows no longer have is dropped (the list would be empty under «All»)
+            if (group != null && !allGroupKeys.Contains(group)) { group = null; category = null; }
             ApplyFacets();
         }
 
@@ -490,6 +538,7 @@ namespace HS2Next.UI.Panels
                 if (group != null)
                     allCategoryKeys.AddRange(index.Rows.Where(r => spec.GroupKey(r) == group).Select(spec.CategoryKey).Distinct()
                         .OrderBy(k => spec.CategoryOrder?.Invoke(group, k) ?? 0).ThenBy(k => k, StringComparer.Ordinal));
+                if (category != null && !allCategoryKeys.Contains(category)) category = null;
                 index.SetFacet("category", group != null && category != null ? group + CatSep + category : null);
                 categories.style.display = group != null ? DisplayStyle.Flex : DisplayStyle.None;
             }

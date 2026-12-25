@@ -25,12 +25,16 @@ namespace HS2Next.Scenes
         /// <summary>Builds the node objects at once from the specs (ids must be set; the session assigns missing ones).</summary>
         public AddNodesCommand(IReadOnlyList<NodeSpec> specs, string label = "Add") : this(specs, label, false) { }
 
-        /// <summary>A duplicate: copies keep the stored attach points of their originals and become the selection.</summary>
-        internal AddNodesCommand(IReadOnlyList<NodeSpec> specs, string label, bool duplicate)
+        /// <summary>
+        /// A duplicate: copies keep the stored attach points of their originals and become the selection.
+        /// <paramref name="keepStoredScale"/> (an import) keeps a stored non-unit scale as a duplicate does.
+        /// </summary>
+        internal AddNodesCommand(IReadOnlyList<NodeSpec> specs, string label, bool duplicate, bool keepStoredScale = false)
         {
             Label = label;
             IsDuplicate = duplicate;
             RelaxedPoints = duplicate;
+            KeepStoredScale = duplicate || keepStoredScale;
             try
             {
                 if (specs == null || specs.Count == 0) throw new CommandException(CommandCodes.BadArgs, "nothing to add");
@@ -68,11 +72,12 @@ namespace HS2Next.Scenes
         public string Label { get; }
         /// <summary>Ids of the top nodes in spec order.</summary>
         public IReadOnlyList<string> TopIds => tops.ConvertAll(t => t.Node.Id);
-        public IReadOnlyList<TreeNode> TopNodes => tops.ConvertAll(t => t.Node);
         /// <summary>A duplicate: the copies become the selection whatever the source.</summary>
         internal readonly bool IsDuplicate;
         /// <summary>Copies keep the stored attach point of their originals (a duplicate creates no new attachment).</summary>
         internal readonly bool RelaxedPoints;
+        /// <summary>Copies of stored nodes (duplicate, import) keep a stored non-unit scale of a kind without a scale channel.</summary>
+        internal readonly bool KeepStoredScale;
 
         public void Validate(SceneModel m)
         {
@@ -87,7 +92,7 @@ namespace HS2Next.Scenes
                 if (there == n) throw new CommandException(CommandCodes.BadArgs, "node " + n.Id + " is already in the scene");
                 var held = m.HeldLookup?.Invoke(n.Id);
                 if (held != null && held != n) throw new CommandException(CommandCodes.BadArgs, "id " + n.Id + " belongs to a deleted node that undo can restore");
-                NodeRules.CheckTransform(n.Kind, n.Doc.Transform);
+                NodeRules.CheckTransform(n.Kind, n.Doc.Transform, KeepStoredScale);
                 try { DocClone.Bytes(n.Doc); }
                 catch (Exception e) { throw new CommandException(CommandCodes.BadArgs, "node " + n.Id + " cannot be saved: " + e.Message); }
             }
@@ -178,7 +183,6 @@ namespace HS2Next.Scenes
         }
 
         public string Label { get; }
-        public IReadOnlyList<string> Ids => ids;
 
         public void Validate(SceneModel m)
         {
@@ -266,7 +270,6 @@ namespace HS2Next.Scenes
         }
 
         public string Label { get; }
-        public string NodeId => id;
 
         bool IsReorder(TreeNode n) =>
             string.Equals(n.Parent?.Id, parentId, StringComparison.Ordinal) && string.Equals(n.Point, point, StringComparison.Ordinal);
@@ -385,7 +388,6 @@ namespace HS2Next.Scenes
         }
 
         public string Label { get; }
-        public CharaAppearance Appearance => appearance;
 
         public void Validate(SceneModel m)
         {

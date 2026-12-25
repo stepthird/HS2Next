@@ -6,7 +6,7 @@
 // The checks live in partial files of this class found by name: a static method named Headless_<part>() (no arguments) is a
 // part of Run, one named Play_<part>() (an IEnumerator) a part of RunPlay; the parts run in ordinal order of their names and
 // open their groups with Group(id, title, action) (TO3, TM2, ...). -only TO3+TM2 runs those groups. Each part owns its file:
-// TimelineTest_Overrides.cs (TO3-TO7), and the Timeline's, the recording's and the panel's parts.
+// TimelineTest_Overrides.cs (TO3-TO8), and the Timeline's, the recording's and the panel's parts.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -39,7 +39,7 @@ public static partial class TimelineTest
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perGroup = new Dictionary<string, (int, int)>(StringComparer.Ordinal);
     static readonly List<string> measurements = new List<string>();
-    static string[] only;
+    static TestOnly only;
 
     /// <summary>Catalog and Studio lists, built once by Run (shared by every host; never disposed by a part).</summary>
     static RuntimeServices services;
@@ -88,12 +88,13 @@ public static partial class TimelineTest
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perGroup.Clear(); measurements.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
     }
 
     static void End(string path, Stopwatch sw, string title)
     {
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perGroup.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -182,7 +183,7 @@ public static partial class TimelineTest
             for (int i = 0; i < n; i++) App.Frame(dt);
         }
 
-        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Info("host dispose threw: " + e.Message); } }
+        public void Dispose() { try { App?.Dispose(); } catch (Exception e) { Warn("host dispose threw: " + e); } }
     }
 
     static string UserDataDir => Path.Combine(OutDir, "userdata");

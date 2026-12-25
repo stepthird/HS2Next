@@ -90,7 +90,7 @@ Shader "HS2Next/Compatible/Hanmen/Item Transparent"
             #define HS2_V09_C2 _Color2
             #define HS2_V09_C3 _Color3
             #define HS2_V09_C4 _Color4
-            #define HS2_V09_ALPHAEX 1
+            #define HS2_V09_NO_TEAR
             #define HS2_V09_NO_WETMAP
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
@@ -112,7 +112,7 @@ Shader "HS2Next/Compatible/Hanmen/Item Transparent"
             #define HS2_V09_C2 _Color2
             #define HS2_V09_C3 _Color3
             #define HS2_V09_C4 _Color4
-            #define HS2_V09_ALPHAEX 1
+            #define HS2_V09_NO_TEAR
             #define HS2_V09_NO_WETMAP
             #include "HS2NextHanmen.hlsl"
             ENDHLSL

@@ -249,8 +249,12 @@ public static partial class ScriptTest
         var sw = Stopwatch.StartNew();
         using (var p = Process.Start(psi))
         {
-            string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+            // both streams read in the background, so the limit applies and a full stderr pipe cannot block the child
+            var so = p.StandardOutput.ReadToEndAsync();
+            var se = p.StandardError.ReadToEndAsync();
             bool exited = p.WaitForExit(300000);
+            if (!exited) { try { p.Kill(); } catch (Exception) { } }
+            string o = (so.Wait(5000) ? so.Result : "") + (se.Wait(5000) ? se.Result : "");
             Info("JX3: staged the history probe: plugins.ps1 exit " + (exited ? p.ExitCode.ToString() : "timeout") + " in " + sw.Elapsed.TotalSeconds.ToString("F1") + " s");
             if (!exited || p.ExitCode != 0) { Check("JX3: plugins.ps1 -Build HistoryProbe -Stage", false, o.Length > 400 ? o.Substring(o.Length - 400) : o); return null; }
         }
@@ -389,7 +393,7 @@ public static partial class ScriptTest
         long evErrors = (long?)st["eventErrors"] ?? -1;
         int stepFailures = failures.Count;
         Info($"JX4: one pass of {duration:0.###} s (wrapped {wrapped}, last time {last:0.###}); {stepFailures} step failures {XShort(failures)}; timed commands fired {st["eventsFired"]}, errors {evErrors}, last {XShort(st["lastEventError"])}");
-        Check("JX4: no failure but the sample's deliberate one (one failure in all: steps and timed commands)", stepFailures + evErrors == 1, $"steps {stepFailures}, timed {evErrors}");
+        Check("JX4: no failure but the sample's deliberate one (one failure in all: steps and timed commands)", evErrors >= 0 && stepFailures + evErrors == 1, $"steps {stepFailures}, timed {evErrors}");
         yield return PCall(app, new { cmd = "script.stop" });
     }
 
@@ -408,7 +412,6 @@ public static partial class ScriptTest
         new XSite { File = "App/AppCore.cs", Text = "BridgeServices => Bridge?.Services", Reading = "unchanged: null only before the bridge stage; with bridge.enabled false the services of the host without a listener", Covered = "JX1" },
         new XSite { File = "App/AppCore.cs", Text = "if (Bridge == null && Settings != null && Settings.Bridge.Enabled && Paths != null)", Reading = "unchanged: a start that fails before the bridge stage starts the listening host only when bridge.enabled (no host otherwise: nothing would call it)", Covered = "-" },
         new XSite { File = "App/AppCore.cs", Text = "Bridge?.Services.Readiness.SetDetail(\"scene\", \"startup failed: \"", Reading = "changed: with bridge.enabled false a failure after the bridge stage sets the detail on the host without a listener (in-process ping reads it)", Covered = "JX6" },
-        new XSite { File = "App/AppCore.cs", Text = "if (Settings.Bridge.Enabled && folderError == null && !lockRefused) StartBridgeOfApp();", Reading = "unchanged: unreadable settings bring the listening host up only when bridge.enabled", Covered = "-" },
         new XSite { File = "App/AppCore.cs", Text = "Settings.Bridge.Enabled ? \"port \" + Settings.Bridge.Port", Reading = "changed: the settings stage's log line (BridgeSettingsSummary) says \"bridge disabled (no listener)\"", Covered = "JX1" },
         new XSite { File = "App/AppCore.cs", Text = "Settings.Bridge.Enabled ? \"not listening\" : NoListenerSummary", Reading = "changed: the bridge stage line (BridgeStageSummary) reads \"in-process (no listener)\" with bridge.enabled false", Covered = "JX1" },
         new XSite { File = "App/AppCore.cs", Text = "var s = Settings.Bridge;", Reading = "unchanged: the settings block, not the host", Covered = "-" },

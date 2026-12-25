@@ -4,7 +4,8 @@
 //   mesh      a fan of 40 segments and 4 rings with the outline's noise, rebuilt when the area moved by 2 %, on a hidden renderer 0.015 above the floor
 //   drawing   an unlit disc with the mirror image over it: colour, rim, shine, mirror strength and plane height through the renderer's block
 //   mirrors   one claim per height, held while a puddle lies there; a character with no puddle holds none, so a scene without puddles renders no mirror
-// The list is the runtime's: the capture writes it into the document. A kept stain's puddle has its colour in the list.
+// The list is the runtime's: the capture writes it into the document, with the document's puddles over the limit and the out-of-range
+// values of puddles that did not move written back as read. A kept stain's puddle has its colour in the list.
 using System;
 using System.Collections.Generic;
 using HS2Next.Save;
@@ -77,28 +78,44 @@ namespace HS2Next.Scenes.Runtime
             Version++;
         }
 
-        /// <summary>True when <paramref name="doc"/>'s list says what this list says.</summary>
+        /// <summary>True when the puddles of <paramref name="doc"/> that act (the first <see cref="WetLimits.MaxPuddles"/>) say what this
+        /// list says.</summary>
         public bool Same(IReadOnlyList<WetPuddleEntry> doc)
         {
-            if (doc.Count != list.Count) return false;
-            for (int i = 0; i < list.Count; i++)
-            {
-                var a = list[i];
-                var b = doc[i];
-                if (a.Stain != b.Stain || a.Center.x != b.Center.X || a.Center.y != b.Center.Y || a.Center.z != b.Center.Z || a.Area != b.AppliedArea || a.Seed != b.Seed) return false;
-                if (a.Colour.HasValue != b.Color.HasValue) return false;
-            }
+            int n = Math.Min(doc.Count, WetLimits.MaxPuddles);
+            if (n != list.Count) return false;
+            for (int i = 0; i < n; i++)
+                if (!Same(list[i], doc[i])) return false;
             return true;
         }
+
+        static bool Same(Puddle a, WetPuddleEntry b) =>
+            a.Stain == b.Stain && a.Center.x == b.Center.X && a.Center.y == b.Center.Y && a.Center.z == b.Center.Z && a.Area == b.AppliedArea && a.Seed == b.Seed
+            && a.Colour.HasValue == b.Color.HasValue;
 
         /// <summary>A puddle was moved from outside.</summary>
         public void Touch() => Version++;
 
-        /// <summary>The list as the document holds it.</summary>
-        public List<WetPuddleEntry> ToEntries()
+        /// <summary>The list as the document holds it. With <paramref name="doc"/> (the document's list): a puddle that still says what
+        /// the document's entry at its place says is written as that entry (a value the file brought out of range stays as read), and the
+        /// document's entries over <see cref="WetLimits.MaxPuddles"/>, which never act, follow the list unchanged. The entries are
+        /// copies.</summary>
+        public List<WetPuddleEntry> ToEntries(IReadOnlyList<WetPuddleEntry> doc = null)
         {
-            var l = new List<WetPuddleEntry>(list.Count);
-            foreach (var p in list)
+            List<WetPuddleEntry> copies = null;
+            if (doc != null && doc.Count > 0)
+            {
+                // a canonical write and read of the entries: unknown members kept, nothing shared with the document
+                var block = new CharaWet();
+                block.Puddles.AddRange(doc);
+                copies = block.Clone().Puddles;
+            }
+            int applied = copies == null ? 0 : Math.Min(copies.Count, WetLimits.MaxPuddles);
+            var l = new List<WetPuddleEntry>(Math.Max(list.Count, copies?.Count ?? 0));
+            for (int i = 0; i < list.Count; i++)
+            {
+                var p = list[i];
+                if (i < applied && Same(p, doc[i])) { l.Add(copies[i]); continue; }
                 l.Add(new WetPuddleEntry
                 {
                     Stain = p.Stain,
@@ -107,6 +124,9 @@ namespace HS2Next.Scenes.Runtime
                     Seed = p.Seed,
                     Color = p.Colour.HasValue ? new Color4(p.Colour.Value.r, p.Colour.Value.g, p.Colour.Value.b, p.Colour.Value.a) : (Color4?)null,
                 });
+            }
+            if (copies != null)
+                for (int i = WetLimits.MaxPuddles; i < copies.Count; i++) l.Add(copies[i]);
             return l;
         }
 

@@ -165,6 +165,7 @@ namespace HS2Next.Scenes
             into.Blocks.Clear();
             foreach (var kv in from.Blocks) into.Blocks[kv.Key] = kv.Value.Clone();
             into.Kkex = from.Kkex?.Clone();
+            into.KkexManifestUnknown = from.KkexManifestUnknown?.Clone();
         }
 
         static bool Same(byte[] a, byte[] b)
@@ -177,7 +178,8 @@ namespace HS2Next.Scenes
 
         /// <summary>
         /// A canonical fingerprint (SHA-256, hex) of coordinate-scope ext data: per block in namespace order its version,
-        /// flags, manifest leftovers and files; the hs2.kkex store as it is saved (index and files). Equal fingerprints = equal
+        /// flags, manifest leftovers and files; the hs2.kkex store as it is saved (index and files) and the unknown members of its
+        /// manifest entry. Equal fingerprints = equal
         /// data; empty data (null included) has one fingerprint.
         /// </summary>
         public static string ExtFingerprint(ExtScopeData d)
@@ -195,7 +197,11 @@ namespace HS2Next.Scenes
                         foreach (var f in b.Files) sb.Append("F\t").Append(f.Key).Append('\t').Append(Hex(sha.ComputeHash(f.Value ?? Array.Empty<byte>()))).Append('\n');
                     }
                     if (d.Kkex != null && !d.Kkex.IsEmpty)
+                    {
                         foreach (var f in d.Kkex.Save()) sb.Append("K\t").Append(f.Key).Append('\t').Append(Hex(sha.ComputeHash(f.Value ?? Array.Empty<byte>()))).Append('\n');
+                        string ku = Leftovers(d.KkexManifestUnknown);
+                        if (ku.Length > 0) sb.Append("KU\t").Append(ku).Append('\n');
+                    }
                 }
                 return Hex(sha.ComputeHash(Encoding.UTF8.GetBytes(sb.ToString())));
             }
@@ -214,8 +220,26 @@ namespace HS2Next.Scenes
             return sb.ToString();
         }
 
+        // The file bytes of coordinate-scope ext data: every block's files and the hs2.kkex store's files and raw index. Arrays
+        // shared with the model or with another entry are counted too.
+        static long ExtBytes(ExtScopeData d)
+        {
+            if (d == null) return 0;
+            long n = 0;
+            foreach (var kv in d.Blocks)
+                if (kv.Value != null)
+                    foreach (var f in kv.Value.Files) n += f.Value?.LongLength ?? 0;
+            if (d.Kkex != null)
+            {
+                foreach (var f in d.Kkex.Files) n += f.Value?.LongLength ?? 0;
+                n += d.Kkex.RawIndex?.LongLength ?? 0;
+            }
+            return n;
+        }
+
         public bool TryMerge(ISceneCommand next) => false;
-        public long EstimatedBytes => 256 + (source?.Length ?? 0) * 2L + (oldBytes?.Length ?? 0);
+        // The two coordinate documents plus the ext data the entry keeps (the source's and, after Apply, the replaced).
+        public long EstimatedBytes => 256 + (source?.Length ?? 0) * 2L + (oldBytes?.Length ?? 0) + ExtBytes(sourceExt) + ExtBytes(oldExt);
         public IEnumerable<TreeNode> HeldNodes => Array.Empty<TreeNode>();
     }
 }

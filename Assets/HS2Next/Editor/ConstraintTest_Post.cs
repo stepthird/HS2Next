@@ -120,8 +120,12 @@ public static partial class ConstraintTest
             Check("no plugin with the interface: PostStage null, no driver", rt.PostStage == null && rt.Root.GetComponent<ScenePostDriver>() == null);
             Check("and no motion pass, no pass driver", rt.Pass == null && rt.Root.GetComponent<MotionPassDriver>() == null);
             long calls = 0;
+            rt.PostStage = dt => calls++;
             rt.RunPost(0.1f);
-            Check("RunPost is a null check", calls == 0);
+            long withStage = calls;
+            rt.PostStage = null;
+            rt.RunPost(0.1f);
+            Check("RunPost: the stage once while set, nothing once it is taken away", withStage == 1 && calls == 1 && rt.Root.GetComponent<ScenePostDriver>() == null, $"{withStage} with the stage, {calls - withStage} after");
             // the place of the driver in the frame
             int order = typeof(ScenePostDriver).GetCustomAttribute<DefaultExecutionOrder>()?.order ?? 0;
             Check("ScenePostDriver at 1075, MotionPassDriver at 1010", order == 1075 && typeof(MotionPassDriver).GetCustomAttribute<DefaultExecutionOrder>()?.order == 1010, order.ToString());
@@ -138,7 +142,7 @@ public static partial class ConstraintTest
         try
         {
             var rt = h.Rt;
-            svc = new PluginEngineServices("test.post", new PluginGuard("test.post", l => log.Add(l)), l => log.Add(l), l => log.Add(l), () => rt, null);
+            svc = new PluginEngineServices("test.post", new PluginGuard("test.post", l => log.Add(l)), l => log.Add(l), () => rt, null);
             string Load(string tag) => Key(h.Ok(new { cmd = "chara.load", path = femaleRel, sex = "female" }, tag));
             string a = Load("twin A"), b = Load("twin B"), n = Load("twin without the report");
             foreach (var k in new[] { a, b, n })
@@ -248,7 +252,7 @@ public static partial class ConstraintTest
         marks.Reset();
         long seq = im.LastStepSequence;
         rt.Step(3, 0.02f);
-        Check("StepOnce: once per step, before LateApply", marks.Dts.Count == 3 && marks.Dts.All(d => d == 0.02f), string.Join(",", marks.Marks));
+        Check("StepOnce: once per step, before LateApply", string.Join(",", marks.Marks) == "post,late,post,late,post,late" && marks.Dts.Count == 3 && marks.Dts.All(d => d == 0.02f), string.Join(",", marks.Marks) + "; " + string.Join(",", marks.Dts));
         Check("StepOnce: after the items", im.LastStepSequence == seq + 3 && marks.ItemSeqAtPost == im.LastStepSequence, $"{im.LastStepSequence - seq}");
         yield return PCall(app, new { cmd = "scene.pause", paused = false });
 

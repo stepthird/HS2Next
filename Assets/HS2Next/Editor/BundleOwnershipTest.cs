@@ -30,9 +30,9 @@ public static partial class BundleOwnershipTest
     static string L0bReport => Path.Combine(OutDir, "l0b_report.txt");
 
     static readonly StringBuilder rep = new StringBuilder();
-    static int passes, fails, warns;
+    static int passes, fails;
 
-    static void Reset() { rep.Clear(); passes = fails = warns = 0; }
+    static void Reset() { rep.Clear(); passes = fails = 0; }
 
     static void Check(string what, bool ok, string detail = null)
     {
@@ -274,6 +274,7 @@ public static partial class BundleOwnershipTest
             var t = TestTargets.Load();
             var cards = new[] { t.visual.female, t.visual.male, t.visual.female, t.visual.male }.Select(TestTargets.Abs).ToList();
             var times = new Dictionary<int, List<double>>();
+            var builtAt = new Dictionary<int, int>();
             int built = 0;
             foreach (int n in new[] { 0, 2, 4 })
             {
@@ -291,6 +292,7 @@ public static partial class BundleOwnershipTest
                     yield return null;
                 }
                 int charas = runtime.Charas().Count(r => r.State == RealizationState.Built);
+                builtAt[n] = charas;
                 times[n] = new List<double>();
                 for (int i = 0; i < 3; i++)
                 {
@@ -299,7 +301,7 @@ public static partial class BundleOwnershipTest
                 }
                 Info($"claim 4: {charas} characters: {string.Join(" / ", times[n].Select(F))} ms; Texture2D {Resources.FindObjectsOfTypeAll<Texture2D>().Length}, Mesh {Resources.FindObjectsOfTypeAll<Mesh>().Length}, Material {Resources.FindObjectsOfTypeAll<Material>().Length}, open bundles {cat.OpenBundleCount}");
             }
-            Check("claim 4: UnloadUnusedAssets measured with 0, 2 and 4 characters", times.Count == 3 && times.Values.All(l => l.Count == 3));
+            Check("claim 4: UnloadUnusedAssets measured with 0, 2 and 4 characters built", times.Count == 3 && times.Values.All(l => l.Count == 3) && builtAt.Count == 3 && builtAt.All(kv => kv.Value == kv.Key), string.Join(", ", builtAt.Select(kv => $"{kv.Key}: {kv.Value} built")));
             try { runtime.Dispose(); } catch (Exception e) { Info("runtime dispose: " + e.Message); }
         }
         if (root) Object.Destroy(root);
@@ -308,7 +310,7 @@ public static partial class BundleOwnershipTest
 
     static void Finish(Stopwatch sw)
     {
-        rep.Insert(0, $"SUMMARY: {passes} PASS, {fails} FAIL{(warns > 0 ? ", " + warns + " WARN" : "")} ({sw.Elapsed.TotalSeconds:F0} s)\nBundleOwnershipTest L0b (Unload(false) and UnloadUnusedAssets on Unity 6.6)\n");
+        rep.Insert(0, $"SUMMARY: {passes} PASS, {fails} FAIL ({sw.Elapsed.TotalSeconds:F0} s)\nBundleOwnershipTest L0b (Unload(false) and UnloadUnusedAssets on Unity 6.6)\n");
         File.WriteAllText(L0bReport, rep.ToString(), new UTF8Encoding(false));
         Debug.Log($"BUNDLE OWNERSHIP L0b: {passes} PASS, {fails} FAIL");
         PlayModeHarness.ExitCode = fails > 0 ? 1 : 0;

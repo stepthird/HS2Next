@@ -68,7 +68,6 @@ namespace HS2Next.UI.Widgets
         readonly Queue<Dialog> queue = new Queue<Dialog>();
         public Dialog Current { get; private set; }
         public bool IsModalOpen => Current != null;
-        public event Action<Dialog> Opened, Closed;
 
         public const string LayerClass = "hs-dialog-layer", DialogClass = "hs-dialog", ContentClass = "hs-dialog__content";
 
@@ -138,7 +137,6 @@ namespace HS2Next.UI.Widgets
             var input = d.Spec.FocusOnOpen ?? d.Spec.Content?.Q<TextField>() ?? (d.Spec.Content as TextField);
             // focus one frame later (programmatic focus loses the first IME keystroke; the delay is the S1b workaround)
             UiDefer.Frames(2, () => { if (!d.IsOpen) return; if (input != null) input.Focus(); else box.Q<Button>()?.Focus(); });
-            UiContext.Guard(() => Opened?.Invoke(d));
         }
 
         /// <summary>Presses a button of the current dialog (also the router's Enter / Esc).</summary>
@@ -179,7 +177,6 @@ namespace HS2Next.UI.Widgets
             Current = null;
             try { d.OnClose?.Invoke(id); }
             catch (Exception e) { UnityEngine.Debug.LogError("[ui] dialog " + d.Spec.Id + " callback threw: " + e); }
-            UiContext.Guard(() => Closed?.Invoke(d));
             if (Current == null && queue.Count > 0) Open(queue.Dequeue());
         }
     }

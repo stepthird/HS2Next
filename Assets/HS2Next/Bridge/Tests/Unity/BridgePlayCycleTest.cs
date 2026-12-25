@@ -3,7 +3,7 @@
 // BridgeHost.Start → listening, the DontDestroyOnLoad pump object exists, ping over HTTP, a main-thread command pumped by
 // the host's Update, a waitFrames reply, a late-point action run by the late host; after leaving play mode: the
 // server is gone, the port can be bound again (no "address in use", no orphaned listener), no accept thread is left
-// (in the same domain), and the bridge log has no bind failure. The cycle state survives domain reloads in
+// and the bridge log has no bind failure. The cycle state survives domain reloads in
 // SessionState; EditorSettings' play-mode options are restored at the end.
 //   Run:     Tools/unity_batch.ps1 -Method HS2Next.Bridge.Tests.BridgePlayCycleTest.Run -NoQuit -NoGraphics
 //            (-MethodArgs @('-cycles','5') per mode; the method ends the editor itself)
@@ -54,7 +54,7 @@ namespace HS2Next.Bridge.Tests
             var args = Environment.GetCommandLineArgs();
             int cycles = 5;
             for (int i = 0; i < args.Length - 1; i++)
-                if (args[i] == "-cycles") int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out cycles);
+                if (args[i] == "-cycles" && int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int c)) cycles = c;
             var l = new TcpListener(IPAddress.Loopback, 0);
             l.Start();
             int port = ((IPEndPoint)l.LocalEndpoint).Port;
@@ -200,14 +200,12 @@ namespace HS2Next.Bridge.Tests
             Check(free, "cycle " + c + ": port " + port + " can be bound after leaving play mode (no orphaned listener)");
             bool refused = Http.Post(port, "{\"cmd\":\"ping\"}", null, 2000).Status == 0;
             Check(refused, "cycle " + c + ": connection refused after leaving play mode");
-            bool reload = ReloadPhase(c - 1);
-            if (!reload) Check(Kit.WaitFor(() => HttpListenerTransport.LiveAcceptThreads == 0, 3000), "cycle " + c + ": no accept thread left in the domain (" + HttpListenerTransport.LiveAcceptThreads + ")");
+            Check(Kit.WaitFor(() => HttpListenerTransport.LiveAcceptThreads == 0, 3000), "cycle " + c + ": no accept thread left in the domain (" + HttpListenerTransport.LiveAcceptThreads + ")");
             lock (sessionLog)
             {
                 foreach (var m in sessionLog) if (m.Contains("cannot listen") || m.Contains("not listening")) Check(false, "cycle " + c + ": bind problem: " + m);
                 Line("  bridge log: " + string.Join(" | ", sessionLog));
             }
-            if (reload) Line("  (domain reloaded on leaving play mode; the session log above is from this domain only)");
             SessionState.SetInt(K + "done", c);
             NextCycle();
         }

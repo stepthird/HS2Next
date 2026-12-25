@@ -68,7 +68,6 @@ namespace HS2Next.Chara.Edit
             UpdateBadMipMissing();
         }
 
-        /// <summary>A unit wrote materials of <paramref name="o"/>: its MaterialEditor value items go on top again (step 5).</summary>
         /// <summary>Re-derive the dynamic-bone chains in step 9: <paramref name="full"/> = rebuilt in the order of a full
         /// build with fresh flags (parts or noShake changed), else re-derived from the current bones (shapes, bundles).</summary>
         public void MarkDynBone(bool full)
@@ -117,6 +116,7 @@ namespace HS2Next.Chara.Edit
             }
         }
 
+        /// <summary>A unit wrote materials of <paramref name="o"/>: its MaterialEditor value items go on top again (step 5).</summary>
         public void Touched(EditObject o)
         {
             TouchedObjects.Add(o);
@@ -142,13 +142,12 @@ namespace HS2Next.Chara.Edit
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var rt = c.Creator.Rebuild();
             c.LastRebuildMs = sw.Elapsed.TotalMilliseconds;
-            c.Dirty = false;
             c.Rebuilds++;
             if (Report != null) { Report.Creators++; Report.CreatorsRebuilt.Add(c.Name); }
             if ((bind || InBuild) && draw && prop != null)
             {
                 EM.SetTexture(draw, prop, rt);
-                if (!c.Draw.Contains(draw)) { c.Draw.Clear(); c.Draw.Add(draw); c.DrawProperty = prop; }
+                if (!c.Draw.Contains(draw)) { c.Draw.Clear(); c.Draw.Add(draw); }
             }
             return rt;
         }
@@ -200,7 +199,7 @@ namespace HS2Next.Chara.Edit
             }
             go.SetActive(false);
             foreach (var t in go.GetComponentsInChildren<Transform>(true))
-                if (t != go.transform && t.GetComponent("SceneNodeHolder") != null)
+                if (t != go.transform && Scenes.Runtime.SceneNodeHolder.IsHolder(t))
                     Log.Add("chara.partHolder: a scene holder under " + go.name + " (" + t.name + ") is destroyed with the part");
             var keep = new HashSet<RenderTexture>();
             foreach (var c in new[] { BodySkin, BodyDetail, FaceSkin, FaceDetail }) if (c?.Creator.Target) keep.Add(c.Creator.Target);
@@ -322,7 +321,7 @@ namespace HS2Next.Chara.Edit
         // ---------------------------------------------------------------- accessories
 
         // One accessory slot: list row, prefab ca_slotNN, anchor, moves, colours. Also the loader of the
-        // MoreAccessories slots >= 20 (CharaContext.LoadAccessory).
+        // MoreAccessories slots >= 20 (AccessoryListUnit.Build).
         public GameObject LoadAccessory(AccessorySlot acc)
         {
             DrainBadMip(null);
@@ -565,7 +564,7 @@ namespace HS2Next.Chara.Edit
         }
 
         /// <summary>Replaces the object of a slot by the part of <paramref name="view"/> (edits).</summary>
-        public GameObject ReloadAccessory(AccessorySlot view, string id)
+        public GameObject ReloadAccessory(AccessorySlot view)
         {
             int slot = view.Slot;
             while (Ctx.Accessories.Count <= slot) Ctx.Accessories.Add(Units.AccessorySlots.Empty(Ctx.Accessories.Count));

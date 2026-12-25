@@ -6,6 +6,7 @@
 //   me.keywords  a material line that differs only in its keywords, every removed keyword outside the declared keywords of the
 //                MaterialEditor plugin's own copy of a name mapped to that shader (MaterialEditorApplier.PluginCopies), none added;
 // anything else is printed as "other" (with the line's differing tokens and their values before => after) and counted per card.
+// A card without a baseline is listed by name (not a failure); a run that compares no card against a baseline FAILs.
 // Run: -executeMethod ModShaderS1Explain.Run [-only a.png,b.png] [-me] [-tail <suite stamp>] [-limit N]
 //   default cards: the S1 visual targets + 20 sampled cards; -me adds every card whose MaterialEditor shader edits name a shader
 //   ShaderMap replaces; -tail adds the cards whose import reports of that whole-suite run list an unfitted shader the 5.2 blocks
@@ -205,7 +206,7 @@ public static class ModShaderS1Explain
                         if (b.NotCharacter) { notChara++; continue; }
                         if (!b.Ok) { failed++; Check(Path.GetFileName(file) + ": built", false, b.Error); continue; }
                         var basis = MakerCoreTest.LoadBaseline(b.CardSha);
-                        if (basis == null) { missing++; continue; }
+                        if (basis == null) { missing++; Info(Path.GetFileName(file) + ": no baseline"); continue; }
                         var s = b.Snapshot();
                         if (s.Sha256 == basis.Sha256) { equal++; continue; }
                         differ++;
@@ -241,6 +242,7 @@ public static class ModShaderS1Explain
         Info($"{equal} equal, {differ} differ, {missing} without a baseline, {failed} failed, {notChara} not character cards");
         foreach (var kv in lines) Info($"class {kv.Key}: {kv.Value} lines on {perCard[kv.Key].Count} cards ({string.Join(", ", perCard[kv.Key].Take(12))})");
         foreach (var o in others) Info("other: " + o);
+        Check("S1 explain: at least one card compared against a baseline (equal + differ > 0)", equal + differ > 0, $"{equal} equal, {differ} differ, {missing} without a baseline");
         Check("every differing line is shader.tail or me.keywords (0 other)", failed == 0 && !lines.ContainsKey("other"), $"other {(lines.TryGetValue("other", out var on) ? on : 0)} lines");
         string dir = Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "modshaders");
         Directory.CreateDirectory(dir);

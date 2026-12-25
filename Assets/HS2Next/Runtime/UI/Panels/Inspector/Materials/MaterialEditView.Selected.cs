@@ -1,6 +1,7 @@
 // The Materials view, below the list: the selected material and the items that do not apply. The rows come from the current shader of the
 // live material, so a card's items line up by name without a table: a property with HideInInspector is left out unless an item names
-// it, and an item on a property the shader lacks has no row: it stands in Not applied. Rows exist only for the selected material.
+// it (also one that appears while the material is selected; its row then stays until another material is selected), and an item on a
+// property the shader lacks has no row: it stands in Not applied. Rows exist only for the selected material.
 using System;
 using System.Collections.Generic;
 using HS2Next.Save;
@@ -23,6 +24,8 @@ namespace HS2Next.UI.Panels
         string rowsKey;
         MaterialSelection selection;
         readonly List<MaterialRow> valueRows = new List<MaterialRow>();
+        // the stored names of the HideInInspector properties the rows left out that an item would give a row
+        readonly HashSet<string> hiddenLeftOut = new HashSet<string>(StringComparer.Ordinal);
 
         Foldout notAppliedFold;
         VisualElement notAppliedList;
@@ -95,16 +98,26 @@ namespace HS2Next.UI.Panels
                 rowsKey = key;
                 BuildRows(shown);
             }
+            else if (hiddenLeftOut.Count > 0 && NamesHiddenLeftOut()) BuildRows(shown);
             nameLabel.text = state.Material + "  (" + L10n.Format("inspector.materials.slots", selection.Slots) + ")";
             nameLabel.tooltip = state.Material;
             var array = Array;
             foreach (var r in valueRows) r.Show(selection, MaterialEdits.Find(array, r.Key));
         }
 
+        // An item of the selected material names a hidden property its rows left out.
+        bool NamesHiddenLeftOut()
+        {
+            foreach (var item in Array)
+                if (item is MeMaterialProperty p && p.Material == state.Material && p.Property != null && hiddenLeftOut.Contains(p.Property)) return true;
+            return false;
+        }
+
         void ClearRows()
         {
             foreach (var r in valueRows) r.CancelEdit();
             valueRows.Clear();
+            hiddenLeftOut.Clear();
             topBox.Clear();
             keywordsBox.Clear();
             propsBox.Clear();
@@ -124,7 +137,8 @@ namespace HS2Next.UI.Panels
             if (keywords != null)
                 foreach (var k in keywords)
                 {
-                    if (!k.name.StartsWith("_", StringComparison.Ordinal)) continue;
+                    // the tear look's mark (Phase 7.3a) is set by the cloth runtime alone: no row
+                    if (!k.name.StartsWith("_", StringComparison.Ordinal) || TearLookNames.IsKeyword(k.name)) continue;
                     AddRow(keywordsBox, new MaterialKeywordRow(this, material, k.name.Substring(1)), off);
                     shownKeywords++;
                 }
@@ -136,10 +150,14 @@ namespace HS2Next.UI.Panels
             for (int i = 0; i < sh.GetPropertyCount(); i++)
             {
                 string prop = sh.GetPropertyName(i);
-                if (!prop.StartsWith("_", StringComparison.Ordinal)) continue;
+                if (!prop.StartsWith("_", StringComparison.Ordinal) || TearLookNames.IsProperty(prop)) continue;
                 string stored = prop.Substring(1);
                 var flags = sh.GetPropertyFlags(i);
-                if ((flags & ShaderPropertyFlags.HideInInspector) != 0 && !named.Contains(stored)) continue;
+                if ((flags & ShaderPropertyFlags.HideInInspector) != 0 && !named.Contains(stored))
+                {
+                    if (place != Place.Character || MaterialWrites.Declared(m, prop)) hiddenLeftOut.Add(stored);
+                    continue;
+                }
                 // a build reaches a character's material before the URP mapping: what only the replacement declares is out of an item's reach
                 if (place == Place.Character && !MaterialWrites.Declared(m, prop)) continue;
                 var row = MakeRow(sh, i, m, material, stored, prop, flags);

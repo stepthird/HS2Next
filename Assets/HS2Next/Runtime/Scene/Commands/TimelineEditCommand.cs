@@ -4,7 +4,8 @@
 // nothing else writes the Timeline. One change record SceneChanged("timeline") per apply and revert, which the playback
 // and the panel listen to. The bus treats it as a property set: it merges with the next edit of the same kind and target
 // when both carry one merge key (a key dragged or a value typed twice), and with `undo: false` it applies without touching
-// the history. Edits raise the scene's version like any change. History size: twice the JSON length of before and after.
+// the history. An undo of a track edit whose track an undo: false edit removed changes nothing. Edits raise the scene's
+// version like any change. History size: twice the JSON length of before and after.
 using System;
 using System.Collections.Generic;
 using HS2Next.Save;
@@ -74,14 +75,6 @@ namespace HS2Next.Scenes
         }
 
         public string Label { get; }
-        /// <summary>True for a one-track edit, false for a whole-document edit.</summary>
-        public bool IsTrackEdit => trackEdit;
-        /// <summary>The id of the edited track (a one-track edit), else null.</summary>
-        public string TrackId => trackId;
-        /// <summary>The document a whole-document edit puts in place (null = no Timeline); null for a track edit.</summary>
-        public TimelineDocument AfterDocument => afterDoc;
-        /// <summary>The track a one-track edit puts in place; null for a document edit.</summary>
-        public TimelineTrack AfterTrack => afterTrack;
 
         public void Validate(SceneModel m)
         {
@@ -140,7 +133,9 @@ namespace HS2Next.Scenes
             }
             var doc = m.Timeline;
             int i = doc?.IndexOfTrack(trackId) ?? -1;
-            if (i < 0) throw new InvalidOperationException("Timeline edit revert: track " + trackId + " is not in the Timeline");
+            // By id, so an undo: false edit of another track stays. A track such an edit removed (or a Timeline it removed) has
+            // nothing to restore; a throw would reach the bus's Internal, which clears the history.
+            if (i < 0) return;
             doc.Tracks[i] = beforeTrack;
             s.SceneChanged(ChangePath);
         }

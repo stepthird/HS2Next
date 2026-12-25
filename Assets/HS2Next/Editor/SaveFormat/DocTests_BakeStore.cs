@@ -1,6 +1,6 @@
 // The store of bakes (`<UserData>/bakes/`, index.json and blobs/). BF4 writes are atomic (a stop between the blobs and the index leaves only blobs no row lists, which
 // a purge removes), numbers are never given again after a delete or a purge, a purge keeps every blob a live row lists while other rows' files are moved away (the
-// set to keep is the index's, not the files present) and waits while the store is busy; renames, deletes and restores write the index only; a blob whose
+// set to keep is the index's, not the files present), leaves a file it cannot remove for a later purge with a bake.storeWrite warning, and waits while the store is busy; renames, deletes and restores write the index only; a blob whose
 // content differs from its name is not used. BF9 an unreadable index.json reads as an empty store, the file is kept as it was and copied to index.json.bad by the
 // next write, and a purge is refused until then. Every store here lives under the run's temporary folder. Synthetic blobs only.
 using System;
@@ -36,6 +36,52 @@ namespace HS2Next.Save.Tests
         {
             BF4(t);
             BF9(t);
+            BF4Remove(t);
+        }
+
+        // ---------------- BF4 Remove (7.4a) ----------------
+
+        /// <summary>Remove takes back an add no one saw (a bake whose scene entry failed): the row, the last number when it was the row's, and the blobs
+        /// no other row (deleted ones included) lists; an add then a remove of the last row leaves index.json byte for byte as before.</summary>
+        static void BF4Remove(TestRunner t)
+        {
+            string dir = Fresh(t, "bf4remove");
+            var s = BakeStore.Open(dir);
+            var a = DocTests_Bake.MakeBake(Id(0xe1), 41);
+            var b = DocTests_Bake.MakeBake(Id(0xe2), 42);
+            var c = DocTests_Bake.MakeBake(Id(0xe3), 43);
+            var l = DocTests_Bake.MakeBake(Id(0xe4), 44);
+            string Sha(byte[] x) => BakeBlob.Sha256(x);
+            bool Has(byte[] x) => File.Exists(Path.Combine(s.BlobsPath, Sha(x) + ".bin"));
+            var ra = s.Add(RowOf(a, "A"), a.ByName());
+            var rc = s.Add(RowOf(c, "C"), c.ByName());
+            // a deleted row that lists c's mesh (and b's main and texture)
+            var rd = s.Add(new BakeStoreRow { Id = Id(0xe5), Name = "D", Created = DocTests_Bake.Clock, Kind = "parts", Main = Sha(b.Main), Data = new List<string> { Sha(c.Mesh), Sha(b.Texture) } },
+                new[] { new KeyValuePair<string, byte[]>(Sha(b.Main), b.Main), new KeyValuePair<string, byte[]>(Sha(b.Texture), b.Texture) });
+            s.Delete(rd.Number);
+            var before = File.ReadAllBytes(s.IndexPath);
+            int last0 = s.LastNumber, files0 = BlobFiles(s).Length;
+            // the last row, sharing a's mesh
+            var rl = s.Add(new BakeStoreRow { Id = Id(0xe4), Name = "L", Created = DocTests_Bake.Clock, Kind = "parts", Main = Sha(l.Main), Data = new List<string> { Sha(a.Mesh), Sha(l.Texture) } },
+                new[] { new KeyValuePair<string, byte[]>(Sha(l.Main), l.Main), new KeyValuePair<string, byte[]>(Sha(l.Texture), l.Texture) });
+            t.Check(rl.Number == last0 + 1 && BlobFiles(s).Length == files0 + 2, "BF4 remove: Present: the last row added (" + rl.Number + ") with two blobs of its own");
+            t.Check(s.Remove(rl.Number), "BF4 remove: the last row is removed");
+            t.Check(Same(before, File.ReadAllBytes(s.IndexPath)) && s.LastNumber == last0 && s.Find(rl.Number) == null, "BF4 remove: index.json byte for byte as before the add, the last number given back");
+            t.Check(!Has(l.Main) && !Has(l.Texture) && Has(a.Mesh) && BlobFiles(s).Length == files0, "BF4 remove: its own blobs removed, the one another row lists kept");
+            var reread = BakeStore.Open(dir);
+            t.Check(reread.AllRows().Count == 3 && reread.LastNumber == last0, "BF4 remove: a fresh read sees the rows and the last number as before");
+            t.Equal(last0 + 1, s.Add(RowOf(l, "L again"), l.ByName()).Number, "BF4 remove: the next add takes the number back (no one saw it)");
+            // a row that is not the last: the last number stays; a blob a deleted row lists stays
+            int last1 = s.LastNumber;
+            t.Check(s.Remove(rc.Number) && s.LastNumber == last1 && s.Find(rc.Number) == null && s.AllRows().Count == 3, "BF4 remove: a row that is not the last: the last number stays");
+            t.Check(!Has(c.Main) && !Has(c.Texture) && Has(c.Mesh), "BF4 remove: its blobs removed except the one a deleted row lists");
+            var idx = File.ReadAllBytes(s.IndexPath);
+            t.Check(!s.Remove(rc.Number) && !s.Remove(12345) && Same(idx, File.ReadAllBytes(s.IndexPath)), "BF4 remove: no such row: false, the index untouched");
+            // busy: the row goes, the blobs stay for a purge
+            int files1 = BlobFiles(s).Length;
+            using (s.Hold()) t.Check(s.Remove(ra.Number) && s.Find(ra.Number) == null && BlobFiles(s).Length == files1, "BF4 remove: while the store is busy the row goes and no blob is touched");
+            var p = s.Purge();
+            t.Check(p.Blobs >= 2 && Has(a.Mesh) == false, "BF4 remove: a purge later removes a's blobs no row lists (" + p.Blobs + ")");
         }
 
         // ---------------- BF4 ----------------
@@ -155,9 +201,21 @@ namespace HS2Next.Save.Tests
             // A crash's temporary files and files of others.
             File.WriteAllBytes(Path.Combine(st.BlobsPath, BakeBlob.Sha256(x.Main) + ".bin.tmp-0123"), new byte[] { 1 });
             File.WriteAllBytes(Path.Combine(st.BlobsPath, "readme.txt"), new byte[] { 2 });
+            string indexTemp = Path.Combine(st.Folder, BakeStore.IndexName + ".tmp-0456");
+            File.WriteAllBytes(indexTemp, new byte[] { 3 });
+            t.Check(st.PurgePreview().Leftovers == 2, "BF4: the preview counts both temporary files");
             var p3 = st.Purge();
-            t.Check(p3.Leftovers == 1 && File.Exists(Path.Combine(st.BlobsPath, "readme.txt")) && !File.Exists(Path.Combine(st.BlobsPath, BakeBlob.Sha256(x.Main) + ".bin.tmp-0123")),
-                "BF4: a purge removes a stopped write's temporary file and leaves a file the store did not write");
+            t.Check(p3.Leftovers == 2 && File.Exists(Path.Combine(st.BlobsPath, "readme.txt")) && !File.Exists(Path.Combine(st.BlobsPath, BakeBlob.Sha256(x.Main) + ".bin.tmp-0123"))
+                && !File.Exists(indexTemp) && File.Exists(st.IndexPath),
+                "BF4: a purge removes a stopped write's temporary files (a blob's and the index's) and leaves a file the store did not write");
+            string lone = Fresh(t, "indextemp");
+            Directory.CreateDirectory(lone);
+            string loneTemp = Path.Combine(lone, BakeStore.IndexName + ".tmp-0789");
+            File.WriteAllBytes(loneTemp, new byte[] { 4 });
+            var loneStore = BakeStore.Open(lone);
+            t.Check(loneStore.PurgePreview().Leftovers == 0, "BF4: without index.json its temporary file is not counted (it may be the only copy)");
+            t.Throws<BakeStoreException>(() => loneStore.Purge(), "BF4: and a purge of that store is refused (its index could not be read)");
+            t.Check(File.Exists(loneTemp), "BF4: without index.json its temporary file is kept");
             // Rows: copies; the item block of a row.
             var copy = st.Find(rx.Number);
             copy.Name = "changed";
@@ -170,6 +228,31 @@ namespace HS2Next.Save.Tests
             // The renames of a scene's items (spec 7.4).
             var items = new List<(string, string, string)> { ("n1", "X", Id(0xd1)), ("n2", "X", Id(0xd2)), ("n3", "X", Id(0xd1)), ("n4", "Other", Id(0xd1)), ("n5", "X", null) };
             t.Equal("n1,n3", string.Join(",", BakeStore.RenameTargets(items, Id(0xd1), "X")), "BF4: a rename renames the items of that bake that carry the old name");
+
+            // A blob held open by another process (no delete sharing): the purge still stands, the file stays with a bake.storeWrite warning and goes on the next purge.
+            string lk = Fresh(t, "bf4lock");
+            var sl = BakeStore.Open(lk);
+            var g = DocTests_Bake.MakeBake(Id(0xc7), 26);
+            var rg = sl.Add(RowOf(g, "G"), g.ByName());
+            sl.Delete(rg.Number);
+            string heldBlob = Path.Combine(sl.BlobsPath, BakeBlob.Sha256(g.Main) + ".bin");
+            var fp = new FindingList();
+            BakePurgeResult pl = null;
+            BakeStoreException failed = null;
+            using (new FileStream(heldBlob, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                try { pl = sl.Purge(fp); }
+                catch (BakeStoreException ex) { failed = ex; }
+            }
+            if (failed == null && fp.Count == 0 && !File.Exists(heldBlob)) t.Info("BF4: an open file did not block its removal on this system; the check of a blob that cannot be removed is skipped");
+            else
+            {
+                t.Check(failed == null && pl.Rows == 1 && sl.AllRows().Count == 0 && BakeStore.Open(lk).AllRows().Count == 0 && File.Exists(heldBlob) && pl.Blobs == 2
+                    && pl.Bytes == g.Mesh.Length + g.Texture.Length && fp.CountOf(BakeFindings.StoreWrite) == 1,
+                    "BF4: a purge with a blob held open removes the row and the other blobs; the held one stays, uncounted, with a bake.storeWrite warning (" + (failed != null ? failed.Message : fp.ToString()) + ")");
+                var pa = sl.Purge();
+                t.Check(pa.Rows == 0 && pa.Blobs == 1 && pa.Bytes == g.Main.Length && !File.Exists(heldBlob) && BlobFiles(sl).Length == 0, "BF4: closed again, the next purge removes it");
+            }
         }
 
         // ---------------- BF9 ----------------

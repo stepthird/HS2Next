@@ -1,6 +1,7 @@
 // Motion stage for the four DynamicBone_Ver02 chains Mune_L, Mune_R, Siri_L, Siri_R on p_cf_anim.
-// Runs at MotionPhase.BustPhysics, i.e. after the Animator and the shapes,
-// before FK / IK / twist correction. Card bust softness / weight -> breast parameters,
+// Runs at MotionPhase.BustPhysics (750): after the Animator, the shapes, IK / FK and the joint correction (700), before
+// the dynamic bones; the game runs these chains before IK / FK, HS2Next later on purpose
+// (DynamicBones/README.md). Card bust softness / weight -> breast parameters,
 // ResetPosition after shape changes (breasts only, hips keep their bind-pose rest offsets), the Studio
 // switches (FK Breast group, the H-animation shake flags) and the male path.
 using System.Collections.Generic;
@@ -116,13 +117,6 @@ namespace HS2Next.Motion.DynamicBones
             ApplyBustSoftnessAndGravity();
         }
 
-        /// <summary>Re-derives the chains from the components' fields (as Awake), then re-applies the card values.</summary>
-        public void Rebuild()
-        {
-            foreach (var c in All) c.Build();
-            ResetPosition();
-        }
-
         // ------------------------------------------------------------ switches
         public bool WantActive(BustChain c)
         {
@@ -164,14 +158,13 @@ namespace HS2Next.Motion.DynamicBones
             }
         }
 
-        /// <summary>Drops all history: chains at the reference pose, particles at the bones (ResetDynamicBoneAll).</summary>
+        /// <summary>Drops all history: chains at the reference pose, particles at the bones, time accumulators cleared (ResetDynamicBoneAll).</summary>
         public void Reset()
         {
             foreach (var c in All)
             {
                 if (!c.Active) continue;
-                c.InitTransforms();
-                c.ResetParticlesPosition();
+                c.ResetAll();
             }
         }
 

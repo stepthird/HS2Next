@@ -175,7 +175,6 @@ namespace HS2Next.App
         static IEnumerator U2Step2(U2 s)
         {
             var c = s.C;
-            var ui = s.Ui;
             if (!U2Need(s, s.Female, s.Male)) yield break;
             foreach (var id in new[] { s.Female, s.Male })
             {
@@ -273,7 +272,6 @@ namespace HS2Next.App
         static IEnumerator U2Step4(U2 s)
         {
             var c = s.C;
-            var ui = s.Ui;
             yield return U2Show(s, "add.map");
             var mb = AddModule.MapBrowser;
             if (!c.Check(mb != null && mb.panel != null, "the map browser is shown")) yield break;
@@ -430,7 +428,6 @@ namespace HS2Next.App
         static IEnumerator U2Step8(U2 s)
         {
             var c = s.C;
-            var ui = s.Ui;
             if (!U2Need(s, s.Female)) yield break;
             yield return U2SelectRow(s, s.Female);
             yield return U2Tab(s, "kinematics");
@@ -502,7 +499,7 @@ namespace HS2Next.App
             yield return U2Show(s, WorkspacePanel.PanelId);
             string p2 = St().Points[2].Id, p3 = St().Points[3].Id;
             yield return U2TreeVisible(s, s.Route, "-rp-" + p2);
-            yield return U2Click(s, () => U2PanelRoot(s, WorkspacePanel.PanelId)?.Q("tree-row-" + s.Route + "-rp-" + p2), "point 2's tree row");
+            yield return U2Click(s, () => U2TreeRow(s, s.Route, "-rp-" + p2), "point 2's tree row");
             yield return c.Call(new { cmd = "selection" });
             c.Check((string)c.J["sub"] == s.Route + "/points/" + p2, "point 2 is sub-selected", (string)c.J["sub"]);
             yield return U2Show(s, "inspector");
@@ -518,7 +515,7 @@ namespace HS2Next.App
             // point 3: the move gizmo
             yield return U2Show(s, WorkspacePanel.PanelId);
             yield return U2TreeVisible(s, s.Route, "-rp-" + p3);
-            yield return U2Click(s, () => U2PanelRoot(s, WorkspacePanel.PanelId)?.Q("tree-row-" + s.Route + "-rp-" + p3), "point 3's tree row");
+            yield return U2Click(s, () => U2TreeRow(s, s.Route, "-rp-" + p3), "point 3's tree row");
             var q0 = St().Points[3].Pos;
             yield return U2GizmoMoveX(s, s.Route, "point 3", OpLabels.RoutePoint);
             var q1 = St().Points[3].Pos;
@@ -664,10 +661,11 @@ namespace HS2Next.App
                 yield return c.Frames(4);
                 yield return c.Call(new { cmd = "scene.images" });
                 var r = c.J[field];
+                bool imagesOk = c.Last.Ok;
                 yield return U2Hist(s);
                 string label = field == "frame" ? OpLabels.Frame : OpLabels.Background;
                 bool shape = field == "background" ? ((string)r?["hs2"])?.EndsWith("DefaultData/bg/" + Path.GetFileName(first.FullPath), StringComparison.OrdinalIgnoreCase) == true : r?["res"] != null;
-                c.Check(c.Last.Ok && shape && s.HistN == h0 + 1 && s.HistTop == label,
+                c.Check(imagesOk && shape && s.HistN == h0 + 1 && s.HistTop == label,
                     $"{field} = {Path.GetFileName(first.FullPath)} stored as {(field == "background" ? "an hs2 reference" : "an embedded copy")}, one entry \"{label}\"", AcceptanceCtx.Short(r?.ToString(Newtonsoft.Json.Formatting.None)) + ", " + s.HistTop);
             }
         }
@@ -933,18 +931,9 @@ namespace HS2Next.App
             }
         }
 
-        /// <summary>Scrolls <paramref name="e"/> into its ScrollView, waits for the layout and gives its centre (the element under
-        /// that point is reported when it is not <paramref name="e"/> or inside it).</summary>
-        static IEnumerator U2Reveal(U2 s, VisualElement e, string what, Vector2[] point)
-        {
-            for (var x = e.hierarchy.parent; x != null; x = x.hierarchy.parent)
-                if (x is ScrollView sv) { sv.ScrollTo(e); break; }
-            yield return s.C.Frames(3);
-            point[0] = e.worldBound.center;
-            var picked = s.Host.Root?.panel?.Pick(point[0]);
-            bool hit = picked != null && (picked == e || e.Contains(picked));
-            if (!hit) s.C.Info($"UI2: {what} at {point[0]} is covered by {(picked == null ? "nothing" : (picked.name ?? "") + " (" + picked.GetType().Name + ")")}");
-        }
+        /// <summary>Scrolls every scroll view around <paramref name="e"/> to it, waits for a toast over it and gives its centre
+        /// (RevealPastToasts).</summary>
+        static IEnumerator U2Reveal(U2 s, VisualElement e, string what, Vector2[] point) => RevealPastToasts(s.C, s.Host, e, what, point);
 
         /// <summary>A click (ui.input pointer click) on the element <paramref name="find"/> returns (foldouts opened, scrolled into view).</summary>
         static IEnumerator U2Click(U2 s, Func<VisualElement> find, string what, int clicks = 1, int button = 0, int frames = 3)

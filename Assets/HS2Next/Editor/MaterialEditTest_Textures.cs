@@ -1,13 +1,24 @@
-// MaterialEditTest.full, the texture groups (package C): MT1-MT3, MT5-MT7. See MaterialEditTest.cs. Images are made here, a few pixels of
+// MaterialEditTest.full, the texture groups (package C): MT1-MT3, MT5-MT8. See MaterialEditTest.cs. Images are made here, a few pixels of
 // one colour; nothing is shown or opened.
 //   MT1  import: a PNG and a JPEG in; a WebP, a text file named .png, an animated PNG, a header of 8,193 pixels, 65 MiB and a body that does
-//        not decode refused with bad_args on file, the store unchanged; the op's path with the same refusals.
+//        not decode refused with bad_args on file, the store unchanged.
 //   MT2  the same bytes on two targets: one res entry, one decode.
 //   MT3  import, undo, save: the entry absent; redo, save: present; undo never leaves a name without its bytes.
 //   MT5  an import from a folder with a marked name: no reply, history label, finding or saved file holds that name.
 //   MT6  a document naming an image with a header of 60,000 pixels: nothing allocated, the finding, the app alive.
 //   MT7  an item released: the decoded images go.
+//   MT8  one decoded image on materials whose replaced textures differ in wrap, filter and aniso: each draws its own settings,
+//        whichever applied first or last, materials with equal settings share one texture, every texture of the image has the
+//        image's name; released, the image and its second texture go; decoded again and applied in the other order, every material
+//        draws the same settings and names as before.
+// MaterialEditTest.play, with a graphics device (registered in PlayMain, MaterialEditTest_Map.cs):
+//   MT9  a second texture of one decoded image (ExtTextures.WithSampler with other settings) equals the decoded one pixel for pixel: a
+//        16x16 image of four colours as PNG (RGBA32), JPEG (RGB24) and linear PNG; every mip level of both read back from the GPU, equal
+//        within 1/255, the decoded one's level 0 equal to a CPU decode of the bytes; name, size, format, colour space and mip count equal;
+//        the asked settings on the second texture, the first ones kept; one decode for both where the device copies textures; no error
+//        logged while the second texture is made and read.
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -32,6 +43,7 @@ public static partial class MaterialEditTest
         if (Want("MT5")) Guard("MT5 no path anywhere", () => Mt5(h));
         if (Want("MT6")) Guard("MT6 a header of 60,000 pixels", () => Mt6(h));
         if (Want("MT7")) Guard("MT7 released", () => Mt7(h));
+        if (Want("MT8")) Guard("MT8 one image, two samplers", Mt8);
     }
 
     /// <summary>A texture property the target's material offers, and the array it edits.</summary>
@@ -188,19 +200,14 @@ public static partial class MaterialEditTest
             Check("MT1 " + what + ": the reason", r.Value<string>("error")?.Contains(reason) == true, Short(r.ToString()));
             Check("MT1 " + what + ": no path in the reply", !r.ToString().Contains(Path.GetFileName(path)) && !r.ToString().Contains("mt1"), Short(r.ToString()));
             Check("MT1 " + what + ": the store unchanged, no entry, the array unchanged", res.Count == n0 && res.TotalBytes == bytes0 && HistoryCount(h) == history && Json(s.Array.List(Stored(h, key))) == json, "");
-            var op = h.App.Ops.ImportMaterialTexture(path, false, out string name);
-            Check("MT1 " + what + ": the op refuses with the same reason", op.Code == "bad_args" && op.Arg == "file" && op.Message.Contains(reason) && name == null && res.Count == n0, op.ToString());
         }
         File.Delete(big);
 
-        // the op: a res name, then an edit that names it
-        string good = Write(dir, "mt1_op.png", MtImage(new Color(0.3f, 0.3f, 0.6f, 1f)));
+        // the UI row's path: one edit with the file
+        string good = Write(dir, "mt1_row.png", MtImage(new Color(0.3f, 0.3f, 0.6f, 1f)));
         var live0 = ExtTextures.Live;
-        var ok = h.App.Ops.ImportMaterialTexture(good, false, out string res1);
-        Check("MT1 the op imports", ok.Ok && res1 != null && res.Contains(res1), ok.ToString());
-        Check("MT1 the op holds the decoded image", ExtTextures.Live == live0 + 1, ExtTextures.Live + " / " + live0);
         MaterialEditTarget.TryParse(key, s.Target, out var target, out _);
-        var set = h.App.Ops.SetMaterial(target, MaterialEditRequest.Texture(s.Material, s.Property).WithImage(res1), new ExecuteOptions { Source = CommandSource.User, Label = StudioOps.Labels.MaterialTexture });
+        var set = h.App.Ops.SetMaterial(target, MaterialEditRequest.Texture(s.Material, s.Property).WithFile(good), new ExecuteOptions { Source = CommandSource.User, Label = StudioOps.Labels.MaterialTexture });
         Check("MT1 an edit names the image, under the UI's label", set.Ok && TopLabel(h) == StudioOps.Labels.MaterialTexture, set.ToString());
         Check("MT1 the hold is released: the item's image took the place of the one it replaced", ExtTextures.Live == live0, ExtTextures.Live + " / " + live0);
         h.Ok(new { cmd = "chara.edit.materials.clear", key, target = s.Target, all = true }, "MT1 clear");
@@ -342,10 +349,250 @@ public static partial class MaterialEditTest
         string texture = (slot?["props"] as JObject)?.Properties().FirstOrDefault(p => p.Name == "_MainTex" || p.Name == "_BaseMap")?.Name;
         if (!Check("MT7 the item has a texture property", texture != null, Short(slot?.ToString() ?? "no slot"))) return;
         string path = Write(MtFolder("mt7"), "mt7.png", MtImage(new Color(0.9f, 0.5f, 0.2f, 1f)));
-        var r = h.Ok(new { cmd = "item.materials.set", key = id, type = "texture", material = MeKey.Format((string)slot["material"]), property = texture.Substring(1), file = path }, "MT7 item.materials.set file");
+        h.Ok(new { cmd = "item.materials.set", key = id, type = "texture", material = MeKey.Format((string)slot["material"]), property = texture.Substring(1), file = path }, "MT7 item.materials.set file");
         Check("MT7 the item holds its image", ExtTextures.Live == live + 1, (ExtTextures.Live - live) + "");
         h.Ok(new { cmd = "scene.new" }, "MT7 the item released");
         h.Rt.ApplyNow();
         Check("MT7 ExtTextures.Live back to the start", ExtTextures.Live == live, (ExtTextures.Live - live) + "");
+    }
+
+    // ---------------------------------------------------------------- MT8
+
+    static string MtSampler(Texture t) => t ? t.wrapMode + "/" + t.filterMode + "/" + t.anisoLevel : "none";
+
+    static void Mt8()
+    {
+        var bytes = MtImage(new Color(0.35f, 0.75f, 0.25f, 1f), side: 4);
+        int live0 = ExtTextures.Live;
+        long bytes0 = ExtTextures.LiveBytes;
+        var shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Texture");
+        if (!Check("MT8 a shader with a texture", shader != null, "")) return;
+        var made = new List<UnityEngine.Object>();
+        string Prop(Material m) => m.HasProperty("_BaseMap") ? "_BaseMap" : "_MainTex";
+        Material Mat(TextureWrapMode wrap, FilterMode filter, int aniso)
+        {
+            var old = new Texture2D(2, 2) { wrapMode = wrap, filterMode = filter, anisoLevel = aniso };
+            var m = new Material(shader);
+            made.Add(old);
+            made.Add(m);
+            m.SetTexture(Prop(m), old);
+            return m;
+        }
+        string Drawn(Material m) { var t = m.GetTexture(Prop(m)); return t ? t.name + " " + MtSampler(t) : "none"; }
+        string[] first = null;
+        string k1 = null, k2 = null, k3 = null;
+        try
+        {
+            var t1 = ExtTextures.Acquire(bytes, false, true, "mt8", out k1);
+            var t2 = ExtTextures.Acquire(bytes, false, true, "mt8", out k2);
+            if (!Check("MT8 one decoded texture for both holders", t1 && ReferenceEquals(t1, t2) && ExtTextures.Live == live0 + 1, (ExtTextures.Live - live0) + "")) return;
+            var ma = Mat(TextureWrapMode.Repeat, FilterMode.Bilinear, 1);
+            var mb = Mat(TextureWrapMode.Clamp, FilterMode.Point, 4);
+            var mc = Mat(TextureWrapMode.Clamp, FilterMode.Point, 4);
+            // A, then B and C, then A written again: each write takes the settings of what it replaces on that material
+            MaterialWrites.SetTexture(ma, Prop(ma), t1, null);
+            MaterialWrites.SetTexture(mb, Prop(mb), t2, null);
+            MaterialWrites.SetTexture(mc, Prop(mc), t1, null);
+            MaterialWrites.SetTexture(ma, Prop(ma), t1, null);
+            var ta = ma.GetTexture(Prop(ma));
+            var tb = mb.GetTexture(Prop(mb));
+            var tc = mc.GetTexture(Prop(mc));
+            Check("MT8 material A draws Repeat, Bilinear, aniso 1 (the texture it replaced)",
+                  ta && ta.wrapMode == TextureWrapMode.Repeat && ta.filterMode == FilterMode.Bilinear && ta.anisoLevel == 1, MtSampler(ta));
+            Check("MT8 materials B and C draw Clamp, Point, aniso 4 (the texture each replaced), one texture for both",
+                  tb && tb.wrapMode == TextureWrapMode.Clamp && tb.filterMode == FilterMode.Point && tb.anisoLevel == 4 && ReferenceEquals(tb, tc),
+                  MtSampler(tb) + " / " + MtSampler(tc));
+            Check("MT8 two textures of the one image, one cache entry, both with the image's name", ta && tb && !ReferenceEquals(ta, tb)
+                  && ta.width == tb.width && ta.height == tb.height && ta.name == "mt8" && tb.name == "mt8" && ExtTextures.Live == live0 + 1,
+                  (ta ? ta.name : "none") + " / " + (tb ? tb.name : "none") + ", live " + (ExtTextures.Live - live0));
+            first = new[] { Drawn(ma), Drawn(mb), Drawn(mc) };
+        }
+        finally
+        {
+            ExtTextures.Release(k1);
+            ExtTextures.Release(k2);
+            if (first == null) foreach (var o in made) if (o) UnityEngine.Object.DestroyImmediate(o);
+        }
+        Check("MT8 released: the image and its second texture go (Live and LiveBytes back to the start)",
+              ExtTextures.Live == live0 && ExtTextures.LiveBytes == bytes0, "live " + (ExtTextures.Live - live0) + ", bytes " + (ExtTextures.LiveBytes - bytes0));
+        try
+        {
+            if (first == null) return;
+            // the same materials built again and written in the other order: what each draws does not depend on the order
+            var t3 = ExtTextures.Acquire(bytes, false, true, "mt8", out k3);
+            if (!Check("MT8 decoded again", t3, "")) return;
+            var ma = Mat(TextureWrapMode.Repeat, FilterMode.Bilinear, 1);
+            var mb = Mat(TextureWrapMode.Clamp, FilterMode.Point, 4);
+            var mc = Mat(TextureWrapMode.Clamp, FilterMode.Point, 4);
+            MaterialWrites.SetTexture(mc, Prop(mc), t3, null);
+            MaterialWrites.SetTexture(mb, Prop(mb), t3, null);
+            MaterialWrites.SetTexture(ma, Prop(ma), t3, null);
+            var again = new[] { Drawn(ma), Drawn(mb), Drawn(mc) };
+            Check("MT8 in the other order every material draws the same settings and names", again.SequenceEqual(first),
+                  string.Join(", ", first) + " <> " + string.Join(", ", again));
+        }
+        finally
+        {
+            ExtTextures.Release(k3);
+            foreach (var o in made) if (o) UnityEngine.Object.DestroyImmediate(o);
+        }
+        Check("MT8 released again: Live and LiveBytes back to the start",
+              ExtTextures.Live == live0 && ExtTextures.LiveBytes == bytes0, "live " + (ExtTextures.Live - live0) + ", bytes " + (ExtTextures.LiveBytes - bytes0));
+    }
+
+    // ---------------------------------------------------------------- MT9
+
+    // a side x side image, one colour per quadrant (PNG: one quadrant half transparent)
+    static byte[] MtQuadrants(bool jpeg, int side = 16)
+    {
+        var q = new[] { new Color32(220, 40, 30, 255), new Color32(30, 200, 60, 255), new Color32(40, 50, 210, 255), new Color32(230, 210, 40, jpeg ? (byte)255 : (byte)128) };
+        var t = new Texture2D(side, side, TextureFormat.RGBA32, false);
+        var px = new Color32[side * side];
+        for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++)
+                px[y * side + x] = q[(y < side / 2 ? 0 : 2) + (x < side / 2 ? 0 : 1)];
+        t.SetPixels32(px);
+        t.Apply();
+        var b = jpeg ? t.EncodeToJPG(100) : t.EncodeToPNG();
+        UnityEngine.Object.DestroyImmediate(t);
+        return b;
+    }
+
+    // the raw bytes of one mip level as the GPU holds them; null when the read fails
+    static byte[] MtLevel(Texture t, int level)
+    {
+        var rq = UnityEngine.Rendering.AsyncGPUReadback.Request(t, level);
+        rq.WaitForCompletion();
+        return rq.hasError ? null : rq.GetData<byte>().ToArray();
+    }
+
+    // the largest difference of two equally long byte arrays; -1 when either is missing or the lengths differ
+    static int MtMaxDiff(byte[] a, byte[] b)
+    {
+        if (a == null || b == null || a.Length != b.Length) return -1;
+        int m = 0;
+        for (int i = 0; i < a.Length; i++) m = Math.Max(m, Math.Abs(a[i] - b[i]));
+        return m;
+    }
+
+    static string MtDesc(Texture2D t) =>
+        t ? $"{t.name} {t.width}x{t.height} {t.format} {t.graphicsFormat} sRGB {t.isDataSRGB} mips {t.mipmapCount} readable {t.isReadable} {MtSampler(t)}" : "none";
+
+    static IEnumerator Mt9()
+    {
+        var device = SystemInfo.graphicsDeviceType;
+        var copy = SystemInfo.copyTextureSupport;
+        Info($"MT9 graphics {device}, copyTextureSupport {copy}");
+        if (!Check("MT9 a graphics device", device != UnityEngine.Rendering.GraphicsDeviceType.Null, device.ToString())) yield break;
+        bool copies = (copy & UnityEngine.Rendering.CopyTextureSupport.Basic) != 0;
+        foreach (var (what, jpeg, linear) in new[] { ("PNG", false, false), ("JPEG", true, false), ("linear PNG", false, true) })
+            Mt9Case(what, MtQuadrants(jpeg), linear, copies);
+    }
+
+    static void Mt9Case(string what, byte[] bytes, bool linear, bool copies)
+    {
+        string p = "MT9 " + what + ": ";
+        string name = "mt9_" + what.Replace(' ', '_');
+        int live0 = ExtTextures.Live, d0 = ExtTextures.Decoded;
+        long bytes0 = ExtTextures.LiveBytes;
+        var logged = new List<string>();
+        var warned = new List<string>();
+        var gate = new object();
+        void OnLog(string msg, string stack, LogType type)
+        {
+            lock (gate)
+            {
+                if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert) logged.Add(type + ": " + msg);
+                else if (type == LogType.Warning) warned.Add(msg);
+            }
+        }
+        string key = null;
+        Texture2D cpu = null;
+        try
+        {
+            var src = ExtTextures.Acquire(bytes, linear, true, name, out key);
+            if (!Check(p + "decoded", src && key != null, "")) return;
+            Check(p + "one decode", ExtTextures.Decoded == d0 + 1, (ExtTextures.Decoded - d0) + "");
+            Check(p + "the decoded texture has more than one mip level", src.mipmapCount > 1, MtDesc(src));
+            // claimed with one setting; another setting makes the second texture
+            var claimed = ExtTextures.WithSampler(src, 1, FilterMode.Bilinear, TextureWrapMode.Repeat);
+            Check(p + "the first settings go on the decoded texture", ReferenceEquals(claimed, src), MtDesc(claimed));
+            Texture2D v;
+            byte[][] a, b;
+            Application.logMessageReceivedThreaded += OnLog;
+            try
+            {
+                v = ExtTextures.WithSampler(src, 4, FilterMode.Point, TextureWrapMode.Clamp);
+                a = new byte[src ? src.mipmapCount : 0][];
+                b = new byte[a.Length][];
+                if (v && !ReferenceEquals(v, src) && v.mipmapCount == src.mipmapCount)
+                    for (int l = 0; l < a.Length; l++)
+                    {
+                        a[l] = MtLevel(src, l);
+                        b[l] = MtLevel(v, l);
+                    }
+            }
+            finally { Application.logMessageReceivedThreaded -= OnLog; }
+            Info(p + "decoded " + MtDesc(src) + (linear ? " (asked linear)" : " (asked sRGB)"));
+            Info(p + "second  " + MtDesc(v));
+            if (!Check(p + "a second texture", v && !ReferenceEquals(v, src), MtDesc(v))) return;
+            Check(p + "name, size, format, colour space and mip count of the decoded one",
+                  v.name == src.name && v.name == name && v.width == src.width && v.height == src.height && v.format == src.format
+                  && v.graphicsFormat == src.graphicsFormat && v.isDataSRGB == src.isDataSRGB && v.mipmapCount == src.mipmapCount,
+                  MtDesc(v) + " <> " + MtDesc(src));
+            Check(p + "the second texture draws the asked settings", v.wrapMode == TextureWrapMode.Clamp && v.filterMode == FilterMode.Point && v.anisoLevel == 4, MtSampler(v));
+            Check(p + "the decoded texture keeps its settings", src.wrapMode == TextureWrapMode.Repeat && src.filterMode == FilterMode.Bilinear && src.anisoLevel == 1, MtSampler(src));
+            Check(p + "no CPU copy kept", !v.isReadable && !src.isReadable, v.isReadable + " / " + src.isReadable);
+            int want = copies ? 1 : 2;
+            Check(p + (copies ? "one decode for both textures (a GPU copy)" : "decoded again (the device copies no textures)"), ExtTextures.Decoded == d0 + want, (ExtTextures.Decoded - d0) + " of " + want);
+            lock (gate)
+            {
+                Check(p + "no error logged while the second texture was made and read", logged.Count == 0, Short(string.Join(" | ", logged), 600));
+                if (warned.Count > 0) Info(p + "warnings meanwhile: " + Short(string.Join(" | ", warned), 600));
+            }
+
+            // the decoded texture holds the image: its level 0 against a CPU decode of the same bytes
+            cpu = new Texture2D(2, 2, TextureFormat.RGBA32, false, linear);
+            bool cpuOk = cpu.LoadImage(bytes, false);
+            var want0 = cpuOk ? cpu.GetPixels32() : null;
+            var raw0 = a.Length > 0 ? a[0] : null;
+            int n = src.width * src.height, stride = raw0 != null && raw0.Length >= n * 4 ? 4 : 3, worst = -1;
+            if (want0 != null && want0.Length == n && raw0 != null && raw0.Length >= n * stride)
+            {
+                worst = 0;
+                // the raw bytes are in the texture's own channel order: ARGB32 (what LoadImage makes of a PNG) has alpha first
+                bool alphaFirst = stride == 4 && src.format == TextureFormat.ARGB32;
+                int rgb = alphaFirst ? 1 : 0, alpha = alphaFirst ? 0 : 3;
+                for (int i = 0; i < n; i++)
+                {
+                    worst = Math.Max(worst, Math.Abs(raw0[stride * i + rgb] - want0[i].r));
+                    worst = Math.Max(worst, Math.Abs(raw0[stride * i + rgb + 1] - want0[i].g));
+                    worst = Math.Max(worst, Math.Abs(raw0[stride * i + rgb + 2] - want0[i].b));
+                    if (stride == 4) worst = Math.Max(worst, Math.Abs(raw0[stride * i + alpha] - want0[i].a));
+                }
+            }
+            string Px(int i) => raw0 != null && raw0.Length >= (i + 1) * stride ? string.Join(",", raw0.Skip(i * stride).Take(stride)) : "-";
+            Info(p + $"level 0 read back, {stride} bytes a pixel, the four corners {Px(0)} {Px(src.width - 1)} {Px(n - src.width)} {Px(n - 1)}");
+            Check(p + "the decoded texture's level 0 read back equals a CPU decode of the bytes (within 1/255)", worst >= 0 && worst <= 1,
+                  worst < 0 ? "not read: " + (raw0?.Length ?? -1) + " bytes, CPU decode " + cpuOk : "largest difference " + worst);
+
+            // the second texture against the decoded one, level by level
+            var levels = new List<string>();
+            bool same = a.Length == src.mipmapCount && a.Length > 1;
+            for (int l = 0; l < a.Length; l++)
+            {
+                int d = MtMaxDiff(a[l], b[l]);
+                levels.Add($"{l}:{(a[l] == null ? "unread" : b[l] == null ? "second unread" : d < 0 ? "length " + a[l].Length + "/" + b[l].Length : d.ToString())}");
+                same &= d >= 0 && d <= 1;
+            }
+            Check(p + "every mip level of the second texture equals the decoded one's (within 1/255)", same, string.Join(" ", levels));
+        }
+        finally
+        {
+            if (cpu) UnityEngine.Object.DestroyImmediate(cpu);
+            ExtTextures.Release(key);
+        }
+        Check(p + "released: Live and LiveBytes back to the start", ExtTextures.Live == live0 && ExtTextures.LiveBytes == bytes0,
+              "live " + (ExtTextures.Live - live0) + ", bytes " + (ExtTextures.LiveBytes - bytes0));
     }
 }

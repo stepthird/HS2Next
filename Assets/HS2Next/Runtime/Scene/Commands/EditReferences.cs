@@ -72,8 +72,8 @@ namespace HS2Next.Scenes
 
         /// <summary>
         /// The first-session capture of a character node of <paramref name="session"/> (binds to its events): its stored
-        /// documents, or for a card-backed node the importer's result (CharaImport.Importer; nothing without one). False when
-        /// nothing was captured.
+        /// documents, or for a card-backed node the importer's result (the session's importer, SceneSession.Importer:
+        /// CharaImport.Importer, else SessionOptions.Importer; nothing without one). False when nothing was captured.
         /// </summary>
         public bool CaptureNode(SceneSession session, TreeNode node, FindingList findings = null)
         {
@@ -88,7 +88,7 @@ namespace HS2Next.Scenes
             var stored = node.Appearance?.Stored;
             if (stored != null) return Capture(node.Id, stored);
             var card = node.Appearance?.Card;
-            var importer = CharaImport.Importer;
+            var importer = session != null ? session.Importer : CharaImport.Importer;
             if (card == null || importer == null) return false;
             try
             {

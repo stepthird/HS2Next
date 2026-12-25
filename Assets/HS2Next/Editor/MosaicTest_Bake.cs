@@ -4,8 +4,10 @@
 // its materials copied per slot and mapped, the members added), the source hidden while the bake is drawn.
 //   BV1  every member renderer of the bake is a member before its first frame: the first render shows 0 marker pixels in its footprint
 //   BV2  a member's stored slots are the mosaic material's values; no other material is stored for it
-//   BV3  (a) 0 marker pixels in the members' footprint and every block at least the floor F, (b) the wide pass covers the footprint; three views
-//        and a 2x capture; the mode printed. A view whose footprint is under 150 px is not judged; at least 2 judged per target. Positive
+//   BV3  (a) 0 marker pixels in the members' footprint and every block at least the floor F, (b) per group of the wide pass (73f): the seeded
+//        member pixels dilated by 1.5 of the group's blocks are covered, with the judge's own block, anchor and classification (a bake's
+//        members are standalone, 3D) and the judge's grid equal to the pass's; Present: the same judge with the pass off finds uncovered
+//        pixels; three views and a 2x capture; the mode printed. A view whose footprint is under 150 px is not judged; at least 2 judged per target. Positive
 //        control (MR1, RV3): the members drawn unlit with the marker texture, the mosaic left out, show the marker in the footprint; a copy built
 //        with the members not added is printed (its stored slots draw the mosaic anyway).
 // CutGroups (BV4, BV5) is the Cutter's part (a partial method: absent, it compiles away).
@@ -164,10 +166,20 @@ public static partial class MosaicTest
     static MosaicMember StandaloneOf(Renderer r) => MosaicSet.Standalone().FirstOrDefault(m => m.Renderer == r);
 
     /// <summary>The judge of (a) and (b) on a bake's members at one view (BV3; the Cutter's BV4 calls it on a piece): marker pixels in the
-    /// footprint, the members' blocks against the floor, the wide pass's coverage of the footprint dilated by 1.5 blocks. False when the
-    /// footprint is under <see cref="BvLeastFootprint"/> (not judged).</summary>
+    /// footprint, the members' blocks against the floor, and (b) per group of the wide pass (BvGroups). False when the footprint is under
+    /// <see cref="BvLeastFootprint"/> (not judged).</summary>
     internal static bool BvJudge(string what, Camera cam, int w, int h, int k, IList<Renderer> members, GameObject[] hide, GameObject shown, List<string> lines,
         ref int markers, ref int under, ref int uncovered, ref int judged)
+    {
+        int offZero = 0; float gridDiff = 0f;
+        return BvJudge(what, cam, w, h, k, members, hide, shown, lines, ref markers, ref under, ref uncovered, ref judged, ref offZero, ref gridDiff);
+    }
+
+    /// <summary>The same with BV3's two more outputs: <paramref name="offZero"/> counts the judged views in which the same judge with the wide
+    /// pass off finds no uncovered pixel in the bake's groups (the Present: the judge can fail), <paramref name="gridDiff"/> the largest
+    /// difference between the judge's block / anchor and the pass's in any group.</summary>
+    internal static bool BvJudge(string what, Camera cam, int w, int h, int k, IList<Renderer> members, GameObject[] hide, GameObject shown, List<string> lines,
+        ref int markers, ref int under, ref int uncovered, ref int judged, ref int offZero, ref float gridDiff)
     {
         using (new OnlyOf(hide.Append(shown), shown))
         using (MosaicCamera.OutputScope(cam, k))
@@ -188,35 +200,106 @@ public static partial class MosaicTest
                 if (m.BlockPx > 0f) least = Mathf.Min(least, m.BlockPx / k);
                 modes += (modes.Length > 0 ? ", " : "") + r.name + " " + m.Mode;
             }
-            MosaicWide.Enabled = true;
-            MosaicWide.DebugView = true;
-            var cov = Render(cam, w * k, h * k).Select(x => x.r > 0.5f).ToArray();
-            MosaicWide.DebugView = false;
-            var g = MosaicWideFeature.LastGroups.FirstOrDefault();
-            MosaicWide.Enabled = false;
-            float B = g.Block;
-            int miss = 0, W = w * k, H = h * k, ir = Mathf.CeilToInt(1.5f * B);
-            float r2 = 1.5f * B * 1.5f * B;
-            var seen = (bool[])cov.Clone();
-            for (int y = 0; y < H; y++)
-                for (int x = 0; x < W; x++)
-                {
-                    if (!fp[y * W + x]) continue;
-                    for (int dy = -ir; dy <= ir; dy++)
-                        for (int dx = -ir; dx <= ir; dx++)
-                        {
-                            int xx = x + dx, yy = y + dy;
-                            if (xx < 0 || yy < 0 || xx >= W || yy >= H || dx * dx + dy * dy > r2) continue;
-                            if (!seen[yy * W + xx]) { miss++; seen[yy * W + xx] = true; }
-                        }
-                }
+            int W = w * k, H = h * k;
+            var (miss, missOff, groups) = BvGroups(cam, W, H, k, members, ref gridDiff);
             judged++;
             markers += mk;
             if (least < floor - 1e-3f || least == float.MaxValue) under++;
             uncovered += miss;
-            lines.Add($"{what}: footprint {fpn} px, markers {mk}, least block {(least == float.MaxValue ? "none" : least.ToString("F1"))} output px (F {floor}), wide B {B:F1}, uncovered {miss} px; {modes}");
+            if (missOff == 0) offZero++;
+            lines.Add($"{what}: footprint {fpn} px, markers {mk}, least block {(least == float.MaxValue ? "none" : least.ToString("F1"))} output px (F {floor}), uncovered {miss} px (the wide pass off: {missOff} px in the bake's groups); {modes}");
+            foreach (var g in groups) lines.Add($"{what}   {g}");
             return true;
         }
+    }
+
+    /// <summary>
+    /// (b) per group of the wide pass (73f; the lead's ruling of 2026-11-12 01:30): from the pass only which renderers form a group (its last
+    /// groups after a coverage render); per group the judge's own block and anchor (JudgeGrid; a group the pass merged keeps its largest
+    /// unit's), the judge's own classification (SurfaceBySpec: a bake's or an item's member is standalone, so 3D) and seeds (SeededPixels on
+    /// that grid; a standalone group has no layers); the group's seeded member pixels dilated by 1.5 of its blocks must lie in the coverage.
+    /// The coverage is read only from a render in which the pass ran (the debug view: covered pixels r = 1, the others black); the same
+    /// judge on the same view with the wide pass off (no coverage) gives the Present. Returns the uncovered pixels (union over the groups),
+    /// those with the pass off in the groups holding the bake's members, and one line per group.
+    /// </summary>
+    static (int miss, int missOff, List<string> lines) BvGroups(Camera cam, int W, int H, int k, IList<Renderer> members, ref float gridDiff)
+    {
+        bool[] Coverage(bool on)
+        {
+            MosaicWide.Enabled = on;
+            MosaicWide.DebugView = true;
+            int e0 = MosaicWideFeature.EnqueuedCount;
+            var img = Render(cam, W, H);
+            bool ran = MosaicWideFeature.EnqueuedCount != e0;
+            MosaicWide.DebugView = false;
+            MosaicWide.Enabled = false;
+            return ran ? img.Select(x => x.r > 0.5f).ToArray() : new bool[W * H];
+        }
+        var cov = Coverage(true);
+        var passGroups = MosaicWideFeature.LastGroups.ToList();
+        var covOff = Coverage(false);
+        var lines = new List<string>();
+        var seen = (bool[])cov.Clone();
+        int miss = 0, missOff = 0;
+        if (passGroups.Count == 0) lines.Add("the wide pass drew no group");
+        for (int gi = 0; gi < passGroups.Count; gi++)
+        {
+            var pg = passGroups[gi];
+            var recs = new List<(MosaicMember m, MosaicState s)>();
+            foreach (var r in pg.Renderers ?? new List<Renderer>()) { var rec = RecordOf(r); if (rec.m != null) recs.Add(rec); }
+            // the units of the group: a character's members together, each standalone member alone; the group's grid is its largest unit's
+            float B = 0f, D = 0f;
+            Vector2 anchor = Vector2.zero;
+            foreach (var unit in recs.GroupBy(x => x.s != null ? (object)x.s : x.m))
+            {
+                var gr = JudgeGrid(cam, W, H, k, unit.Select(x => x.m).ToList());
+                if (gr.block > B) { B = gr.block; anchor = gr.anchor; D = gr.diameter; }
+            }
+            float diff = Mathf.Max(Mathf.Abs(B - pg.Block), Mathf.Max(Mathf.Abs(anchor.x - pg.Anchor.x), Mathf.Abs(anchor.y - pg.Anchor.y)));
+            gridDiff = Mathf.Max(gridDiff, diff);
+            bool bakes = recs.Any(x => members.Contains(x.m.Renderer));
+            var sc = new SeedCount { Ran = true, Block = B };
+            var surfaceOf = recs.Where(x => x.s != null && SurfaceBySpec(x.m, x.s.Chara)).Select(x => x.m).ToList();
+            // a group none of whose renderers can draw (forced off, disabled or inactive: the hidden source character) has no member pixel;
+            // it is not rendered (each render holds GPU memory until the batch ends)
+            bool drawn = recs.Any(x => x.m.Renderer.enabled && !x.m.Renderer.forceRenderingOff && x.m.Renderer.gameObject.activeInHierarchy);
+            var seeded = B > 0f && drawn
+                ? SeededPixels(cam, () => Render(cam, W, H), W, H, recs.Select(x => x.m).ToList(), null, B, anchor, sc, null, m => surfaceOf.Contains(m))
+                : new bool[W * H];
+            int gm = Uncovered(seeded, cov, W, H, B, (bool[])cov.Clone()), gOff = Uncovered(seeded, covOff, W, H, B, (bool[])covOff.Clone());
+            Uncovered(seeded, cov, W, H, B, seen, ref miss);
+            if (bakes) missOff += gOff;
+            string names = string.Join(", ", recs.Select(x => $"{x.m.Renderer.name} {(x.s != null ? "of a character" : "standalone")} {(surfaceOf.Contains(x.m) ? "surface" : "3D")}"));
+            lines.Add($"group {gi}{(bakes ? " (the bake's)" : "")}{(drawn ? "" : " (no renderer drawn: forced off)")} [{names}]: judge B {B:F2} px, anchor ({anchor.x:F2}, {anchor.y:F2}), D {D:F1} px; pass B {pg.Block:F2} px, anchor ({pg.Anchor.x:F2}, {pg.Anchor.y:F2}), difference {diff:F3} px; " +
+                      $"member px {sc.Visible + sc.Visible3D} ({sc.Visible3D} 3D), seeds {sc.Seeds} of {sc.Blocks} blocks ({sc.BelowK} below k), uncovered {gm} px, the wide pass off {gOff} px");
+        }
+        return (miss, missOff, lines);
+    }
+
+    /// <summary>The pixels within 1.5 blocks of a seeded pixel that the coverage misses (each counted once against <paramref name="seen"/>).</summary>
+    static int Uncovered(bool[] seeded, bool[] cov, int W, int H, float B, bool[] seen)
+    {
+        int n = 0;
+        Uncovered(seeded, cov, W, H, B, seen, ref n);
+        return n;
+    }
+
+    static void Uncovered(bool[] seeded, bool[] cov, int W, int H, float B, bool[] seen, ref int miss)
+    {
+        int ir = Mathf.CeilToInt(1.5f * B);
+        float r2 = 1.5f * B * 1.5f * B;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                if (!seeded[y * W + x]) continue;
+                for (int dy = -ir; dy <= ir; dy++)
+                    for (int dx = -ir; dx <= ir; dx++)
+                    {
+                        int xx = x + dx, yy = y + dy;
+                        if (xx < 0 || yy < 0 || xx >= W || yy >= H || dx * dx + dy * dy > r2) continue;
+                        if (!seen[yy * W + xx]) { miss++; seen[yy * W + xx] = true; }
+                    }
+            }
     }
 
     static void Bv(MakerCoreTest.Harness h)
@@ -307,21 +390,26 @@ public static partial class MosaicTest
                         $"{memberSlots} slots, {notMosaic} not the mosaic shader, {differ} values differ {string.Join(", ", diffs)}");
                     // BV3: three views and a 2x capture
                     var lines = new List<string>();
-                    int markers = 0, under = 0, uncovered = 0, judged = 0;
+                    int markers = 0, under = 0, uncovered = 0, judged = 0, offZero = 0;
+                    float gridDiff = 0f;
                     var right = Vector3.Cross(Vector3.up, n).normalized;
                     var views = new[] { ("front", n), ("30 deg up", Quaternion.AngleAxis(-30f, right) * n), ("45 deg side", Quaternion.AngleAxis(45f, Vector3.up) * n) };
                     var hide = new[] { ctx.Root };
                     foreach (var (vn, dir) in views)
                     {
                         Aim(cam, c, dir, 10f);
-                        BvJudge($"BV3 {label} {vn}", cam, BvW, BvH, 1, bk.Members, hide, bk.Holder, lines, ref markers, ref under, ref uncovered, ref judged);
+                        BvJudge($"BV3 {label} {vn}", cam, BvW, BvH, 1, bk.Members, hide, bk.Holder, lines, ref markers, ref under, ref uncovered, ref judged, ref offZero, ref gridDiff);
                     }
                     Aim(cam, c, n, 10f);
-                    BvJudge($"BV3 {label} front, 2x capture", cam, BvW, BvH, 2, bk.Members, hide, bk.Holder, lines, ref markers, ref under, ref uncovered, ref judged);
+                    BvJudge($"BV3 {label} front, 2x capture", cam, BvW, BvH, 2, bk.Members, hide, bk.Holder, lines, ref markers, ref under, ref uncovered, ref judged, ref offZero, ref gridDiff);
                     foreach (var l in lines) Info(l);
                     Check($"BV3 {label} present: >= {BvLeastJudged} views judged (footprint >= {BvLeastFootprint} px)", judged >= BvLeastJudged, judged + " judged");
                     Check($"BV3 {label} (a): 0 marker pixels in the footprint, every block >= F", judged > 0 && markers == 0 && under == 0, $"markers {markers}, views with a block under F {under}");
-                    Check($"BV3 {label} (b): the wide pass covers the footprint (dilated by 1.5 blocks)", judged > 0 && uncovered == 0, $"uncovered {uncovered} px");
+                    // 73f (the lead's ruling of 2026-11-12 01:30): (b) per group of the pass, each with the judge's own block, anchor, classification
+                    // and seeds; the judge's grid against the pass's (a difference stops at the lead); the Present: the same judge with the pass off
+                    Check($"BV3 {label} (b): per group of the wide pass, the seeded member pixels dilated by 1.5 of the group's blocks are covered (73f)", judged > 0 && uncovered == 0, $"uncovered {uncovered} px");
+                    Check($"BV3 {label}: the judge's block and anchor (SPEC 5.6 item 4) equal the pass's in every group of every judged view", judged > 0 && gridDiff <= 0.01f, $"largest difference {gridDiff:F4} px");
+                    Check($"BV3 {label} present: the same judge with the wide pass off finds uncovered pixels in the bake's groups in every judged view", judged > 0 && offZero == 0, $"{offZero} of {judged} judged views without");
                     // the positive control (MR1 and RV3's form, ruled by the lead 03:4x): the bake members' slots drawn unlit with the marker texture,
                     // the mosaic left out, show the marker in the same footprint
                     Aim(cam, c, n, 10f);

@@ -1,7 +1,9 @@
 // The per-camera block of the mosaic (method (a); package R of
 // 5.M). Before every camera that raises RenderPipelineManager.beginCameraRendering renders (the view, captures, thumbnails,
-// reflection probes, the Editor's views) every drawn member of the mosaic set gets a MaterialPropertyBlock with this camera's
-// block; the materials keep fixed defaults, so a character's material text (S1) does not depend on what was rendered.
+// reflection probes, the Editor's views) every drawn member of the mosaic set gets this camera's block in its renderer's
+// MaterialPropertyBlock: the renderer's block is read, the two values set and written back, so other writers' entries (the
+// map's hull probe) are kept; the materials keep fixed defaults, so a character's material text (S1) does not depend on what
+// was rendered.
 //   HS2's cell (behaviour of AIT/mnpb): screen-aligned cells of 1 / d in aspect-corrected NDC, d the distance from the
 //     camera to the patch renderer's origin, i.e. H / (2 d) pixels for a view H pixels high, in perspective and orthographic
 //     projections alike; on the body that is z tan(fov / 2) / d units (tan(fov / 2) when the origin is at the patch),
@@ -66,6 +68,8 @@ namespace HS2Next.Chara.Mosaic
         static bool hooked;
         static readonly List<MosaicCameraFrame> stack = new List<MosaicCameraFrame>();
         static readonly Dictionary<Camera, int> outputScale = new Dictionary<Camera, int>();
+        // the live records of one Apply (Apply is not re-entrant)
+        static readonly List<MosaicState> liveBuf = new List<MosaicState>();
 
         /// <summary>Milliseconds of the last camera step, their total and the number of steps since start (ZU4).</summary>
         public static double LastMilliseconds { get; private set; }
@@ -130,6 +134,7 @@ namespace HS2Next.Chara.Mosaic
             if (stack.Count == 0) return;
             int i = stack.Count - 1;
             while (i > 0 && stack[i].Camera != cam) i--;
+            if (stack[i].Camera != cam) return;
             stack.RemoveAt(i);
             // the outer camera's blocks again (a nested render wrote its own)
             if (stack.Count > 0) Apply(stack[stack.Count - 1].Camera, stack.Count > 1, stack[stack.Count - 1]);
@@ -142,7 +147,7 @@ namespace HS2Next.Chara.Mosaic
             using (OutputScope(cam, outputScale)) stack.Add(Apply(cam, false));
         }
 
-        /// <summary>What the end event does for <paramref name="cam"/>: its frame popped, the outer camera's blocks written again.</summary>
+        /// <summary>What the end event does for <paramref name="cam"/>: its frame popped (nothing when <paramref name="cam"/> has no frame on the stack), the outer camera's blocks written again.</summary>
         public static void Leave(Camera cam) => OnEnd(default, cam);
 
         // ---------------------------------------------------------------- the rule
@@ -178,13 +183,14 @@ namespace HS2Next.Chara.Mosaic
         /// <summary>Writes this camera's blocks / cells into the drawn members' property blocks and returns the frame.</summary>
         public static MosaicCameraFrame Apply(Camera cam, bool nested, MosaicCameraFrame reuse = null)
         {
-            var sw = Stopwatch.StartNew();
+            long t0 = Stopwatch.GetTimestamp();
             var f = reuse ?? new MosaicCameraFrame();
             f.Camera = cam;
             f.Nested = nested;
             f.Groups.Clear();
             f.DrawnMembers = 0;
             if (!cam) return f;
+            string camName = null;
             f.Width = Math.Max(1, cam.pixelWidth);
             f.Height = Math.Max(1, cam.pixelHeight);
             f.OutputScale = outputScale.TryGetValue(cam, out int k) ? k : 1;
@@ -194,20 +200,22 @@ namespace HS2Next.Chara.Mosaic
             var fwd = cam.transform.forward;
             var proj = cam.projectionMatrix;
             bool ortho = cam.orthographic;
-            int frame = Time.frameCount;
-            foreach (var s in MosaicSet.LiveStates())
+            MosaicSet.LiveStates(liveBuf);
+            foreach (var s in liveBuf)
             {
                 MosaicGroup g = null;
                 foreach (var m in s.Members)
-                    if (Update(m, cam, camPos, fwd, proj, ortho, f, frame))
+                    if (Update(m, cam, camPos, fwd, proj, ortho, f, ref camName))
                     {
                         if (g == null) f.Groups.Add(g = new MosaicGroup { State = s });
                         g.Members.Add(m);
                     }
                 if (g != null) { Unify(g.Members); Bound(g); }
             }
+            // the buffer holds no record between renders
+            liveBuf.Clear();
             foreach (var m in MosaicSet.Standalone())
-                if (Update(m, cam, camPos, fwd, proj, ortho, f, frame))
+                if (Update(m, cam, camPos, fwd, proj, ortho, f, ref camName))
                 {
                     var g = new MosaicGroup();
                     g.Members.Add(m);
@@ -215,7 +223,7 @@ namespace HS2Next.Chara.Mosaic
                     Bound(g);
                     f.Groups.Add(g);
                 }
-            LastMilliseconds = sw.Elapsed.TotalMilliseconds;
+            LastMilliseconds = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
             TotalMilliseconds += LastMilliseconds;
             Calls++;
             Last = f;
@@ -272,16 +280,17 @@ namespace HS2Next.Chara.Mosaic
             foreach (var m in members)
             {
                 if (m.Mode == MosaicMode.Texture) { m.BlockUv = m.SharedBlockUv; m.BlockPx = m.BlockUv * m.PxPerUv; }
+                // read-modify-write: entries other writers put in the renderer's block survive
+                m.Renderer.GetPropertyBlock(m.Block);
                 m.Block.SetFloat(BlockId, m.BlockUv > 0f ? m.BlockUv : MosaicUnit.DefaultBlockUv);
                 m.Block.SetFloat(CellId, m.CellPx);
                 m.Renderer.SetPropertyBlock(m.Block);
             }
         }
 
-        static bool Update(MosaicMember m, Camera cam, Vector3 camPos, Vector3 fwd, Matrix4x4 proj, bool ortho, MosaicCameraFrame f, int frame)
+        static bool Update(MosaicMember m, Camera cam, Vector3 camPos, Vector3 fwd, Matrix4x4 proj, bool ortho, MosaicCameraFrame f, ref string camName)
         {
             var r = m.Renderer;
-            m.Drawn = false;
             if (!r || !r.enabled || !r.gameObject.activeInHierarchy || (cam.cullingMask & (1 << r.gameObject.layer)) == 0) return false;
             var reg = m.Region ?? new MosaicRegion();
             var M = RegionMatrix(m);
@@ -329,9 +338,7 @@ namespace HS2Next.Chara.Mosaic
                 m.BlockPx = cellPx;
             }
             m.CellPx = cellPx;
-            m.LastCamera = cam.name;
-            m.Drawn = true;
-            m.Frame = frame;
+            m.LastCamera = camName ??= cam.name;
             f.DrawnMembers++;
             return true;
         }

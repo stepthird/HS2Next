@@ -48,7 +48,7 @@ namespace HS2Next.Motion
         public bool Paused;
         /// <summary>Clamp for one step after a hitch (seconds, scaled). Stages see at most this much time per step.</summary>
         public float MaxStep = 1f / 20f;
-        /// <summary>Optional log sink (the assembler's Log while building; null = Debug.Log).</summary>
+        /// <summary>Optional extra log sink (the assembler's Log); every stage failure also goes to Debug.LogWarning with its stack trace.</summary>
         public List<string> Log;
 
         public float Time { get; private set; }
@@ -83,7 +83,7 @@ namespace HS2Next.Motion
         /// <summary>Drop every stage's history (after a teleport or a pose jump).</summary>
         public void ResetAll()
         {
-            foreach (var s in stages) Safe(s, () => s.Reset(), "reset");
+            foreach (var s in stages) SafeReset(s, "reset");
             Time = 0f; StepCount = 0;
         }
 
@@ -143,7 +143,7 @@ namespace HS2Next.Motion
         /// </summary>
         public void RequestSettle() => SettlePending = true;
 
-        static bool IsPhysics(IMotionStage s) => s is DynamicBones.BustStage || s is DynamicBones.DynamicBoneStage;
+        static bool IsPhysics(IMotionStage s) => s is DynamicBones.BustStage || s is DynamicBones.DynamicBoneStage || s is IPhysicsStage;
 
         /// <summary>
         /// The settle: one frame of no time poses the character as it stands (animation frame, shapes, FK / IK, look), the
@@ -164,7 +164,7 @@ namespace HS2Next.Motion
             for (int i = 0; i < stages.Count; i++)
             {
                 var s = stages[i];
-                if (s.Enabled && IsPhysics(s)) Safe(s, () => s.Reset(), "settle");
+                if (s.Enabled && IsPhysics(s)) SafeReset(s, "settle");
             }
             for (int k = 0; k < SettleSteps; k++) SettleFrame(still, moving);
             Settles++;
@@ -178,7 +178,7 @@ namespace HS2Next.Motion
                 var s = stages[i];
                 if (!s.Enabled) continue;
                 var f = IsPhysics(s) ? moving : still;
-                Safe(s, () => s.Step(f), "settle");
+                SafeStep(s, f, "settle");
             }
         }
 
@@ -195,9 +195,9 @@ namespace HS2Next.Motion
             {
                 var s = stages[i];
                 if (!s.Enabled) continue;
-                if (sink == null) { Safe(s, () => s.Step(frame), "step"); continue; }
+                if (sink == null) { SafeStep(s, frame, "step"); continue; }
                 long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                Safe(s, () => s.Step(frame), "step");
+                SafeStep(s, frame, "step");
                 sink.StageStepped(this, s, System.Diagnostics.Stopwatch.GetTimestamp() - t0);
             }
             Time += scaled;
@@ -259,7 +259,7 @@ namespace HS2Next.Motion
                     var s = stages[i];
                     if (s.Phase >= before) break;
                     if (!s.Enabled) continue;
-                    Safe(s, () => s.Step(frame), "probe");
+                    SafeStep(s, frame, "probe");
                 }
                 read();
             }
@@ -312,17 +312,27 @@ namespace HS2Next.Motion
             dirty = false;
         }
 
-        void Safe(IMotionStage s, Action a, string what)
+        // Stage calls without a delegate, so a step allocates nothing here.
+        void SafeStep(IMotionStage s, in MotionFrame f, string what)
         {
-            try { a(); }
-            catch (Exception e)
-            {
-                Errors++;
-                string key = s.Name + ":" + what + ":" + e.GetType().Name;
-                if (!reported.Add(key)) return;
-                string msg = $"motion: {s.Name} {what} failed ({e.GetType().Name}: {e.Message})";
-                if (Log != null) Log.Add(msg); else Debug.LogWarning(msg + "\n" + e.StackTrace, this);
-            }
+            try { s.Step(f); }
+            catch (Exception e) { Report(s, what, e); }
+        }
+
+        void SafeReset(IMotionStage s, string what)
+        {
+            try { s.Reset(); }
+            catch (Exception e) { Report(s, what, e); }
+        }
+
+        void Report(IMotionStage s, string what, Exception e)
+        {
+            Errors++;
+            string key = s.Name + ":" + what + ":" + e.GetType().Name;
+            if (!reported.Add(key)) return;
+            string msg = $"motion: {s.Name} {what} failed ({e.GetType().Name}: {e.Message})";
+            Log?.Add(msg);
+            Debug.LogWarning(msg + "\n" + e.StackTrace, this);
         }
     }
 }

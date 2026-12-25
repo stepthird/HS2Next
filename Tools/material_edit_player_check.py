@@ -8,7 +8,7 @@ opened. The start, the report's form and the exit codes are advancedpose_player_
 
 Usage (the run_tests.ps1 row MaterialEditCheck.player calls the first form):
     python -I Tools\\material_edit_player_check.py --exe <path to HS2Next.exe> --out <dir> [--project <project root>] [--port 17403] [--timeout-min 20]
-    more options: --only MV1,MV2,MV3,MV4,MV5,RT,MW1,MW2,MW5,MW6,MW7,MJ3 (default all), --steps 120, --editor-list <file>, --map <ref>, --min-free-gb 8,
+    more options: --only MV1,MV2,MV3,MV4,MV5,RT,MW1,MW2,MW5,MW6,MW7,MJ3 (default all; MW2 and MW7 run with MW1), --steps 120, --editor-list <file>, --map <ref>, --min-free-gb 8,
                   --ram-wait-min 10, --ready-timeout-min 12, --attach (use a player already serving on --port: no start, no quit)
 
 Checks (one report line each):
@@ -48,11 +48,10 @@ import sys
 import threading
 import time
 import traceback
-import zipfile
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from advancedpose_player_check import (Abort, CmdError, Ctx, SetupError, check_log, guard, kill_player, log, quit_player, running_games, setup,  # noqa: E402
+from advancedpose_player_check import (Abort, Ctx, SetupError, check_log, guard, kill_player, log, quit_player, running_games, setup,  # noqa: E402
                                        target_rel, utc_now, T0)
 
 DEFAULT_PORT = 17403
@@ -72,6 +71,20 @@ def add(C, cid, ok, text, **data):
 def over(C, cid, ok, text, **data):
     """A bar: over it is the lead's call."""
     C.R.add(cid, "PASS" if ok else "WARN", text, **data)
+
+
+def ms_of(v):
+    """A timing member as milliseconds: None stays None (missing or null), a real 0 stays 0."""
+    return None if v is None else float(v)
+
+
+def unmeasured(C, cid, xs, what):
+    """A bar whose values hold a missing member is WARN "not measured" (True), so it is never judged as 0 ms."""
+    missing = sum(1 for x in xs if x is None)
+    if xs and not missing:
+        return False
+    C.R.add(cid, "WARN", "not measured (%d of %d values without %s)" % (missing, len(xs), what), ms=xs)
+    return True
 
 
 def p95(xs):
@@ -474,13 +487,15 @@ def mw1(C):
     C.call(q, timeout=300)
 
     def item_ms():
-        return float(C.call({"cmd": "item.materials.items", "key": item})["targets"][0].get("passMs") or 0)
+        return ms_of(C.call({"cmd": "item.materials.items", "key": item})["targets"][0].get("passMs"))
     xs = drag(C, q, item_ms, "item", steps)
-    over(C, "MW1_item", statistics.median(xs) <= BAR_STEP_MS and p95(xs) <= BAR_STEP_P95_MS, "item, %s: %s (bars %.0f and %.0f ms)" % (counted(q["items"]), ms_text(xs), BAR_STEP_MS, BAR_STEP_P95_MS), ms=xs)
+    if not unmeasured(C, "MW1_item", xs, "passMs"):
+        over(C, "MW1_item", statistics.median(xs) <= BAR_STEP_MS and p95(xs) <= BAR_STEP_P95_MS, "item, %s: %s (bars %.0f and %.0f ms)" % (counted(q["items"]), ms_text(xs), BAR_STEP_MS, BAR_STEP_P95_MS), ms=xs)
     f = first_float(q)
     C.call({"cmd": "item.materials.set", "key": item, "type": "float", "material": f["material"], "property": f["property"], "value": f["value"] + 0.5})
     xs = [item_ms()]
-    over(C, "MW2_item", xs[0] <= BAR_COMMIT_MS, "item: a commit's pass %.3f ms (bar %.0f ms)" % (xs[0], BAR_COMMIT_MS))
+    if not unmeasured(C, "MW2_item", xs, "passMs"):
+        over(C, "MW2_item", xs[0] <= BAR_COMMIT_MS, "item: a commit's pass %.3f ms (bar %.0f ms)" % (xs[0], BAR_COMMIT_MS))
 
     new_scene(C)
     C.call({"cmd": "map.load", "ref": C.a.map, "wait": True}, timeout=600)
@@ -490,9 +505,10 @@ def mw1(C):
     C.call(q, timeout=300)
 
     def map_ms():
-        return float(C.call({"cmd": "map.materials.items"})["targets"][0].get("passMs") or 0)
+        return ms_of(C.call({"cmd": "map.materials.items"})["targets"][0].get("passMs"))
     xs = drag(C, q, map_ms, "map", steps)
-    over(C, "MW1_map", statistics.median(xs) <= BAR_STEP_MS and p95(xs) <= BAR_STEP_P95_MS, "map, %s: %s" % (counted(q["items"]), ms_text(xs)), ms=xs)
+    if not unmeasured(C, "MW1_map", xs, "passMs"):
+        over(C, "MW1_map", statistics.median(xs) <= BAR_STEP_MS and p95(xs) <= BAR_STEP_P95_MS, "map, %s: %s" % (counted(q["items"]), ms_text(xs)), ms=xs)
     new_scene(C)
 
     key = load_chara(C)
@@ -521,15 +537,17 @@ def mw1(C):
     i0 = C.call({"cmd": "chara.edit.info", "key": key})
 
     def flush_ms():
-        return float((C.call({"cmd": "chara.edit.info", "key": key}).get("lastFlush") or {}).get("ms") or 0)
+        return ms_of((C.call({"cmd": "chara.edit.info", "key": key}).get("lastFlush") or {}).get("ms"))
     xs = drag(C, q, flush_ms, "character", steps)
     i1 = C.call({"cmd": "chara.edit.info", "key": key})
     rebuilds = int(i1.get("editRebuilds") or 0) - int(i0.get("editRebuilds") or 0)
-    over(C, "MW1_chara", statistics.median(xs) <= BAR_STEP_MS and p95(xs) <= BAR_STEP_P95_MS and rebuilds == 0, "character object, %s and %d stored floats repeating a key: %s; rebuilds %d" % (counted(q["items"]), stored, ms_text(xs), rebuilds), ms=xs)
+    if not unmeasured(C, "MW1_chara", xs, "lastFlush.ms"):
+        over(C, "MW1_chara", statistics.median(xs) <= BAR_STEP_MS and p95(xs) <= BAR_STEP_P95_MS and rebuilds == 0, "character object, %s and %d stored floats repeating a key: %s; rebuilds %d" % (counted(q["items"]), stored, ms_text(xs), rebuilds), ms=xs)
     f = first_float(q)
     C.call({"cmd": "chara.edit.materials.set", "key": key, "target": target, "type": "float", "material": f["material"], "property": f["property"], "value": f["value"] + 0.5})
     x = flush_ms()
-    over(C, "MW2_chara", x <= BAR_COMMIT_MS, "character: a commit's flush %.3f ms (bar %.0f ms)" % (x, BAR_COMMIT_MS))
+    if not unmeasured(C, "MW2_chara", [x], "lastFlush.ms"):
+        over(C, "MW2_chara", x <= BAR_COMMIT_MS, "character: a commit's flush %.3f ms (bar %.0f ms)" % (x, BAR_COMMIT_MS))
     # MW7's bound: the same array built
     path = save(C, "mw7")
     new_scene(C)
@@ -539,9 +557,12 @@ def mw1(C):
     key = C.call({"cmd": "scene"})["objects"][0]["key"]
     last = C.call({"cmd": "chara.edit.info", "key": key}).get("lastFlush") or {}
     C.info["mw7_flush"] = last
-    build = float(last.get("ms") or 0)
-    share = x / build if build > 0 else 0
-    over(C, "MW7", x <= BAR_BUILD_MS or share <= BAR_BUILD_SHARE, "a value pass %.3f ms bounds the baseline in a build's flush of %.1f ms (%.2f %%; bars 1 %% or 1 ms); this session's first build flush %.1f ms, scene.load with its frames %.0f ms" % (x, build, share * 100, first, wall))
+    build = ms_of(last.get("ms"))
+    if x is None or build is None or build <= 0:
+        C.R.add("MW7", "WARN", "not measured (value pass %s ms, build flush %s ms)" % (x, build))
+    else:
+        share = x / build
+        over(C, "MW7", x <= BAR_BUILD_MS or share <= BAR_BUILD_SHARE, "a value pass %.3f ms bounds the baseline in a build's flush of %.1f ms (%.2f %%; bars 1 %% or 1 ms); this session's first build flush %.1f ms, scene.load with its frames %.0f ms" % (x, build, share * 100, first, wall))
     new_scene(C)
 
 
@@ -560,9 +581,10 @@ def mw5(C):
     xs = []
     for _ in range(120):
         C.frames(1)
-        xs.append(float(C.call({"cmd": "item.materials.items", "key": item})["targets"][0].get("passMs") or 0))
+        xs.append(ms_of(C.call({"cmd": "item.materials.items", "key": item})["targets"][0].get("passMs")))
     C.call({"cmd": "timeline.stop"})
-    over(C, "MW5", statistics.median(xs) <= BAR_TRACK_MS, "a colour track on an item with %d edits: the pass of a frame: %s (bar %.2f ms)" % (len(edits), ms_text(xs), BAR_TRACK_MS), ms=xs)
+    if not unmeasured(C, "MW5", xs, "passMs"):
+        over(C, "MW5", statistics.median(xs) <= BAR_TRACK_MS, "a colour track on an item with %d edits: the pass of a frame: %s (bar %.2f ms)" % (len(edits), ms_text(xs), BAR_TRACK_MS), ms=xs)
     new_scene(C)
 
 
@@ -592,8 +614,9 @@ def mj3(C):
     xs = []
     for i in range(C.a.steps):
         C.call({"cmd": "chara.edit.boneMods.set", "key": key, "bone": bone, "scale": [1 + 0.001 * i, 1, 1], "merge": True}, timeout=60)
-        xs.append(float((C.call({"cmd": "chara.edit.info", "key": key}).get("lastFlush") or {}).get("ms") or 0))
-    over(C, "MJ3", statistics.median(xs) <= BAR_HAIR_MS, "a hair bone's drag step on %s: %s (bar %.0f ms)" % (bone, ms_text(xs), BAR_HAIR_MS), ms=xs)
+        xs.append(ms_of((C.call({"cmd": "chara.edit.info", "key": key}).get("lastFlush") or {}).get("ms")))
+    if not unmeasured(C, "MJ3", xs, "lastFlush.ms"):
+        over(C, "MJ3", statistics.median(xs) <= BAR_HAIR_MS, "a hair bone's drag step on %s: %s (bar %.0f ms)" % (bone, ms_text(xs), BAR_HAIR_MS), ms=xs)
     new_scene(C)
 
 
@@ -632,7 +655,7 @@ def main(argv):
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--timeout-min", type=float, default=20.0, help="whole run; past it the started PID is killed")
     ap.add_argument("--ready-timeout-min", type=float, default=12.0)
-    ap.add_argument("--only", default="", help="comma list of MV1, MV2, MV3, MV4, MV5, RT, MW1, MW5, MW6, MJ3 (QUIT always runs when the player was started)")
+    ap.add_argument("--only", default="", help="comma list of MV1, MV2, MV3, MV4, MV5, RT, MW1, MW5, MW6, MJ3 (QUIT always runs when the player was started); MW2 and MW7 select MW1")
     ap.add_argument("--steps", type=int, default=120)
     ap.add_argument("--editor-list", default="", help="the Editor's list; default Spike\\out\\maker\\material_shaders_editor.json")
     ap.add_argument("--map", default=SCENE_MAP, help="the map of RT and MW1")
@@ -643,6 +666,13 @@ def main(argv):
     a = ap.parse_args(argv)
     if not a.attach and not a.exe:
         ap.error("--exe is required (unless --attach)")
+    if a.only:
+        ids = [x.strip().upper() for x in a.only.split(",") if x.strip()]
+        ids = ["MW1" if x in ("MW2", "MW7") else x for x in ids]
+        bad = sorted(set(ids) - {"MV1", "MV2", "MV3", "MV4", "MV5", "RT", "MW1", "MW5", "MW6", "MJ3"})
+        if bad or not ids:
+            ap.error("--only: unknown ids " + ", ".join(bad) if bad else "--only: no ids")
+        a.only = ",".join(ids)
     C = Ctx(a)
     started = utc_now()
     C.deadline = time.time() + a.timeout_min * 60

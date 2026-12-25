@@ -118,14 +118,6 @@ namespace HS2Next.Scenes
             return true;
         }
 
-        /// <summary>A path from steps (the first must be a name).</summary>
-        public static FieldPath FromSteps(IEnumerable<FieldStep> steps)
-        {
-            var a = new List<FieldStep>(steps).ToArray();
-            if (a.Length == 0 || a[0].Kind != FieldStepKind.Name) throw new ArgumentException("a path starts with a member name");
-            return Parse(Format(a));
-        }
-
         /// <summary>This path plus a member name.</summary>
         public FieldPath Member(string name) => Parse(Text + "." + name);
         /// <summary>This path plus an index.</summary>

@@ -51,9 +51,6 @@ namespace HS2Next.Scenes
         public string Label { get; }
         /// <summary>True for the state form.</summary>
         public bool HasStates => apply != null;
-        /// <summary>The state form's before and after values (null for the callback form).</summary>
-        public string BeforeJson => before;
-        public string AfterJson => after;
         /// <summary>Undo and redo calls so far (each counted whether or not the callback threw).</summary>
         public int Undos { get; private set; }
         public int Redos { get; private set; }

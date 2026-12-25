@@ -114,6 +114,7 @@ namespace HS2Next.Scenes.Runtime
         readonly WetDrops drops;
         readonly WetPuddles puddles;
         readonly WetFloor floor = new WetFloor();
+        readonly Action<int, Vector3, float> landed;
         CharaWet doc;
         double fallClock;
         int puddleVersion = -1, unreadable, tiled, noFilm;
@@ -126,6 +127,7 @@ namespace HS2Next.Scenes.Runtime
             NodeId = nodeId;
             drops = new WetDrops(root);
             puddles = new WetPuddles(owner, root);
+            landed = Landed;
         }
 
         public string NodeId { get; }
@@ -139,11 +141,13 @@ namespace HS2Next.Scenes.Runtime
         public int Tiled => tiled;
         public int NoFilm => noFilm;
         public CharaWet Doc => doc;
-        /// <summary>Drop steps run and maps decoded so far (tests).</summary>
+        /// <summary>Maps decoded and slots composed so far (tests).</summary>
         public int Decoded { get; private set; }
         public int Composed { get; private set; }
 
         bool Built => Real != null && Real.State == RealizationState.Built && Real.Context != null;
+        // away: in the graveyard, evicted from it (no holder; the realization keeps its Built state), or a node no longer in the model
+        bool Away => Real == null || !Real.HasHolder || Real.InGraveyard || Real.Node == null || !Real.Node.InModel;
 
         WetStainRun RunOf(string id)
         {
@@ -161,13 +165,11 @@ namespace HS2Next.Scenes.Runtime
             foreach (var s in block.AppliedStains())
             {
                 var run = RunOf(s.Id) ?? new WetStainRun();
-                bool started = !run.Running && s.Running && !s.Kept;
                 run.FreePreview();
                 run.Adopt(s);
                 if (run.T <= 0f && !run.Running) drops.Clear(run.Serial);
                 run.Drawn = -1;
                 next.Add(run);
-                if (started) floorDue = true;
             }
             foreach (var old in runs)
                 if (!next.Contains(old))
@@ -259,7 +261,7 @@ namespace HS2Next.Scenes.Runtime
             foreach (var kv in slots)
             {
                 var s = kv.Value;
-                bool keep = wanted.Contains(kv.Key) && byKey.TryGetValue(kv.Key, out var t) && t.Renderer == s.Target.Renderer && s.Filmed == WantsFilm(t);
+                bool keep = wanted.Contains(kv.Key) && byKey.TryGetValue(kv.Key, out var t) && t.Renderer == s.Target.Renderer && s.Filmed == WantsFilm(t) && (s.Film == null || s.Film.Current);
                 if (keep) { s.Target = byKey[kv.Key]; s.Dirty = true; continue; }
                 Release(s);
                 gone.Add(kv.Key);
@@ -425,7 +427,7 @@ namespace HS2Next.Scenes.Runtime
 
         public void Tick(float dt)
         {
-            if (!(dt > 0f) || !Built || doc == null || Real.InGraveyard) return;
+            if (!(dt > 0f) || !Built || doc == null || Away) return;
             foreach (var run in runs)
             {
                 if (!run.Running) continue;
@@ -565,7 +567,7 @@ namespace HS2Next.Scenes.Runtime
             while (fallClock + 1e-6 >= WetMath.DropStep)
             {
                 fallClock -= WetMath.DropStep;
-                drops.Step(floor.Y, Landed);
+                drops.Step(floor.Y, landed);
             }
         }
 
@@ -584,9 +586,16 @@ namespace HS2Next.Scenes.Runtime
         public void LateApply()
         {
             if (!Built || doc == null) return;
-            bool hide = Real.InGraveyard || Real.Node == null || !Real.Node.EffectiveVisible;
+            bool hide = Away || !Real.Node.EffectiveVisible;
             drops.Hidden = hide;
             puddles.Hidden = hide;
+            // evicted from the graveyard: its content is destroyed, so the slots go (a rebuild binds again) and nothing is resolved against it
+            if (!Real.HasHolder)
+            {
+                ReleaseSlots();
+                drops.Draw();
+                return;
+            }
             foreach (var s in slots.Values)
                 if (s.Film != null && !s.Film.LateApply()) resolveWanted = true;
             if (resolveWanted)
@@ -716,7 +725,7 @@ namespace HS2Next.Scenes.Runtime
         /// </summary>
         public string Bake(CharaWet block, WetStain stain, bool missing)
         {
-            string why = Draw(block, stain, missing, true, out var fresh);
+            string why = Draw(block, stain, missing, out var fresh);
             if (why != null) return why;
             var maps = new List<WetMapEntry>();
             if (missing) maps.AddRange(stain.Maps);
@@ -737,7 +746,7 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>Maps of a drag in progress: drawn at once, no picture; the commit bakes the last value with its picture.</summary>
         public string Preview(CharaWet block, WetStain stain)
         {
-            string why = Draw(block, stain, false, false, out var fresh);
+            string why = Draw(block, stain, false, out var fresh);
             if (why != null) return why;
             var run = RunOf(stain.Id);
             if (run == null)
@@ -754,7 +763,7 @@ namespace HS2Next.Scenes.Runtime
             return null;
         }
 
-        string Draw(CharaWet block, WetStain stain, bool missing, bool picture, out List<(WetTarget t, WetMapData d, float reach)> fresh)
+        string Draw(CharaWet block, WetStain stain, bool missing, out List<(WetTarget t, WetMapData d, float reach)> fresh)
         {
             fresh = new List<(WetTarget, WetMapData, float)>();
             if (!WetBake.Available) return CommandCodes.Unsupported;
@@ -860,10 +869,11 @@ namespace HS2Next.Scenes.Runtime
                 var run = runs[i];
                 int at = doc.Stains.IndexOf(run.Doc);
                 if (at < 0) continue;
-                if (run.T != run.Doc.T) writes.Add((NodeId, "chara.wet.stains[" + at + "].t", run.T, null));
-                if (run.Running != run.Doc.Running) writes.Add((NodeId, "chara.wet.stains[" + at + "].running", run.Running, null));
+                // compared with what Adopt applied: a value the file brought out of range is not rewritten while the clock did not move
+                if (run.T != run.Doc.AppliedT) writes.Add((NodeId, "chara.wet.stains[" + at + "].t", run.T, null));
+                if (run.Running != (run.Doc.Running && !run.Doc.Kept)) writes.Add((NodeId, "chara.wet.stains[" + at + "].running", run.Running, null));
             }
-            if (!puddles.Same(doc.Puddles)) writes.Add((NodeId, "chara.wet.puddles", puddles.ToEntries(), null));
+            if (!puddles.Same(doc.Puddles)) writes.Add((NodeId, "chara.wet.puddles", puddles.ToEntries(doc.Puddles), null));
         }
 
         // ------------------------------------------------------------ end

@@ -45,7 +45,7 @@ public static partial class BridgeCoreTest
         var missing = SettingsSchema.All.Select(d => d.Key).Where(k => values?[k] == null).ToList();
         c.Check(values != null && missing.Count == 0, $"app.settings: every key of the table ({SettingsSchema.All.Count})", string.Join(", ", missing));
         c.Check(values?.Properties().All(pr => pr.Value["source"] != null && pr.Value["restart"] != null) == true, "every key has its source and restart");
-        c.Check((bool?)values?["bridge.token"]?["value"] == false || (string)values?["bridge.token"]?["source"] != "default", "the bridge token's default in the Editor: off");
+        c.Check(values != null && ((bool?)values["bridge.token"]?["value"] == false || (string)values["bridge.token"]?["source"] != "default"), "the bridge token's default in the Editor: off");
         c.Check(g["unknownKeys"] is JArray, "app.settings: unknownKeys is a list");
         c.Fails(new { cmd = "app.settings", op = "set", values = new JObject { ["bridge.tokn"] = true } }, "bad_args", "an unknown key is refused");
         var r1 = c.Call(new { cmd = "app.settings", op = "set", values = new JObject { ["bridge.tokn"] = true } });
@@ -63,6 +63,14 @@ public static partial class BridgeCoreTest
         c.Fails(new { cmd = "app.setup", op = "set", hs2Root = Path.Combine(app.Paths.UserData, "no such folder") }, "bad_args", "app.setup set: a folder that is not an install is refused");
         c.Fails(new { cmd = "app.setup", op = "migrate", source = "" }, "bad_args", "app.setup migrate without an offer or a source is refused");
         c.Fails(new { cmd = "app.setup", op = "nope" }, "bad_args", "app.setup: an unknown op is refused");
+        // cacheDir: a relative path is relative to the data root (as in the settings file); an invalid path is refused; the
+        // draft is restored afterwards (set writes nothing and creates no folder)
+        string rel = "c39-cache-rel";
+        var sr = c.Ok(new { cmd = "app.setup", op = "set", cacheDir = rel, suggestions = false }, "app.setup set: a relative cacheDir");
+        string want = app.Paths.Roots != null ? app.Paths.Roots.CacheDirOf(rel) : Path.GetFullPath(rel);
+        c.Check(string.Equals((string)sr["cache"]?["path"], want, StringComparison.OrdinalIgnoreCase), "app.setup set: a relative cacheDir is relative to the data root", (string)sr["cache"]?["path"]);
+        c.Fails(new { cmd = "app.setup", op = "set", cacheDir = "a|b" }, "bad_args", "app.setup set: an invalid cacheDir is refused");
+        c.Ok(new { cmd = "app.setup", op = "set", cacheDir = app.Paths.CacheDir, suggestions = false }, "app.setup set: the cache restored");
 
         // ui.* on a test host: no UI
         var u = c.Ok(new { cmd = "ui.state" }, "ui.state answers on a test host");

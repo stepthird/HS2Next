@@ -105,6 +105,10 @@ public static partial class BridgeCoreTest
         var ro = c.Ok(new { cmd = "app.options" }, "app.options (read)");
         c.Check((string)ro["render"]?["ssr"] == "off", "render.ssr is listed and off by default", Ctx.Short(ro["render"]?.ToString()));
         c.Fails(new { cmd = "app.options", render = new JObject { ["ssr"] = "maybe" } }, "bad_args", "render.ssr \"maybe\" → bad_args");
+        var pa = c.Fails(new { cmd = "app.options", render = new JObject { ["ssr"] = "on" }, maker = new { keepColours = 1 } }, "bad_args", "app.options render.ssr on + maker.keepColours 1 → bad_args");
+        var paRead = c.Ok(new { cmd = "app.options" }, "app.options (read)");
+        c.Check((string)pa["detail"]?["arg"] == "maker.keepColours" && (string)paRead["render"]?["ssr"] == "off",
+            "… naming maker.keepColours, and render not applied when another member of the call is refused (all or nothing)", Ctx.Short(pa.ToString()) + " / " + Ctx.Short(paRead["render"]?.ToString()));
         var sr0 = c.Call(new { cmd = "effects.state", blocks = new[] { "ssr" } })["realized"]?["ssr"];
         c.Check(sr0?["drawn"]?.Value<bool>() == false && (string)sr0["option"] == "off" && sr0["sceneFlag"]?.Value<bool>() == true
             && ((string)sr0["reason"] == "option-off" || (string)sr0["reason"] == "define-missing") && sr0["receivers"] != null,

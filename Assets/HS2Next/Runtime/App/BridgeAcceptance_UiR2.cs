@@ -22,11 +22,14 @@ namespace HS2Next.App
         {
             var png = ViewCapture.Render(cam, 192, 320, ViewCapture.None);
             var t = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            t.LoadImage(png);
-            int n = 0;
-            foreach (var p in t.GetPixels32()) if (p.r >= 240 && p.g <= 20 && p.b >= 240) n++;
-            Object.Destroy(t);
-            return n;
+            try
+            {
+                t.LoadImage(png);
+                int n = 0;
+                foreach (var p in t.GetPixels32()) if (p.r >= 240 && p.g <= 20 && p.b >= 240) n++;
+                return n;
+            }
+            finally { Object.Destroy(t); }
         }
 
         static IEnumerator UiR2Silhouette(AcceptanceCtx c, string id)
@@ -38,16 +41,22 @@ namespace HS2Next.App
             string partsBefore = R2Parts(c.J);
             bool pp = view.Setup.PostProcessing;
             view.Setup.PostProcessing = false;
-            int before = R2Magenta(view.Camera);
-            yield return c.Call(new { cmd = "chara.state", key = id, set = new { silhouette = new { enabled = true, color = new[] { 1f, 0f, 1f, 1f } } } });
-            c.CheckOk("UI1 v0.3 trial 2 chara.state silhouette on");
-            yield return c.Frames(3);
-            yield return c.Call(new { cmd = "chara.clothesDump", key = id });
-            bool realized = (bool?)c.J["silhouette"] == true;
-            var present = (c.J["kinds"] as JArray ?? new JArray()).Where(k => (bool?)k["present"] == true).ToList();
-            bool partsHidden = present.Count > 0 && present.All(k => (bool?)k["active"] == false);
-            int on = R2Magenta(view.Camera);
-            view.Setup.PostProcessing = pp;
+            int before, on;
+            bool realized, partsHidden;
+            System.Collections.Generic.List<JToken> present;
+            try
+            {
+                before = R2Magenta(view.Camera);
+                yield return c.Call(new { cmd = "chara.state", key = id, set = new { silhouette = new { enabled = true, color = new[] { 1f, 0f, 1f, 1f } } } });
+                c.CheckOk("UI1 v0.3 trial 2 chara.state silhouette on");
+                yield return c.Frames(3);
+                yield return c.Call(new { cmd = "chara.clothesDump", key = id });
+                realized = (bool?)c.J["silhouette"] == true;
+                present = (c.J["kinds"] as JArray ?? new JArray()).Where(k => (bool?)k["present"] == true).ToList();
+                partsHidden = present.Count > 0 && present.All(k => (bool?)k["active"] == false);
+                on = R2Magenta(view.Camera);
+            }
+            finally { view.Setup.PostProcessing = pp; }
             c.Check(realized && partsHidden && on > 1000 && before < 50,
                 $"UI1 v0.3 trial 2 the silhouette draws: realized {realized}, the {present.Count} clothes parts hidden {partsHidden}, {on} px in its colour of 192 x 320 (before {before})");
             yield return c.Call(new { cmd = "chara.state", key = id, set = new { silhouette = new { enabled = false, color = new[] { 1f, 0f, 1f, 1f } } } });

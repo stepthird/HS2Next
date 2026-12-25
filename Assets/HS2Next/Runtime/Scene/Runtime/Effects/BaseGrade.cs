@@ -14,15 +14,18 @@
 //     1e-3)); curves sampled at i / 128 (Hermite on the keys, looping copies for the hue curves) and rounded to half;
 //   - fails closed: any error gives Neutral (identity LUT, neutral lift / gamma / gain, linear curves skipped) and the
 //     reason (SceneEffects reports effects.baseGradeUnavailable once).
-// The result is recorded in <cache>/effects/base_grade.json (file sizes, SHA-256, the parsed values; diagnostics and
-// tests, never read back: parsing takes a few milliseconds, less than hashing the 48 MB file).
+// The result is recorded in <cache>/effects/base_grade.json (file sizes, last-write times, SHA-256, the parsed values;
+// rewritten only when they or the values change; diagnostics and tests, never used as a cache: parsing takes a few
+// milliseconds, less than hashing the 48 MB file).
 // The behaviour follows Tools/survey/studio_grade.py (package H's Python reference); no PPv2 code.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using HS2Next.Content;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace HS2Next.Scenes.Runtime
@@ -215,8 +218,6 @@ namespace HS2Next.Scenes.Runtime
         public float MainPriority { get; private set; }
         public float ColorPriority { get; private set; } = 1f;
         public double Milliseconds { get; private set; }
-        /// <summary>Path id of the main volume's ldrLut texture in sharedassets2 (Lut_Default on vanilla installs).</summary>
-        public long MainLdrLutPathId => Main != null ? Main.LdrLut.PathId : 0;
 
         public static readonly BaseGrade Neutral = new BaseGrade { Source = "neutral", Error = "not read" };
 
@@ -485,8 +486,8 @@ namespace HS2Next.Scenes.Runtime
 
         // ------------------------------------------------------------ record
 
-        /// <summary>The record written to base_grade.json (and reported by effects.state with detail).</summary>
-        public JObject ToJson(bool withCurves)
+        /// <summary>The record written to base_grade.json.</summary>
+        public JObject ToJson()
         {
             var o = new JObject { ["source"] = Source, ["ok"] = Ok, ["error"] = Error, ["route"] = Route, ["ms"] = Math.Round(Milliseconds, 2) };
             if (!Ok) return o;
@@ -508,7 +509,6 @@ namespace HS2Next.Scenes.Runtime
                     var c = s.Curves[i];
                     var keys = new JArray(); foreach (var k in c.Keys) keys.Add(new JArray(k));
                     var co = new JObject { ["override"] = c.Override, ["keys"] = keys, ["loop"] = c.Loop, ["zeroValue"] = c.ZeroValue, ["range"] = c.Range };
-                    if (withCurves && c.CachedData != null) co["cachedData"] = new JArray(c.CachedData);
                     curves[ColorGradingSettings.CurveNames[i]] = co;
                 }
                 v["curves"] = curves;
@@ -518,30 +518,70 @@ namespace HS2Next.Scenes.Runtime
             return o;
         }
 
-        /// <summary>Writes <c>&lt;cacheRoot&gt;/effects/base_grade.json</c> with the install files' sizes and SHA-256 (best effort).</summary>
+        /// <summary>
+        /// Writes <c>&lt;cacheRoot&gt;/effects/base_grade.json</c> with the install files' sizes, last-write times and SHA-256
+        /// (best effort; not rewritten while the record's values and both files' size and last-write time are unchanged, so
+        /// the hash is paid once per install change).
+        /// </summary>
         public void WriteRecord(string hs2Root, string cacheRoot)
         {
             try
             {
                 if (string.IsNullOrEmpty(cacheRoot)) return;
-                var o = ToJson(false);
-                var files = new JObject();
+                var o = ToJson();
+                var present = new List<(string rel, string path, long size, string mtime)>();
                 if (!string.IsNullOrEmpty(hs2Root))
                     foreach (var rel in new[] { "StudioNEOV2_Data/sharedassets2.assets", "StudioNEOV2_Data/level2" })
                     {
                         string p = Path.Combine(hs2Root, rel);
                         if (!File.Exists(p)) continue;
-                        using (var fs = File.OpenRead(p))
-                        using (var sha = SHA256.Create())
-                            files[rel] = new JObject { ["size"] = fs.Length, ["sha256"] = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant() };
+                        var fi = new FileInfo(p);
+                        present.Add((rel, p, fi.Length, fi.LastWriteTimeUtc.ToString("o", CultureInfo.InvariantCulture)));
                     }
-                o["files"] = files;
-                o["written"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
                 string dir = Path.Combine(cacheRoot, "effects");
+                string file = Path.Combine(dir, "base_grade.json");
+                if (RecordCurrent(file, o, present)) return;
+                var files = new JObject();
+                foreach (var f in present)
+                    using (var fs = File.OpenRead(f.path))
+                    using (var sha = SHA256.Create())
+                        files[f.rel] = new JObject { ["size"] = f.size, ["mtime"] = f.mtime, ["sha256"] = BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant() };
+                o["files"] = files;
+                o["written"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
                 Directory.CreateDirectory(dir);
-                File.WriteAllText(Path.Combine(dir, "base_grade.json"), o.ToString());
+                File.WriteAllText(file, o.ToString());
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+        }
+
+        /// <summary>
+        /// True when the record at <paramref name="file"/> lists exactly the <paramref name="present"/> files with the same size
+        /// and last-write time and a hash, and its values (without <c>ms</c>, <c>files</c>, <c>written</c>) equal
+        /// <paramref name="o"/>'s. A missing, unreadable or older record (no <c>mtime</c>) is not current.
+        /// </summary>
+        static bool RecordCurrent(string file, JObject o, List<(string rel, string path, long size, string mtime)> present)
+        {
+            try
+            {
+                if (!File.Exists(file)) return false;
+                if (!(Parse(File.ReadAllText(file)) is JObject old) || !(old["files"] is JObject of) || of.Count != present.Count) return false;
+                foreach (var f in present)
+                {
+                    if (!(of[f.rel] is JObject e)) return false;
+                    if (e.Value<long?>("size") != f.size || e.Value<string>("mtime") != f.mtime || string.IsNullOrEmpty(e.Value<string>("sha256"))) return false;
+                }
+                // both sides through the same text round trip, so floats compare as written
+                var cur = (JObject)Parse(o.ToString());
+                foreach (var k in new[] { "ms", "files", "written" }) { old.Remove(k); cur.Remove(k); }
+                return JToken.DeepEquals(old, cur);
+            }
+            catch (Exception) { return false; }
+        }
+
+        static JToken Parse(string text)
+        {
+            using (var r = new JsonTextReader(new StringReader(text)) { DateParseHandling = DateParseHandling.None })
+                return JToken.ReadFrom(r);
         }
     }
 }

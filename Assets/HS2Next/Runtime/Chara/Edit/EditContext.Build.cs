@@ -45,7 +45,7 @@ namespace HS2Next.Chara.Edit
         // ---------------------------------------------------------------- state (was CharaAssembler's private fields)
         public bool Male;
         public CharaSex S;
-        /// <summary>The part resolver of the input (documents: DocumentPartResolver; cards: CardPartResolver).</summary>
+        /// <summary>The part resolver of the input (DocumentPartResolver).</summary>
         public ICharaPartResolver Parts;
         /// <summary>Part prefabs instantiated (body, head, hair, clothes, accessories; "none" rows excluded).</summary>
         public int PartsLoaded;
@@ -96,12 +96,22 @@ namespace HS2Next.Chara.Edit
         public ListEntry Lookup(int cat, int id, string property, string part)
         {
             var e = Parts.Resolve(cat, id, property, part);
-            if (e == null && Male && RangeDefault(cat) is int def && id != def)
+            if (e == null && Male && RangeDefault(cat) is int def && !IsDefaultRef(part, id, def))
             {
                 e = Catalog.GetEntry(cat, ContentId.Vanilla(def));
                 Log.Add($"range check: cat {cat} id {id} -> {def}");
             }
             return e;
+        }
+
+        // True when the reference that did not resolve is the base-game default row itself (no fallback then). A registered
+        // part is decided by its reference: an absent mod, hs2.unresolved or an unparsable reference falls back whatever its
+        // own id is. Without a registered part (part null: the assembler's fixed default rows) the raw id decides.
+        bool IsDefaultRef(string part, int id, int def)
+        {
+            if (part != null && Parts is DocumentPartResolver d && d.Parts.TryGetValue(part, out var p))
+                return ContentId.TryParse(p.Ref, out var cid) && cid.IsVanilla && cid.Id == def;
+            return id == def;
         }
 
         // The range check: an id that is not in its list is replaced by this default.
@@ -125,10 +135,14 @@ namespace HS2Next.Chara.Edit
             }
         }
 
-        /// <summary>Prefab column of a list row: males use MainData02 whenever it is set (not "0").</summary>
-        public string DataKey(ListEntry e)
+        /// <summary>Prefab column of a list row for this context's sex (<see cref="DataKey(ListEntry, bool)"/>).</summary>
+        public string DataKey(ListEntry e) => DataKey(e, Male);
+
+        /// <summary>Prefab column of a list row: males use MainData02 whenever it is set (not "0"), in any
+        /// list. The one rule of the build and of the read models (ClothesReport, AccessoryReport, PartDefaults).</summary>
+        public static string DataKey(ListEntry e, bool male)
         {
-            if (!Male || e == null) return "MainData";
+            if (!male || e == null) return "MainData";
             var d2 = e["MainData02"];
             return !string.IsNullOrEmpty(d2) && d2 != "0" ? "MainData02" : "MainData";
         }
@@ -669,13 +683,13 @@ namespace HS2Next.Chara.Edit
         public static float Inv(float a, float b, float v) => Mathf.Approximately(a, b) ? 0 : Mathf.InverseLerp(a, b, v);
         public static string Safe(string s) => string.Concat((s ?? "").Select(c => char.IsLetterOrDigit(c) ? c : '_'));
 
-        static readonly Dictionary<(int, int), Texture2D> opaque = new Dictionary<(int, int), Texture2D>();
-        public static Texture2D Opaque(int w, int h)
+        static Texture2D opaque;
+        public static Texture2D Opaque()
         {
-            if (opaque.TryGetValue((w, h), out var t) && t) return t;
-            t = new Texture2D(4, 4, TextureFormat.RGBA32, false);
-            t.SetPixels(Enumerable.Repeat(new Color(0, 0, 0, 1), 16).ToArray()); t.Apply();
-            return opaque[(w, h)] = t;
+            if (opaque) return opaque;
+            opaque = new Texture2D(4, 4, TextureFormat.RGBA32, false);
+            opaque.SetPixels(Enumerable.Repeat(new Color(0, 0, 0, 1), 16).ToArray()); opaque.Apply();
+            return opaque;
         }
 
         /// <summary>Runs one extension stage (Runtime/Chara/Ext/CharaExtApplier.cs) with the context brought up to date.</summary>

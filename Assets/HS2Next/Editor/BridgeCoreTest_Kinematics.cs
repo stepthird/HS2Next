@@ -225,13 +225,14 @@ public static partial class BridgeCoreTest
         c.Ok(new { cmd = "fk.enable", key = id, on = false }, "fk.enable off (no FK fill at save)");
         c.Ok(new { cmd = "ik.enable", key = id, on = true }, "ik.enable on (all 13 targets stored: no IK fill)");
         var partsBefore = KinParts0(c, id);
+        int nSave = W1UndoCount(c);
         var ps = c.Ok(new { cmd = "pose.save", key = id, path = "c25/p1", name = "C25 pose" }, "pose.save {path: c25/p1, name}");
         string pfile = (string)ps["path"];
         c.Check(pfile != null && File.Exists(pfile) && pfile.Replace('\\', '/').EndsWith("/pose/c25/p1.hs2npose") && (long?)ps["bytes"] > 0
             && (ps["parts"] as JArray)?.Select(x => (string)x).SequenceEqual(KinParts) == true && (string)ps["relative"] == "c25/p1.hs2npose"
             && (ps["filledFk"] as JArray)?.Count == 0 && (ps["filledIk"] as JArray)?.Count == 0,
             "pose.save: <UserData>/pose/c25/p1.hs2npose, all 7 parts, nothing filled", Ctx.Short(c.LastText));
-        c.Check(W1UndoCount(c) >= 0 && W1TopLabel(c) == "IK" , "pose.save records nothing (top entry still \"IK\")", W1TopLabel(c));
+        c.Check(nSave >= 0 && W1UndoCount(c) == nSave && W1TopLabel(c) == "IK", "pose.save records nothing (undo count and top entry \"IK\" unchanged)", W1UndoCount(c) + " / " + nSave + ", " + W1TopLabel(c));
         c.Fails(new { cmd = "pose.save", key = id, path = "c25/p1" }, "io_denied", "pose.save again without overwrite → io_denied");
         c.Ok(new { cmd = "pose.save", key = id, path = "c25/p1.hs2npose", name = "C25 pose", overwrite = true }, "pose.save again with overwrite");
         c.Ok(new { cmd = "pose.save", key = id, path = "c25/p2_hands", parts = new[] { "HANDS", "fk" } }, "pose.save {parts: [HANDS, fk]}");

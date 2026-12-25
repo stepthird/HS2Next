@@ -38,7 +38,6 @@ namespace HS2Next.App.Commands
         /// <summary>Their help group.</summary>
         public const string GroupName = "materials";
 
-        const string EditDoc = "one edit: type, then by type material, property, value (float, color, keyword), renderer, property, value (renderer), material, property, file, image, offset, scale (texture), material, shader, renderQueue (shader)";
         const string V3Doc = "[x, y, z]";
 
         static readonly string[] EditMembers = { "type", "material", "property", "renderer", "value", "file", "image", "offset", "scale", "shader", "renderQueue" };
@@ -177,7 +176,7 @@ namespace HS2Next.App.Commands
 
         // ------------------------------------------------------------ shared
 
-        static MaterialEditTarget CharaTarget(CoreContext c, TreeNode n, string text)
+        static MaterialEditTarget CharaTarget(TreeNode n, string text)
         {
             if (!MaterialEditTarget.TryParse(n.Id, text, out var t, out string why)) throw CommandKit.BadArgs("target", "character, hair:<part or 0..3>, clothes:<kind or 0..7> or acc:<id>", why);
             return t;
@@ -306,7 +305,7 @@ namespace HS2Next.App.Commands
             if (one)
             {
                 var o = new JObject();
-                var whole = JObject.Parse(c.Args.Json);
+                var whole = (JObject)CommandKit.ParseRaw(c.Args.Json);
                 foreach (var m in EditMembers)
                     if (whole.TryGetValue(m, out var t)) o[m] = t;
                 edits.Add(Edit(c, o, null));
@@ -315,7 +314,7 @@ namespace HS2Next.App.Commands
             foreach (var m in EditMembers)
                 if (c.Args.Kind(m) != ArgKind.Missing) throw CommandKit.BadArgs(m, "items", m + " goes with one edit; in items each element holds its own");
             if (c.Args.Kind("items") != ArgKind.Array) throw CommandKit.BadArgs("items", ArgTypes.ArrayOf(ArgTypes.Object));
-            var list = JArray.Parse(c.Args.RawJson("items"));
+            var list = (JArray)CommandKit.ParseRaw(c.Args.RawJson("items"));
             if (list.Count == 0) throw CommandKit.BadArgs("items", "at least one edit", "no edits");
             for (int i = 0; i < list.Count; i++)
             {
@@ -374,7 +373,7 @@ namespace HS2Next.App.Commands
         static MeKey KeyArg(CoreContext c)
         {
             if (c.Args.Kind("item") != ArgKind.Object) throw CommandKit.BadArgs("item", ArgTypes.Object);
-            var o = JObject.Parse(c.Args.RawJson("item"));
+            var o = (JObject)CommandKit.ParseRaw(c.Args.RawJson("item"));
             string Member(string name) => o[name] != null && o[name].Type == JTokenType.String ? (string)o[name] : null;
             string type = Member("type");
             if (type == null) throw CommandKit.BadArgs("item.type", TypeExpected);
@@ -483,7 +482,7 @@ namespace HS2Next.App.Commands
             var r = CommandKit.Built(c);
             string text = CommandKit.OptString(c, "target");
             var rows = new List<object>();
-            if (text != null) rows.Add(BuiltTargetReply(c, CharaTarget(c, r.Node, text)));
+            if (text != null) rows.Add(BuiltTargetReply(c, CharaTarget(r.Node, text)));
             else
                 foreach (var t in CommandKit.Ops(c).MaterialTargetsOf(r.Node.Id)) rows.Add(BuiltTargetReply(c, t));
             return new BridgeReply().With("targets", rows);
@@ -492,13 +491,13 @@ namespace HS2Next.App.Commands
         static object CharaSet(CoreContext c)
         {
             var n = CommandKit.Chara(c);
-            return SetCommand(c, CharaTarget(c, n, CommandKit.OptString(c, "target", "a target") ?? throw new BridgeException(BridgeError.Missing("target", ArgTypes.String))));
+            return SetCommand(c, CharaTarget(n, CommandKit.OptString(c, "target", "a target") ?? throw new BridgeException(BridgeError.Missing("target", ArgTypes.String))));
         }
 
         static object CharaClear(CoreContext c)
         {
             var n = CommandKit.Chara(c);
-            return ClearCommand(c, CharaTarget(c, n, CommandKit.OptString(c, "target", "a target") ?? throw new BridgeException(BridgeError.Missing("target", ArgTypes.String))));
+            return ClearCommand(c, CharaTarget(n, CommandKit.OptString(c, "target", "a target") ?? throw new BridgeException(BridgeError.Missing("target", ArgTypes.String))));
         }
 
         // ------------------------------------------------------------ an item

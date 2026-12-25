@@ -26,7 +26,7 @@ namespace HS2Next.Motion.Ik
         /// <summary>Clavicle aim guard (fix round 2): the aim fades in between ClavicleFadeMin and
         /// ClavicleFadeMax x the current clavicle length (distance clavicle joint → shoulder target / clavicle → upper-arm
         /// root) and can be capped at ClavicleMaxAngle degrees (off: a 45° cap worsened IK8). Chosen against HS2's recordings
-        /// (IkSolverTest RC). Settable for measurements.</summary>
+        /// (a Phase 3.4 measurement, no longer in the test suite). Settable for measurements.</summary>
         public static float ClavicleFadeMin = 0.5f, ClavicleFadeMax = 0.7f, ClavicleMaxAngle = 180f;
         /// <summary>Torso passes (fixed). Two were specified; three are used because two leave up to 1.1° on BR-Chan for
         /// target frames 45° from the clip and 2.4° on the library's IK poses (U6), three leave &lt; 0.2° (3.4 impl note).
@@ -39,10 +39,9 @@ namespace HS2Next.Motion.Ik
         static readonly IkTargetId[] BendTarget = { IkTargetId.Body, IkTargetId.RightLegChain, IkTargetId.LeftLegChain, IkTargetId.RightArmChain, IkTargetId.LeftArmChain };
         static readonly IkTargetId[] EndTarget = { IkTargetId.Body, IkTargetId.RightFoot, IkTargetId.LeftFoot, IkTargetId.RightHand, IkTargetId.LeftHand };
 
-        /// <summary>The root / bend-goal / end target of a limb group.</summary>
+        /// <summary>The root / bend-goal target of a limb group.</summary>
         public static IkTargetId RootTargetOf(IkGroup g) => RootTarget[(int)g];
         public static IkTargetId BendTargetOf(IkGroup g) => BendTarget[(int)g];
-        public static IkTargetId EndTargetOf(IkGroup g) => EndTarget[(int)g];
 
         /// <summary>
         /// Solves one step. <paramref name="applied"/>[g]: the group runs (applied, bones present, targets present).

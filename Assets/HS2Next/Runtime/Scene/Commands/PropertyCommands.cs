@@ -45,7 +45,7 @@ namespace HS2Next.Scenes
             return FieldAccessor.ResolveForWrite(m, NodeId, Path);   // every field command writes (readable-only paths refused)
         }
 
-        internal FieldSchema.Context Ctx(SceneModel m, FieldAccessor.Slot slot) => new FieldSchema.Context { Model = m, Node = slot.Node, Path = PathText };
+        internal FieldSchema.Context Ctx(SceneModel m, FieldAccessor.Slot slot) => new FieldSchema.Context { Model = m, Path = PathText };
 
         protected void Changed(ChangeSink s, string path)
         {
@@ -82,8 +82,6 @@ namespace HS2Next.Scenes
 
         /// <summary>The value written (a checked copy once validated).</summary>
         public object NewValue => coerced ? newValue : raw;
-        /// <summary>The value before the last Apply (or <see cref="FieldValue.Absent"/>).</summary>
-        public object OldValue => oldValue;
         internal bool NetNoOp => !changed || FieldSchema.Same(oldValue, newValue);
 
         public override void Validate(SceneModel m)
@@ -91,7 +89,7 @@ namespace HS2Next.Scenes
             var slot = Slot(m);
             if (slot.Rule.ReadOnly) throw new CommandException(CommandCodes.BadArgs, PathText + " is not settable");
             if (slot.Step.Kind == FieldAccessor.StepKind.KindSection) throw new CommandException(CommandCodes.BadArgs, "a kind section is not set as a whole");
-            if (coerced) { if (!Same(slot, newValue)) CheckContext(m, slot, newValue); return; }
+            if (coerced) { if (!Same(slot, newValue)) CheckContext(slot, newValue); return; }
             object v;
             try { v = FieldSchema.Coerce(slot.Type, slot.Rule, raw, Ctx(m, slot)); }
             catch (CommandException) when (!FieldValue.IsAbsent(raw) && Same(slot, raw))
@@ -103,7 +101,7 @@ namespace HS2Next.Scenes
             newValue = v;
             coerced = true;
             // A value equal to the stored one changes nothing (a file may hold what new writes may not, e.g. a scale on a light).
-            if (!Same(slot, v)) CheckContext(m, slot, v);
+            if (!Same(slot, v)) CheckContext(slot, v);
         }
 
         static bool Same(FieldAccessor.Slot slot, object value)
@@ -113,7 +111,7 @@ namespace HS2Next.Scenes
         }
 
         // Rules that depend on where the value goes (node kind, list neighbours).
-        void CheckContext(SceneModel m, FieldAccessor.Slot slot, object v)
+        void CheckContext(FieldAccessor.Slot slot, object v)
         {
             var node = slot.Node;
             if (node != null && !NodeRules.HasScale(node.Kind))
@@ -129,6 +127,14 @@ namespace HS2Next.Scenes
                 throw new CommandException(CommandCodes.BadArgs, PathText + ": this leaves the overlay entry without image and clearTarget, which is saved as null (set the entry to null instead)");
             if (slot.Step.Kind == FieldAccessor.StepKind.AccessoryById && v is AccessoryEntry ae && !string.Equals(ae.Id, slot.Step.Key, StringComparison.Ordinal))
                 throw new CommandException(CommandCodes.Unsupported, PathText + ": an accessory id never changes (the value's id must be " + slot.Step.Key + ")");
+            // A whole profile keeps the read-only members of its leaf paths: the sex and the imported game parameters (Q26).
+            if (v is Profile np && slot.Get() is Profile op)
+            {
+                if (np.Sex != op.Sex)
+                    throw new CommandException(CommandCodes.Unsupported, PathText + ": the sex is changed by a full character change, not a set (the value's sex must be " + op.Sex.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")");
+                if (!FieldSchema.Same(op.Hs2, np.Hs2))
+                    throw new CommandException(CommandCodes.Unsupported, PathText + ": imported game parameters are read-only (Q26): the value's hs2 must equal the stored one");
+            }
             if (v is RoutePoint rp && slot.Step.Kind == FieldAccessor.StepKind.ListIndex)
             {
                 var list = (IList)slot.Owner;
@@ -176,11 +182,13 @@ namespace HS2Next.Scenes
             if (Path.Root == "visible") m.UpdateVisibility(node);
         }
 
+        /// <summary>True when <see cref="TryMerge"/> would fold <paramref name="n"/> into this set (it changes nothing).</summary>
+        internal bool CanMerge(SetPropertyCommand n) => n != null && SameTarget(this, n) && n.coerced && (changed || n.changed);
+
         /// <summary>Folds a later set of the same (target, path) into this one: first old → last new.</summary>
         public override bool TryMerge(ISceneCommand next)
         {
-            if (!(next is SetPropertyCommand n) || !SameTarget(this, n) || !n.coerced) return false;
-            if (!changed && !n.changed) return false;
+            if (!(next is SetPropertyCommand n) || !CanMerge(n)) return false;
             if (!changed) { oldValue = n.oldValue; changed = true; }
             newValue = n.newValue;
             coerced = true;
@@ -204,8 +212,6 @@ namespace HS2Next.Scenes
             raw = element;
         }
 
-        public int Index => index;
-
         public override void Validate(SceneModel m)
         {
             var list = ListOf(m, out var slot);
@@ -217,7 +223,7 @@ namespace HS2Next.Scenes
                 var all = new List<object>();
                 foreach (var x in list) all.Add(x);
                 all.Insert(index, e);
-                FieldSchema.CheckRoutePoints(Ctx(m, slot), all, -1);
+                FieldSchema.CheckRoutePoints(Ctx(m, slot), all);
             }
             if (slot.Rule.AccessoryIds) FieldSchema.CheckAccessoryIds(Ctx(m, slot), new[] { e }, list);
             element = e;
@@ -250,8 +256,6 @@ namespace HS2Next.Scenes
         {
             this.index = index;
         }
-
-        public int Index => index;
 
         public override void Validate(SceneModel m)
         {
@@ -332,8 +336,6 @@ namespace HS2Next.Scenes
             this.key = key;
             keyPath = Path != null && key != null ? Path.Text + "[" + FieldPath.Quote(key) + "]" : null;
         }
-
-        public string Key => key;
 
         IDictionary MapOf(SceneModel m)
         {

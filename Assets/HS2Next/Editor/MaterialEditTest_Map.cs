@@ -1,5 +1,6 @@
 // MaterialEditTest.play, the runner and the map groups (package I). Maps load only in play mode, so everything
-// that needs one lives here. The app with the UI on port 17410; numbers only, nothing is rendered or shown.
+// that needs one lives here, and MT9, which needs a graphics device (MaterialEditTest_Textures.cs). The app with the UI on port 17410; numbers
+// only, nothing is rendered or shown.
 //   MI4   the map: float, color, texture, keyword, renderer Enabled: set, undo, redo; a shader swap and its undo: the material back to the last
 //         digit, `scene.json` byte-equal after the undo; save, scene.new, load: the values again.
 //   MI6   an edit on a map, unload, the same row, another row of the same bundle: no value leaked; the bundle's materials are never in the index;
@@ -133,6 +134,7 @@ public static partial class MaterialEditTest
             ("MW4", "the index of the largest map", Mw4),
             ("MO3", "a member on the map", Mo3Map),
             ("MIQ", "a queue on the map", MiqMap),
+            ("MT9", "a second texture of one image, pixel for pixel", Mt9),
         };
         PlayGroups(groups);
         var ready = new bool[1];
@@ -159,7 +161,7 @@ public static partial class MaterialEditTest
                     yield return cur;
                 }
             }
-        Rep.Insert(0, $"SUMMARY: {Passes} PASS, {Fails} FAIL{(Warns > 0 ? ", " + Warns + " WARN" : "")} ({sw.Elapsed.TotalSeconds:F0} s)\nMaterialEditTest.play: MI4, MI6, MI9, MI10, MW4 and the groups of the other packages\n");
+        Rep.Insert(0, $"SUMMARY: {Passes} PASS, {Fails} FAIL{(Warns > 0 ? ", " + Warns + " WARN" : "")} ({sw.Elapsed.TotalSeconds:F0} s)\nMaterialEditTest.play: MI4, MI6, MI9, MI10, MW4, MT9 and the groups of the other packages\n");
         File.WriteAllText(PlayReport, Rep.ToString().Replace("\r\n", "\n"), new UTF8Encoding(false));
         UnityEngine.Debug.Log($"MATERIAL EDIT PLAY TEST DONE: {Passes} PASS, {Fails} FAIL, {Warns} WARN");
         PlayModeHarness.ExitCode = Fails > 0 ? 1 : 0;
@@ -274,6 +276,7 @@ public static partial class MaterialEditTest
 
     static IEnumerator SceneJson(string name, byte[][] into)
     {
+        into[0] = null; into[1] = null;
         yield return OkCall(new { cmd = "scene.save", name, overwrite = true, thumb = "placeholder", clock = "2026-11-05T00:00:00Z" }, "scene.save " + name);
         if (!LastOk) yield break;
         into[1] = Encoding.UTF8.GetBytes((string)last["path"]);
@@ -339,11 +342,12 @@ public static partial class MaterialEditTest
             Check("MI4 shader: one entry", App.Session.Commands.UndoList.Count == undos);
             Check("MI4 shader: the other edits after the undo", cases.All(c => c.Read() == c.After), string.Join(" | ", cases.Where(c => c.Read() != c.After).Select(c => c.Type + " " + c.Read())));
             yield return SceneJson("mi4_after", bytes);
-            Check("MI4 scene.json byte-equal after the undo", bytes[0] != null && bytes[0].SequenceEqual(jsonBefore));
+            Check("MI4 scene.json byte-equal after the undo", bytes[0] != null && jsonBefore != null && bytes[0].SequenceEqual(jsonBefore));
             MapEdit(MaterialEdit.ShaderItem(mat).WithShader(cand.Name, cur));
         }
         // save, new, load
         yield return SceneJson("mi4", bytes);
+        if (bytes[1] == null) yield break;
         string path = Encoding.UTF8.GetString(bytes[1]);
         string json = Json(MapArray);
         yield return OkCall(new { cmd = "scene.new" }, "MI4 scene.new");

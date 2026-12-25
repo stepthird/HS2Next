@@ -89,6 +89,11 @@ public static class MakerListTest
         var cat = ContentCatalog.FromSettings(settings);
         cat.LoadLists();
         rep.Info($"catalog: {cat.Count} rows ({cat.VanillaCount} vanilla, {cat.ModCount} mod) in {sw.ElapsedMilliseconds} ms; gate-open vanilla rows {all.Count}");
+        // the zipmod scan cache the catalog itself uses (its name carries a hash of the mods folder; another install's may lie beside it)
+        var hs2Src = cat.Sources.OfType<Hs2InstallSource>().FirstOrDefault();
+        string modCache = hs2Src != null ? cat.CacheFileFor(hs2Src) : null;
+        rep.Check(modCache != null && File.Exists(modCache), "the catalog's zipmod cache: " + (modCache ?? "none"));
+        if (modCache == null || !File.Exists(modCache)) return 1;
         sw.Restart();
         var lists = MakerCatalog.For(cat);
         var rows = (CatalogListRows)lists.Source;
@@ -126,21 +131,27 @@ public static class MakerListTest
         bool c9 = ContentCatalog.AiInstallOpensCharacterLists && settings.aiInstall;
         rep.Check(inApp == (c9 ? 1676 : 1661), $"the app catalog lists {inApp} of the 1,676 vanilla rows (C9 {(c9 ? "applied: the gated rows listed, as HS2 here (H1)" : "off: the game's gate")})");
 
-        // 3. the plain-Mono LS groups over the fixture
+        // 3. the plain-Mono LS groups over the fixture, reading the catalog's zipmod cache (through HS2N_MAKER_MODCACHE)
         var t = new HS2Next.Save.Tests.TestRunner { TempDir = Path.Combine(Path.GetTempPath(), "hs2n_maker_ls_" + Process.GetCurrentProcess().Id), FixturesDir = Path.GetDirectoryName(cat.CacheDir) };   // the folder holding Cache/ (a worktree may share the main cache)
         Directory.CreateDirectory(t.TempDir);
-        foreach (var (name, run) in new (string, Action<HS2Next.Save.Tests.TestRunner>)[] { ("MakerRulesTests", MakerRulesTests.Run), ("MakerCensusTests", MakerCensusTests.Run), ("MakerPresetTests", MakerPresetTests.Run), ("MakerHs2Tests", MakerHs2Tests.Run) })
+        var prevEnv = Environment.GetEnvironmentVariable("HS2N_MAKER_MODCACHE");
+        Environment.SetEnvironmentVariable("HS2N_MAKER_MODCACHE", modCache);
+        try
         {
-            t.Group = name;
-            int f0 = t.Failed, p0 = t.Passed, l0 = t.Lines.Count;
-            try { run(t); } catch (Exception e) { t.Check(false, "group threw " + e); }
-            rep.Check(t.Failed == f0, $"{name}: {t.Passed - p0} passed, {t.Failed - f0} failed");
-            foreach (var l in t.Lines.Skip(l0)) rep.Info(l);
+            foreach (var (name, run) in new (string, Action<HS2Next.Save.Tests.TestRunner>)[] { ("MakerRulesTests", MakerRulesTests.Run), ("MakerCensusTests", MakerCensusTests.Run), ("MakerPresetTests", MakerPresetTests.Run), ("MakerHs2Tests", MakerHs2Tests.Run) })
+            {
+                t.Group = name;
+                int f0 = t.Failed, p0 = t.Passed, l0 = t.Lines.Count;
+                try { run(t); } catch (Exception e) { t.Check(false, "group threw " + e); }
+                rep.Check(t.Failed == f0, $"{name}: {t.Passed - p0} passed, {t.Failed - f0} failed");
+                foreach (var l in t.Lines.Skip(l0)) rep.Info(l);
+            }
         }
+        finally { Environment.SetEnvironmentVariable("HS2N_MAKER_MODCACHE", prevEnv); }
         try { Directory.Delete(t.TempDir, true); } catch (Exception) { }
 
-        // 4. catalog lists = fixture lists
-        var fx = FixtureListRows.Load(FixtureListRows.FindModCache(cat.CacheDir), fixture);
+        // 4. catalog lists = fixture lists (the catalog's own zipmod cache)
+        var fx = FixtureListRows.Load(modCache, fixture);
         var fl = new MakerLists(fx) { ShowGated = c9 };
         int catsBad = 0, catsChecked = 0, skippedRows = 0;
         foreach (int c in fx.Categories.Union(cat.Categories).OrderBy(c => c))
@@ -150,7 +161,14 @@ public static class MakerListTest
             // the fixture reads the scan cache without the zipmod loader's set: rows of zipmods the catalog skips are counted apart
             var b = fx.RowsOf(c).Where(r => (c9 || !r.Gated) && (r.Key.IsVanilla || cat.ZipmodsByGuid.ContainsKey(r.Key.SourceGuid))).Select(r => r.Key).ToList();
             skippedRows += fx.RowsOf(c).Count(r => !r.Key.IsVanilla && !cat.ZipmodsByGuid.ContainsKey(r.Key.SourceGuid));
-            if (!a.SequenceEqual(b)) { catsBad++; if (catsBad <= 5) rep.Info($"category {c}: catalog {a.Count} rows, fixture {b.Count}; first difference at {Enumerable.Range(0, Math.Min(a.Count, b.Count)).FirstOrDefault(i => a[i] != b[i])}"); }
+            if (!a.SequenceEqual(b))
+            {
+                catsBad++;
+                // with no differing element in the common part, the first difference is where the shorter list ends
+                int m = Math.Min(a.Count, b.Count), first = 0;
+                while (first < m && a[first] == b[first]) first++;
+                if (catsBad <= 5) rep.Info($"category {c}: catalog {a.Count} rows, fixture {b.Count}; first difference at {first}");
+            }
         }
         rep.Info($"fixture rows of zipmods the catalog does not load (the zipmod set {(ContentCatalog.SideloaderZipmodSet ? "on" : "off")}), left out: {skippedRows}");
         rep.Check(catsBad == 0, $"catalog rows = fixture rows ({(c9 ? "gated rows included: C9" : "non-gated")}), every category in order ({catsChecked} categories)");

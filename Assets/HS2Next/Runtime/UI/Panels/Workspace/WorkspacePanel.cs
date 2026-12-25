@@ -39,6 +39,7 @@ namespace HS2Next.UI.Panels
         bool rebuildQueued, refreshQueued, syncingExpand;
         string renamingId;
         TextField renameField;
+        bool renameSelectPending;   // the rename field's text is selected at its first focus
         HashSet<string> isolated;      // view-only isolate set (null = off)
         readonly HashSet<string> collapsedRoutePoints = new HashSet<string>(StringComparer.Ordinal);   // routes whose "Points (n)" row is closed (view only)
         readonly Dictionary<VisualElement, RowView> views = new Dictionary<VisualElement, RowView>();
@@ -102,7 +103,7 @@ namespace HS2Next.UI.Panels
             // Enter on the focused tree (no rename open: the rename field takes its own Enter) shows the inspector
             RegisterCallback<KeyDownEvent>(e =>
             {
-                if ((e.keyCode != KeyCode.Return && e.keyCode != KeyCode.KeypadEnter) || e.modifiers != EventModifiers.None || renamingId != null) return;
+                if ((e.keyCode != KeyCode.Return && e.keyCode != KeyCode.KeypadEnter) || HS2Next.UI.Input.ShortcutRouter.Mods(e.modifiers) != KeyMods.None || renamingId != null) return;
                 if (ctx.Selection.Count == 0) return;
                 ShowInspector();
                 e.StopPropagation();
@@ -113,10 +114,10 @@ namespace HS2Next.UI.Panels
             Add(emptyHint);
 
             ctx.SceneChanged += OnSceneChanged;
-            ctx.SceneCleared += QueueRebuild;
-            ctx.SceneLoaded += _ => QueueRebuild();
+            ctx.SceneCleared += () => { EndIsolate(); QueueRebuild(); };
+            ctx.SceneLoaded += _ => { EndIsolate(); QueueRebuild(); };
             ctx.SelectionChanged += _ => { QueueRefresh(); ScrollToPrimary(); };
-            ctx.SubSelectionChanged += s => { if (s != null && StudioOps.TryParseRouteSub(s, out var rid, out _, out _)) collapsedRoutePoints.Remove(rid); QueueRefresh(); };
+            ctx.SubSelectionChanged += s => { if (s != null && StudioOps.TryParseRouteSub(s, out var rid, out _, out _) && collapsedRoutePoints.Remove(rid)) QueueRebuild(); else QueueRefresh(); };
             ctx.FindingAdded += f => { if (f.NodeId != null) QueueRefresh(); };
             RegisterCallback<AttachToPanelEvent>(_ => DragController.Register(this));
             PanelKit.EveryFrame(this, FlushQueued);
@@ -148,13 +149,12 @@ namespace HS2Next.UI.Panels
                 if (c.Kind == SceneChangeKind.NodeChanged && c.Path != null &&
                     (c.Path == "name" || c.Path.StartsWith("visible", StringComparison.Ordinal) || c.Path.StartsWith("ui", StringComparison.Ordinal) ||
                      c.Path.StartsWith("chara.fk", StringComparison.Ordinal) || c.Path.StartsWith("chara.ik", StringComparison.Ordinal) ||
-                     c.Path.StartsWith("camera", StringComparison.Ordinal) || c.Path == "chara" || c.Path == "camera"))
+                     c.Path.StartsWith("camera", StringComparison.Ordinal) || c.Path == "chara"))
                 {
                     if (c.Path == "name" && rows.Filter.Length > 0) { QueueRebuild(); return; }
                     QueueRefresh();
                 }
             }
-            if (isolated != null) Isolate.Apply(ctx, isolated);
         }
 
         // rebuilds / refreshes run once per frame at most (PanelTicker; scene events may not call the UI back synchronously)
@@ -307,6 +307,7 @@ namespace HS2Next.UI.Panels
         /// <summary>Opens the rows above a node (after a drop or a selection from elsewhere).</summary>
         public void Reveal(string nodeId)
         {
+            if (rebuildQueued) RebuildNow();   // the rows of the change just made
             var r = rows.RowOfNode(nodeId);
             for (var p = r?.Parent; p != null; p = p.Parent)
                 if (!tree.IsExpanded(p.Id)) { tree.ExpandItem(p.Id, false, false); WriteExpanded(p, true); }
@@ -337,10 +338,16 @@ namespace HS2Next.UI.Panels
             v.Root.Add(v.Eye); v.Root.Add(v.Glyph); v.Root.Add(v.Text); v.Root.Add(v.Fk); v.Root.Add(v.Ik); v.Root.Add(v.Warn);
             v.Root.RegisterCallback<PointerDownEvent>(e => OnRowPointerDown(v, e));
             v.Root.RegisterCallback<PointerUpEvent>(e => OnRowPointerUp(v, e));
-            DragController.MakeSource(v.Root, e => DragOf(v, e));
+            DragController.MakeSource(v.Root, () => DragOf(v));
             views[v.Root] = v;
             return v.Root;
         }
+
+        static readonly string[] RowStateClasses =
+        {
+            "hs-tree-row--selected", "hs-tree-row--primary", "hs-tree-row--group", "hs-tree-row--point", "hs-tree-row--folder", "hs-tree-row--camera",
+            "hs-tree-row--active-camera", "hs-tree-row--hidden", "hs-tree-row--drop-on", "hs-tree-row--drop-before", "hs-tree-row--drop-after", "hs-tree-row--refused",
+        };
 
         void BindRow(VisualElement el, int index)
         {
@@ -350,9 +357,16 @@ namespace HS2Next.UI.Panels
             el.name = "tree-row-" + (r.Kind == TreeRowKind.Node ? r.NodeId : r.Kind == TreeRowKind.Group ? r.NodeId + "-g" + r.GroupNo
                 : r.Kind == TreeRowKind.RoutePoints ? r.NodeId + "-points" : r.Kind == TreeRowKind.RoutePoint ? r.NodeId + "-rp-" + r.Point : r.NodeId + "-p-" + r.Point);
             var n = ctx.Model.Find(r.NodeId);
-            foreach (var c in new[] { "--selected", "--primary", "--group", "--point", "--folder", "--camera", "--active-camera", "--hidden", "--drop-on", "--drop-before", "--drop-after", "--refused" })
-                el.RemoveFromClassList("hs-tree-row" + c);
-            if (n == null) { v.Text.text = "?"; return; }
+            foreach (var c in RowStateClasses) el.RemoveFromClassList(c);
+            if (n == null)
+            {
+                v.Text.text = "?";
+                v.Text.tooltip = "";
+                v.Glyph.text = "";
+                v.Eye.style.visibility = Visibility.Hidden;
+                v.Fk.style.display = v.Ik.style.display = v.Warn.style.display = DisplayStyle.None;
+                return;
+            }
             if (r.Kind == TreeRowKind.RoutePoints || r.Kind == TreeRowKind.RoutePoint) { BindRouteRow(v, el, r); return; }
             if (r.Kind != TreeRowKind.Node)
             {
@@ -362,6 +376,7 @@ namespace HS2Next.UI.Panels
                 v.Text.text = r.Kind == TreeRowKind.Group
                     ? L10n.Format("workspace.groupRow", GroupName(r.GroupNo))
                     : L10n.Format("workspace.pointRow", PointName(r.Point));
+                v.Text.tooltip = v.Text.text;
                 v.Fk.style.display = v.Ik.style.display = v.Warn.style.display = DisplayStyle.None;
                 ApplyHover(el, r);
                 return;
@@ -470,7 +485,7 @@ namespace HS2Next.UI.Panels
             }
             pressId = r.NodeId;
             pressSelected = ctx.Selection.Contains(r.NodeId);
-            if (!pressSelected || e.shiftKey || e.ctrlKey || e.commandKey || Hs2Modifier() != null)
+            if (!pressSelected || e.shiftKey || e.ctrlKey || e.commandKey || CInput.HeldClickModifier(ctx) != null)
             {
                 Click(r.NodeId, e.ctrlKey || e.commandKey, e.shiftKey);
                 pressId = null;
@@ -506,21 +521,13 @@ namespace HS2Next.UI.Panels
             Focus();
         }
 
-        /// <summary>The hs2studio click modifier held now (click.parent / parentAll / detach / detachAll / copyTransform), or null.</summary>
-        string Hs2Modifier()
-        {
-            foreach (var id in new[] { ActionIds.ClickParentAll, ActionIds.ClickDetachAll, ActionIds.ClickCopyTransform, ActionIds.ClickParent, ActionIds.ClickDetach })
-                if (CInput.ModifierHeld(ctx, id)) return id;
-            return null;
-        }
-
         /// <summary>
         /// A click on a node row with the rules (U11: clicking the sole selected node keeps it), Ctrl toggling,
         /// Shift ranges in visible order, and the hs2studio P / O / X clicks (K7) when their keys are held.
         /// </summary>
         public void Click(string id, bool ctrl, bool shift)
         {
-            string mod = Hs2Modifier();
+            string mod = CInput.HeldClickModifier(ctx);
             var sel = ctx.Selection;
             if (mod != null && ModifierClick(mod, id)) return;
             if (shift && sel.Count > 0)
@@ -535,7 +542,12 @@ namespace HS2Next.UI.Panels
             sel.Set(new[] { id });
         }
 
-        bool ModifierClick(string mod, string id)
+        /// <summary>
+        /// The hs2studio modifier click <paramref name="mod"/> (a click.* action) on node <paramref name="id"/>,
+        /// shared by the rows and the viewport; a character asks for the attach point at <paramref name="menuAt"/> (null: at
+        /// its row). False = not handled, a plain click follows.
+        /// </summary>
+        public bool ModifierClick(string mod, string id, Vector2? menuAt = null)
         {
             var sel = ctx.Selection;
             string primary = sel.Primary;
@@ -545,7 +557,7 @@ namespace HS2Next.UI.Panels
             {
                 case ActionIds.ClickParent:
                     if (primary == null) return false;   // P+click with nothing selected is a plain click (K7)
-                    if (primary != id) MoveUnderAsk(new List<string> { primary }, clicked);
+                    if (primary != id) MoveUnderAsk(new List<string> { primary }, clicked, menuAt: menuAt);
                     sel.Set(new[] { id });
                     return true;
                 case ActionIds.ClickParentAll:
@@ -554,7 +566,7 @@ namespace HS2Next.UI.Panels
                     var others = sel.Ids.Where(x => x != primary).ToList();
                     if (!others.Contains(id) && id != primary) others.Add(id);
                     var pnode = ctx.Model.Find(primary);
-                    if (pnode != null && others.Count > 0) MoveUnderAsk(others, pnode);
+                    if (pnode != null && others.Count > 0) MoveUnderAsk(others, pnode, menuAt: menuAt);
                     sel.Set(new[] { id });
                     return true;
                 }
@@ -582,12 +594,13 @@ namespace HS2Next.UI.Panels
             return false;
         }
 
-        /// <summary>Moves nodes under <paramref name="parent"/> (a character asks for the attach point first) in one entry "Parent".</summary>
-        public void MoveUnderAsk(List<string> ids, TreeNode parent, int index = -1)
+        /// <summary>Moves nodes under <paramref name="parent"/> (a character asks for the attach point first, its menu at
+        /// <paramref name="menuAt"/> or else at its row) in one entry "Parent".</summary>
+        public void MoveUnderAsk(List<string> ids, TreeNode parent, int index = -1, Vector2? menuAt = null)
         {
             if (parent.Kind == NodeKind.Chara)
             {
-                AskPoint(parent, pos: null, point => MoveUnderAt(ids, parent, point, index));
+                AskPoint(parent, menuAt, point => MoveUnderAt(ids, parent, point, index));
                 return;
             }
             MoveUnderAt(ids, parent, null, index);
@@ -602,12 +615,20 @@ namespace HS2Next.UI.Panels
             using (var edit = ctx.BeginEdit(OpLabels.Parent))
             {
                 OpResult last = null;
-                int i = index;
+                string prev = null;
                 foreach (var id in top)
                 {
+                    // the index counts without the moved node (as for one node); every later node goes right after the one moved before it
+                    int i = index;
+                    if (index >= 0)
+                    {
+                        var n = ctx.Model.Find(id);
+                        if (prev != null && ctx.Model.Find(prev) is TreeNode pn) i = pn.Index + 1;
+                        if (n != null && n.Parent?.Id == parent?.Id && n.Point == point && n.Index < i) i--;
+                    }
                     last = ctx.Ops.Move(id, parent?.Id, point, i, true, UiContext.User(OpLabels.Parent));
                     if (!last.Ok) { ctx.ShowResult(last); edit.Cancel(); return; }
-                    if (i >= 0) i++;
+                    prev = id;
                 }
                 ctx.ShowResult(edit.Commit());
             }
@@ -697,7 +718,8 @@ namespace HS2Next.UI.Panels
                 if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) { CommitRename(true); e.StopPropagation(); }
                 else if (e.keyCode == KeyCode.Escape) { CommitRename(false); e.StopPropagation(); }
             }, TrickleDown.TrickleDown);
-            renameField.RegisterCallback<FocusOutEvent>(_ => schedule.Execute(() => { if (renamingId != null) CommitRename(true); }));
+            renameField.RegisterCallback<FocusOutEvent>(_ => schedule.Execute(() => { if (renamingId != null) CommitRename(true, false); }));
+            renameSelectPending = true;
             tree.RefreshItems();
         }
 
@@ -706,19 +728,26 @@ namespace HS2Next.UI.Panels
             if (renameField == null) return;
             if (renameField.parent != v.Root) { v.Root.Add(renameField); renameField.BringToFront(); }
             // focus one frame later (Spike S1b: a programmatic focus loses the first IME keystroke; see notes)
-            renameField.schedule.Execute(() => { renameField?.Focus(); renameField?.SelectAll(); });
+            // the whole text is selected once, when the rename starts; a later rebind of the row only focuses the field again
+            renameField.schedule.Execute(() =>
+            {
+                if (renameField == null) return;
+                renameField.Focus();
+                if (renameSelectPending) { renameSelectPending = false; renameField.SelectAll(); }
+            });
         }
 
         /// <summary>The rename in progress: (node id, field) or null.</summary>
         public TextField RenameField => renameField;
 
-        public void CommitRename(bool apply)
+        public void CommitRename(bool apply, bool refocus = true)
         {
             if (renamingId == null) return;
             string id = renamingId;
             var f = renameField;
             renamingId = null;
             renameField = null;
+            renameSelectPending = false;
             f?.RemoveFromHierarchy();
             if (apply && f != null)
             {
@@ -729,7 +758,8 @@ namespace HS2Next.UI.Panels
                     ctx.ShowResult(ctx.Ops.Rename(id, name, UiContext.User()));
             }
             tree.RefreshItems();
-            Focus();
+            // not after a focus-out to another element: the focus stays where the user put it
+            if (refocus || focusController?.focusedElement == null) Focus();
         }
 
         // ------------------------------------------------------------------ context menu
@@ -824,15 +854,23 @@ namespace HS2Next.UI.Panels
         /// <summary>view.isolate: shows only the selected nodes (and what is under them) in the viewport; not stored.</summary>
         public void ToggleIsolate()
         {
-            if (isolated != null) { isolated = null; Isolate.Clear(ctx); return; }
+            if (isolated != null) { EndIsolate(); return; }
             if (ctx.Selection.Count == 0) return;
             isolated = new HashSet<string>(ctx.Selection.Ids, StringComparer.Ordinal);
             Isolate.Apply(ctx, isolated);
         }
 
+        /// <summary>Turns isolate off and draws everything again; also on a scene clear or load (the old ids mean nothing there).</summary>
+        void EndIsolate()
+        {
+            if (isolated == null) return;
+            isolated = null;
+            Isolate.Clear(ctx);
+        }
+
         // ------------------------------------------------------------------ drag and drop
 
-        DragPayload DragOf(RowView v, PointerDownEvent e)
+        DragPayload DragOf(RowView v)
         {
             var r = v.Row;
             if (r == null || r.Kind != TreeRowKind.Node || renamingId != null) return null;
@@ -866,7 +904,11 @@ namespace HS2Next.UI.Panels
         bool Resolve(DragPayload p, RowView v, string zone, out string parentId, out string point, out int index, out bool askPoint, out string reason)
         {
             parentId = null; point = null; index = -1; askPoint = false; reason = null;
-            if (v == null) return true;     // empty area: root, at the end
+            if (v == null)                  // empty area: root, at the end (an apply payload needs a row)
+            {
+                if (p is ApplyPayload) { reason = L10n.Get("workspace.dropOnRow"); return false; }
+                return true;
+            }
             var r = v.Row;
             var target = ctx.Model.Find(r.NodeId);
             if (target == null) { reason = "?"; return false; }
@@ -937,13 +979,13 @@ namespace HS2Next.UI.Panels
             var v = RowAt(panelPos, out var zone);
             bool ok = Resolve(payload, v, zone, out _, out _, out _, out _, out reason);
             int id = v?.Row?.Id ?? -1;
+            hoverRefused = !ok;   // before the rebind: ApplyHover reads it
             if (id != hoverRowId || zone != hoverZone)
             {
                 hoverRowId = id;
                 hoverZone = zone;
                 tree.RefreshItems();
             }
-            hoverRefused = !ok;
             return ok;
         }
 

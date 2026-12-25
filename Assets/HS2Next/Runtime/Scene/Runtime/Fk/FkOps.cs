@@ -2,13 +2,16 @@
 // no value freezes the pose you see — the bones of the groups that become applied and lack values are read from the
 // built character (localEulerAngles of the current final pose) and set in the same transaction as the flag (one
 // history entry; undo removes them again). FkOptions.MissingBonesZero writes (0, 0, 0) instead (vanilla). A character
-// that is not built gets the flag without a capture (fk.captureUnavailable, info). Every operation applies pending
-// model changes first (runtime.ApplyNow) and again after. Used by the UI (3.5), the bridge (2.4) and PoseImport. The
+// that is not built gets the flag without a capture (fk.captureUnavailable, info). The writing operations (SetEnabled,
+// SetGroup, SetBones) apply pending model changes first (runtime.ApplyNow) and again after; AnimationValues and
+// CurrentValues apply them before they read; MissingValueSets reads the character as it is. Used by the UI (3.5), the
+// bridge (2.4) and PoseImport. The
 // transactions are opened with CommandBus.BeginOrJoin, so inside an open transaction (a bridge batch or command,
 // 4) they become steps of it.
 // 3.4 (package B): the exclusive preset (IkOptions.Exclusive, K3) — switching FK on
-// also writes chara.ik.enabled = false in the same transaction; CopyFromAnimation ("animation → FK") reads the clip +
-// hand-pattern pose through CharaMotion.Probe (before IkPrepare: no hips offset, IK, look or FK).
+// also writes chara.ik.enabled = false in the same transaction; AnimationValues ("animation → FK", used by
+// KinematicCopies) reads the clip + hand-pattern pose through CharaMotion.Probe (before IkPrepare: no hips offset, IK,
+// look or FK).
 using System;
 using System.Collections.Generic;
 using HS2Next.Motion;
@@ -122,29 +125,6 @@ namespace HS2Next.Scenes.Runtime
             return res;
         }
 
-        /// <summary>"Current pose → FK" for the bones of <paramref name="groups"/> (overwriting; the building block of 3.4's copies).</summary>
-        public CommandResult CaptureGroups(string id, IEnumerable<FkGroup> groups, ExecuteOptions o = default)
-        {
-            rt.ApplyNow();
-            var err = NodeCheck(id, out _);
-            if (err != null) return err;
-            var r = rt.FindChara(id);
-            var table = FkDriver.TableFor(r);
-            if (table == null)
-            {
-                rt.ReportOnce(FindingSeverity.Info, "fk.captureUnavailable", id, "character not built: nothing captured");
-                return CommandResult.NoOp(null);
-            }
-            var values = new Dictionary<string, Vec3>(StringComparer.Ordinal);
-            AdvancedPoseDriver.Bare(r, () =>
-            {
-                foreach (var g in groups)
-                    foreach (var b in table.Of(g))
-                        if (b.Bone) values[b.Key] = Capture(b);
-            });
-            return SetBones(id, values, new ExecuteOptions { Label = o.Label ?? "FK from pose", Source = o.Source, Record = o.Record, MergeKey = o.MergeKey });
-        }
-
         /// <summary>The FK groups "animation → FK" may copy (HS2's panel: Body, Neck, RightHand, LeftHand).</summary>
         public static readonly FkGroup[] AnimationGroups = { FkGroup.Body, FkGroup.Neck, FkGroup.RightHand, FkGroup.LeftHand };
 
@@ -179,17 +159,6 @@ namespace HS2Next.Scenes.Runtime
                 }
             });
             return values;
-        }
-
-        /// <summary>"Animation → FK" as one entry "FK from animation" (overwriting those keys); never switches a mode.</summary>
-        public CommandResult CopyFromAnimation(string id, IEnumerable<FkGroup> groups = null, ExecuteOptions o = default)
-        {
-            rt.ApplyNow();
-            var err = NodeCheck(id, out _);
-            if (err != null) return err;
-            var values = AnimationValues(id, groups);
-            if (values == null) return CommandResult.Error(CommandCodes.Unsupported, "unavailable: character not built");
-            return SetBones(id, values, new ExecuteOptions { Label = o.Label ?? "FK from animation", Source = o.Source, Record = o.Record, MergeKey = o.MergeKey });
         }
 
         /// <summary>

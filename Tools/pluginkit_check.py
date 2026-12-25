@@ -5,10 +5,12 @@ One run:
           zip's entries hold PluginKit/** (the required files) and both XML files, in HS2Next_Data/Managed/ and
           PluginKit/doc/.
   2. The zip is extracted into --extract-dir, a folder outside the repository (default <TEMP>/hs2next_pluginkit/extract;
-     a folder inside the project is refused), after the previous extract is removed (only when it holds no reparse
-     point). Entry names are checked (no absolute path, no "..").
+     a folder inside the project, or one holding the project, is refused), after the previous extract is removed (only
+     when it holds no reparse point). Entry names are checked (no absolute path, no "..").
   3. KT2  `dotnet build` in <extract>/HS2Next/PluginKit with no argument (the environment only: NUGET_PACKAGES=<the
-          extract's parent>/nuget, outside the project like the extract, an empty folder before and after; no build server,
+          extract's parent>/nuget, outside the project like the extract, an empty folder before and after; an existing nuget
+          folder is deleted only when the marker file nuget.hs2next_pluginkit lies beside it (written when the folder is
+          made) or it is the default <TEMP>/hs2next_pluginkit/nuget, else exit 2; no build server,
           no node reuse, English output, telemetry off): exit 0,
           0 warnings, 0 errors, the three samples staged into PluginKit/out/<guid>/; the build time.
      KT3  Hello's and HelloUi's DLLs reference exactly netstandard 2.1.0.0 and HS2Next.Api 1.0.0.0, Shapes' also HS2Next.Api.Unity 1.0.0.0
@@ -29,7 +31,8 @@ Usage:  python -I Tools/pluginkit_check.py --project <project> --out Spike/out/p
         [--app <app build folder for package_dist.ps1 -App>] [--keep] [--gpu-lock FILE] [--input-lock FILE]
 Report <out>/pluginkit_report.txt: first and last line "SUMMARY: N PASS, M FAIL"; one "PASS|FAIL|WARN <id> <text>" line per
 check; numbers and file names only. Exit code: 0 pass, 1 a check failed, 2 setup error / refused (port busy, no dotnet, no
-project settings, an extract folder inside the project), 3 aborted by the game gate. Python 3, standard library only; run
+project settings, an extract folder inside or above the project, a nuget folder beside the extract that this script did not
+make), 3 aborted by the game gate. Python 3, standard library only; run
 with -I. Never touches Builds/Dist or Builds/Public; stops only the player it started, by PID.
 """
 import argparse
@@ -123,6 +126,25 @@ def remove_own_tree(path):
     shutil.rmtree(path)
 
 
+NUGET_MARKER = "nuget.hs2next_pluginkit"
+DEFAULT_ROOT = os.path.join(tempfile.gettempdir(), "hs2next_pluginkit")
+
+
+def nuget_dir(extract_dir):
+    """The NUGET_PACKAGES folder of the build: 'nuget' beside the extract folder."""
+    return os.path.join(os.path.dirname(os.path.abspath(extract_dir)), "nuget")
+
+
+def nuget_owned(nuget):
+    """True when this script may delete the nuget folder: it does not exist, the marker file written when the script made
+    it lies beside it, or it is the default <TEMP>/hs2next_pluginkit/nuget (made by earlier versions without a marker)."""
+    if not os.path.exists(nuget):
+        return True
+    if os.path.isfile(os.path.join(os.path.dirname(nuget), NUGET_MARKER)):
+        return True
+    return os.path.normcase(os.path.abspath(nuget)) == os.path.normcase(os.path.join(DEFAULT_ROOT, "nuget"))
+
+
 def inside(path, folder):
     a, b = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(folder))
     return a == b or a.startswith(b.rstrip("\\/") + os.sep)
@@ -136,7 +158,7 @@ def port_busy(port):
 
 def game_names():
     try:
-        with open(GATE_FILE, encoding="utf-8") as f:
+        with open(GATE_FILE, encoding="utf-8-sig") as f:
             return [str(x).lower() for x in json.load(f).get("processes") or [] if str(x).strip()]
     except (OSError, ValueError, TypeError, AttributeError):
         return []
@@ -264,8 +286,12 @@ def build_kit(a, rep, app, out):
     # the empty package folder lies next to the extract (outside the project, like the extract): NuGet writes its path into
     # obj/, so a folder under <out> (inside the repository when <out> is Spike/out) would be a repository path there (KT5)
     nuget = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(app))), "nuget")
+    if not nuget_owned(nuget):
+        raise RuntimeError("refusing to delete %s: not made by this script (no %s beside it)" % (nuget, NUGET_MARKER))
     remove_own_tree(nuget)
     os.makedirs(nuget)
+    with open(os.path.join(os.path.dirname(nuget), NUGET_MARKER), "w", encoding="utf-8", newline="\n") as f:
+        f.write("made by Tools/pluginkit_check.py: the NUGET_PACKAGES folder 'nuget' beside it may be deleted by the next run\n")
     env = dict(os.environ)
     env.update({"NUGET_PACKAGES": nuget, "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1",
                 "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1", "DOTNET_CLI_UI_LANGUAGE": "en", "MSBUILDDISABLENODEREUSE": "1",
@@ -334,7 +360,7 @@ def run_player(a, rep, app, out, staged):
         for n in os.listdir(src):
             shutil.copyfile(os.path.join(src, n), os.path.join(dst, n))
     rep.info("copied %s into %s" % (", ".join("out/" + g for g in staged) or "nothing", plugins))
-    with open(os.path.join(a.project, "Config", "settings.local.json"), encoding="utf-8") as f:
+    with open(os.path.join(a.project, "Config", "settings.local.json"), encoding="utf-8-sig") as f:
         proj = json.load(f)
     hs2 = proj.get("hs2Root")
     hs2 = os.path.abspath(os.path.join(a.project, hs2)) if hs2 else None
@@ -464,8 +490,13 @@ def main():
         sys.exit(code)
 
     # setup
-    if inside(extract_dir, a.project):
-        rep.check("setup", False, "the extract folder lies outside the project", extract_dir)
+    # the extract folder and the nuget folder beside it are deleted before use: neither may lie in the project or hold it
+    if inside(extract_dir, a.project) or inside(a.project, extract_dir) or inside(a.project, nuget_dir(extract_dir)):
+        rep.check("setup", False, "the extract folder neither lies in nor holds the project", extract_dir)
+        finish(2)
+    if not nuget_owned(nuget_dir(extract_dir)):
+        rep.check("setup", False, "the nuget folder beside the extract was made by this script (marker %s missing; not deleted)"
+                  % NUGET_MARKER, nuget_dir(extract_dir))
         finish(2)
     if port_busy(a.port):
         rep.check("setup", False, "port %d is free" % a.port)

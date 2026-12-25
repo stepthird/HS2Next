@@ -13,7 +13,7 @@ Usage (the run_tests.ps1 row ScriptCheck.player calls the first form):
                   --scripts <file>[,<file>...] (more scripts recorded and played as the sample: JR5's count, JV3's warnings and casts),
                   --expect <json> (the failures each of those scripts is expected to have, by file name: [{phase, cmd, code, t}]),
                   --jd <file name>[,...] (which of --scripts also get JD1 and JD2; the sample always does), --baseline-exe <the last build, e.g. Builds\\AppPrev69\\HS2Next.exe> (JW7's frame),
-                  --gfx d3d11 | d3d12, --min-free-gb 8, --ram-wait-min 10, --ready-timeout-min 12, --keep-frames (never: the frames are deleted after they are counted)
+                  --gfx d3d11 | d3d12, --min-free-gb 8, --ram-wait-min 10, --ready-timeout-min 12, --keep-frames is refused (an error: the frames are always deleted after they are counted)
     -I ignores PYTHONUTF8, so the script sets its own stdout/stderr to UTF-8.
 
 Sessions (one player at a time; windowed 1920 x 1080 with -noUi):
@@ -52,12 +52,12 @@ import sys
 import threading
 import time
 import traceback
-import types
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)        # python -I does not add the script's folder
-from constraint_player_check import (Abort, Results, SetupError, free_gb, game_processes, http, log, port_listeners, running_games, target_rel, CREATE_NO_WINDOW, T0)  # noqa: E402
+from constraint_player_check import (Abort, Results, SetupError, endpoint_pid_check, free_gb, game_processes, http, log, move_aside, port_listeners, running_games,  # noqa: E402
+                                     target_rel, CREATE_NO_WINDOW, T0)
 from wet_player_check import Session, check_log, kill, stop, utc_now  # noqa: E402
 
 # bars of spec 17.3 (ms, µs, s); over a bar: WARN
@@ -174,6 +174,7 @@ def start(C, deadline):
             raise SetupError("not ready after %.0f s" % (time.time() - t0))
         time.sleep(0.5)
     ready = time.time() - t0
+    endpoint_pid_check(C, ep)
     with open(os.path.join(C.project, "Tools", "targets.json"), encoding="utf-8") as f:
         C.targets = json.load(f)
     p = C.call({"cmd": "ping"})
@@ -189,10 +190,12 @@ def run_job(C, job, deadline, limit_min):
     args, settings = base_args(C)
     logf = os.path.join(C.out, "player.log")
     res = os.path.join(C.out, "job.result.json")
-    if os.path.isfile(res):
-        os.remove(res)
-    job = dict(job, result=res)
     jobf = os.path.join(C.out, "job.json")
+    # the probe writes jobf + ".result.json" when it cannot read the job file (it then has no result path)
+    for p in (res, jobf + ".result.json"):
+        if os.path.isfile(p):
+            os.remove(p)
+    job = dict(job, result=res)
     with open(jobf, "w", encoding="utf-8", newline="\n") as f:
         json.dump(job, f, indent=1)
     args += ["-noBridge", "-settings", settings, "-cacheDir", os.path.join(C.project, "Cache"), "-userData", C.ud, "-logFile", logf, "-scriptProbeJob", jobf]
@@ -207,6 +210,8 @@ def run_job(C, job, deadline, limit_min):
             raise SetupError("job %s: the player did not quit within %.0f min" % (job.get("kind"), limit_min))
         time.sleep(0.5)
     took = time.time() - t0
+    if not os.path.isfile(res) and os.path.isfile(jobf + ".result.json"):
+        res = jobf + ".result.json"
     if not os.path.isfile(res):
         raise SetupError("job %s: no result file (exit code %s; see %s)" % (job.get("kind"), C.proc.returncode, logf))
     with open(res, encoding="utf-8") as f:
@@ -370,7 +375,7 @@ def recorded_pass(C, sid, cast, duration, tag, doc, digests=True):
     wall = time.time() - t0
     folder = ((rep.get("record") or {}).get("path")) or st.get("path")
     fr = frames_of(folder) if folder else {"files": 0, "bytes": 0, "sha256": None, "record": None}
-    removed = 0 if C.a.keep_frames else delete_frames(folder)
+    removed = delete_frames(folder)
     dg = C.call({"cmd": "scriptprobe.digest.read"}).get("digests", []) if digests else []
     C.frames(5)   # the replies of the last timed commands
     err1 = C.call({"cmd": "timeline.status"}).get("eventErrors") or 0
@@ -387,11 +392,6 @@ def failures_of(rep, events, timed):
             t, cmd = events[eid]
             out.append({"phase": "event", "id": eid, "t": t, "cmd": cmd, "code": code, "message": msg})
     return out
-
-
-def fkey(f):
-    t = f.get("t")
-    return (f.get("phase"), f.get("cmd"), f.get("code") or "*", None if t is None else round(float(t), 2))
 
 
 def same_set(got, want):
@@ -448,13 +448,23 @@ def compare_digests(R, cid, label, A, B, doc):
                         worst["bone"], where = d, "%s/%s at t %.4f" % (role, name, p.get("t", 0))
                 else:
                     bad.append("k%d %s/%s missing in the second pass" % (k, role, name))
+        for role, bq in (q.get("bones") or {}).items():   # a part present in one pass only is a difference
+            bp = (p.get("bones") or {}).get(role, {})
+            for name in bq:
+                if name not in bp:
+                    bad.append("k%d %s/%s only in the second pass" % (k, role, name))
         per_k.append("k%d %.4f %s" % (k, kw, kwhere))
-        for role, hp in (p.get("holders") or {}).items():
-            hq = (q.get("holders") or {}).get(role)
-            if hq:
+        hp_all, hq_all = p.get("holders") or {}, q.get("holders") or {}
+        for role in sorted(set(hp_all) | set(hq_all)):
+            hp, hq = hp_all.get(role), hq_all.get(role)
+            if hp and hq:
                 worst["holder"] = max(worst["holder"], dist(hp, hq))
+            elif hp or hq:
+                bad.append("k%d holder %s only in the %s pass" % (k, role, "first" if hp else "second"))
         cp, cq = p.get("camera") or {}, q.get("camera") or {}
-        if cp and cq:
+        if bool(cp) != bool(cq):
+            bad.append("k%d camera digest only in the %s pass" % (k, "first" if cp else "second"))
+        elif cp and cq:
             worst["camera"] = max(worst["camera"], dist(cp["pos"], cq["pos"]), dist(cp["rot"], cq["rot"]), abs(cp["fov"] - cq["fov"]))
         slots_p, slots_q = p.get("slots") or [], q.get("slots") or []
         if not num_close(slots_p, slots_q, EXACT_BAR):
@@ -483,6 +493,9 @@ def compare_digests(R, cid, label, A, B, doc):
                 bad.append("k%d %s: stain floor %s / %s" % (k, role, sp.get("floor"), sq.get("floor")))
             if current_t is not None and t >= current_t and sp.get("current") != sq.get("current"):
                 bad.append("k%d %s: current stain %s / %s" % (k, role, sp.get("current"), sq.get("current")))
+        for role in (q.get("stains") or {}):
+            if role not in (p.get("stains") or {}):
+                bad.append("k%d %s: the stain is only in the second pass" % (k, role))
         if stain_t is not None and t >= stain_t + 0.05 and not (p.get("stains") or {}):
             present.append("k%d no stain after its first use at %.2f" % (k, stain_t))
         if p.get("ragdoll") != q.get("ragdoll"):
@@ -583,6 +596,9 @@ def jw7_frame(a, R):
         R.add("JW7f", "FAIL", "the frame with the bridge off: session F gave no frames")
         return
     if not (o1 and o2):
+        if a.store.get("baselineBuild"):
+            R.add("JW7f", "WARN", "the frame with the bridge off against the last build: no baseline (the last build's frames-only probe did not build, see SETUPO1): this build %.3f ms median, not compared" % med(f))
+            return
         R.add("JW7f", "WARN", "the frame with the bridge off against today's bridge-off player: no baseline (--baseline-exe Builds\\AppPrev69\\HS2Next.exe absent): this build %.3f ms median, not compared" % med(f))
         return
     base = (med(o1) + med(o2)) / 2.0
@@ -717,6 +733,7 @@ def jr6(C):
             # Editor only, so (b) stands on the Editor's JR6 (ScriptTest.play) and each path prints one INFO line here
             for path in ("capture", "screenshot", "record"):
                 C.R.add("JR6" + label[0] + "b" + path[0], "INFO", "JR6 %s (b) %s: (b) not judged in a player: the wide pass's coverage view is Editor-only" % (label, path))
+            # the wide branches (jr6's else below, jr6_tally's wide half, the "(b)"/"b" labels) are kept on purpose for (b)'s possible return to the player; only False runs today
             for wide in (False,):
                 C.call({"cmd": "scriptprobe.jr6.use", "wide": wide})
                 C.frames(3)
@@ -990,9 +1007,9 @@ def jw4_judge(a, R):
     noop, cam = j.get("noop") or {}, j.get("cameraGet") or {}
     start = off.get("stage")
     on_cam = ((on or {}).get("cameraGet") or {}).get("medianUs")
-    ratio = (cam.get("medianUs") / on_cam) if on_cam else None
+    ratio = (cam["medianUs"] / on_cam) if on_cam and cam.get("medianUs") is not None else None
     ok = (start is not None and start <= BAR["JW4start"] and (noop.get("medianUs") or 1e9) <= BAR["JW4noop"] and (cam.get("medianUs") or 1e9) <= BAR["JW4cam"]
-          and ratio is not None and ratio <= BAR["JW4ratio"] and noop.get("ok") and cam.get("ok"))
+          and ratio is not None and ratio <= BAR["JW4ratio"] and noop.get("replyOk") and cam.get("replyOk"))
     R.add("JW4", "PASS" if ok else "WARN", "the executor with the bridge off: the host's start with registration %s ms (the log's bridge stage; bar %.0f), an inline no-op (ping) %.1f µs median, p95 %.1f (bar %.0f), "
           "an inline camera.get %.1f µs, p95 %.1f (bar %.0f) against %s µs with the bridge on in the same scene: x %s (bar %.1f); 2000 rounds each"
           % (start, BAR["JW4start"], noop.get("medianUs") or float("nan"), noop.get("p95Us") or float("nan"), BAR["JW4noop"], cam.get("medianUs") or float("nan"), cam.get("p95Us") or float("nan"),
@@ -1022,8 +1039,8 @@ def jw5(C):
     guard_cast(C, sid, read_doc(path))
     r = C.call({"cmd": "scriptprobe.play", "script": sid, "prepare": "never"}, timeout=600)
     present = r.get("setupSent") == 20 and r.get("done")
-    C.R.add("JW5", ("PASS" if r["ms"] <= BAR["JW5"] else "WARN") if present else "FAIL", "a set-up of 20 steps: the play %.2f ms on the main thread (steps sent %s, done %s, failures %s). Bar %.0f ms"
-            % (r["ms"], r.get("setupSent"), r.get("done"), r.get("failures"), BAR["JW5"]), raw=r)
+    C.R.add("JW5", ("PASS" if r["ms"] <= BAR["JW5"] else "WARN") if present else "FAIL", "a set-up of 20 steps: the play %.2f ms on the main thread (steps sent %s, done %s, failures %s, play error %s). Bar %.0f ms"
+            % (r["ms"], r.get("setupSent"), r.get("done"), r.get("failures"), r.get("playError"), BAR["JW5"]), raw=r)
     C.call({"cmd": "script.stop", "reset": False})
 
 
@@ -1061,10 +1078,12 @@ def jw9(C):
     imp = C.call({"cmd": "scriptprobe.inline", "request": {"cmd": "script.import", "path": path, "to": "store"}, "rounds": 5, "warm": 0}, timeout=600)
     rows = len(C.call({"cmd": "script.list", "store": True}).get("rows") or [])
     lms, ims = lst["medianUs"] / 1000.0, imp["medianUs"] / 1000.0
-    present = n_ok == 1000 and rows >= 1000 and lst.get("ok") and imp.get("ok")
+    present = n_ok == 1000 and rows >= 1000 and lst.get("replyOk") and imp.get("replyOk")
     C.R.add("JW9", ("PASS" if lms <= BAR["JW9list"] and ims <= BAR["JW9import"] else "WARN") if present else "FAIL",
-            "the store: script.list {store} of %d rows %.2f ms median of 7 (bar %.0f); one import %.2f ms median of 5 (bar %.0f); inline on the main thread; filled with 1000 imports over HTTP in %.1f s (%d ok)"
-            % (rows, lms, BAR["JW9list"], ims, BAR["JW9import"], fill, n_ok), list=lst, imp=imp)
+            "the store: script.list {store} of %d rows %.2f ms median of 7 (bar %.0f); one import %.2f ms median of 5 (bar %.0f); inline on the main thread; filled with 1000 imports over HTTP in %.1f s (%d ok); "
+            "the inline replies: list %s, import %s"
+            % (rows, lms, BAR["JW9list"], ims, BAR["JW9import"], fill, n_ok, "ok" if lst.get("replyOk") else lst.get("replyCode"), "ok" if imp.get("replyOk") else imp.get("replyCode")),
+            list=lst, imp=imp)
 
 
 def run_d(C):
@@ -1159,11 +1178,12 @@ def main(argv):
     ap.add_argument("--ready-timeout-min", type=float, default=12)
     ap.add_argument("--keep-frames", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
+    if a.keep_frames:
+        ap.error("--keep-frames: frames are never kept (they are deleted after they are counted: the content rule)")
     a.exe, a.project, a.out = os.path.abspath(a.exe), os.path.abspath(a.project), os.path.abspath(a.out)
     a.sample = os.path.abspath(a.sample or os.path.join(a.project, "Tests", "SceneScripts", "sample.hs2nscript"))
     a.scripts = [os.path.abspath(x.strip()) for x in a.scripts.split(",") if x.strip()]
     a.jd = set(x.strip() for x in a.jd.split(",") if x.strip())
-    a.keep_frames = False   # the frames are always deleted after they are counted (the content rule)
     only = set(x.strip().upper() for x in a.only.split(",") if x.strip())
     # a session's letter selects every check of that session (the sessions themselves are chosen from `only` as given)
     wanted = set(only)
@@ -1193,6 +1213,7 @@ def main(argv):
         stop_all("timed out after %.1f min (--timeout-min); the started player was killed" % a.timeout_min)
 
     def gate_poll():
+        nonlocal exit_code
         while not stop_gate.wait(30):
             try:
                 games = running_games()
@@ -1200,6 +1221,9 @@ def main(argv):
                 continue
             if games:
                 gated[0] = True
+                exit_code = 3
+                if not live:   # between sessions: no session reports the gate, so its line is written here
+                    R.add("GATE", "WARN", "aborted by the game gate (%s): no further session is started" % ", ".join(games))
                 stop_all("aborted by the game gate (%s)" % ", ".join(games))
                 return
 
@@ -1223,13 +1247,20 @@ def main(argv):
         if g is not None and g < a.min_free_gb:
             R.add("SETUP" + letter, "FAIL", "free RAM %.1f GB < %.1f GB after %.0f min: session %s not started" % (g, a.min_free_gb, a.ram_wait_min, letter))
             return
+        if gated[0]:
+            R.add("GATE", "WARN", "session %s not started: the game gate tripped" % letter)
+            exit_code = 3
+            return
+        if time.time() >= deadline:
+            R.add("SETUP" + letter, "FAIL", "session %s not started: past --timeout-min" % letter)
+            exit_code = exit_code or 2
+            return
         if letter == "D":
             # session D starts in a fresh folder: an earlier run's script store would hold JW9's 1,000 imports and the next fill doubles it (6.10's whole suite read 2,010 rows)
             d = os.path.join(a.out, "d")
-            if os.path.isdir(d):
-                kept = "%s_prev_%s" % (d, time.strftime("%Y%m%d-%H%M%S"))
-                os.rename(d, kept)
-                R.add("FRESHD", "INFO", "session D's folder of an earlier run moved aside to %s (kept for the record)" % kept)
+            kept, gone = move_aside(d)
+            if kept:
+                R.add("FRESHD", "INFO", "session D's folder of an earlier run moved aside to %s (the newest earlier copy is kept; %d older removed)" % (kept, len(gone)))
         C = Run(a, R, letter, plugins, exe)
         live.append(C)
         try:
@@ -1276,7 +1307,14 @@ def main(argv):
                 session("N", plugins, session_n, job=True)
             if exit_code == 0 and a.session_on("F", ["JW7F", "JW7"]):
                 old = os.path.abspath(a.baseline_exe) if a.baseline_exe else None
-                old_plugins = build_probe(a, old, os.path.join(a.out, "old"), True) if old and os.path.isfile(old) else None
+                old_plugins = None
+                if old and os.path.isfile(old):
+                    try:
+                        old_plugins = build_probe(a, old, os.path.join(a.out, "old"), True)
+                    except (SetupError, subprocess.TimeoutExpired) as e:   # a FAIL line; F, R and D still run
+                        R.add("SETUPO1", "FAIL", "the last build's frames-only probe (--baseline-exe %s) did not build: %s: %s; sessions O1 and O2 not run, F, R and D go on"
+                              % (old, type(e).__name__, e))
+                        a.store["baselineBuild"] = "%s: %s" % (type(e).__name__, e)
                 if old_plugins:
                     session("O1", old_plugins, session_frames, old, job=True)
                 if exit_code == 0:

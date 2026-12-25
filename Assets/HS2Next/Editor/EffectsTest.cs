@@ -2,23 +2,26 @@
 //   & Tools\unity_batch.ps1 -Method EffectsTest.Run [-MethodArgs @('-only','EF2,EF3')]   -> Spike/out/effects/effects_report.txt
 //   & Tools\unity_batch.ps1 -Method EffectsTest.RunRender -NoQuit                          -> Spike/out/effects/effects_render_report.txt
 //   & Tools\unity_batch.ps1 -Method EffectsTest.RunPlay -NoQuit                            -> Spike/out/effects/effects_play_report.txt
-//   & Tools\unity_batch.ps1 -Method EffectsTest.CreateTemplate                             (writes Resources/HS2NextEffects.asset once)
 // Run (edit mode; EF2's strips need a graphics device — bundle textures are read back from the GPU):
 //   EF0 the template profile Resources/HS2NextEffects has the five overrides (ColorLookup, Tonemapping, ColorAdjustments,
 //       Bloom, Vignette) and the runtime volume copies it without touching the asset
 //   EF1 routing: the first Apply applies blocks 1–10 in HS2's order; each `effects.<block>.*` path marks only its block;
 //       several blocks in one batch apply in HS2's order; a scene change of another root marks nothing
 //   EF2 LUT bake: the neutral grade at neutral inputs is the grid bit-exactly; the base grade with every case of package H's
-//       Cache/effects/grade_expect_<hash>.json (14 full strips, 64 filter cases at 512 nodes): max |d| <= 0.5/255, mean
-//       <= 0.1/255; the bake time; the strip texture's layout (linear RGBAHalf, bilinear, clamped)
+//       Cache/effects/grade_expect_<hash>.json (14 full strips, 2 sampled cases at 512 nodes per further effective filter:
+//       60 on the reference install; the population is checked): max |d| <= 0.5/255, mean <= 0.1/255; every effective
+//       filter key has its HS2Next row; the bake time (< 10 ms per strip); the strip texture's layout (linear RGBAHalf,
+//       bilinear, clamped)
 //   EF3 BaseGrade: the reader's constants equal the reference file's (raw volume values, lift / invGamma / gain, colour
 //       balance, the 8 curve tables); a truncated and a changed sharedassets2.assets fail closed (neutral, reason); the
+//       record base_grade.json is not rewritten while the files' size / time and the values are unchanged; the
 //       runtime reports effects.baseGradeUnavailable once when the reader failed
 //   EF4 bloom mapping golden values (fix round fit); vignette, probe, self shadow and fog state writes; the AO control
 //       (HS2AoFeature added to / found in the production renderer, URP's SSAO off meanwhile, release restores both)
 //   EF5 focus / caster binding: a folder (holder position), an item, BR-Chan (eye midpoint), none (the camera pivot),
 //       an unknown id (pivot, "missing"); delete clears the references in the same command
-//   EF6 effects.reset = ScreenEffectDefine's defaults (DefaultBlock = a new block); undo / redo of a set and of a reset
+//   EF6 effects.reset = ScreenEffectDefine's defaults (DefaultBlock = a new block); undo / redo of a set and of a reset; a view
+//       size across a bloom level boundary remaps bloom at the next Apply
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -45,7 +48,7 @@ public static partial class EffectsTest
     static string OutDir => Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "effects");
     static StringBuilder rep;
     static int pass, fail;
-    static string[] only;
+    static TestOnly only;
 
     static void Begin() { rep = new StringBuilder(); pass = fail = 0; }
     static void Section(string s) => rep.AppendLine("\n== " + s);
@@ -57,6 +60,7 @@ public static partial class EffectsTest
     }
     static void End(string file, string title, Stopwatch sw)
     {
+        if (only?.Unknown.Count > 0) { Section("-only"); Check(TestOnly.CheckName, false, only.UnknownText); }
         Directory.CreateDirectory(OutDir);
         rep.Insert(0, $"SUMMARY: {pass} PASS, {fail} FAIL\n{title} ({sw.Elapsed.TotalSeconds:F0} s)\n");
         File.WriteAllText(Path.Combine(OutDir, file), rep.ToString().Replace("\r\n", "\n"), new UTF8Encoding(false));
@@ -103,44 +107,12 @@ public static partial class EffectsTest
         public void Dispose() { Runtime?.Dispose(); Runtime = null; }
     }
 
-    // ------------------------------------------------------------------ template
-
-    public const string TemplatePath = "Assets/HS2Next/Resources/HS2NextEffects.asset";
-
-    /// <summary>Writes the template profile (every override present, all parameters at their defaults, not overridden).</summary>
-    public static void CreateTemplate()
-    {
-        int code = 0;
-        try
-        {
-            var existing = AssetDatabase.LoadAssetAtPath<VolumeProfile>(TemplatePath);
-            if (existing) AssetDatabase.DeleteAsset(TemplatePath);
-            var p = ScriptableObject.CreateInstance<VolumeProfile>();
-            p.name = "HS2NextEffects";
-            AssetDatabase.CreateAsset(p, TemplatePath);
-            void Add<T>() where T : VolumeComponent
-            {
-                var c = p.Add<T>(false);
-                c.name = typeof(T).Name;
-                c.hideFlags = HideFlags.HideInInspector | HideFlags.HideInHierarchy;
-                AssetDatabase.AddObjectToAsset(c, p);
-            }
-            Add<ColorLookup>(); Add<Tonemapping>(); Add<ColorAdjustments>(); Add<UnityEngine.Rendering.Universal.Bloom>(); Add<Vignette>();
-            EditorUtility.SetDirty(p);
-            AssetDatabase.SaveAssets();
-            AssetDatabase.Refresh();
-            Debug.Log("EffectsTest.CreateTemplate: wrote " + TemplatePath + " with " + p.components.Count + " overrides");
-        }
-        catch (Exception e) { Debug.LogError("EffectsTest.CreateTemplate failed: " + e); code = 1; }
-        EditorApplication.Exit(code);
-    }
-
     // ------------------------------------------------------------------ Run
 
     public static void Run()
     {
         Begin();
-        only = ArgList("-only");
+        only = TestOnly.Of(ArgList("-only"));
         var sw = Stopwatch.StartNew();
         rep.AppendLine($"EffectsTest (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}, pipeline {(GraphicsSettings.currentRenderPipeline ? GraphicsSettings.currentRenderPipeline.name : "none")})");
         SceneEffects.ResetCaches();
@@ -303,11 +275,17 @@ public static partial class EffectsTest
         foreach (var f in ex["filters"]) if ((bool)f["effective"]) effective[(int)f["key"]] = (string)f["asset"];
         var mism = new List<string>();
         foreach (var kv in effective)
-            if (s.Db.TryGetFilter(ContentId.Vanilla(kv.Key), out var row) && row.FileName != kv.Value) mism.Add(kv.Key + ": " + row.FileName + " vs HS2 " + kv.Value);
-        Check("HS2Next's Filter rows name HS2's effective strips (HS2 keeps the last row of a key)", mism.Count == 0, string.Join("; ", mism));
+        {
+            if (!s.Db.TryGetFilter(ContentId.Vanilla(kv.Key), out var row)) mism.Add(kv.Key + ": no HS2Next row vs HS2 " + kv.Value);
+            else if (row.FileName != kv.Value) mism.Add(kv.Key + ": " + row.FileName + " vs HS2 " + kv.Value);
+        }
+        Check("HS2Next's Filter rows name HS2's effective strips (HS2 keeps the last row of a key)", effective.Count > 0 && mism.Count == 0,
+            effective.Count == 0 ? "the reference lists no effective filter" : string.Join("; ", mism));
 
         double worstMax = 0, worstMean = 0, totalMs = 0;
         int full = 0, sampled = 0, bakes = 0;
+        // the generator writes 14 full strips, then 2 sampled cases (blend 0.5 and 1) per effective filter outside keys 1 / 10 / 20
+        int expectSampled = 2 * ex["filters"].Count(f => (bool)f["effective"] && (int)f["key"] != 1 && (int)f["key"] != 10 && (int)f["key"] != 20);
         var nodes = ex["meta"]["sampleNodes"].Select(n => ((int)n[0], (int)n[1], (int)n[2])).ToArray();
         var bad = new List<string>();
         foreach (JObject c in ex["cases"])
@@ -351,6 +329,8 @@ public static partial class EffectsTest
             worstMean = Math.Max(worstMean, mean);
         }
         Check($"the {sampled} filter cases at the 512 sample nodes within max 0.5 / 255, mean 0.1 / 255", bad.Count == 0, string.Join("; ", bad.Take(8)));
+        Check($"the reference's population: {full} of 14 full strips, {sampled} of {expectSampled} sampled filter cases (2 per effective filter outside 1 / 10 / 20)",
+            full == 14 && expectSampled > 0 && sampled == expectSampled);
         Info($"cases: {full} full strips, {sampled} sampled; worst max {F(worstMax * 255)} / 255, worst mean {F(worstMean * 255)} / 255");
         // HS2's own strips (package H read them back from HS2 Studio's ColorGrading renderer: 1024 × 32 RGBA float32)
         var live = new (string file, string name)[]
@@ -390,7 +370,7 @@ public static partial class EffectsTest
         if (liveN == 0) Info("HS2's live strips (Cache/compare/effects/*_lut.bin) not found: skipped");
         double ms = totalMs / Math.Max(1, bakes);
         Info($"CPU bake: {F(ms)} ms per strip (32768 texels, incl. the user-LUT lerp), {bakes} bakes");
-        Check("bake time per strip reported (spec target < 1 ms: see the number)", ms > 0);
+        Check($"CPU bake time per strip {F(ms)} ms < 10 ms (Editor bar; spec target 1 ms)", bakes > 0 && ms < 10.0);
     }
 
     // ------------------------------------------------------------------ EF3
@@ -449,7 +429,12 @@ public static partial class EffectsTest
                 }
             }
             Check("the 8 curve tables (half precision) equal the reference (<= 1 half ulp)", tblOff.Count == 0, string.Join(",", tblOff) + " worst " + F(worst));
-            Check("sources: lift / gamma / gain / master / lumVsSat from volume 0, r / g / b default", p.Sources["lift"] == "volume0+volume1" || p.Sources["lift"] == "volume0", p.Sources["lift"]);
+            // p resolves at blend 0, so the colour volume (volume 1) contributes nothing
+            var wantSrc = new (string k, string v)[] { ("lift", "volume0"), ("gamma", "volume0"), ("gain", "volume0"), ("curve.master", "volume0"),
+                ("curve.lumVsSat", "volume0"), ("curve.red", "default"), ("curve.green", "default"), ("curve.blue", "default") };
+            var srcOff = wantSrc.Where(w => !p.Sources.TryGetValue(w.k, out var got) || got != w.v)
+                .Select(w => w.k + "=" + (p.Sources.TryGetValue(w.k, out var g2) ? g2 : "absent")).ToList();
+            Check("sources: lift / gamma / gain / master / lumVsSat from volume 0, r / g / b default", srcOff.Count == 0, string.Join(", ", srcOff));
         }
 
         // fail closed: truncated and changed copies
@@ -465,6 +450,20 @@ public static partial class EffectsTest
             File.WriteAllBytes(Path.Combine(data, "sharedassets2.assets"), all.Take(1 << 20).ToArray());
             var t1 = BaseGrade.Read(tmp);
             Check("a truncated sharedassets2.assets fails closed (neutral, reason)", !t1.Ok && t1.Source == "neutral" && !string.IsNullOrEmpty(t1.Error), t1.Error);
+            {
+                string cache = Path.Combine(tmp, "cache");
+                string rec = Path.Combine(cache, "effects", "base_grade.json");
+                t1.WriteRecord(tmp, cache);
+                bool wrote = File.Exists(rec);
+                if (wrote) File.SetLastWriteTimeUtc(rec, new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+                t1.WriteRecord(tmp, cache);
+                bool kept = wrote && File.GetLastWriteTimeUtc(rec).Year == 2001;
+                File.SetLastWriteTimeUtc(Path.Combine(data, "level2"), DateTime.UtcNow.AddMinutes(-5));
+                t1.WriteRecord(tmp, cache);
+                bool redone = wrote && File.GetLastWriteTimeUtc(rec).Year != 2001;
+                Check("base_grade.json: written once, not rewritten while the files' size / time and the values are unchanged, rewritten when a file changes",
+                    wrote && kept && redone, $"written {wrote}, kept {kept}, rewritten {redone}");
+            }
             if (bg.Ok)
             {
                 var sf = Hs2SerializedFile.Open(Path.Combine(src, "sharedassets2.assets"));
@@ -726,6 +725,21 @@ public static partial class EffectsTest
             Check("undo → 2 and the volume re-applied", fxDoc.Bloom.Intensity == 2f && Math.Abs(rig.Fx.Volume.Bloom.intensity.value - BloomMapping.Map(true, 2, 1, 0.76f, true, 7, new Color(191 / 255f, 191 / 255f, 191 / 255f), rig.Runtime.GetPart<SceneViewCamera>().Camera.pixelWidth, rig.Runtime.GetPart<SceneViewCamera>().Camera.pixelHeight).Intensity) < 1e-5f);
             ses.Commands.Redo(); rig.Runtime.Apply();
             Check("redo → 7", fxDoc.Bloom.Intensity == 7f);
+            {
+                var vc = rig.Runtime.GetPart<SceneViewCamera>().Camera;
+                var oldT = vc.targetTexture;
+                var rt = new RenderTexture(256, 144, 24);
+                try
+                {
+                    int before = rig.Fx.Bloom.Levels;
+                    vc.targetTexture = rt;
+                    int want = BloomMapping.Levels(vc.pixelWidth, vc.pixelHeight, fxDoc.Bloom.Diffusion);
+                    rig.Runtime.Apply();
+                    Check("a view size that crosses a level boundary remaps bloom at the next Apply (levels " + before + " → " + want + ")",
+                        want != before && rig.Fx.Bloom.Levels == want && rig.Fx.LastApplied.Contains("bloom") && Math.Abs(rig.Fx.Volume.Bloom.intensity.value - rig.Fx.Bloom.Intensity) < 1e-6f);
+                }
+                finally { vc.targetTexture = oldT; rt.Release(); Object.DestroyImmediate(rt); rig.Runtime.Apply(); }
+            }
             rig.Set("effects.vignette.intensity", 0.9f);
             using (var tx = ses.Commands.BeginOrJoin("Reset effects", default))
             {

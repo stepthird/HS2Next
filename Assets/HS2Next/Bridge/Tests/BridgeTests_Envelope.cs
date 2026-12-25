@@ -238,6 +238,12 @@ namespace HS2Next.Bridge.Tests
                 t.Check(!s.Readiness.AppReady, "a newly declared required stage makes the app not ready");
                 s.Readiness.Set("adhoc", true);
                 t.Check(!s.Readiness.AppReady && s.Readiness.IsReady("adhoc"), "Set of an undeclared stage declares it as optional");
+                t.Check(s.Readiness.Claim("claimed") && !s.Readiness.Claim("claimed") && !s.Readiness.Claim("scene"), "Claim creates a stage once and never takes an existing one");
+                s.Readiness.SetDetail("claimed", "x");
+                bool removed = s.Readiness.Remove("claimed");
+                bool listed = false;
+                foreach (var kv in s.Readiness.Snapshot()) if (kv.Key == "claimed") listed = true;
+                t.Check(removed && s.Readiness.Detail("claimed") == null && !listed, "Remove drops the stage and its text");
             }
 
             // busy: queue limit without a pump
@@ -411,8 +417,11 @@ namespace HS2Next.Bridge.Tests
                 t.Check(task.IsCompleted && afterRan.Count == 2 && afterRan[0] == "after@" + (f + 1), "AfterReply of batch members after the batch reply");
             }
             t.Check(BridgeCodes.IsKnown(BridgeCodes.Unavailable) && BridgeCodes.All.Count == 13, "code unavailable is in the stable list");
-            var root = OutputRoot.For(System.IO.Path.GetTempPath());
-            t.Check(root is IOutputRoot && root.Root != null, "OutputRoot.For");
+            string given = System.IO.Path.GetTempPath();
+            var root = OutputRoot.For(given);
+            string expected = System.IO.Path.GetFullPath(given).TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+            t.Check(root is IOutputRoot && root.Root == expected && expected.Length > 0 && OutputRoot.For(null).Root == null,
+                "OutputRoot.For: the root is the given folder's full path without its trailing separator (" + root.Root + "), and no folder gives no root");
         }
     }
 }

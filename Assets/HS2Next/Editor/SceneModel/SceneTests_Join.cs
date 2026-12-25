@@ -3,6 +3,8 @@
 // transaction, whose Commit records nothing (the outer Commit records one entry for everything) and whose Cancel
 // reverts only its own steps (the canonical bytes of the join point come back, earlier steps stay). A join is a
 // collapse barrier; joins nest; Begin keeps answering busy; closing the outer transaction closes its joins.
+// A cancel whose revert throws part way delivers the changes of the steps it reverted before the internal handling.
+using System;
 using System.Collections.Generic;
 
 namespace HS2Next.Scenes.Tests
@@ -21,6 +23,7 @@ namespace HS2Next.Scenes.Tests
             Nested(t);
             OuterCloses(t);
             Busy(t);
+            RevertFailure(t);
         }
 
         static CharaNodeState Chara(SceneSession s) => (CharaNodeState)s.Model.Find(Kit.GoldenChara).State;
@@ -286,6 +289,69 @@ namespace HS2Next.Scenes.Tests
             foreach (var e in s.Commands.UndoList) list.Add(e.Label);
             t.Equal(1, list.Count, "only the handler test's set is recorded");
             Kit.Valid(t, s, "busy");
+        }
+
+        /// <summary>A step whose Apply reports a change (so it becomes a step) and whose Revert throws.</summary>
+        sealed class RevertThrows : ISceneCommand
+        {
+            public string Label => "Throws";
+            public void Validate(SceneModel m) { }
+            public void Apply(SceneModel m, ChangeSink s) => s.SceneChanged("test.revertThrows");
+            public void Revert(SceneModel m, ChangeSink s) => throw new InvalidOperationException("revert failure");
+            public bool TryMerge(ISceneCommand next) => false;
+            public long EstimatedBytes => 64;
+            public IEnumerable<TreeNode> HeldNodes => new TreeNode[0];
+        }
+
+        static bool HasItemPos(EventRecorder rec)
+        {
+            if (rec.Batches.Count != 1 || rec.Batches[0].Origin != ChangeOrigin.Cancel) return false;
+            foreach (var c in rec.Batches[0].Changes)
+                if (c.NodeId == Kit.GoldenItem && c.Path == "transform.pos") return true;
+            return false;
+        }
+
+        static void RevertFailure(TestRunner t)
+        {
+            var logs = new List<string>();
+            var prev = SceneEvents.Log;
+            SceneEvents.Log = m => logs.Add(m);
+            try
+            {
+                // root transaction: the set reverted before the failing step reaches the runtime
+                var s = Kit.GoldenSession(t);
+                var rec = new EventRecorder(s);
+                var pos = s.Model.Find(Kit.GoldenItem).Doc.Transform.Pos;
+                var tx = s.Commands.Begin("Batch");
+                Kit.Ok(t, tx.Execute(new RevertThrows()), "a step whose revert throws");
+                Kit.Ok(t, tx.Set(Kit.GoldenItem, "transform.pos", new Vec3(1, 0, 0)), "a later set");
+                rec.Clear();
+                tx.Cancel();
+                t.Check(HasItemPos(rec), "revert failure: one Cancel batch with the reverted set (" + rec.Batches.Count + " batches)");
+                t.Check(s.Model.Find(Kit.GoldenItem).Doc.Transform.Pos.Equals(pos), "revert failure: the set before the failure is reverted");
+                t.Check(!tx.IsOpen && s.Commands.ActiveTransaction == null, "revert failure: the transaction is closed");
+                t.Equal(0, s.Commands.UndoList.Count, "revert failure: history cleared");
+                t.Check(logs.Count > 0, "revert failure: logged");
+
+                // joined handle: the same for the steps added through it; the outer transaction closes
+                logs.Clear();
+                var s2 = Kit.GoldenSession(t);
+                var rec2 = new EventRecorder(s2);
+                var pos2 = s2.Model.Find(Kit.GoldenItem).Doc.Transform.Pos;
+                var outer = s2.Commands.Begin("Batch");
+                outer.Set(Kit.GoldenChara, "chara.face.eyes", 4);
+                var j = s2.Commands.BeginOrJoin("Pose");
+                Kit.Ok(t, j.Execute(new RevertThrows()), "a joined step whose revert throws");
+                Kit.Ok(t, j.Set(Kit.GoldenItem, "transform.pos", new Vec3(2, 0, 0)), "a later joined set");
+                rec2.Clear();
+                j.Cancel();
+                t.Check(HasItemPos(rec2), "joined revert failure: one Cancel batch with the reverted set (" + rec2.Batches.Count + " batches)");
+                t.Check(s2.Model.Find(Kit.GoldenItem).Doc.Transform.Pos.Equals(pos2), "joined revert failure: the set before the failure is reverted");
+                t.Check(!j.IsOpen && !outer.IsOpen && s2.Commands.ActiveTransaction == null, "joined revert failure: the outer transaction closes");
+                t.Equal(0, s2.Commands.UndoList.Count, "joined revert failure: history cleared");
+                t.Check(logs.Count > 0, "joined revert failure: logged");
+            }
+            finally { SceneEvents.Log = prev; }
         }
     }
 }

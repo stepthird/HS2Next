@@ -12,7 +12,7 @@
 // Material keywords select the features (dynamic branches, no variants): _NORMALMAP (Built-in UnpackScaleNormal with
 // _BumpScale), _EMISSION (EmissionMap * EmissionColor), _METALLICGLOSSMAP, _SPECGLOSSMAP,
 // _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A, _DETAIL_MULX2 (detail albedo x 4.59 in linear, detail normal; UV set _UVSec),
-// _PARALLAXMAP (one-step offset), _SPECULARHIGHLIGHTS_OFF, _RECEIVE_SHADOWS_OFF (ShaderMap.Swap: queue > 2500), _GLOSSYREFLECTIONS_OFF, rendering mode _ALPHATEST_ON (cutout),
+// _PARALLAXMAP (one-step offset; the depth-type passes clip at the offset UV too), _SPECULARHIGHLIGHTS_OFF, _RECEIVE_SHADOWS_OFF (ShaderMap.Swap: queue > 2500), _GLOSSYREFLECTIONS_OFF, rendering mode _ALPHATEST_ON (cutout),
 // _ALPHABLEND_ON (Fade: everything times alpha), _ALPHAPREMULTIPLY_ON (Transparent: diffuse premultiplied, alpha
 // 1 - oneMinusReflectivity + alpha * it). The shader files declare the blend factors, depth writes (from _SrcBlend /
 // _DstBlend / _ZWrite like Standard) and the culling.
@@ -83,6 +83,21 @@ half StdAlpha(float2 uv)
     return _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A ? _Color.a : SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv).a * _Color.a;
 }
 
+// The forward pass's UVs: under _PARALLAXMAP Built-in Standard's one-step offset, applied to the main and detail UVs.
+float4 StdParallaxUV(StdVaryings i)
+{
+    float4 uv = i.uv;
+    if (_PARALLAXMAP)
+    {
+        float3 vTS = normalize(i.vpar);
+        half h = SAMPLE_TEXTURE2D(_ParallaxMap, sampler_ParallaxMap, uv.xy).g;
+        vTS.z += 0.42;
+        float2 off = (h * _Parallax - _Parallax / 2) * (vTS.xy / vTS.z);
+        uv += float4(off, off);
+    }
+    return uv;
+}
+
 #if defined(HS2_STD_FORWARD)
 half3 StdUnpackNormal(half4 packed, half scale)
 {
@@ -97,22 +112,15 @@ half4 StdForwardFrag(StdVaryings i, FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC) 
 #if defined(HS2_STD_FLIPBACK)
     if (!IS_FRONT_VFACE(face, true, false)) n = -n;   // back faces: the vertex normal flipped (tangent and binormal kept)
 #endif
-    float4 uv = i.uv;
-    if (_PARALLAXMAP)
-    {
-        float3 vTS = normalize(i.vpar);
-        half h = SAMPLE_TEXTURE2D(_ParallaxMap, sampler_ParallaxMap, uv.xy).g;
-        vTS.z += 0.42;
-        float2 off = (h * _Parallax - _Parallax / 2) * (vTS.xy / vTS.z);
-        uv += float4(off, off);
-    }
+    float4 uv = StdParallaxUV(i);
     half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, uv.xy);
     half alpha = _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A ? _Color.a : tex.a * _Color.a;
     if (_ALPHATEST_ON) clip(alpha - _Cutoff);
     half3 albedo = tex.rgb * _Color.rgb;
-    half detailMask = SAMPLE_TEXTURE2D(_DetailMask, sampler_DetailMask, uv.xy).a;
+    half detailMask = 1;
     if (_DETAIL_MULX2)
     {
+        detailMask = SAMPLE_TEXTURE2D(_DetailMask, sampler_DetailMask, uv.xy).a;
         half3 d = SAMPLE_TEXTURE2D(_DetailAlbedoMap, sampler_DetailAlbedoMap, uv.zw).rgb;
         albedo *= lerp(1, d * 4.59479380, detailMask);   // unity_ColorSpaceDouble in linear space
     }
@@ -206,7 +214,7 @@ StdVaryings StdShadowVert(StdAttributes a)
 
 half4 StdShadowFrag(StdVaryings i) : SV_Target
 {
-    half alpha = StdAlpha(i.uv.xy);
+    half alpha = StdAlpha(StdParallaxUV(i).xy);   // the forward pass's UV, parallax offset included
     if (_ALPHATEST_ON) clip(alpha - _Cutoff);
     if (_ALPHABLEND_ON || _ALPHAPREMULTIPLY_ON) clip(alpha - StdDither(i.pos));
     return 0;
@@ -235,7 +243,7 @@ half StdSmoothness(float2 uv)
 #if defined(HS2_STD_DEPTH)
 half4 StdDepthFrag(StdVaryings i) : SV_Target
 {
-    if (_ALPHATEST_ON) clip(StdAlpha(i.uv.xy) - _Cutoff);
+    if (_ALPHATEST_ON) clip(StdAlpha(StdParallaxUV(i).xy) - _Cutoff);   // the forward pass's UV, parallax offset included
     return 0;
 }
 #endif

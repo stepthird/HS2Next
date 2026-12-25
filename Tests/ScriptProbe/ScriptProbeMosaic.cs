@@ -76,6 +76,7 @@ namespace Stp3.Test.ScriptProbe
             public int Fpn, Drawn, Under, W, H, View = -1, ChoiceFp;
             public float Floor, LeastBlock = float.MaxValue;
             public bool CaptureFrame;
+            public bool Wide;       // how the moment was armed: judged (b) when true, (a) when false
             public Color32[] Control, Cover, Off;
             public List<MosaicWideGroup> Groups;
             public Vector3 Centre;
@@ -280,15 +281,17 @@ namespace Stp3.Test.ScriptProbe
             cam.targetTexture = null;
             var req = AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBAHalf);
             req.WaitForCompletion();
-            var px = new Color[w * h];
-            if (!req.hasError)
+            try
             {
+                // a failed read-back is an error, not a black image the judges would count as data
+                if (req.hasError) throw new InvalidOperationException("the read-back failed");
+                var px = new Color[w * h];
                 var d = req.GetData<ushort>();
                 for (int i = 0; i < px.Length; i++)
                     px[i] = new Color(Mathf.HalfToFloat(d[4 * i]), Mathf.HalfToFloat(d[4 * i + 1]), Mathf.HalfToFloat(d[4 * i + 2]), Mathf.HalfToFloat(d[4 * i + 3]));
+                return px;
             }
-            rt.Release(); Object.Destroy(rt);
-            return px;
+            finally { rt.Release(); Object.Destroy(rt); }
         }
 
         /// <summary>The members drawn flat with <paramref name="tex"/> (texture mode, the unlit test view; post-processing, AA and the wide pass off); their values come back.</summary>
@@ -446,7 +449,7 @@ namespace Stp3.Test.ScriptProbe
 
         Jr6Moment Read(bool wide, CaptureInfo info)
         {
-            var m = new Jr6Moment { Path = info.Path, Id = info.Id, Centre = fix.Centre, W = info.Width, H = info.Height };
+            var m = new Jr6Moment { Path = info.Path, Id = info.Id, Centre = fix.Centre, W = info.Width, H = info.Height, Wide = wide };
             var f = MosaicCamera.Last;
             m.CaptureFrame = f != null && f.Camera && f.Camera.name == "hs2next_capture_camera";
             if (m.CaptureFrame)
@@ -479,9 +482,10 @@ namespace Stp3.Test.ScriptProbe
                     finally { SetWideDebugView(false); }
                 }
                 else if (!jr6Errors.Contains(NoWideDebugView)) jr6Errors.Add(NoWideDebugView);
+                bool was = MosaicWide.Enabled;
                 MosaicWide.Enabled = false;
                 try { m.Off = ForcedRender(info.Width, info.Height, aa, false); }
-                finally { MosaicWide.Enabled = true; }
+                finally { MosaicWide.Enabled = was; }
             }
             return m;
         }
@@ -556,7 +560,7 @@ namespace Stp3.Test.ScriptProbe
             jr6Moments.TryGetValue(path ?? "", out var m);
             var cap = ReadAndDelete(path);
             if (m != null) jr6Moments.Remove(path);
-            return Judge(m, cap, MosaicWide.Enabled);
+            return Judge(m, cap, m != null && m.Wide);
         }
 
         Dictionary<string, object> Jr6Folder(string folder)
@@ -564,8 +568,7 @@ namespace Stp3.Test.ScriptProbe
             string full = Path.GetFullPath(folder).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
             var mine = jr6Moments.Values.Where(x => x.Path != null && Path.GetFullPath(x.Path).StartsWith(full, StringComparison.OrdinalIgnoreCase)).OrderBy(x => x.Id).ToList();
             var list = new List<object>();
-            bool wide = MosaicWide.Enabled;
-            foreach (var m in mine) { list.Add(Judge(m, ReadAndDelete(m.Path), wide)); jr6Moments.Remove(m.Path); }
+            foreach (var m in mine) { list.Add(Judge(m, ReadAndDelete(m.Path), m.Wide)); jr6Moments.Remove(m.Path); }
             return new Dictionary<string, object> { ["moments"] = list, ["errors"] = jr6Errors.ToArray() };
         }
 

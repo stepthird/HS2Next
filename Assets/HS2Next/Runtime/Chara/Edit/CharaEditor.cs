@@ -255,10 +255,17 @@ namespace HS2Next.Chara.Edit
             return marked.Count > 0;
         }
 
-        /// <summary>Marks one unit by id ("shape.face", "acc:&lt;id&gt;"); its DirtyAll is set.</summary>
+        /// <summary>Marks one unit by id ("shape.face", "acc:&lt;id&gt;"); its DirtyAll is set. A unit created on demand
+        /// (an accessory by id) is created here when it does not exist yet, so a mark made during a flush runs it in that
+        /// flush.</summary>
         public void MarkUnit(string id)
         {
             if (string.IsNullOrEmpty(id)) return;
+            if (!units.ContainsKey(id) && Factory != null)
+            {
+                var nu = Factory(id);
+                if (nu != null) Register(nu);
+            }
             dirty.Add(id);
             Note(id, null);
         }
@@ -280,9 +287,6 @@ namespace HS2Next.Chara.Edit
                 else s.Add(member);
             }
         }
-
-        /// <summary>The member paths that marked a dirty unit since its last run; null = all (or not dirty).</summary>
-        public IReadOnlyCollection<string> DirtyPathsOf(string id) => id != null && dirtyPaths.TryGetValue(id, out var s) ? s : null;
 
         /// <summary>Units deferred by Preview flushes, waiting for the next Normal flush (bridge chara.edit.info, tests).</summary>
         public IReadOnlyCollection<string> Deferred => deferred;
@@ -445,6 +449,9 @@ namespace HS2Next.Chara.Edit
                 Flushes++;
                 try { SceneHooks?.AfterFlush(this, r); }
                 catch (Exception e) { r.Errors.Add("scene hooks: " + e.GetType().Name + ": " + e.Message); UnityEngine.Debug.LogWarning("chara.editFailed scene hooks: " + e); }
+                // the build log keeps the build's lines and a capped tail of edit-time lines (lines written outside a
+                // flush are trimmed at the next one)
+                x?.TrimLog();
             }
             return r;
         }

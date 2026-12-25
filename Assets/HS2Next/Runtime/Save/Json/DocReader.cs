@@ -216,18 +216,9 @@ namespace HS2Next.Save
             foreach (var n in names) Mark(n);
         }
 
-        /// <summary>Member names in read order.</summary>
-        public IEnumerable<string> MemberNames
-        {
-            get { foreach (var p in obj.Properties()) yield return p.Name; }
-        }
-
         /// <summary>Reports a finding located at member <paramref name="member"/> of this object (null = the object itself).</summary>
         public void Report(FindingSeverity severity, string code, string member, string message) =>
             Context.Findings.Add(severity, code, Context.Where(member == null ? Path : Join(Path, member)), message);
-
-        DocTypeException TypeError(string member, JToken at, string detail) =>
-            new DocTypeException(Context, at ?? obj, Join(Path, member), detail);
 
         SaveFormatException Missing(string name) =>
             new SaveFormatException(Context.ErrorCode, "missing required member '" + name + "'", Context.Entry, Join(Path, name), DocTypeException.LineOf(obj));
@@ -281,6 +272,12 @@ namespace HS2Next.Save
             if (!obj.TryGetValue(name, out var t)) throw Missing(name);
             return conv(new DocValue(t, Context));
         }
+
+        /// <summary>
+        /// An optional member with no JSON null form: absent → <paramref name="absent"/>; a wrong type (JSON null included) is a type error:
+        /// strict throws, lenient reports json.typeError and returns <paramref name="absent"/>.
+        /// </summary>
+        public T Optional<T>(string name, T absent, Func<DocValue, T> convert) => Opt(name, absent, convert);
 
         // ---------- scalars ----------
 
@@ -407,10 +404,6 @@ namespace HS2Next.Save
         /// </summary>
         public List<T> Array<T>(string name, Func<DocValue, T> element, List<T> absent = null, int length = -1) =>
             Opt(name, null, v => v.AsArray(element, length)) ?? absent ?? new List<T>();
-
-        /// <summary>A nullable array (`T[]?`): null when absent or JSON null.</summary>
-        public List<T> ArrayN<T>(string name, Func<DocValue, T> element, int length = -1) =>
-            Opt(name, null, v => v.IsNull ? null : v.AsArray(element, length));
 
         /// <summary>A `map&lt;T&gt;` (keys ordinal-sorted); absent → empty.</summary>
         public SortedDictionary<string, T> Map<T>(string name, Func<DocValue, T> element) =>
@@ -615,8 +608,6 @@ namespace HS2Next.Save
             return s;
         }
 
-        public string AsRefN() => IsNull ? null : AsRef();
-
         public string AsId()
         {
             string s = AsStr();
@@ -628,8 +619,6 @@ namespace HS2Next.Save
             }
             throw Error("an id (32 hex digits)");
         }
-
-        public string AsIdN() => IsNull ? null : AsId();
 
         public string AsRes()
         {

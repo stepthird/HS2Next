@@ -556,6 +556,8 @@ namespace HS2Next.Scenes.Tests
             var results = new List<CommandResult>();
             s.WriteSilently(ChangeOrigin.Capture, w => results.Add(w.Set(id, "chara.ragdoll.pose", pose)));
             foreach (var r in results) t.Check(r.Status == CommandStatus.Ok, "RE0 capture: a field write lands (" + r + ")");
+            t.Equal(1, results.Count, "RE0 capture: the field write ran");
+            results.Clear();
             var b = St(s, id).Ragdoll;
             t.Check(b.Pose.Hips.Equals(new Vec3(1f, 2f, 3f)) && b.Pose.Parts.Count == 2 && b.Pose.Parts["chest"].Equals(new Quat4(0f, 0.6f, 0f, 0.8f)), "RE0 capture: the pose is in the model");
             t.Check(!ReferenceEquals(b.Pose, pose) && !ReferenceEquals(b.Pose.Parts, pose.Parts), "RE0 capture: a copy of the pose");
@@ -567,6 +569,7 @@ namespace HS2Next.Scenes.Tests
                 results.Add(w.Set(id, "chara.ragdoll.pose.hips", new Vec3(4f, 5f, 6f)));
                 results.Add(w.Set(id, "chara.ragdoll.pose.parts[\"head\"]", new Quat4(0f, 0f, 0.6f, 0.8f)));
             });
+            t.Equal(2, results.Count, "RE0 capture: both member writes ran");
             foreach (var r in results) t.Check(r.Status == CommandStatus.Ok, "RE0 capture: a member's write lands (" + r + ")");
             t.Check(St(s, id).Ragdoll.Pose.Hips.Equals(new Vec3(4f, 5f, 6f)) && St(s, id).Ragdoll.Pose.Parts.Count == 3, "RE0 capture: the members by path");
             t.Equal("pelvis,chest,head", string.Join(",", ((JObject)St(s, id).Ragdoll.ToJObject()["pose"]["parts"]).Properties().Select(p => p.Name)), "RE0 capture: written in part order, whatever was set first");

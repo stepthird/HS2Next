@@ -12,8 +12,7 @@
 //          the provenance of the card not copied
 //     VT10 the card path: AddCharaFromCard without a registered importer imports (Stored, the subtree builder), a throwing
 //          importer fails the add and adds nothing, a card-backed node (model API) builds through its import (CardCharaBuilder,
-//          the import cached across a rebuild), its save writes a subtree and no hs2next.cardref block; no CardPartResolver
-//          is constructed during the whole run (no runtime card build)
+//          the import cached across a rebuild), its save writes a subtree and no hs2next.cardref block
 //     VT11 accessorySlotsSwapped = the changed slots: an add at BR-Chan's free slot 5 reports [5], an add at HERO107's slot 0
 //          reports [0], a removal reports its slot
 //   RunRender (graphics; edit mode with the URP asset of the render tests):
@@ -548,7 +547,7 @@ public static class MakerFileTest
             Check($"VT6 {label}: undo of the other-sex load restores the documents", CharaBytes(n.Stored.Chara).SequenceEqual(chara0) && CoordBytes(n.Stored.Coord).SequenceEqual(coord0));
             // Change character (the same table as a whole-character load)
             var exChange = SubtreeBytes(n);
-            var ch = n.Ops.ChangeCharacter(ids, file, null, User);
+            var ch = n.Ops.ChangeCharacter(ids, file, User);
             n.Apply();
             Check($"VT6 {label}: Change character places the file's subtree in the scene file too", ch.Ok && SubtreeBytes(n).SequenceEqual(StoredBytes(n))
                   && CharaBytes(n.Stored.Chara).SequenceEqual(CharaBytes(fromFile.Chara)), ch.Message);
@@ -642,10 +641,16 @@ public static class MakerFileTest
                 var d = VsFresh(h, n);
                 Check($"VT11 {label}: the realization = a fresh node after the add", d != null && d.Equal, d?.ToString());
                 var e = StudioOps.AccessorySlotsOf(n.Session.Model.Find(n.Id)).EntryAt(slot);
+                var real0 = n.Real;
+                int f0 = real0?.EditFlushes ?? -1, rb0 = real0?.EditRebuilds ?? -1;
                 var rm = e != null ? n.Ops.RemoveAccessory(n.Id, e.Id, User) : null;
                 n.Apply();
                 sw = Swapped(n);
-                Check($"VT11 {label}: removing it reports [{slot}]", rm != null && rm.Ok && sw.SequenceEqual(new[] { slot }), "[" + string.Join(", ", sw) + "] " + rm?.Message);
+                var real1 = n.Real;
+                int f1 = real1?.EditFlushes ?? -1, rb1 = real1?.EditRebuilds ?? -1;
+                Check($"VT11 {label}: removing it reports [{slot}] from its own flush (no rebuild)",
+                      rm != null && rm.Ok && real1 != null && f1 > f0 && rb1 == rb0 && sw.SequenceEqual(new[] { slot }),
+                      "[" + string.Join(", ", sw) + "] " + rm?.Message + $"; flushes {f0}->{f1}, rebuilds {rb0}->{rb1}");
             }
         h.ReleaseBundles();
     }
@@ -718,7 +723,7 @@ public static class MakerFileTest
                 ca.postExposure.Override(1.5f);
                 ca.saturation.Override(-80f);
                 vol.sharedProfile = profile;
-                owned.Add(profile); owned.Add(vgo);
+                owned.Add(vgo); owned.Add(ca); owned.Add(profile);
                 var pgo = new GameObject("MakerFileTest clutter probe");
                 var probe = pgo.AddComponent<ReflectionProbe>();
                 probe.mode = ReflectionProbeMode.Custom;
@@ -1123,6 +1128,8 @@ public static class MakerFileTest
         string firstRun = Path.Combine(root, "Spike", "out", "player", "firstrun");
         // UiListsV12Test's sandbox holds the browsers' synthetic list entries (files named only, some not containers): not user files
         string listsSandbox = Path.Combine(root, "Spike", "out", "ui_lists_v12", "sandbox") + Path.DirectorySeparatorChar;
+        // UiPanelsTest.hc1's data root holds the seeds of its UserData move (files named only, not containers): not user files
+        string optionsSandbox = Path.Combine(root, "Spike", "out", "ui_options_copy") + Path.DirectorySeparatorChar;
         int fixtures = 0, sandboxFiles = 0;
         foreach (var top in new[] { "UserData", Path.Combine("Spike", "out"), "Cache" })
             foreach (var f in Walk(Path.Combine(root, top)))
@@ -1131,6 +1138,7 @@ public static class MakerFileTest
                 if (!exts.Contains(ext)) continue;
                 if (f.StartsWith(firstRun, StringComparison.OrdinalIgnoreCase)) { fixtures++; continue; }
                 if (f.StartsWith(listsSandbox, StringComparison.OrdinalIgnoreCase)) { sandboxFiles++; continue; }
+                if (f.StartsWith(optionsSandbox, StringComparison.OrdinalIgnoreCase)) { sandboxFiles++; continue; }
                 total++;
                 counts[top + " " + ext] = counts.TryGetValue(top + " " + ext, out var c) ? c + 1 : 1;
                 var w = new FindingList();
@@ -1220,11 +1228,11 @@ public static class MakerFileTest
         return sb.ToString();
     }
 
-    /// <summary>The coordinates of one sex's folder worn in mode All on <paramref name="card"/> (CoordApply.all; AllCardsTest's
-    /// coordinate step): <paramref name="every"/> k > 1 takes every k-th file of the folder's order (the impact runs' sample).</summary>
     /// <summary>Female coordinates in fixed groups, each on a fresh node of the visual target (a row's own pairs; paths relative to the sex's folder).</summary>
     internal static void CoordGroupsFemale(MakerCoreTest.Harness h, List<List<string>> groups) => CoordApplySex(h, "female", FemaleCard, "BR-Chan", 0, groups);
 
+    /// <summary>The coordinates of one sex's folder worn in mode All on <paramref name="card"/> (CoordApply.all; AllCardsTest's
+    /// coordinate step): <paramref name="every"/> k > 1 takes every k-th file of the folder's order (the impact runs' sample).</summary>
     internal static void CoordApplySex(MakerCoreTest.Harness h, string sex, string card, string label, int limit, List<List<string>> only = null, int every = 1)
     {
         string dir = CoordDirOf(sex);

@@ -7,6 +7,10 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Cutoff (v2 copy)"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         [IntRange] _CullMode ("CullMode", Range(0, 2)) = 0
         [NoScaleOffset] _MainTex ("MainTex", 2D) = "white" {}
         [NoScaleOffset] _DetailMainTex ("DetailMainTex", 2D) = "gray" {}
@@ -104,6 +108,8 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Cutoff (v2 copy)"
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
             #define HS2_HANMEN_CUTOFF
             #define HS2_HANMEN_V2
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
         }
@@ -119,6 +125,8 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Cutoff (v2 copy)"
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #define HS2_HANMEN_CUTOFF
             #define HS2_HANMEN_V2
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
         }
@@ -133,6 +141,8 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Cutoff (v2 copy)"
             #pragma fragment HS2HanmenDepthFrag
             #define HS2_HANMEN_CUTOFF
             #define HS2_HANMEN_V2
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
         }
@@ -147,6 +157,8 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Cutoff (v2 copy)"
             #pragma fragment HS2MotionFrag
             #define HS2_HANMEN_CUTOFF
             #define HS2_HANMEN_V2
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             #define HS2_PASS_A HS2HanmenAttributes
             #define HS2_PASS_V HS2HanmenVaryings
@@ -168,6 +180,8 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Cutoff (v2 copy)"
             #pragma fragment HS2DepthNormalsFrag
             #define HS2_HANMEN_CUTOFF
             #define HS2_HANMEN_V2
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             #define HS2_PASS_A HS2HanmenAttributes
             #define HS2_PASS_V HS2HanmenVaryings

@@ -2,7 +2,7 @@
 // types — the realized objects of scene nodes and characters, the build hooks of a character (with skin layers and
 // body-part replacement), typed material overrides, the additive mosaic, skin layers and rebuild requests outside builds,
 // the experimental UI registration with the host's widgets, the experimental viewport tools, the experimental map query, the
-// experimental character stages and the experimental item rows.
+// experimental character stages, the experimental item rows and the experimental cloth services.
 // A plugin opts into them by referencing this assembly; the
 // engine-free contract (HS2Next.Api) hands them out through IPluginContext.GetService, wrapped by ctx.Unity().
 //
@@ -84,6 +84,10 @@ namespace HS2Next.Api.Unity
         /// <summary>Item groups of the Studio list whose rows the plugin makes; never null.</summary>
         [Experimental("generated item rows may change in any minor release")]
         IItemRows ItemRows { get; }
+
+        /// <summary>Colliders for the cloth of the scene and a read of a character's cloth instances; never null.</summary>
+        [Experimental("the cloth services may change in any minor release")]
+        ICloth Cloth { get; }
     }
 
     /// <summary>The entry from the engine-free context.</summary>

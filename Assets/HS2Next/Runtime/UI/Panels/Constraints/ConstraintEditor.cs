@@ -6,7 +6,8 @@
 // A new entry: the first complete pair creates it, with the offset that keeps the target where it shows, one entry «Add constraint». An
 // end that is being changed is held here until it is complete; a refusal (a loop, a mosaic part, a bone the node lacks) stands under
 // the pickers, nothing changes and the end stays as chosen, so it can be corrected. A node or a bone that is gone shows its stored name in the
-// warning colour; the row stays and can be pointed elsewhere. Element names: constraints-editor, constraints-hint, constraints-title,
+// warning colour; the row stays and can be pointed elsewhere. A typed weight, label or offset goes to the entry its field showed when the
+// typing began, also when a row's press selects another entry before the blur commits it. Element names: constraints-editor, constraints-hint, constraints-title,
 // constraints-source-kind, -node, -use, -bone, the same for constraints-target-, constraints-target-ik, constraints-error, constraints-comp-<name>,
 // constraints-offset, constraints-offset-pos, -rot, -scale, constraints-take-offset, constraints-clear-offset, constraints-weight, constraints-label.
 using System;
@@ -78,6 +79,8 @@ namespace HS2Next.UI.Panels
         readonly ConstraintDrag weightDrag;
         readonly List<string> draft = new List<string>();
         string id;
+        // the entry whose value the label field and the weight field show (see the constructor)
+        string labelFor, weightFor;
         bool isNew;
 
         /// <summary>The entry shown, or null.</summary>
@@ -90,7 +93,6 @@ namespace HS2Next.UI.Panels
         public ConstraintOffsetRow RotRow => rotRow;
         public ConstraintOffsetRow ScaleRow => scaleRow;
         public NumberSlider Weight => weight;
-        public ConstraintDrag WeightDrag => weightDrag;
         /// <summary>The last write's result (tests).</summary>
         public OpResult LastResult { get; private set; }
 
@@ -168,10 +170,16 @@ namespace HS2Next.UI.Panels
             weight = new NumberSlider(L10n.Get("constraints.weight"), 0, 1) { name = "constraints-weight", TypedMin = 0, TypedMax = 1 };
             Loc.Bind(weight.LabelElement, "constraints.weight");
             weight.Edited += OnWeight;
+            // a typed value goes to the entry the field showed when the typing began, even when a row's press selected another
+            // entry before the blur commits it; the field shows the selected entry again once it lets go of the focus (see HeldFor)
+            weight.Field.RegisterCallback<FocusInEvent>(_ => weightFor = id);
+            weight.Field.RegisterCallback<FocusOutEvent>(_ => { if (weightFor != id) Changed(); });
             bottom.Add(weight);
             label = new TextField { name = "constraints-label", isDelayed = true, maxLength = ConstraintLimits.MaxLabel };
             Loc.Bind(label, "constraints.label", (e, s) => ((TextField)e).label = s);
             label.RegisterValueChangedCallback(OnLabel);
+            label.RegisterCallback<FocusInEvent>(_ => labelFor = id);
+            label.RegisterCallback<FocusOutEvent>(_ => { if (labelFor != id) Changed(); });
             bottom.Add(label);
             body.Add(bottom);
             Edit(null);
@@ -270,9 +278,16 @@ namespace HS2Next.UI.Panels
             posRow.Show(e.Offset.Pos);
             rotRow.Show(e.Offset.Rot);
             scaleRow.Show(e.Offset.Scale);
-            if (!weight.Dragging && !weightDrag.Open) weight.SetDisplay(e.AppliedWeight, false);
-            if (label.panel == null || label.focusController?.focusedElement != label) label.SetValueWithoutNotify(e.Label ?? "");
+            if (!weight.Dragging && !weightDrag.Open && !HeldFor(weight.Field, weightFor)) { weight.SetDisplay(e.AppliedWeight, false); weightFor = id; }
+            if (label.panel == null || label.focusController?.focusedElement != label) { label.SetValueWithoutNotify(e.Label ?? ""); labelFor = id; }
         }
+
+        /// <summary>
+        /// The field holds the focus with the value of another entry than the one shown (<paramref name="shownFor"/>): a row's press
+        /// selected another entry while it was being typed into. It keeps its text until the blur commits it to that entry.
+        /// </summary>
+        internal bool HeldFor(VisualElement field, string shownFor) =>
+            shownFor != null && shownFor != id && field.panel != null && field.focusController?.focusedElement is VisualElement fe && (fe == field || field.Contains(fe));
 
         bool EndLost(EndUi u)
         {
@@ -476,14 +491,15 @@ namespace HS2Next.UI.Panels
             if (target.Form.Dirty && target.Form.Complete) { edit.Target = target.Form.End(); changes = true; }
             if (!changes) return;
             var r = Write(edit);
-            if (r.Ok) source.Form.Dirty = target.Form.Dirty = false;
+            if (r.Ok) { if (edit.Source != null) source.Form.Dirty = false; if (edit.Target != null) target.Form.Dirty = false; }
         }
 
         // ------------------------------------------------------------ the rest
 
-        OpResult Write(ConstraintEdit edit, string label = OpLabels.Constraint, string mergeKey = null)
+        // to the entry shown, or to <entry> when given (a typed value goes to the entry it was typed for)
+        OpResult Write(ConstraintEdit edit, string label = OpLabels.Constraint, string mergeKey = null, string entry = null)
         {
-            var r = ctx.Ops.SetConstraint(id, edit, UiContext.User(label, mergeKey));
+            var r = ctx.Ops.SetConstraint(entry ?? id, edit, UiContext.User(label, mergeKey));
             LastResult = r;
             SetError(r.Ok ? null : RefusalText(r));
             Changed();
@@ -499,7 +515,7 @@ namespace HS2Next.UI.Panels
             return m.StartsWith(LoopRefusal, StringComparison.Ordinal) ? L10n.Format("constraints.cycleRefused", m.Substring(LoopRefusal.Length)) : m;
         }
 
-        void Changed() => owner.MarkDirty();
+        internal void Changed() => owner.MarkDirty();
 
         void SetComponent(string component, bool on)
         {
@@ -529,19 +545,27 @@ namespace HS2Next.UI.Panels
 
         void OnWeight(EditPhase phase, double v)
         {
-            if (id == null) return;
+            if (id == null && (phase != EditPhase.Typed || weightFor == null)) return;
             switch (phase)
             {
                 case EditPhase.Begin: weightDrag.Begin(id); break;
                 case EditPhase.End: weightDrag.End(); break;
                 case EditPhase.Preview: weightDrag.Step(new ConstraintEdit { Weight = (float)v }); break;
+                case EditPhase.Typed:
+                {
+                    // to the entry the field showed when the typing began
+                    string to = weightFor ?? id;
+                    Write(new ConstraintEdit { Weight = (float)v }, OpLabels.Constraint, "ui.typed/constraint/" + to + "/weight", to);
+                    break;
+                }
                 default: Write(new ConstraintEdit { Weight = (float)v }, OpLabels.Constraint, "ui.typed/constraint/" + id + "/weight"); break;
             }
         }
 
         void OnLabel(ChangeEvent<string> e)
         {
-            if (e.target == label && id != null) Write(new ConstraintEdit { Label = e.newValue ?? "" }, OpLabels.Constraint, "ui.typed/constraint/" + id + "/label");
+            string to = labelFor ?? id;
+            if (e.target == label && to != null) Write(new ConstraintEdit { Label = e.newValue ?? "" }, OpLabels.Constraint, "ui.typed/constraint/" + to + "/label", to);
         }
 
         /// <summary>Ends what the editor holds open.</summary>
@@ -553,11 +577,13 @@ namespace HS2Next.UI.Panels
             scaleRow.EndEdit();
         }
 
-        internal OpResult TypedOffset(string member, Vec3 v)
+        /// <summary>A typed offset, to <paramref name="entry"/> (null: the entry shown).</summary>
+        internal OpResult TypedOffset(string entry, string member, Vec3 v)
         {
             var edit = new ConstraintEdit();
             Assign(edit, member, v);
-            return Write(edit, OpLabels.Constraint, "ui.typed/constraint/" + id + "/" + member);
+            string to = entry ?? id;
+            return Write(edit, OpLabels.Constraint, "ui.typed/constraint/" + to + "/" + member, to);
         }
 
         internal static void Assign(ConstraintEdit edit, string member, Vec3 v)
@@ -574,6 +600,8 @@ namespace HS2Next.UI.Panels
         readonly ConstraintEditor editor;
         readonly string member;
         readonly ConstraintDrag drag;
+        // the entry whose offset the row shows
+        string typedFor;
 
         public readonly VectorField Field;
         /// <summary>The drag (tests).</summary>
@@ -591,6 +619,9 @@ namespace HS2Next.UI.Panels
             Field = new VectorField(L10n.Get(labelKey), 3) { Format = channel == 1 ? "0.###" : "0.#####" };
             Loc.Bind(Field.LabelElement, labelKey);
             Field.Edited += OnEdited;
+            // a typed value goes to the entry the row showed when the typing began (as the editor's weight and label)
+            RegisterCallback<FocusInEvent>(_ => typedFor = editor.Id);
+            RegisterCallback<FocusOutEvent>(_ => { if (typedFor != editor.Id) editor.Changed(); });
             Add(Field);
         }
 
@@ -598,7 +629,9 @@ namespace HS2Next.UI.Panels
 
         internal void Show(Vec3 v)
         {
-            if (!Field.Dragging && !drag.Open) Field.SetDisplay(new Vector4(v.X, v.Y, v.Z, 0), null);
+            if (Field.Dragging || drag.Open || editor.HeldFor(Field, typedFor)) return;
+            Field.SetDisplay(new Vector4(v.X, v.Y, v.Z, 0), null);
+            typedFor = editor.Id;
         }
 
         internal void EndEdit() => drag.Cancel();
@@ -606,7 +639,7 @@ namespace HS2Next.UI.Panels
         void OnEdited(EditPhase phase, Vector4 v)
         {
             string id = editor.Id;
-            if (id == null) return;
+            if (id == null && (phase != EditPhase.Typed || typedFor == null)) return;
             if (phase == EditPhase.Begin) { drag.Begin(id); return; }
             if (phase == EditPhase.End) { LastResult = drag.End(); return; }
             var value = new Vec3(v.x, v.y, v.z);
@@ -618,7 +651,8 @@ namespace HS2Next.UI.Panels
                 drag.Step(edit);
                 return;
             }
-            LastResult = editor.TypedOffset(member, value);
+            // a typed value: to the entry the row showed when the typing began
+            LastResult = editor.TypedOffset(typedFor ?? id, member, value);
         }
     }
 }

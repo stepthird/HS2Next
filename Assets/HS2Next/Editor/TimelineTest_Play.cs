@@ -12,7 +12,8 @@
 //        refuses a second track on a channel.
 //   TU4  Key (paused at 1 s after a model edit: the key stores the shown value, one entry «Key»); a double click on a lane
 //        seeks there and keys the shown value.
-//   TU5  a key drag is one entry «Move keys» (snapped to 0.01 s); Esc during a drag puts the keys back and records nothing.
+//   TU5  a key drag is one entry «Move keys» (snapped to 0.01 s); Esc during a drag puts the keys back and records nothing; a key
+//        drag that loses its capture, or whose release is missed, is dropped like Esc.
 //   TU6  the ease switch: Linear (segment) and Ease out (its menu), one entry «Key» each.
 //   TU7  Delete in the panel deletes the selected key (one entry «Delete keys»); undo then redo of TU2-TU7 step by step give
 //        timeline.get's document byte-equal to the one recorded at each history count.
@@ -21,7 +22,7 @@
 //   TU10 while playing: the inspector's position row of the tracked item shows the overridden mark (its tooltip names the
 //        Timeline), the camera controller is disabled by the camera track with the viewport line, a gizmo drag on the item is
 //        refused with the toast; paused: the controller works, the drag works and suspends the track; stopped: no mark.
-//   TU11 every row of the strings block of the Timeline panel has en, ja and zh-Hans.
+//   TU11 every row of the strings block of the Timeline panel has en, ja and zh-Hans; the event warning follows the structural list.
 //   TU12 while frames are recorded (record.start, the global pause on), the toolbar's Step is disabled and the action time.step
 //        refuses with a toast; the scene time does not move.
 using System;
@@ -382,6 +383,31 @@ public static partial class TimelineTest
         yield return UPointer(at + new Vector2(dx, 0), "up");
         yield return UFrames(2);
         Check("Esc: the keys back, nothing recorded", UUndo == u0 && UDocJson == before, UUndo - u0 + "");
+
+        // a point of the same lane with no key within the hit distance (7 px) of it
+        tr = UDoc.Tracks[lane];
+        double tEmpty = new[] { 1.5, 3.5, 5.0, 7.0, 9.0 }.FirstOrDefault(t => tr.Keys.All(x => Math.Abs(panel.X(x.T) - panel.X(t)) > 12));
+        if (!Check("an empty point of the lane", tEmpty > 0 && tr.IndexOfTime((float)tEmpty) < 0, tr.ToJson())) yield break;
+        var empty = ULanePoint(lane, tEmpty);
+        // the capture lost mid-drag: the drag ends as with Esc, a later click records nothing
+        yield return UPointer(at, "down");
+        yield return UPointer(at + new Vector2(dx, 0), "move");
+        Check("the drag is running (capture lost)", panel.KeyDragActive);
+        UQ("timeline-lanes").ReleasePointer(PointerId.mousePointerId);
+        yield return UPointer(at + new Vector2(dx * 1.5f, 0), "move");
+        yield return UFrames(2);
+        Check("the capture lost: the drag ends, the keys back", !panel.KeyDragActive && UDocJson == before, "drag " + panel.KeyDragActive);
+        yield return UPointer(empty, "click");
+        yield return UFrames(2);
+        Check("the capture lost: a click on an empty lane records nothing", UUndo == u0 && UDocJson == before, UUndo - u0 + "");
+        // the release missed: the next press drops the drag, its release records nothing
+        yield return UPointer(at, "down");
+        yield return UPointer(at + new Vector2(dx, 0), "move");
+        Check("the drag is running (release missed)", panel.KeyDragActive);
+        yield return UPointer(empty, "down");
+        yield return UPointer(empty, "up");
+        yield return UFrames(2);
+        Check("the release missed: a new press drops the drag, nothing recorded", UUndo == u0 && UDocJson == before && !panel.KeyDragActive, UUndo - u0 + " / drag " + panel.KeyDragActive);
     }
 
     static IEnumerator TU6()
@@ -591,6 +617,13 @@ public static partial class TimelineTest
         Check("the spec's rows are in the block", used.All(keys.Contains), string.Join(", ", used.Where(k => !keys.Contains(k))));
         foreach (var a in new[] { ActionIds.TimelinePanel, ActionIds.TimelinePlayPause, ActionIds.TimelineStop, ActionIds.TimelineKey, ActionIds.TimelineExport })
             Check("action label " + a, keys.Contains(ActionIds.LabelKey(a)));
+        var structural = HS2Next.App.Commands.ScriptCommands.StructuralCommands;
+        var unmarked = structural.Where(n => !TimelinePanel.EventClears(new TimelineEvent("0123456789abcdef0123456789abcdef", 0f, new JObject { ["cmd"] = n }))).ToList();
+        Check("the event warning marks every structural command with undo false (" + structural.Length + " commands)", unmarked.Count == 0, string.Join(", ", unmarked));
+        Check("the event warning: bake.make with undo true is not marked",
+            !TimelinePanel.EventClears(new TimelineEvent("0123456789abcdef0123456789abcdef", 0f, new JObject { ["cmd"] = "bake.make", ["undo"] = true })));
+        Check("the event warning: a property command (item.set) is not marked",
+            !TimelinePanel.EventClears(new TimelineEvent("0123456789abcdef0123456789abcdef", 0f, new JObject { ["cmd"] = "item.set" })));
         yield return null;
     }
 

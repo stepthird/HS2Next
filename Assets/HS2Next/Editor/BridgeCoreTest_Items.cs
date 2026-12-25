@@ -40,6 +40,15 @@ public static partial class BridgeCoreTest
     static bool C20Col(JToken t, params double[] v) =>
         t is JArray a && a.Count == v.Length && Enumerable.Range(0, v.Length).All(i => Math.Abs((double)a[i] - v[i]) <= 1e-6);
 
+    /// <summary>Two local Euler triples equal per component modulo 360, within 1e-3 degrees.</summary>
+    static bool C20Euler(JToken t, JToken u) =>
+        t is JArray a && u is JArray b && a.Count == 3 && b.Count == 3 && Enumerable.Range(0, 3).All(i =>
+        {
+            double d = ((double)a[i] - (double)b[i]) % 360.0;
+            if (d < 0) d += 360.0;
+            return Math.Min(d, 360.0 - d) <= 1e-3;
+        });
+
     static void C20Appearance(Ctx c)
     {
         var item = C20Add(c, 1854);
@@ -115,9 +124,19 @@ public static partial class BridgeCoreTest
             c.Check(C20Col(e, 10, 20, 30), "fk.bones[\"x\"] stored", Ctx.Short(e?.ToString()));
             // a stored entry removed, then FK enabled: the capture rule writes the missing entry first (one entry "Item FK")
             var bones = (JObject)c.Call(new { cmd = "item.state", key = fk })["state"]["fk"]["bones"];
+            string gone = found.Count > 1 ? found[1] : found[0];
+            var v0 = bones[gone]?.DeepClone();
+            var rest = (JObject)bones.DeepClone();
+            rest.Remove(gone);
+            c.Ok(new Dictionary<string, object> { ["cmd"] = "item.set", ["key"] = fk, ["set"] = new Dictionary<string, object> { ["fk.bones"] = rest } }, "item.set fk.bones without \"" + gone + "\"");
+            var mid = (JObject)c.Call(new { cmd = "item.state", key = fk })["state"]["fk"]["bones"];
+            c.Check(mid.Count == bones.Count - 1 && mid[gone] == null, "fk.bones: one stored entry removed", mid.Count + " / " + bones.Count);
             W1History1(c, new Dictionary<string, object> { ["cmd"] = "item.set", ["key"] = fk, ["set"] = new Dictionary<string, object> { ["fk.enabled"] = true } }, "Item FK", "item.set fk.enabled");
             var after = c.Call(new { cmd = "item.state", key = fk })["state"]["fk"];
-            c.Check((bool)after["enabled"] && ((JObject)after["bones"]).Count == bones.Count, "fk.enabled true: every found bone has an entry", ((JObject)after["bones"]).Count + " / " + bones.Count);
+            c.Check((bool)after["enabled"] && ((JObject)after["bones"]).Count == bones.Count && after["bones"][gone] is JArray,
+                "fk.enabled true: the capture rule writes the missing entry (every found bone has an entry)", ((JObject)after["bones"]).Count + " / " + bones.Count);
+            if (gone != found[0])
+                c.Check(C20Euler(after["bones"][gone], v0), "fk.enabled true: the missing entry takes the base rotation", Ctx.Short(after["bones"][gone]?.ToString()) + " vs " + Ctx.Short(v0?.ToString()));
         }
 
         // ---------------- item.materials

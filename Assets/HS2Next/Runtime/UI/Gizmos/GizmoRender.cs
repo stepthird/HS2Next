@@ -117,7 +117,7 @@ namespace HS2Next.UI.Gizmos
         /// <summary>A wire camera glyph (lines): frustum pointing +Z.</summary>
         public static Mesh Frustum => frustum ??= MakeFrustum();
         /// <summary>A line from 0 to +Z (scale z for the length).</summary>
-        public static Mesh Line => line ??= Lines(null, new[] { Vector3.zero, Vector3.forward });
+        public static Mesh Line => line ??= Lines(null, new List<Vector3> { Vector3.zero, Vector3.forward });
 
         static Mesh Named(string n, Mesh m) { m.name = "gizmo " + n; m.hideFlags = HideFlags.DontSave; return m; }
 
@@ -147,8 +147,9 @@ namespace HS2Next.UI.Gizmos
         static Mesh MakeCube()
         {
             var g = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            g.SetActive(false);
             var m = UnityEngine.Object.Instantiate(g.GetComponent<MeshFilter>().sharedMesh);
-            UnityEngine.Object.Destroy(g);
+            UnityEngine.Object.DestroyImmediate(g);
             return Named("cube", m);
         }
 
@@ -229,14 +230,14 @@ namespace HS2Next.UI.Gizmos
         }
 
         /// <summary>A line mesh from point pairs (reused: pass the previous one to refill it).</summary>
-        public static Mesh Lines(Mesh reuse, IReadOnlyList<Vector3> pairs)
+        public static Mesh Lines(Mesh reuse, List<Vector3> pairs)
         {
             var m = reuse ? reuse : Named("lines", new Mesh());
             m.Clear();
             if (pairs.Count < 2) return m;
             var idx = new int[pairs.Count - pairs.Count % 2];
             for (int i = 0; i < idx.Length; i++) idx[i] = i;
-            m.SetVertices(new List<Vector3>(pairs));
+            m.SetVertices(pairs);
             m.SetIndices(idx, MeshTopology.Lines, 0);
             m.RecalculateBounds();
             return m;

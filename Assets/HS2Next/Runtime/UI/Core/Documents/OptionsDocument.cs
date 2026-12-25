@@ -2,7 +2,7 @@
 //   { "version": 1, "general": { "language": "ja", … }, "camera": { … }, "gizmo": { … }, "add": { … }, "view": { … },
 //     "kinematics": { … }, "rendering": { … } }
 // Each option has a dotted key "<section>.<name>" (OptionDefs). Precedence (high → low): command line > options.json >
-// Config/settings.local.json `ui` block (dev defaults) > built-in defaults (OptionLayers.Resolve). The `rendering`
+// Config/settings.local.json `ui` block (dev defaults) > built-in defaults (OptionLayers.Get). The `rendering`
 // section and every unknown member are kept verbatim for the round trip (the rendering members are the existing
 // `app.options render` ones, owned by the app). Unity-free.
 using System;
@@ -29,6 +29,8 @@ namespace HS2Next.UI.Core
         /// <summary>The vanilla option it corresponds to (for the docs and the panel's tooltip), or null.</summary>
         public string Vanilla;
         public string LabelKey => "option." + Key;
+        /// <summary>The key's section and name, split once when OptionDefs builds its table (null when the key has no dot).</summary>
+        internal string KeySection, KeyName;
 
         /// <summary>The label key of a choice ("lang.ja", "keys.preset.hs2studio", "option.add.placement.pivot"); null for
         /// numeric choices shown as typed (hs2SnapStep).</summary>
@@ -65,6 +67,8 @@ namespace HS2Next.UI.Core
                 case OptionKind.Choice:
                 {
                     string s = v as string ?? (v == null ? null : Convert.ToString(v, CultureInfo.InvariantCulture));
+                    // the language also takes locale forms (ja-JP, zh-CN, en-US, JA); a blank value stays unreadable
+                    if (Key == OptionDefs.Language && !string.IsNullOrWhiteSpace(s)) s = Localizer.Normalize(s);
                     return s != null && Choices.Contains(s) ? s : null;
                 }
                 default:
@@ -87,7 +91,7 @@ namespace HS2Next.UI.Core
                 case float f: return float.IsNaN(f) || float.IsInfinity(f) ? (double?)null : f;
                 case int i: return i;
                 case long l: return l;
-                case string s: return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double p) ? p : (double?)null;
+                case string s: return double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double p) && !double.IsNaN(p) && !double.IsInfinity(p) ? p : (double?)null;
                 default: return null;
             }
         }
@@ -116,11 +120,8 @@ namespace HS2Next.UI.Core
         public const string AddPlacement = "add.placement", AddUseCardState = "add.useCardState";
         public const string ViewGizmos = "view.gizmos", ViewPlanes = "view.planes", ViewCentre = "view.centre",
             ViewPivotMarker = "view.pivotMarker", ViewGimmickIcons = "view.gimmickIcons", ViewLightHelpers = "view.lightHelpers",
-            ViewCameraIcons = "view.cameraIcons", ViewKinematicHandles = "view.kinematicHandles", ViewSpheres = "view.spheres",
-            ViewFps = "view.fps";
-        public const string FkColors = "kinematics.fkColors", FkLines = "kinematics.fkLines", KinExclusive = "kinematics.exclusive",
-            KinRotationLimits = "kinematics.rotationLimits", KinLimitMinInterior = "kinematics.limitMinInterior",
-            KinMissingTargetsFirstFrame = "kinematics.missingTargetsFirstFrame";
+            ViewCameraIcons = "view.cameraIcons", ViewKinematicHandles = "view.kinematicHandles", ViewFps = "view.fps";
+        public const string FkColors = "kinematics.fkColors", FkLines = "kinematics.fkLines";
         // Phase 3.6: routes, the step length, screenshots, picked images. Their key
         // prefixes are their options.json sections; on the options panel they sit in existing sections (general / add / view /
         // gizmo / rendering) so the panel's section list needs no change.
@@ -139,14 +140,34 @@ namespace HS2Next.UI.Core
         // #R5M (5.M package R): the wide screen-space mosaic over the genital-area parts and their outline (MosaicWide; on by
         // default; it only adds coverage to the mosaic that is always drawn)
         public const string RenderMosaicWide = "render.mosaicWide";
+        // #U74a-U (Phase 7.4a package U): the rest of the app's `render` settings (HS2Next.RenderOptions
+        // 13) in the Rendering section, with RenderOptions' own defaults and choices. Until it is set here an option follows
+        // the settings file's `render` block (nothing in options.json, nothing applied: RenderOptionsModule leaves the file's
+        // value); a value set here is kept in options.json and overrides the settings file at every start; ↺ removes it.
+        // render.ssr is a switch (RenderOptions' "off" / "on"); TAA stays experimental (its labels say so).
+        public const string RenderAa = "render.aa", RenderTaaQuality = "render.taaQuality", RenderGrading = "render.grading",
+            RenderAmbient = "render.ambient", RenderLightFalloff = "render.lightFalloff", RenderShadowDistance = "render.shadowDistance",
+            RenderSsr = "render.ssr";
+        /// <summary>The render options that follow the settings file until set here (a new array per call: Build runs before the
+        /// static fields below All are set).</summary>
+        public static IReadOnlyList<string> RenderFileKeys => new[] { RenderAa, RenderTaaQuality, RenderGrading, RenderAmbient, RenderLightFalloff, RenderShadowDistance, RenderSsr };
+        /// <summary>True for an option that follows the settings file's `render` block until set here (<see cref="RenderFileKeys"/>).</summary>
+        public static bool FollowsSettingsFile(string key) => key != null && key.StartsWith("render.", StringComparison.Ordinal) && RenderFileKeys.Contains(key);
         /// <summary>A shot shows blood (Phase 6.7; on by default): droplets and marks on the floor, nothing else.</summary>
         public const string StudioBlood = "studio.blood";
+        /// <summary>A shot makes a small frayed hole in every garment it passes through (Phase 7.3a; on by default; mirrored in the Ragdoll panel).</summary>
+        public const string StudioShotHoles = "studio.shotHoles";
+        /// <summary>The radius of a shot's hole, in millimetres (Phase 7.3a; 5 mm, 1-20: the panels show lengths in mm, 1 mm = 0.01 units).</summary>
+        public const string StudioShotHoleSize = "studio.shotHoleSize";
+        public const double ShotHoleSizeDefault = 5, ShotHoleSizeMin = 1, ShotHoleSizeMax = 20;
         // #W46 (Phase 4.6 package W): the Maker's file view state (the File page)
         public const string MakerThumbnailFraming = "maker.thumbnailFraming", MakerLoadFlags = "maker.loadFlags",
             MakerLoadFlagsAll = "face,body,hair,coordinate,profile";
         // #U2T2 (v0.3 trial 2 package U2): the thumbnail cell width of each grid kind (view state; px): the character browser
         // and the Maker's face, body, hair, clothes and accessory lists (every list of the kind shares it)
         public const string ThumbSizePrefix = "view.thumbSize.", ThumbSizeChara = "view.thumbSize.chara";
+        /// <summary>The coordinate browser's card width (the Costume tab, the coordinate dialog; 73f): px, the character cards' range.</summary>
+        public const string ThumbSizeCoord = "view.thumbSize.coord";
         /// <summary>The Maker list kinds with a thumbnail size option (view.thumbSize.&lt;kind&gt;; a new array per call: Build runs
         /// before the static fields below All are set).</summary>
         public static IReadOnlyList<string> MakerThumbKinds => new[] { "face", "body", "hair", "clothes", "accessories" };
@@ -191,7 +212,6 @@ namespace HS2Next.UI.Core
             F(GizmoFkSize, 0.5, 0.1, 1, "gizmo");
             F(GizmoIkSize, 0.5, 0.1, 1, "gizmo");
             F(GizmoLookSize, 0.5, 0.1, 1, "gizmo");
-            B(ViewSpheres, false, "gizmo", "selectedState");
             B(ViewPlanes, true, "gizmo", "visibleAxisTranslation");
             C(FkColors, "palette", new[] { "palette", "hs2" }, "gizmo", "colorFK");
             B(FkLines, true, "gizmo", "lineFK");
@@ -207,11 +227,6 @@ namespace HS2Next.UI.Core
             B(ViewCameraIcons, true, "view");
             B(ViewKinematicHandles, true, "view");
             B(ViewFps, false, "view");
-
-            B(KinExclusive, false, "kinematics");
-            B(KinRotationLimits, false, "kinematics");
-            F(KinLimitMinInterior, 20, 0, 90, "kinematics");
-            B(KinMissingTargetsFirstFrame, false, "kinematics");
 
             // Phase 3.6
             C(RoutesTiming, "hs2", new[] { "hs2", "length" }, "general");
@@ -233,7 +248,17 @@ namespace HS2Next.UI.Core
             l.Add(new OptionDef { Key = RenderBackgroundColor, Kind = OptionKind.String, Default = "", Section = "rendering", Vanilla = "GraphicData.BackColor" });
             C(RenderSceneShaderTime, "all", new[] { "all", "captures", "off" }, "rendering");
             B(RenderMosaicWide, true, "rendering");   // #R5M
+            // #U74a-U: RenderOptions' values and defaults (RenderOptions.AaValues, TaaQualityValues, …; shadow distance 10–400)
+            C(RenderAa, "smaa", new[] { "smaa", "taa", "fxaa", "none" }, "rendering");
+            C(RenderTaaQuality, "high", new[] { "veryLow", "low", "medium", "high", "veryHigh" }, "rendering");
+            C(RenderGrading, "hs2", new[] { "hs2", "hdr" }, "rendering");
+            C(RenderAmbient, "hs2", new[] { "hs2", "environment" }, "rendering");
+            C(RenderLightFalloff, "hs2", new[] { "hs2", "urp" }, "rendering");
+            F(RenderShadowDistance, 100, 10, 400, "rendering");
+            B(RenderSsr, false, "rendering");
             B(StudioBlood, true, "rendering");   // Phase 6.7
+            B(StudioShotHoles, true, "rendering");   // Phase 7.3a
+            F(StudioShotHoleSize, ShotHoleSizeDefault, ShotHoleSizeMin, ShotHoleSizeMax, "rendering");   // Phase 7.3a (mm)
             // #C40 (Phase 4.0 package C): Maker item changes keep clothes / accessory / hair decoration colours (C7, default off)
             B("maker.keepColours", false, "general");
             C("maker.bodyThrottle", "auto", new[] { "auto", "always", "off" }, "general");   // #W42 (Phase 4.2 package W): body composite drag throttle (Y4)
@@ -253,6 +278,14 @@ namespace HS2Next.UI.Core
             // #U2T2
             I(ThumbSizeChara, CharaThumbDefault, CharaThumbMin, CharaThumbMax, "view");
             foreach (var k in MakerThumbKinds) I(ThumbSizeKey(k), MakerThumbDefault, MakerThumbMin, MakerThumbMax, "view");
+            I(ThumbSizeCoord, CharaThumbDefault, CharaThumbMin, CharaThumbMax, "view");   // 73f
+            foreach (var d in l)
+            {
+                int dot = d.Key.IndexOf('.');
+                if (dot <= 0) continue;
+                d.KeySection = d.Key.Substring(0, dot);
+                d.KeyName = d.Key.Substring(dot + 1);
+            }
             return l;
         }
 
@@ -266,6 +299,11 @@ namespace HS2Next.UI.Core
             ["preset"] = KeyPreset,
             ["keyPreset"] = KeyPreset,
         };
+
+        /// <summary>The SettingsAliases names of each option key, in the order SettingsAliases enumerates them.</summary>
+        internal static readonly Dictionary<string, string[]> AliasesByKey = SettingsAliases
+            .GroupBy(kv => kv.Value, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).ToArray(), StringComparer.Ordinal);
     }
 
     /// <summary>options.json: the raw object (unknown members kept) with typed access by option key.</summary>
@@ -283,12 +321,16 @@ namespace HS2Next.UI.Core
 
         OptionsDocument(JObject o, int version) { root = o; Version = version; }
 
+        /// <summary>Reads options.json; unreadable text gives null and a problem ("ui.optionsInvalid": defaults used).</summary>
         public static OptionsDocument Parse(string json, List<string> problems = null)
         {
             JObject o;
             try { o = JObject.Parse(json ?? ""); }
-            catch (JsonException e) { problems?.Add("options.json unreadable: " + e.Message); return new OptionsDocument(); }
-            int v = o["version"]?.Type == JTokenType.Integer ? (int)o["version"] : 0;
+            catch (JsonException e) { problems?.Add("options.json unreadable: " + e.Message); return null; }
+            int v = 0;
+            if (o["version"]?.Type == JTokenType.Integer &&
+                !int.TryParse(o["version"].ToString(Formatting.None), NumberStyles.Integer, CultureInfo.InvariantCulture, out v))
+                problems?.Add("options.json version outside the integer range, ignored");
             if (v > CurrentVersion) problems?.Add("options.json version " + v + " is newer than " + CurrentVersion);
             o.Remove("version");
             var d = new OptionsDocument(o, v);
@@ -309,6 +351,7 @@ namespace HS2Next.UI.Core
 
         JToken Token(string key)
         {
+            if (OptionDefs.TryGet(key, out var def) && def.KeySection != null) return (root[def.KeySection] as JObject)?[def.KeyName];
             int dot = key.IndexOf('.');
             if (dot <= 0) return root[key];
             return (root[key.Substring(0, dot)] as JObject)?[key.Substring(dot + 1)];
@@ -343,8 +386,6 @@ namespace HS2Next.UI.Core
 
         /// <summary>A section kept verbatim (rendering), or null.</summary>
         public JObject Section(string name) => root[name] as JObject;
-
-        public OptionsDocument Clone() => new OptionsDocument((JObject)root.DeepClone(), Version);
     }
 
     /// <summary>The effective options from the layers (command line > options.json > settings `ui` block > defaults).</summary>
@@ -382,14 +423,20 @@ namespace HS2Next.UI.Core
         object FromSettings(OptionDef def)
         {
             if (Settings == null) return null;
-            foreach (var kv in OptionDefs.SettingsAliases)
-                if (kv.Value == def.Key && Settings[kv.Key] != null)
-                {
-                    var v = def.Coerce(Settings[kv.Key]);
-                    if (v != null) return v;
-                }
-            int dot = def.Key.IndexOf('.');
-            var t = (Settings[def.Key.Substring(0, dot)] as JObject)?[def.Key.Substring(dot + 1)];
+            if (OptionDefs.AliasesByKey.TryGetValue(def.Key, out var aliases))
+                foreach (var a in aliases)
+                    if (Settings[a] != null)
+                    {
+                        var v = def.Coerce(Settings[a]);
+                        if (v != null) return v;
+                    }
+            JToken t;
+            if (def.KeySection != null) t = (Settings[def.KeySection] as JObject)?[def.KeyName];
+            else
+            {
+                int dot = def.Key.IndexOf('.');
+                t = (Settings[def.Key.Substring(0, dot)] as JObject)?[def.Key.Substring(dot + 1)];
+            }
             return t == null ? null : def.Coerce(t);
         }
 

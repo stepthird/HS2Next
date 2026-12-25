@@ -21,7 +21,6 @@ public static partial class BridgeCoreTest
         string x = W1AddItem(c, "item.add 399 (X, recorded)");
         string z = W1AddItem(c, "item.add 399 (Z, recorded)");
         if (x == null || z == null) return;
-        bool chara = W1Has(c, "chara.load");
 
         FBatchOneEntry(c, "item.add undo:false between two recorded members", new object[]
         {
@@ -35,14 +34,12 @@ public static partial class BridgeCoreTest
             new Dictionary<string, object> { ["cmd"] = "delete", ["key"] = z, ["undo"] = false },
             new { cmd = "obj.transform", key = x, rot = new[] { 0, 30, 0 } },
         }, null);
-        if (chara)
-            FBatchOneEntry(c, "chara.load undo:false between two recorded members", new object[]
-            {
-                new { cmd = "obj.transform", key = x, pos = new[] { 3, 0, 0 } },
-                new Dictionary<string, object> { ["cmd"] = "chara.load", ["path"] = c.FemaleRel, ["sex"] = "female", ["undo"] = false },
-                new { cmd = "obj.transform", key = x, rot = new[] { 0, 60, 0 } },
-            }, null);
-        else c.Warn("chara.load is not registered: the chara.load member is not checked");
+        FBatchOneEntry(c, "chara.load undo:false between two recorded members", new object[]
+        {
+            new { cmd = "obj.transform", key = x, pos = new[] { 3, 0, 0 } },
+            new Dictionary<string, object> { ["cmd"] = "chara.load", ["path"] = c.FemaleRel, ["sex"] = "female", ["undo"] = false },
+            new { cmd = "obj.transform", key = x, rot = new[] { 0, 60, 0 } },
+        }, null);
         FBatchOneEntry(c, "a batch sent with undo:false (its members inherit it)", new object[]
         {
             new { cmd = "item.add", no = 399 },
@@ -112,6 +109,15 @@ public static partial class BridgeCoreTest
         try { new AppSettings().ApplyJson("{\"bridge\":{\"token\":1}}", "C19"); }
         catch (FormatException) { threw = true; }
         c.Check(threw, "bridge.token of another JSON type is a settings error");
+        // a folder that is not a path (an embedded NUL) falls back to the default folders instead of throwing
+        AppSettings bad = null;
+        Exception bex = null;
+        try { bad = AppSettings.Defaults(new[] { "-userData", "UD" + '\0' + "bad", "-bridgeOutputDir", "OUT" + '\0' + "bad" }); }
+        catch (Exception e) { bex = e; }
+        var def = AppSettings.Defaults(Array.Empty<string>());
+        c.Check(bex == null && bad != null && bad.UserDataSource == "default" && bad.OutputDirSource == "default" && bad.UserData == def.UserData && bad.Bridge.OutputDir == def.Bridge.OutputDir,
+            "C19: Defaults with a -userData / -bridgeOutputDir that is not a path: no exception, the default folders",
+            (bex != null ? bex.GetType().Name + ": " + bex.Message : bad.UserDataSource + " " + bad.UserData + " / " + bad.OutputDirSource + " " + bad.Bridge.OutputDir).Replace('\0', '?'));
 
         // the host is started with the token
         foreach (var (what, required, value) in new[] { ("a fixed token", true, "s3cret-01"), ("a random token", true, (string)null), ("no token", false, (string)null) })

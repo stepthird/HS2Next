@@ -6,7 +6,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Text;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -123,13 +122,6 @@ namespace Stp3.Samples.Sequencer
                 foreach (var tr in Tracks) n += tr.KeyCount;
                 return n;
             }
-        }
-
-        public int TrackCount(TrackKind kind)
-        {
-            int n = 0;
-            foreach (var tr in Tracks) if (tr.Kind == kind) n++;
-            return n;
         }
 
         // ------------------------------------------------------------------ parsing

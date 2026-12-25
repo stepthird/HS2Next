@@ -16,6 +16,9 @@
 // rebuilt inspector (owner item 6), a dialog opened again — shows the list as it was; favourites (a star on the cell, the «★» filter button); a
 // right-click menu on the cells (and the menu key / Shift+F10: favourite, details, Explorer, copy the path, delete to the
 // recycle bin — in a dialog the menu and its own dialogs stand above it); a deleted file leaves every browser in place.
+// 73f (the owner's trial of 7.3): a thumbnail size slider (`coord-zoom` / `chara-load-zoom`, the card width 63–189 px) right of the status
+// line, and Ctrl + wheel over the cards; the size is the view-state option view.thumbSize.coord for the outfit cards and view.thumbSize.chara
+// (the character browser's) for the character files, followed by every browser of the kind while it is shown.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -78,10 +81,13 @@ namespace HS2Next.UI.Panels
         readonly DropdownField sortField;
         readonly Button dirButton, favButton;
         readonly Label status;
+        readonly Slider zoom;
         readonly FavoriteStore favorites;
         readonly ViewState state;
         ListIndex<CardEntry> index;
         CardLibrary shownLibrary;
+        // the entries of the shown list the index was built over: fewer now means a delete changed the list behind the index
+        int keyedCount;
         bool descending;
         // the scroll to restore once the grid is laid out (-1 = none), and the frames tried
         float restoreScroll = -1;
@@ -98,8 +104,6 @@ namespace HS2Next.UI.Panels
         public ListIndex<CardEntry> Index => index;
         /// <summary>True once the files of the sex are listed.</summary>
         public bool Ready => index != null;
-        /// <summary>True once the kept scroll was put back (or there was none).</summary>
-        public bool ScrollRestored => restoreScroll < 0;
         /// <summary>The chosen file (null = none).</summary>
         public CardEntry Selected => grid.Selected;
         /// <summary>Double click / Enter on a cell.</summary>
@@ -110,6 +114,11 @@ namespace HS2Next.UI.Panels
         public static ThumbnailLoader Loader => loader;
         /// <summary>The grid's scroll view (tests).</summary>
         public ScrollView Scroll => grid.List.Q<ScrollView>();
+        /// <summary>The thumbnail size slider (the card width in px; 73f).</summary>
+        public Slider ZoomSlider => zoom;
+        /// <summary>The view-state option of the card width: view.thumbSize.coord (outfit cards) or view.thumbSize.chara (character files).</summary>
+        public string SizeKey => kind == FileBrowserKind.Coordinate ? OptionDefs.ThumbSizeCoord : OptionDefs.ThumbSizeChara;
+        float ThumbSize => ctx.Options != null && ctx.Options.Int(SizeKey) is int px && px > 0 ? px : OptionDefs.CharaThumbDefault;
 
         int Slot => SlotOf(kind, sex);
         static int SlotOf(FileBrowserKind k, int s) => (int)k * 2 + (s == 0 ? 0 : 1);
@@ -128,6 +137,9 @@ namespace HS2Next.UI.Panels
             string p = kind == FileBrowserKind.Coordinate ? "coord" : "chara-load";
             name = elementName;
             AddToClassList(UssClass);
+            // the card grid's rows and cells and the header's buttons are styled by the browsers' sheet; without it here the grid
+            // got it only once a drag had put it on the panel's root (rows stacked as a column until then; 73f)
+            PanelKit.Style(this);
             var header = new VisualElement { name = p + "-header" };
             header.AddToClassList("hs-coord-browser__header");
             search = PanelKit.SearchField(p + "-search", q => { state.Query = q ?? ""; index?.SetQuery(q ?? ""); Refresh(); });
@@ -160,19 +172,33 @@ namespace HS2Next.UI.Panels
                 Tooltip = e => e.FileName + "\n" + e.FolderKey,
             };
             grid.AddToClassList("hs-coord-browser__grid");
+            grid.Zoom = ThumbSize / CardGrid<CardEntry>.BaseWidth;
+            grid.RegisterCallback<WheelEvent>(OnWheel, TrickleDown.TrickleDown);
             grid.Activated += e => Activated?.Invoke(e);
             grid.SelectionChanged += e => { chosenPath = e?.FullPath; if (e != null) state.Chosen = e.FullPath; SelectionChanged?.Invoke(e); };
             grid.ContextRequested += (e, at) => ShowMenu(e, at);
             Add(grid);
+            var footer = new VisualElement { name = p + "-footer" };
+            footer.AddToClassList("hs-coord-browser__footer");
             status = new Label { name = p + "-status" };
             status.AddToClassList("hs-status-text");
-            Add(status);
+            footer.Add(status);
+            zoom = new Slider(OptionDefs.CharaThumbMin, OptionDefs.CharaThumbMax) { name = p + "-zoom", value = ThumbSize };
+            zoom.AddToClassList("hs-zoom");
+            Loc.Tooltip(zoom, "browser.zoom");
+            zoom.RegisterValueChangedCallback(e => SetThumbSize(e.newValue));
+            footer.Add(zoom);
+            Add(footer);
             if (state.ScrollY > 0.5f) restoreScroll = state.ScrollY;
             var sv = Scroll;
             if (sv != null) sv.verticalScroller.valueChanged += OnScrolled;
             Action<string> onFav = OnFavoritesChanged;
             Action<string> onDel = OnDeleted;
-            RegisterCallback<AttachToPanelEvent>(_ => { Favorites.Changed -= onFav; Favorites.Changed += onFav; BrowserFiles.Deleted -= onDel; BrowserFiles.Deleted += onDel; });
+            RegisterCallback<AttachToPanelEvent>(_ => { Favorites.Changed -= onFav; Favorites.Changed += onFav; BrowserFiles.Deleted -= onDel; BrowserFiles.Deleted += onDel; ResyncIfStale(); });
+            // the size set elsewhere (another browser of the kind, the options panel) while this one is shown
+            Action<string> onOpt = OnOption;
+            RegisterCallback<AttachToPanelEvent>(_ => { if (ctx.Options == null) return; ctx.Options.Changed -= onOpt; ctx.Options.Changed += onOpt; ApplySize(); });
+            RegisterCallback<DetachFromPanelEvent>(_ => { if (ctx.Options != null) ctx.Options.Changed -= onOpt; });
             RegisterCallback<DetachFromPanelEvent>(_ => { Favorites.Changed -= onFav; BrowserFiles.Deleted -= onDel; });
             UpdateFavButton();
             PanelKit.EveryFrame(this, Tick);
@@ -310,6 +336,7 @@ namespace HS2Next.UI.Panels
             string chosen = grid.Selected?.FullPath ?? (keepChoice ? state.Chosen : null);
             shownLibrary = lib;
             index = new ListIndex<CardEntry>(lib.Entries, e => e.FileName);
+            keyedCount = lib.Entries.Count;
             index.AddSort("name", (a, b) => ListSorts.CompareJa(a.FileName, b.FileName));
             index.AddSort("date", (a, b) => a.ModifiedUtc.CompareTo(b.ModifiedUtc));
             index.AddFacet("fav", e => IsFavorite(e) ? "y" : "n");
@@ -422,6 +449,35 @@ namespace HS2Next.UI.Panels
 
         void EndRestore() { restoreScroll = -1; restoreWatch = 0; }
 
+        // ------------------------------------------------------------------ the card size (73f)
+
+        /// <summary>Sets the card width (px; the slider, Ctrl + wheel): this grid and the kind's view-state option.</summary>
+        public void SetThumbSize(float px)
+        {
+            px = Mathf.Round(Mathf.Clamp(px, OptionDefs.CharaThumbMin, OptionDefs.CharaThumbMax));   // whole px: the option's unit
+            grid.Zoom = px / CardGrid<CardEntry>.BaseWidth;
+            if (Math.Abs(zoom.value - px) > 0.01f) zoom.SetValueWithoutNotify(px);
+            int stored = Mathf.RoundToInt(px);
+            if (ctx.Options != null && ctx.Options.Int(SizeKey) != stored) ctx.Options.Set(SizeKey, stored);
+        }
+
+        void OnWheel(WheelEvent e)
+        {
+            if (!e.ctrlKey) return;
+            SetThumbSize(grid.CellWidth * (e.delta.y < 0 ? 1.1f : 1 / 1.1f));
+            e.StopPropagation();
+        }
+
+        void OnOption(string key) { if (key == SizeKey) ApplySize(); }
+
+        // the option's width when it differs from the shown one
+        void ApplySize()
+        {
+            float px = ThumbSize;
+            if (Math.Abs(grid.CellWidth - px) > 0.01f) grid.Zoom = px / CardGrid<CardEntry>.BaseWidth;
+            if (Math.Abs(zoom.value - px) > 0.01f) zoom.SetValueWithoutNotify(px);
+        }
+
         // ------------------------------------------------------------------ favourites, menu, delete (v1.2)
 
         bool IsFavorite(CardEntry e)
@@ -452,13 +508,32 @@ namespace HS2Next.UI.Panels
         {
             if (index == null || shownLibrary == null) return;
             int was = shownOrder.FindIndex(x => string.Equals(x.FullPath, full, StringComparison.OrdinalIgnoreCase));
-            bool listedHere = was >= 0 || shownLibrary.Entries.Any(x => string.Equals(x.FullPath, full, StringComparison.OrdinalIgnoreCase));
-            if (!listedHere && was < 0) return;
-            bool chosen = string.Equals(chosenPath, full, StringComparison.OrdinalIgnoreCase);
+            // a kept list lost the entry already (the static handler runs first), also when the search or «★» hid it here
+            bool listedHere = was >= 0 || shownLibrary.Entries.Count != keyedCount
+                || shownLibrary.Entries.Any(x => string.Equals(x.FullPath, full, StringComparison.OrdinalIgnoreCase));
+            if (!listedHere) return;
+            Resync(full, was, string.Equals(chosenPath, full, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>A delete while the browser was off the panel changed the shown list: the index follows it now (the chosen
+        /// file, when it went, gives way to its neighbour).</summary>
+        void ResyncIfStale()
+        {
+            if (index == null || shownLibrary == null || shownLibrary.Entries.Count == keyedCount) return;
+            string gone = chosenPath != null && !shownLibrary.Entries.Any(x => string.Equals(x.FullPath, chosenPath, StringComparison.OrdinalIgnoreCase)) ? chosenPath : null;
+            int was = gone != null ? shownOrder.FindIndex(x => string.Equals(x.FullPath, gone, StringComparison.OrdinalIgnoreCase)) : -1;
+            Resync(gone, was, gone != null);
+        }
+
+        /// <summary>Removes <paramref name="full"/> (null = none) from the shown list and builds the index over the list again,
+        /// in place (order and scroll kept); <paramref name="chosen"/>: the neighbour at <paramref name="was"/> is chosen.</summary>
+        void Resync(string full, int was, bool chosen)
+        {
             var sv = Scroll;
             var offset = sv?.scrollOffset ?? Vector2.zero;
-            shownLibrary.Entries.RemoveAll(x => string.Equals(x.FullPath, full, StringComparison.OrdinalIgnoreCase));
+            if (full != null) shownLibrary.Entries.RemoveAll(x => string.Equals(x.FullPath, full, StringComparison.OrdinalIgnoreCase));
             index.SetRows(shownLibrary.Entries);
+            keyedCount = shownLibrary.Entries.Count;
             Refresh();
             if (sv != null) sv.scrollOffset = offset;
             int n = index.Indices.Count;
@@ -495,6 +570,8 @@ namespace HS2Next.UI.Panels
             content.AddToClassList("hs-coord-dialog");
             d.Browser = new CoordinateBrowser(ctx, sex, "coordinate-dialog-browser");
             d.Browser.Grid.HintKey = "browser.file.hint";
+            // the note asking for a card goes once one is chosen
+            d.Browser.SelectionChanged += e => { if (e != null && d.note != null) d.note.text = ""; };
             content.Add(d.Browser);
             d.note = new Label { name = "coordinate-dialog-note" };
             d.note.AddToClassList("hs-text--dim");

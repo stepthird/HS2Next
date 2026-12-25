@@ -9,7 +9,8 @@
 //       code of HS2NextLights.hlsl); the transparent fitted shaders have no MotionVectors pass
 //   SA1 ambient SH: AmbientSh.Trilight without quantization = Unity 6's own Trilight probe (1e-6, six colour sets incl.
 //       the basis colours); with HS2's 8-bit linear colours = HS2 Studio's interpolated probe of H1 for the default colours
-//       and pure red / green / blue (27 coefficients, 1e-6); Flat = the sky colour
+//       and pure red / green / blue (27 coefficients, 1.5e-6: 1e-6 plus float-rounding headroom of the quantized
+//       colours); Flat = the sky colour
 //   SA2 MapSavedProbe: the Bakery mod bushitsu's saved probe = HS2's RenderSettings.ambientProbe of H1 (1e-5), mode Skybox,
 //       intensity 0.46; vanilla map 10 Trilight with a zero probe; an LZMA bundle (hooh school) and a truncated / non-bundle
 //       input fail closed with a reason; LZ4 decoding of every block of map 10's bundle
@@ -46,7 +47,7 @@ public static partial class SkyAmbientTest
     static string OutDir => Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "effects");
     static StringBuilder rep;
     static int pass, fail;
-    static string[] only;
+    static TestOnly only;
 
     static void Begin() { rep = new StringBuilder(); pass = fail = 0; }
     static void Section(string s) => rep.AppendLine("\n== " + s);
@@ -58,6 +59,7 @@ public static partial class SkyAmbientTest
     }
     static void End(string file, string title, Stopwatch sw)
     {
+        if (only?.Unknown.Count > 0) { Section("-only"); Check(TestOnly.CheckName, false, only.UnknownText); }
         Directory.CreateDirectory(OutDir);
         rep.Insert(0, $"SUMMARY: {pass} PASS, {fail} FAIL\n{title} ({sw.Elapsed.TotalSeconds:F0} s)\n");
         File.WriteAllText(Path.Combine(OutDir, file), rep.ToString().Replace("\r\n", "\n"), new UTF8Encoding(false));
@@ -138,7 +140,7 @@ public static partial class SkyAmbientTest
 
     public static void Run()
     {
-        only = ArgList("-only");
+        only = TestOnly.Of(ArgList("-only"));
         Begin();
         var sw = Stopwatch.StartNew();
         rep.AppendLine($"SkyAmbientTest (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType})");
@@ -218,7 +220,7 @@ public static partial class SkyAmbientTest
                 {
                     forward++;
                     string e = CompilePass(p, new[] { "_ADDITIONAL_LIGHTS", "_CLUSTER_LIGHT_LOOP" });
-                    if (e != null && !e.Contains("undeclared")) errors.Add(s.name + " forward: " + e);
+                    if (e != null) errors.Add(s.name + " forward: " + e);
                 }
             }
             if (hasMv) withPasses++;
@@ -265,15 +267,16 @@ public static partial class SkyAmbientTest
         else Info("Unity did not compute a Trilight probe in edit mode (the comparison needs play mode; U1's play-mode numbers agree)");
         var hs2 = AmbientSh.Trilight(new Color32(170, 188, 243, 255), new Color32(185, 195, 205, 255), new Color32(204, 109, 41, 255));
         float dh = MaxDiff(hs2, Hs2DefaultSh);
-        Check("HS2's SH for Studio's default colours (8-bit linear colours) = H1 within 1e-6", dh <= 1.5e-6f, F(dh));
+        // 1.5e-6: HS2's 1e-6 class plus float-rounding headroom of the 8-bit-quantized colours (measured 3e-8)
+        Check("HS2's SH for Studio's default colours (8-bit linear colours) = H1 within 1.5e-6", dh <= 1.5e-6f, F(dh));
         var rec = RecordedSh("ambient_nomap_default");
-        if (rec != null) Check("… and = the recorded 27 coefficients of ambient_nomap_default within 1e-6", MaxDiff(hs2, rec) <= 1.5e-6f, F(MaxDiff(hs2, rec)));
+        if (rec != null) Check("… and = the recorded 27 coefficients of ambient_nomap_default within 1.5e-6", MaxDiff(hs2, rec) <= 1.5e-6f, F(MaxDiff(hs2, rec)));
         foreach (var (cn, c) in new[] { ("red", Color.red), ("green", Color.green), ("blue", Color.blue) })
         {
             var r2 = RecordedSh("ambient_nomap_" + cn);
             if (r2 == null) continue;
             var sh = AmbientSh.Trilight(c, c, c);
-            Check($"pure {cn} colours = H1's recording within 1e-6", MaxDiff(sh, r2) <= 1.5e-6f, F(MaxDiff(sh, r2)));
+            Check($"pure {cn} colours = H1's recording within 1.5e-6", MaxDiff(sh, r2) <= 1.5e-6f, F(MaxDiff(sh, r2)));
         }
         var unq = AmbientSh.Trilight(new Color32(170, 188, 243, 255), new Color32(185, 195, 205, 255), new Color32(204, 109, 41, 255), false);
         Info($"Unity's unquantized SH differs from HS2's by {F(AmbientSh.MaxDiff(unq, hs2))} (the reason for the 8-bit step)");
@@ -315,8 +318,13 @@ public static partial class SkyAmbientTest
             Check("a vanilla map bundle: Trilight with a zero saved probe (the census)", r.Ok && r.Mode == AmbientMode.Trilight && zero, r.Error ?? r.Mode.ToString());
             // LZ4: every block of the bundle decodes to its size
             int nodes = 0;
-            foreach (var n in b10.Nodes) { b10.ReadRange(n, 0, (int)Math.Min(n.Size, int.MaxValue)); nodes++; }
-            Check($"LZ4 / LZ4HC: every block of map 10's bundle decodes ({b10.BlocksRead} blocks, {nodes} nodes)", b10.BlocksRead > 0);
+            string decodeError = null;
+            foreach (var n in b10.Nodes)
+            {
+                try { b10.ReadRange(n, 0, (int)Math.Min(n.Size, int.MaxValue)); nodes++; }
+                catch (Hs2SerializedFileException e) { decodeError ??= n.Path + ": " + e.Message; }
+            }
+            Check($"LZ4 / LZ4HC: every block of map 10's bundle decodes ({b10.BlocksRead} blocks, {nodes} nodes)", decodeError == null && nodes == b10.Nodes.Count && b10.BlocksRead > 0, decodeError);
             var raw = File.ReadAllBytes(m10);
             try { Hs2BundleFile.FromBytes(raw.Take(raw.Length / 2).ToArray(), "half"); Check("a truncated bundle fails closed", false, "no exception"); }
             catch (Hs2SerializedFileException e) { Check("a truncated bundle fails closed", true, e.Message); }

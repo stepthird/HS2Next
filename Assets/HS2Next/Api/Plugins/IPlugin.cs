@@ -123,7 +123,8 @@ namespace HS2Next.Api.Plugins
 
         /// <summary>How the scene came to be.</summary>
         public SceneLoadKind Kind { get; }
-        /// <summary>The file: relative to the scene folder when inside it, else absolute; null for a new or initial scene and for bytes.</summary>
+        /// <summary>The file: relative to the scene folder when inside it, else absolute; null for a new scene, for the scene the
+        /// app started with when it came from no file, and for bytes; with Initial after a runtime enable, the open scene's path.</summary>
         public string Path { get; }
         /// <summary>Findings of the load and of binding the model.</summary>
         public int Findings { get; }

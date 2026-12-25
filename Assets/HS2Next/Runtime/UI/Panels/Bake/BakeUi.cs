@@ -26,11 +26,11 @@ namespace HS2Next.UI.Panels
         }
 
         /// <summary>A switch with a localised label; <paramref name="changed"/> hears the user's changes only.</summary>
-        public static Toggle Switch(VisualElement parent, string id, string key, Action<bool> changed, params object[] args)
+        public static Toggle Switch(VisualElement parent, string id, string key, Action<bool> changed)
         {
             var t = new Toggle { name = id };
             t.AddToClassList("hs-bake__switch");
-            Loc.Bind(t, key, (e, s) => ((Toggle)e).label = s, args);
+            Loc.Bind(t, key, (e, s) => ((Toggle)e).label = s);
             t.RegisterValueChangedCallback(e => { if (e.target == t) changed(e.newValue); });
             parent?.Add(t);
             return t;

@@ -1,6 +1,7 @@
 // UiEscTest.play, the rows and the sites with their own Esc (8.4): a part file of UiEscTest.
 //   FE3  each row kind, by a label drag and, where the row has one, by a slider drag; one and two selected where the row takes two
-//   FE4  a colour picker, a plugin's number and vector rows, the timeline's key drag and key editor, a tree row's drag, a list sheet
+//   FE4  a colour picker, a plugin's number and vector rows, the timeline's key drag and key editor (and a key-editor drag whose
+//        track a bridge command removes), a tree row's drag, a list sheet
 //   FE5  Esc with a text field focused and no drag; a wheel run
 using System;
 using System.Collections;
@@ -28,6 +29,11 @@ public static partial class UiEscTest
         groups.Add(("FE4", "the sites with their own Esc", FE4));
         groups.Add(("FE5", "no drag: a text field, a wheel run", FE5));
         groups.Add(("FI13", "a hair bundle's and an accessory set's handle on a corrected transform", FI13));
+        // Phase 7.4a package U (UiEscTest_U74a.cs)
+        groups.Add(("FE6", "a wet number row's drag", FE6));
+        groups.Add(("FE7", "a reference picker: Esc, Down / Up, Enter in its search field", FE7));
+        groups.Add(("FE8", "the Timeline ruler's scrub", FE8));
+        groups.Add(("FE9", "the 10-minute session's search click (opt-in)", FE9));
     }
 
     static IEnumerator Reveal(VisualElement e)
@@ -563,6 +569,10 @@ public static partial class UiEscTest
         vector.SetValue(new Vector4(1, 2, 3, 0));
         yield return Frames(3);
         int u0 = Undos;
+        log.Clear();
+        ((NumberSlider)number.Control).Begin();
+        ((NumberSlider)number.Control).End();
+        Check("a plugin's number row: a press without a move reports nothing", log.Count == 0, string.Join(", ", log));
 
         var ns = (NumberSlider)number.Control;
         Vector2 at = ns.LabelElement.worldBound.center;
@@ -667,7 +677,7 @@ public static partial class UiEscTest
         src.style.height = 30;
         Ui.Shell.Overlay.Add(src);
         int drops = 0;
-        DragController.MakeSource(src, _ => new AddPayload("drag me", OpLabels.AddItem, (p, pt) => { drops++; return OpResult.NothingToDo(); }));
+        DragController.MakeSource(src, () => new AddPayload("drag me", OpLabels.AddItem, (p, pt) => { drops++; return OpResult.NothingToDo(); }));
         yield return Frames(3);
         Ui.Viewport.Element.Focus();
         yield return Frames(1);
@@ -705,7 +715,8 @@ public static partial class UiEscTest
             int u0 = Undos;
             using (var e = KeyDownEvent.GetPooled('\0', KeyCode.Escape, EventModifiers.None)) sheet.Element.SendEvent(e);
             yield return Frames(2);
-            Check("a list sheet, Esc: closed, no entry", !sheet.IsOpen && inner != null && Undos == u0, inner + ", entries " + (Undos - u0));
+            Check("a list sheet, Esc: closed, no entry", !sheet.IsOpen && inner == "cancel" && Undos == u0, inner + ", entries " + (Undos - u0));
+            Check("a list sheet, Esc: the dialog under it stays open", Ui.Dialogs.IsModalOpen && outer == null, "modal " + Ui.Dialogs.IsModalOpen + ", " + (outer ?? "open"));
         }
         if (Ui.Dialogs.IsModalOpen) Ui.Dialogs.CloseCurrent();
         yield return Frames(2);
@@ -787,11 +798,33 @@ public static partial class UiEscTest
             yield return Frames(2);
             Check("the key editor: moves and the release after Esc: no value", Doc() == d0, Short(Doc()));
             Check("the key editor: moves and the release after Esc: no entry", Undos == u0, (Undos - u0) + " / " + TopLabel);
+
+            // a drag whose track a bridge command removes mid-drag: the drag ends there with one entry, no edit left open
+            u0 = Undos;
+            string tid = Ui.Model.Timeline != null && Ui.Model.Timeline.Tracks.Count > 0 ? Ui.Model.Timeline.Tracks[0].Id : null;
+            Raw(EventType.MouseDown, lat);
+            Raw(EventType.MouseDrag, lat + new Vector2(1, 0), new Vector2(10, 0));
+            yield return Frames(1);
+            Raw(EventType.MouseDrag, lat + new Vector2(2, 0), new Vector2(10, 0));
+            yield return Frames(1);
+            Check("the key editor, a second drag: its edit is open", Ui.ActiveEdit?.IsOpen == true, Short(Doc()));
+            yield return Call(new { cmd = "timeline.track.remove", track = 0 });
+            Check("timeline.track.remove during the drag", LastOk, Short(lastText));
+            Raw(EventType.MouseDrag, lat + new Vector2(3, 0), new Vector2(10, 0));
+            Raw(EventType.MouseUp, lat + new Vector2(3, 0));
+            yield return Frames(3);
+            var ke = Panel.visualTree.Q<TimelineKeyEditor>("timeline-keyedit");
+            Check("the key editor, the track removed mid-drag: the drag ended, no open edit, one entry, the track gone",
+                !(ke?.Dragging ?? false) && !(Ui.ActiveEdit?.IsOpen ?? false) && Undos == u0 + 1 && tid != null && Ui.Model.Timeline?.FindTrack(tid) == null,
+                "dragging " + (ke?.Dragging ?? false) + ", edit open " + (Ui.ActiveEdit?.IsOpen ?? false) + ", entries " + (Undos - u0) + ", track " + tid + " " + (Ui.Model.Timeline?.FindTrack(tid ?? "") != null));
+            yield return Call(new { cmd = "undo" });
+            yield return Frames(3);
+            Check("the key editor, the track removed mid-drag: undo brings the track back", tid != null && Ui.Model.Timeline?.FindTrack(tid) != null, Short(lastText));
             vf.RemoveFromHierarchy();
         }
 
         // a track row's drag (before its own Esc: one entry «Track», the order changed)
-        yield return Call(new { cmd = "timeline.track.add", type = "rot", key = item });
+        yield return OkCall(new { cmd = "timeline.track.add", type = "rot", key = item }, "a rotation track");
         yield return Frames(3);
         var t0 = Panel.visualTree.Q("timeline-track-0");
         var t1 = Panel.visualTree.Q("timeline-track-1");
@@ -814,6 +847,7 @@ public static partial class UiEscTest
             yield return Frames(2);
             Check("a track row: undo: the order as before", Doc() == d0);
         }
+        else Check("two track rows", false, "track 0 " + (t0 != null) + ", track 1 " + (t1 != null));
 
         yield return OkCall(new { cmd = "ui.action", action = ActionIds.TimelinePanel }, "the Timeline panel closed");
         yield return OkCall(new { cmd = "timeline.seek", t = 0 }, "seek to 0");

@@ -71,6 +71,7 @@ namespace HS2Next.UI.Panels
         int asking = -1;
         float nextRead, nextStore;
         bool dirty = true, storeDirty = true, hidden, busy, storeUnreadable;
+        bool noteUnreadable;   // the store note shows the unreadable-index text
 
         /// <summary>Reads of the scene so far (tests: none while the panel is closed).</summary>
         public int Reads { get; private set; }
@@ -224,7 +225,7 @@ namespace HS2Next.UI.Panels
 
         void Note(string key, params object[] args) => ctx.Toasts?.Show(args.Length > 0 ? L10n.Format(key, args) : L10n.Get(key), ToastKind.Info);
 
-        void Error(string code, string message) => ctx.Toasts?.Show(L10n.Format("msg.opFailed", code ?? "error", message ?? ""), ToastKind.Error);
+        void Error(string code, string message) => ctx.Toasts?.Show(UiContext.FailureText(code, message), ToastKind.Error, Toasts.DefaultSeconds, code ?? "error", null);
 
         /// <summary>The panel reads the scene and the store again in its next frame.</summary>
         public void MarkDirty() => dirty = storeDirty = true;
@@ -290,7 +291,8 @@ namespace HS2Next.UI.Panels
             if (ctx.Toasts != null)
             {
                 foreach (var w in r.Warnings) ctx.Toasts.Show(w, ToastKind.Warning);
-                if (r.Error != null) Error(r.Error.Code, r.Error.Message);
+                // a play a stop ended during its waits or loads shows no error: the stop was asked for
+                if (r.Error != null) { if (!r.Stopped) Error(r.Error.Code, r.Error.Message); }
                 else if (r.Failures.Count > 0) ctx.Toasts.Show(L10n.Format("script.failedSteps", r.Failures.Count), ToastKind.Warning);
             }
             lastShown = null;
@@ -332,7 +334,7 @@ namespace HS2Next.UI.Panels
             dirty = true;
         }
 
-        void EndRename(bool apply)
+        void EndRename(bool apply, bool refocus = true)
         {
             if (renaming == null) return;
             string id = renaming;
@@ -347,7 +349,8 @@ namespace HS2Next.UI.Panels
             }
             sceneShown = null;
             MarkDirty();
-            Focus();
+            // not after a focus-out to another element: the focus stays where the user put it
+            if (refocus || focusController?.focusedElement == null) Focus();
         }
 
         // ------------------------------------------------------------ the selected script's other buttons
@@ -499,7 +502,7 @@ namespace HS2Next.UI.Panels
             {
                 var res = OpPurge(out var r);
                 ctx.ShowResult(r);
-                if (res != null && r.Ok) storeNote.text = L10n.Format("script.purged", res.Rows, res.Files, BakeUi.Size(res.Bytes));
+                if (res != null && r.Ok) { storeNote.text = L10n.Format("script.purged", res.Rows, res.Files, BakeUi.Size(res.Bytes)); noteUnreadable = false; }
                 MarkDirty();
             });
         }
@@ -647,7 +650,7 @@ namespace HS2Next.UI.Panels
                     if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) { EndRename(true); e.StopPropagation(); }
                     else if (e.keyCode == KeyCode.Escape) { EndRename(false); e.StopPropagation(); }
                 }, TrickleDown.TrickleDown);
-                f.RegisterCallback<FocusOutEvent>(_ => schedule.Execute(() => { if (renaming == sid && renameField == f) EndRename(true); }));
+                f.RegisterCallback<FocusOutEvent>(_ => schedule.Execute(() => { if (renaming == sid && renameField == f) EndRename(true, false); }));
                 renameField = f;
                 line.Add(f);
                 f.schedule.Execute(() => { if (renameField == f) { f.Focus(); f.SelectAll(); } });
@@ -775,7 +778,8 @@ namespace HS2Next.UI.Panels
             StoreReads++;
             storeRows.Clear();
             storeRows.AddRange(OpStoreRows(query, showDeleted, out storeUnreadable));
-            if (storeUnreadable) storeNote.text = L10n.Get("script.storeUnreadable");
+            if (storeUnreadable) { storeNote.text = L10n.Get("script.storeUnreadable"); noteUnreadable = true; }
+            else if (noteUnreadable) { storeNote.text = ""; noteUnreadable = false; }   // the index reads again
             var sb = new StringBuilder();
             foreach (var x in storeRows) sb.Append(x.No).Append('|').Append(x.Name).Append('|').Append(x.Deleted).Append('|').Append(x.Modified.Ticks).Append(';');
             sb.Append(asking).Append('/').Append(L10n.Language).Append('/').Append(storeUnreadable);

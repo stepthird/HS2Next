@@ -5,12 +5,14 @@
 //     (FieldWidgets.Write) -> model value, exactly one history entry with the row's label, undo restores the value;
 //     clothes rows (supported states enabled, numbers only), accessories per worn slot, face / hands index rows (wrap),
 //     FK on -> bone rows, the anime copy / paste buttons;
-//   J item / light / camera / folder inspectors: the same row loop; item emission picker stores alpha 1 (T5);
-//     light range rows by type; camera "set from view" and "look through";
+//   J item / light / camera / folder inspectors: the same row loop; the item emission picker on two items stores alpha 1
+//     and keeps each item's intensity, an edit of its HDR field goes to both (T5); light range rows by type;
+//     camera "set from view" and "look through";
 //   M multi-selection: mixed display ("—"), one write to both characters, one entry; sub-selection opens FK / IK and marks
-//     the IK target row; transform typed on a mixed selection keeps the other components;
+//     the IK target row, a rebuild keeps the tab the user switched to; transform typed on a mixed selection keeps the other
+//     components;
 //   S scene panel: the row loop over map / effects / chara light / sound rows, block reset, camera slot save / load marks,
-//     the node eyedropper.
+//     a button action without a handler answers Unsupported, the node eyedropper (Esc and a second press cancel it).
 // Characters: the SFW targets of Tools/targets.json; clothes half / off states are checked by numbers only (no capture).
 using System;
 using System.Collections;
@@ -150,7 +152,7 @@ public static partial class UiPanelsTest
     }
 
     /// <summary>Every visible, enabled FieldRow under <paramref name="root"/>: write through the widget path, one entry with the row's label, undo restores.</summary>
-    static void RowLoop(Ctx c, VisualElement root, string id, string tag, HashSet<string> skipPaths = null)
+    static void RowLoop(Ctx c, VisualElement root, string id, string tag, HashSet<string> skipPaths = null, int minRows = 1)
     {
         var rows = root.Query<FieldRow>().ToList();
         int tested = 0, skipped = 0;
@@ -182,7 +184,11 @@ public static partial class UiPanelsTest
             tested++;
         }
         c.Info(tag + ": " + tested + " rows written through their widgets, " + skipped + " skipped" + (skips.Count > 0 ? " (" + string.Join("; ", skips.Take(30)) + ")" : ""));
+        if (minRows > 0) c.Check(tested >= minRows, tag + ": " + tested + " rows tested through their widgets (at least " + minRows + ")");
     }
+
+    // character tabs whose rows are index rows, buttons or option rows only: the row loop writes none of them
+    static readonly HashSet<string> RowLoopEmptyTabs = new HashSet<string> { "hands", "pose", "advancedPose", "materials", "character" };
 
     // ---------------------------------------------------------------- I: character inspector
 
@@ -220,7 +226,7 @@ public static partial class UiPanelsTest
         {
             insp.Refresh(true);
             var body = insp.Chara?.TabBodies[tab.Id];
-            if (body != null) RowLoop(c, body, id, "tab " + tab.Id);
+            if (body != null) RowLoop(c, body, id, "tab " + tab.Id, minRows: RowLoopEmptyTabs.Contains(tab.Id) ? 0 : 1);
             yield return null;
         }
         insp.Refresh(true);
@@ -232,7 +238,9 @@ public static partial class UiPanelsTest
         int kinds = Enumerable.Range(0, 8).Count(k => set.IsStateKind(k));
         c.Check(crow.Count == 8, "eight clothes rows (" + crow.Count + "), state kinds " + kinds);
         var top = crow.FirstOrDefault(r => r.name == "field-chara.state.clothes[0]");
-        if (top != null && set.IsStateKind(0))
+        if (top == null) c.Check(false, "top clothes row field-chara.state.clothes[0] present");
+        else if (!set.IsStateKind(0)) c.Warning("top is not a state kind on this card: top row state checks skipped");
+        else
         {
             bool en = top.Buttons.Buttons.Select((b, i) => b.enabledSelf == set.Supports(0, i)).All(x => x);
             c.Check(en, "top row enables exactly the supported states");
@@ -263,6 +271,7 @@ public static partial class UiPanelsTest
             stored = (ui.Model.Find(id).State as CharaNodeState).Face.Eyebrow;
             c.Check(stored == lists.Eyebrow[0] && c.UndoLabel == OpLabels.Face, "▶ wraps to position 0 (id " + stored + "), entry \"" + c.UndoLabel + "\"");
         }
+        else c.Check(false, "eyebrow row field-chara.face.eyebrow present");
         var hand = ch.TabBodies["hands"].Query<IndexRow>().Where(r => r.name == "field-chara.hands[1]").First();
         if (hand != null)
         {
@@ -270,6 +279,7 @@ public static partial class UiPanelsTest
             var hs = (ui.Model.Find(id).State as CharaNodeState).Hands;
             c.Check(hs[1] == 3 && hs[0] == 0 && c.UndoLabel == OpLabels.Hands, "right hand pattern 3 through the row, left kept (" + hs[0] + ", " + hs[1] + ")");
         }
+        else c.Check(false, "right hand row field-chara.hands[1] present");
 
         // FK on -> bone rows of the applied groups
         int before = UndoCount(c);
@@ -319,6 +329,8 @@ public static partial class UiPanelsTest
         ch = insp.Chara;
         var lookRow = ch.TabBodies["look"].Query<FieldRow>().Where(r => r.Path == "chara.look.target").First();
         c.Check(lookRow != null && lookRow.style.display.value != DisplayStyle.None, "look target row shown with eye pattern 4");
+        var sizeRow = ch.TabBodies["look"].Query<FieldRow>().Where(r => r.Path == OptionDefs.GizmoLookSize).First();
+        c.Check(sizeRow != null && sizeRow.style.display.value != DisplayStyle.None, "look target size row shown with eye pattern 4 (its gate on the character)");
         if (lookRow != null)
         {
             int n3 = UndoCount(c);
@@ -327,6 +339,18 @@ public static partial class UiPanelsTest
             c.Check(lw.Ok && Math.Abs(lt.X - 0.1f) < 1e-3 && Math.Abs(lt.Y - 0.5f) < 1e-3 && Math.Abs(lt.Z - 1.5f) < 1e-3 && UndoCount(c) == n3 + 1 && c.UndoLabel == OpLabels.LookTarget,
                 "look target typed local -> stored (" + lt.X + ", " + lt.Y + ", " + lt.Z + "), entry \"" + c.UndoLabel + "\"" + (lw.Ok ? "" : " " + lw.Message));
         }
+        // the size row follows the eye pattern without a rebuild of the inspector (its binding re-evaluates the gate)
+        string tab0 = ch.CurrentTab;
+        ch.ShowTab("look");
+        int nLook = UndoCount(c);
+        ui.ShowResult(ui.Ops.SetLook(new[] { id }, 0, null, User));
+        yield return PlayModeHarness.WaitFrames(2);
+        var sizeRow2 = insp.Chara?.TabBodies["look"].Query<FieldRow>().Where(r => r.Path == OptionDefs.GizmoLookSize).First();
+        if (sizeRow2 == null || sizeRow2.panel == null) c.Warning("look target size row not on a panel: its refresh is not checked");
+        else c.Check(sizeRow2.style.display.value == DisplayStyle.None, "look target size row hidden when the eye pattern leaves 4 (no inspector refresh)");
+        if (UndoCount(c) > nLook) ui.Session.Commands.Undo();
+        yield return PlayModeHarness.WaitFrames(1);
+        insp.Chara?.ShowTab(tab0);
 
         // anime copy / paste through the buttons (targets row run)
         var st0 = ui.Model.Find(id).State as CharaNodeState;
@@ -388,9 +412,55 @@ public static partial class UiPanelsTest
         var emSpec = InspectorSchemas.Find(InspectorSchemas.Item, "item.emission.color");
         if (feat != null && feat.EmissionColor && emSpec != null)
         {
-            var r = InspectorWrites.WriteEmission(ui, emSpec, new[] { item }, new Color4(0.3f, 0.2f, 0.1f, 0.4f), null);
-            var em = (ui.Model.Find(item).State as ItemNodeState).Emission;
-            c.Check(r.Ok && Math.Abs(em.Color.A - 1f) < 1e-6 && Math.Abs(em.Color.R - 0.3f) < 1e-4, "emission picker stores alpha 1 (T5): " + InspectorValues.Text(em.Color));
+            // the picker on two items whose intensities differ: a colour change keeps each item's intensity
+            var ir2 = ui.Ops.AddItem(StudioDb.FallbackItem, null, null, -1, User);
+            string item2 = ir2.NewIds.FirstOrDefault();
+            yield return WaitFor(() => item2 != null && ui.Runtime.FindItem(item2)?.State == RealizationState.Built, 60, ok);
+            ui.ShowResult(ui.Ops.SetItem(new[] { item }, new List<(string, object)> { ("item.emission.intensity", 0f) }, User));
+            if (item2 != null) ui.ShowResult(ui.Ops.SetItem(new[] { item2 }, new List<(string, object)> { ("item.emission.intensity", 2f) }, User));
+            ui.Ops.Select(item2 != null ? new[] { item, item2 } : new[] { item });
+            insp.Refresh(true);
+            yield return PlayModeHarness.WaitFrames(2);
+            ItemEmission Em(string id) => (ui.Model.Find(id)?.State as ItemNodeState)?.Emission;
+            var swatch = insp.Q("field-item.emission.color")?.Q<Button>("swatch");
+            int n0e = UndoCount(c);
+            MaPress(swatch);
+            yield return PlayModeHarness.WaitFrames(3);
+            var picker = ui.Shell?.Overlay?.Q<ColorPicker>();
+            var hex = picker?.Q<TextField>("hex");
+            if (hex != null)
+            {
+                hex.value = "4D3319";
+                yield return PlayModeHarness.WaitFrames(2);
+                picker.Close(true);
+                yield return PlayModeHarness.WaitFrames(3);
+            }
+            var e1 = Em(item);
+            var e2 = item2 != null ? Em(item2) : null;
+            float r4d = 0x4D / 255f;
+            c.Check(ir2.Ok && ok[0] && hex != null && e1 != null && e2 != null && Math.Abs(e1.Color.R - r4d) < 0.005f && Math.Abs(e2.Color.R - r4d) < 0.005f
+                && Math.Abs(e1.Color.A - 1f) < 1e-6 && Math.Abs(e2.Color.A - 1f) < 1e-6 && Math.Abs(e1.Intensity) < 1e-5 && Math.Abs(e2.Intensity - 2f) < 1e-5 && UndoCount(c) == n0e + 1,
+                "emission picker on two items keeps each intensity, alpha 1 (T5): " + (e1 == null ? "none" : InspectorValues.Text(e1.Color) + " x " + e1.Intensity) + " / "
+                + (e2 == null ? "none" : InspectorValues.Text(e2.Color) + " x " + e2.Intensity) + ", " + (UndoCount(c) - n0e) + " entry");
+            // an edit of the picker's HDR field writes that intensity to every selected item
+            MaPress(swatch);
+            yield return PlayModeHarness.WaitFrames(3);
+            picker = ui.Shell?.Overlay?.Q<ColorPicker>();
+            var hdr = picker?.Q<FloatField>("intensity");
+            if (hdr != null)
+            {
+                hdr.value = 1.5f;
+                yield return PlayModeHarness.WaitFrames(2);
+                picker.Close(true);
+                yield return PlayModeHarness.WaitFrames(3);
+            }
+            e1 = Em(item);
+            e2 = item2 != null ? Em(item2) : null;
+            c.Check(hdr != null && e1 != null && e2 != null && Math.Abs(e1.Intensity - 1.5f) < 1e-5 && Math.Abs(e2.Intensity - 1.5f) < 1e-5,
+                "an edit of the HDR field writes it to every item (" + e1?.Intensity + " / " + e2?.Intensity + ")");
+            if (item2 != null) ui.ShowResult(ui.Ops.Delete(new[] { item2 }, User));
+            ui.Ops.Select(new[] { item });
+            insp.Refresh(true);
         }
         else c.Info("fallback item has no emission colour: T5 alpha check skipped (feature " + (feat?.EmissionColor.ToString() ?? "none") + ")");
 
@@ -525,6 +595,17 @@ public static partial class UiPanelsTest
         var box = chi?.TabBodies["kinematics"].Q<VisualElement>("ik-LeftHand");
         c.Check(ui.Selection.Count == 1 && chi != null && chi.CurrentTab == "kinematics" && box != null && box.ClassListContains(InspectorUi.RowSelected),
             "sub-selection of LeftHand: sole character, FK / IK tab, row marked");
+        if (chi != null)
+        {
+            // a rebuild while the same sub-selection stays keeps the tab the user switched to and re-marks the row
+            chi.ShowTab("pose");
+            insp.Refresh(true);
+            var ch2 = insp.Chara;
+            var box2 = ch2?.TabBodies["kinematics"].Q<VisualElement>("ik-LeftHand");
+            c.Check(ch2 != null && ch2 != chi && ch2.CurrentTab == "pose" && box2 != null && box2.ClassListContains(InspectorUi.RowSelected),
+                "a rebuild with the same sub-selection keeps the Pose tab and re-marks the row (" + ch2?.CurrentTab + ")");
+            ch2?.ShowTab("kinematics");   // the group ends on FK / IK as before
+        }
         ui.SubSelection = null;
     }
 
@@ -563,6 +644,11 @@ public static partial class UiPanelsTest
         int n1 = UndoCount(c);
         var ld = ButtonActions.Run(ui, "ops.LoadCameraSlot:3", new string[] { null });
         c.Check(ld.Ok && UndoCount(c) == n1, "slot load is a view change (no entry)");
+        // a button action without a handler answers Unsupported instead of a silent no-op
+        var un1 = InspectorWrites.RunAction(ui, InspectorSetup.ButtonSpec("ops.NoSuchAction"), null, null);
+        var un2 = InspectorWrites.RunAction(ui, InspectorSetup.ButtonSpec("ui.noSuch"), null, null);
+        c.Check(!un1.Ok && un1.Code == CommandCodes.Unsupported && !un2.Ok && un2.Code == CommandCodes.Unsupported,
+            "a button action without a handler is Unsupported (" + un1.Code + ", " + un2.Code + ")");
         // map rows (gated by a loaded map): the first listed map
         var mapRow = c.App.Db.Maps.Enumerate().FirstOrDefault();
         var map = ui.Runtime.GetPart<MapRealization>();
@@ -592,6 +678,27 @@ public static partial class UiPanelsTest
             yield return PlayModeHarness.WaitFrames(3);
             string focus = FieldAccessor.Get(ui.Model, null, "effects.depthOfField.focus") as string;
             c.Check(focus == folder && ui.Selection.Count == 0 && sp.Picking == null, "eyedropper: the picked node is the DOF focus (" + focus + " / " + folder + "), the selection restored (" + ui.Selection.Count + ")");
+            // the armed pick button is marked; a second press disarms it
+            var pickButton = sp.Query<FieldRow>().Where(r => r.Spec == dofSpec).First()?.Q<Button>("pick");
+            sp.BeginPick(dofSpec);
+            bool armed = pickButton != null && pickButton.ClassListContains("hs-field__button--armed");
+            MaPress(pickButton);
+            yield return PlayModeHarness.WaitFrames(2);
+            c.Check(armed && sp.Picking == null && !pickButton.ClassListContains("hs-field__button--armed"),
+                "eyedropper: the armed pick button is marked (" + armed + ") and a second press cancels (" + (sp.Picking == null ? "disarmed" : "still armed") + ")");
+            // Esc cancels: the next selection is the user's and writes nothing
+            sp.BeginPick(dofSpec);
+            using (var esc = KeyDownEvent.GetPooled('\0', KeyCode.Escape, EventModifiers.None)) sp.SendEvent(esc);
+            yield return PlayModeHarness.WaitFrames(2);
+            bool escCancelled = sp.Picking == null;
+            string focus0 = FieldAccessor.Get(ui.Model, null, "effects.depthOfField.focus") as string;
+            var other = ui.Ops.AddFolder(null, null, -1, User).NewIds.FirstOrDefault();
+            ui.Ops.Select(new[] { other });
+            yield return PlayModeHarness.WaitFrames(3);
+            string focus1 = FieldAccessor.Get(ui.Model, null, "effects.depthOfField.focus") as string;
+            c.Check(escCancelled && other != null && focus1 == focus0 && ui.Selection.Count == 1 && ui.Selection.Primary == other,
+                "eyedropper: Esc cancels (" + (escCancelled ? "disarmed" : "still armed") + "), the next selection stays and writes nothing (" + focus1 + ")");
+            sp.CancelPick();
         }
     }
 }

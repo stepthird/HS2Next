@@ -13,18 +13,17 @@ namespace HS2Next.UI.Core
         /// <summary>"chara.clothes[k]": clothes kind k (0..7) has states (CharaRealization.ClothesStates).</summary>
         public static string CharaClothes(int k) => "chara.clothes[" + k + "]";
         public const string CharaAnimeParams = "chara.anime.params", CharaNeckEditable = "chara.neck.editable",
-            CharaLookTarget = "chara.look.target", CharaIkImport = "chara.ik.import", CharaFkOn = "chara.fk.on", CharaIkOn = "chara.ik.on";
+            CharaLookTarget = "chara.look.target", CharaIkImport = "chara.ik.import";
         // item
         public static string ItemColor(int k) => "item.color[" + k + "]";
         public static string ItemMetallic(int k) => "item.metallic[" + k + "]";
         public static string ItemPattern(int k) => "item.pattern[" + k + "]";
-        public const string ItemGlass = "item.glass", ItemAlpha = "item.alpha", ItemEmission = "item.emission",
+        public const string ItemGlass = "item.glass", ItemAlpha = "item.alpha",
             ItemEmissionColor = "item.emissionColor", ItemEmissionPower = "item.emissionPower", ItemLightCancel = "item.lightCancel",
-            ItemPanel = "item.panel", ItemFk = "item.fk", ItemDynamicBones = "item.dynamicBones", ItemFkOrDynamicBones = "item.fkOrDynamicBones",
+            ItemPanel = "item.panel", ItemFk = "item.fk", ItemDynamicBones = "item.dynamicBones",
             ItemOptions = "item.options", ItemAnimePatterns = "item.animePatterns", ItemAnimated = "item.animated";
         // light
-        public const string LightPoint = "light.point", LightSpot = "light.spot", LightDirectional = "light.directional",
-            LightHasRange = "light.range";
+        public const string LightPoint = "light.point", LightSpot = "light.spot";
         // scene
         public const string MapLoaded = "map.loaded", MapOptions = "map.options", MapLights = "map.lights";
         // route (Phase 3.6; evaluated by package R from the route and its sub-selection; the point rows
@@ -51,7 +50,7 @@ namespace HS2Next.UI.Core
             int.TryParse(gate.Substring(MakerListPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int c) ? c : -1;
 
         // ---- hair (J13): "maker.hair:<part>:<feature>", evaluated on the primary by
-        //      StudioOps.MakerGateHolds through MakerEdits.HairGateHolds — the prefab facts of the realized part
+        //      StudioOps.MakerGateHolds through the scene layer's MakerGate / GateContext — the prefab facts of the realized part
         //      (MakerServices.Hair; plain Mono without the service: every prefab feature holds), «根本と毛先の色を自動設定» and
         //      the mesh item from the primary's document.
         public const string MakerHairPrefix = "maker.hair:";
@@ -219,10 +218,10 @@ namespace HS2Next.UI.Core
         {
             var s = new HashSet<string>
             {
-                CharaFemale, CharaMale, CharaAnimeParams, CharaNeckEditable, CharaLookTarget, CharaIkImport, CharaFkOn, CharaIkOn,
-                ItemGlass, ItemAlpha, ItemEmission, ItemEmissionColor, ItemEmissionPower, ItemLightCancel, ItemPanel, ItemFk,
-                ItemDynamicBones, ItemFkOrDynamicBones, ItemOptions, ItemAnimePatterns, ItemAnimated,
-                LightPoint, LightSpot, LightDirectional, LightHasRange, MapLoaded, MapOptions, MapLights,
+                CharaFemale, CharaMale, CharaAnimeParams, CharaNeckEditable, CharaLookTarget, CharaIkImport,
+                ItemGlass, ItemAlpha, ItemEmissionColor, ItemEmissionPower, ItemLightCancel, ItemPanel, ItemFk,
+                ItemDynamicBones, ItemOptions, ItemAnimePatterns, ItemAnimated,
+                LightPoint, LightSpot, MapLoaded, MapOptions, MapLights,
                 RouteCanPlay, RouteCanAddPoint, RoutePoint, RoutePointStart, RoutePointOther, RoutePointCurve, RoutePointLinkable, RoutePointUnlinked,
                 MakerHeadList, MakerBodyHeight,
             };

@@ -19,6 +19,8 @@
 //   chara.ik.targets.<Name>.*     IkStage.TargetOverrides at once, which the next solve reads; released: the target's own value at the next solve
 // A character build re-applies its slots (CharaBuilt); every Apply re-binds the FK slots whose character got a new FK table, and a flush that
 // re-resolved its parts re-binds the bone channels. The end of an Apply drops the driven-bone state that no value needs any more.
+// A value change or release of an animation, face or colour channel while its node lies in the graveyard is remembered and applied
+// when an undo revives the node (Revived).
 using System;
 using System.Collections.Generic;
 using HS2Next.Motion.AdvancedPose;
@@ -36,6 +38,7 @@ namespace HS2Next.Scenes.Runtime
         readonly List<CharaRealization> pendingRows = new List<CharaRealization>();
         readonly List<OverrideChannelState> boneChannels = new List<OverrideChannelState>();
         readonly List<DrivenCharacter> driven = new List<DrivenCharacter>();
+        readonly HashSet<string> droppedWhileBuried = new HashSet<string>(StringComparer.Ordinal);
         bool bonesStale;
 
         // a bone channel's binding; Entry null: bound to nothing (the character lacks the bone, or the mosaic rule names it)
@@ -112,29 +115,47 @@ namespace HS2Next.Scenes.Runtime
                     ApplyFk(ch);
                     break;
                 case OverrideChannel.AnimeRef:
-                    QueueRow(Chara(ch.NodeId));
+                {
+                    var c = Chara(ch.NodeId);
+                    if (c == null) { NoteBuried(ch.NodeId); break; }
+                    QueueRow(c);
                     break;
+                }
                 case OverrideChannel.AnimeSpeed:
-                    Chara(ch.NodeId)?.ApplySpeedOverride();
+                {
+                    var c = Chara(ch.NodeId);
+                    if (c == null) { NoteBuried(ch.NodeId); break; }
+                    c.ApplySpeedOverride();
                     break;
+                }
                 case OverrideChannel.AnimeTime:
-                    Chara(ch.NodeId)?.ApplyTimeOverride();
+                {
+                    var c = Chara(ch.NodeId);
+                    if (c == null) { NoteBuried(ch.NodeId); break; }
+                    c.ApplyTimeOverride();
                     break;
+                }
                 case OverrideChannel.FaceEyes:
                 case OverrideChannel.FaceMouth:
                 case OverrideChannel.FaceEyesOpen:
                 case OverrideChannel.FaceMouthOpen:
-                    Chara(ch.NodeId)?.ApplyFaceOverride();
+                {
+                    var c = Chara(ch.NodeId);
+                    if (c == null) { NoteBuried(ch.NodeId); break; }
+                    c.ApplyFaceOverride();
                     break;
+                }
                 case OverrideChannel.ItemColor:
                 {
                     var it = rt.FindItem(ch.NodeId);
                     if (it != null && rt.IsInModel(it)) it.ApplyColorOverride();
+                    else NoteBuried(ch.NodeId);
                     break;
                 }
                 case OverrideChannel.LightColor:
                 {
                     if (rt.Find(ch.NodeId) is LightRealization l && rt.IsInModel(l)) l.ApplyColorOverride();
+                    else NoteBuried(ch.NodeId);
                     break;
                 }
                 case OverrideChannel.Camera:
@@ -160,6 +181,13 @@ namespace HS2Next.Scenes.Runtime
             return c != null && c.State == RealizationState.Built && rt.IsInModel(c) ? c : null;
         }
 
+        // a built node that left the model (buried, an undo may revive it): its channel's change is applied at the revive
+        void NoteBuried(string id)
+        {
+            var r = rt.Find(id);
+            if (r != null && r.State == RealizationState.Built && !rt.IsInModel(r)) droppedWhileBuried.Add(id);
+        }
+
         // ------------------------------------------------------------ the scene runtime's calls
 
         /// <summary>The end of an Apply (and of a step's tick): FK slots re-bound to a new FK table, the asked-for rows loaded.</summary>
@@ -170,6 +198,15 @@ namespace HS2Next.Scenes.Runtime
                 var ch = fkChannels[i];
                 if (ch.Winner == null) { Unbind(ch); fkChannels.RemoveAt(i); continue; }
                 if (!(ch.Tag is FkBinding b) || !Valid(b)) ApplyFk(ch);
+            }
+            // bone channels released without an apply (a forgotten node) let go of their binding here
+            for (int i = boneChannels.Count - 1; i >= 0; i--)
+            {
+                var ch = boneChannels[i];
+                if (ch.Winner != null) continue;
+                if (ch.Tag is BoneBinding b && b.Entry != null) b.Entry.Clear(ChannelOf(ch.Path.Channel));
+                ch.Tag = null;
+                boneChannels.RemoveAt(i);
             }
             if (bonesStale) RebindBones();
             for (int i = driven.Count - 1; i >= 0; i--)
@@ -210,6 +247,39 @@ namespace HS2Next.Scenes.Runtime
             if (face) c.ApplyFaceOverride();
         }
 
+        /// <summary>
+        /// After a reconcile: the nodes whose animation, face or colour channels changed or were released while they lay in the
+        /// graveyard and that an undo revived get those channels applied again (the winning values, or the model's where the slot
+        /// went: the time unpinned, the model's row at the end of this Apply, speed, face, colours). Nodes still buried wait;
+        /// nodes gone or rebuilt (a build applies its slots itself) are dropped.
+        /// </summary>
+        internal void Revived()
+        {
+            if (droppedWhileBuried.Count == 0) return;
+            foreach (var id in new List<string>(droppedWhileBuried))
+            {
+                var r = rt.Find(id);
+                if (r == null || r.State != RealizationState.Built) { droppedWhileBuried.Remove(id); continue; }
+                if (!rt.IsInModel(r)) continue;
+                droppedWhileBuried.Remove(id);
+                switch (r)
+                {
+                    case CharaRealization c:
+                        c.ApplyTimeOverride();
+                        c.ApplySpeedOverride();
+                        c.ApplyFaceOverride();
+                        QueueRow(c);
+                        break;
+                    case ItemRealization it:
+                        it.ApplyColorOverride();
+                        break;
+                    case LightRealization l:
+                        l.ApplyColorOverride();
+                        break;
+                }
+            }
+        }
+
         /// <summary>The realization was cleared (new, load, dispose): bindings and pending rows go.</summary>
         internal void Clear()
         {
@@ -217,6 +287,7 @@ namespace HS2Next.Scenes.Runtime
             pendingRows.Clear();
             boneChannels.Clear();
             driven.Clear();
+            droppedWhileBuried.Clear();
             bonesStale = false;
         }
 

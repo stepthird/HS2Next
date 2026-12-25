@@ -4,7 +4,9 @@
 // camera, culling mask 0, solid --hs-bg-0, no post / shadows / AA) clears the pixels outside the rect that no opaque
 // element covers (S3a). The element stops NavigationMoveEvent (arrow keys would move the focus away, S1d). Pointer
 // routing: (1) gizmo handle → gizmo drag with pointer capture; (2) otherwise a pending click that becomes a
-// camera drag after 4 logical px or stays a click (pick on pointer up). Wheel → camera dolly / Ctrl+wheel FOV. Overlays
+// camera drag after 4 logical px or stays a click (pick on pointer up); a right drag while gizmo.resize is held (hs2studio: B)
+// sets the option gizmo.size by 1 per panel px of horizontal drag (right = larger) and moves no camera, Esc restores the size
+// at the press. Leaving the element clears the gizmo's hover. Wheel → camera dolly / Ctrl+wheel FOV. Overlays
 // (absolute children): view info at the top right — the field of view readout ("FOV 23°"; its tooltip names the keys of
 // the active key map; a click opens a small popup with the field-of-view slider, the wheel over it changes the value, a
 // double click resets it to 23; it edits the free camera, or the camera object the view looks through), the active camera
@@ -49,13 +51,14 @@ namespace HS2Next.UI.Viewport
         Camera clearCam;
         /// <summary>Pointer inside the viewport element (from enter / leave; checked with panel.Pick each frame).</summary>
         public bool PointerOver { get; internal set; }
-        /// <summary>Rect writes so far (tests).</summary>
-        public int RectSyncs { get; private set; }
 
         // pointer state
         int downButtonMask;
         Vector2 downPos, lastPos;
         bool pending, cameraDrag;
+        // a gizmo.resize drag: the option gizmo.size at the press
+        bool resizeDrag;
+        int resizeStart;
         int capturedPointer = -1;
 
         public ViewportHost(UiContext ctx)
@@ -71,7 +74,7 @@ namespace HS2Next.UI.Viewport
                 Element.panel?.focusController?.IgnoreEvent(e);
             });
             Element.RegisterCallback<PointerEnterEvent>(_ => PointerOver = true);
-            Element.RegisterCallback<PointerLeaveEvent>(_ => { if (capturedPointer < 0) PointerOver = false; });
+            Element.RegisterCallback<PointerLeaveEvent>(_ => { if (capturedPointer < 0) { PointerOver = false; Gizmo?.ClearHover(); } });
             Element.RegisterCallback<PointerDownEvent>(OnDown);
             Element.RegisterCallback<PointerMoveEvent>(OnMove);
             Element.RegisterCallback<PointerUpEvent>(OnUp);
@@ -121,7 +124,7 @@ namespace HS2Next.UI.Viewport
             var cam = ViewCamera;
             if (!cam) return;
             var r = ExpectedRect();
-            if (r != cam.rect) { cam.rect = r; RectSyncs++; }
+            if (r != cam.rect) cam.rect = r;
             EnsureClearCamera(cam);
         }
 
@@ -180,6 +183,15 @@ namespace HS2Next.UI.Viewport
             if (first)
             {
                 downPos = e.position;
+                if (e.button == 1 && Gizmo != null && Gizmo.Held(ActionIds.GizmoResize, e.modifiers))
+                {
+                    resizeDrag = true;
+                    resizeStart = ctx.Options.Int(OptionDefs.GizmoSize);
+                    pending = cameraDrag = false;
+                    Capture(e.pointerId);
+                    e.StopPropagation();
+                    return;
+                }
                 if (e.button == 0 && Gizmo != null && Gizmo.TryBegin(e.position, e.modifiers))
                 {
                     Capture(e.pointerId);
@@ -191,7 +203,7 @@ namespace HS2Next.UI.Viewport
                 cameraDrag = false;
                 Capture(e.pointerId);
             }
-            else if (pending || cameraDrag) { cameraDrag = true; pending = false; Camera.BeginDrag(downButtonMask, e.modifiers); }
+            else if (pending || cameraDrag) { cameraDrag = true; pending = false; Camera.BeginDrag(); }
             e.StopPropagation();
         }
 
@@ -222,13 +234,19 @@ namespace HS2Next.UI.Viewport
             Vector2 delta = p - lastPos;
             lastPos = p;
             if (Gizmo != null && Gizmo.Dragging) { Gizmo.Drag(p, e.modifiers); return; }
+            if (resizeDrag)
+            {
+                int size = resizeStart + Mathf.RoundToInt(p.x - downPos.x);   // the option clamps it
+                if (size != ctx.Options.Int(OptionDefs.GizmoSize)) ctx.Options.Set(OptionDefs.GizmoSize, size);
+                return;
+            }
             if (ctx.Tools.Running && ToolMove(e)) return;   // Phase 6.6
             if (downButtonMask == 0) { Gizmo?.Hover(p); return; }
             if (pending && (p - downPos).magnitude >= ClickSlop)
             {
                 pending = false;
                 cameraDrag = true;
-                Camera.BeginDrag(downButtonMask, e.modifiers);
+                Camera.BeginDrag();
                 delta = p - downPos;
             }
             if (cameraDrag) Camera.Drag(downButtonMask, delta, e.modifiers);
@@ -260,6 +278,13 @@ namespace HS2Next.UI.Viewport
                 Release();
                 return;
             }
+            if (resizeDrag)
+            {
+                // no click, no context menu: the drag ends with the last button
+                downButtonMask &= ~bit;
+                if (downButtonMask == 0) { resizeDrag = false; Release(); }
+                return;
+            }
             downButtonMask &= ~bit;
             if (pending && e.button == 0) Picker.Click(this, e.position, e.modifiers);
             else if (pending && e.button == 1) ctx.Host?.ShowViewportMenu(e.position);
@@ -281,7 +306,7 @@ namespace HS2Next.UI.Viewport
         internal void ToolBegan()
         {
             if (cameraDrag) Camera.EndDrag();
-            pending = cameraDrag = false;
+            pending = cameraDrag = resizeDrag = false;
         }
 
         /// <summary>The press a tool held ended without its release: the pointer is let go.</summary>
@@ -301,15 +326,16 @@ namespace HS2Next.UI.Viewport
             capturedPointer = -1;
             if (Gizmo != null && Gizmo.Dragging) Gizmo.Cancel();
             if (cameraDrag) Camera.EndDrag();
-            pending = cameraDrag = false;
+            pending = cameraDrag = resizeDrag = false;
             downButtonMask = 0;
         }
 
-        /// <summary>Esc during a gizmo drag: cancel (revert). True when something was cancelled.</summary>
+        /// <summary>Esc during a gizmo drag or a gizmo.resize drag: cancel (revert). True when something was cancelled.</summary>
         public bool CancelDrag()
         {
             if (ctx.Tools.CancelPress()) return true;   // Phase 6.6: a tool's press
             if (Gizmo != null && Gizmo.Dragging) { Gizmo.Cancel(); downButtonMask = 0; Release(); return true; }
+            if (resizeDrag) { ctx.Options.Set(OptionDefs.GizmoSize, resizeStart); resizeDrag = false; downButtonMask = 0; Release(); return true; }
             return false;
         }
 
@@ -349,11 +375,11 @@ namespace HS2Next.UI.Viewport
             if (panel != null && capturedPointer < 0)
             {
                 var mp = (Vector2)ctx.Host.Router.Source.MousePosition;
-                var pp = RuntimePanelUtils.ScreenToPanel(panel, new Vector2(mp.x, Screen.height - mp.y));
+                var pp = ScreenToPanel(mp);
                 var picked = panel.Pick(pp);
                 PointerOver = picked != null && (picked == Element || Element.Contains(picked));
             }
-            Camera.Update(dt);
+            Camera.Update();
             if (ctx.Tools.Running) ctx.Tools.Tick();   // Phase 6.6
             UpdateInfo();
         }
@@ -528,6 +554,7 @@ namespace HS2Next.UI.Viewport
 
         public void Dispose()
         {
+            Gizmo?.Dispose();
             ctx.Tools.Close();
             EndWheelRun();
             CloseFovPopup();

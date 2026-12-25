@@ -97,6 +97,7 @@ namespace HS2Next.App.Commands
 
         static object Start(CoreContext c)
         {
+            FrameRecorder.ReleaseStale();
             if (FrameRecorder.IsBusy) throw FrameRecorder.BusyError();
             if (!c.Args.Get("fixed", true)) throw CommandKit.Unsupported("only fixed-step recording");
             var o = new RecordOptions

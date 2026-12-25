@@ -55,6 +55,7 @@ namespace HS2Next.Scenes.Runtime
         readonly HashSet<string> transformDirty = new HashSet<string>(StringComparer.Ordinal);
         readonly HashSet<string> visibilityDirty = new HashSet<string>(StringComparer.Ordinal);
         readonly HashSet<string> nameDirty = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> isolate;   // view.isolate: the isolated node ids (null = off); view only, never stored
         readonly HashSet<string> builtThisApply = new HashSet<string>(StringComparer.Ordinal);
         readonly HashSet<string> reported = new HashSet<string>(StringComparer.Ordinal);
         readonly List<CharaRealization> pendingBuilt = new List<CharaRealization>();
@@ -90,6 +91,7 @@ namespace HS2Next.Scenes.Runtime
                 Root.AddComponent<SceneRuntimeLateDriver>().Runtime = this;
             }
             if (SceneEvents.Log == null) SceneEvents.Log = m => Debug.LogWarning(m);
+            if (ExtRegistry.Log == null) ExtRegistry.Log = m => Debug.LogWarning(m);
             SceneShaderTime.Source = Clock;   // the latest runtime's clock drives the shader time (one app runtime)
             var ev = session.Events;
             ev.Changed += OnChanged;
@@ -232,7 +234,9 @@ namespace HS2Next.Scenes.Runtime
         void StepOnce(float dt)
         {
             Apply();
-            TickParts(dt);
+            QuietTick = true;
+            try { TickParts(dt); }
+            finally { QuietTick = false; }
             OverrideApp.AfterApply();   // the animation rows a tick part's slots asked for load before the step's motion
             bool manual = Settings.ManualStepping;
             StepCharacters(dt, manual);
@@ -326,6 +330,7 @@ namespace HS2Next.Scenes.Runtime
             if (GetPart<ScriptedDof>() == null) AddPart(new ScriptedDof());   // Phase 6.9: the depth of field of the dof command
             if (GetPart<WetPart>() == null) { var wp = new WetPart(); AddPart(wp, wp.Dispose); }   // Phase 6.6: stains, drops and puddles
             if (GetPart<RagdollPart>() == null) { var rg = new RagdollPart(); AddPart(rg, rg.Dispose); }   // Phase 6.7: the physics world of the bodies
+            if (GetPart<ClothPart>() == null) { var cl = new ClothPart(); AddPart(cl, cl.Dispose); }   // Phase 7.1: cloth and hair physics (nothing without a cloth block)
             if (GetPart<ConstraintPart>() == null) AddPart(new ConstraintPart());   // Phase 6.5 package E: the constraints (last: its Apply sees what every other part did)
             return this;
         }
@@ -333,11 +338,13 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>
         /// The runtime an application uses: <see cref="AddStandardParts"/> added, drivers in play mode and the player, and the
         /// HS2 card importer registered (cards added to the scene are imported at once).
+        /// <paramref name="importer"/> is the registration's handle: its owner disposes it with the runtime (AppCore.Dispose).
+        /// AppCore's start and its test host both build their runtime here.
         /// </summary>
-        public static SceneRuntime CreateDefault(SceneSession session, RuntimeServices services, Transform parent = null)
+        public static SceneRuntime CreateDefault(SceneSession session, RuntimeServices services, out IDisposable importer, Transform parent = null, bool? addDrivers = null)
         {
-            ImportSetup.Register(services);
-            return new SceneRuntime(session, services, parent).AddStandardParts();
+            importer = ImportSetup.Register(services);
+            return new SceneRuntime(session, services, parent, addDrivers).AddStandardParts();
         }
 
         public T GetPart<T>() where T : class, ISceneRuntimePart
@@ -371,6 +378,46 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>The holder transform of a realized node, or null.</summary>
         public Transform HolderOf(string id) => Find(id)?.Holder;
+
+        // ------------------------------------------------------------ view isolate
+
+        /// <summary>True while view.isolate is on.</summary>
+        public bool Isolating => isolate != null;
+
+        /// <summary>view.isolate: only the given nodes and what lies under them are drawn (the own renderers of the other
+        /// characters and items get forceRenderingOff through the node visibility writer); null or empty ends it. View
+        /// state, not stored; written at once. Only the flag is rewritten (no particle or CharacterVisible change).</summary>
+        public void SetIsolate(IEnumerable<string> keep)
+        {
+            isolate = keep == null ? null : new HashSet<string>(keep, StringComparer.Ordinal);
+            if (isolate != null && isolate.Count == 0) isolate = null;
+            foreach (var n in Model.PreOrder())
+                if (reals.TryGetValue(n.Id, out var r) && r.HasHolder && r.Node == n && (r.Kind == NodeKind.Chara || r.Kind == NodeKind.Item))
+                    VisibilityApplier.SetOwn(r.Holder, r.ShownInView(n.EffectiveVisible));
+        }
+
+        /// <summary>True when isolate is off or the node or one of its ancestors is isolated (null node: true).</summary>
+        public bool IsolateShows(TreeNode n)
+        {
+            if (isolate == null || n == null) return true;
+            for (var p = n; p != null; p = p.Parent) if (isolate.Contains(p.Id)) return true;
+            return false;
+        }
+
+        /// <summary>The own renderers that isolate keeps from drawing (visible characters and items outside the isolated
+        /// subtrees).</summary>
+        public int IsolateHiddenCount()
+        {
+            if (isolate == null) return 0;
+            int count = 0;
+            foreach (var n in Model.PreOrder())
+            {
+                if (!n.EffectiveVisible || IsolateShows(n)) continue;
+                if (!reals.TryGetValue(n.Id, out var r) || !r.HasHolder || r.Node != n || (r.Kind != NodeKind.Chara && r.Kind != NodeKind.Item)) continue;
+                foreach (var rd in VisibilityApplier.OwnRenderers(r.Holder)) if (rd && rd.forceRenderingOff) count++;
+            }
+            return count;
+        }
 
         /// <summary>Built characters of the model in pre-order.</summary>
         public IEnumerable<CharaRealization> Charas()
@@ -409,6 +456,12 @@ namespace HS2Next.Scenes.Runtime
         public void ReportOnce(FindingSeverity s, string code, string nodeId, string message)
         {
             if (reported.Add(code + "|" + nodeId)) Findings.Add(s, code, nodeId, message);
+        }
+
+        /// <summary>Reports (code, node, key) once until the realization is cleared: one finding per value.</summary>
+        public void ReportOnce(FindingSeverity s, string code, string nodeId, string key, string message)
+        {
+            if (reported.Add(code + "|" + nodeId + "|" + key)) Findings.Add(s, code, nodeId, message);
         }
 
         // ------------------------------------------------------------ events
@@ -485,7 +538,7 @@ namespace HS2Next.Scenes.Runtime
             if (!reals.TryGetValue(id, out var r) || IsInModel(r)) return;
             var e = Graveyard.TakeTop(r);
             if (e != null) { DestroyEntry(e); return; }
-            if (r.HasHolder) r.DestroyHolder();
+            DestroyHolderTree(r);
             reals.Remove(id);
         }
 
@@ -561,6 +614,7 @@ namespace HS2Next.Scenes.Runtime
                     Scale.Rebuild(Model.PreOrder(), reals);
                 }
                 RaiseCharaBuilt();
+                OverrideApp.Revived();   // channels changed or released while their node was buried show at the revive
                 if (pendingSettle.Count > 0) RequestSettles();
             }
             finally { applying = false; }
@@ -614,8 +668,10 @@ namespace HS2Next.Scenes.Runtime
         public void StepItems(float dt)
         {
             if (disposed) return;
-            foreach (var n in Model.PreOrder())
+            var pre = Model.PreOrder();
+            for (int k = 0; k < pre.Count; k++)
             {
+                var n = pre[k];
                 if (!reals.TryGetValue(n.Id, out var r) || !(r is ItemRealization it) || it.Node != n) continue;
                 if (it.State != RealizationState.Built || !(it.Motion is ItemMotion m) || it.InGraveyard) continue;
                 if (Pass != null && m.LastPass == PassStamp) continue;   // the pass stepped it in this frame
@@ -713,6 +769,12 @@ namespace HS2Next.Scenes.Runtime
         /// </summary>
         internal bool QuietTransforms;
 
+        /// <summary>
+        /// True while a scene step (<see cref="Step"/>) runs its tick parts (Timeline, obj.moveTo): the slots they write ask no
+        /// settle, since the step gives the characters time and their physics follow as when running.
+        /// </summary>
+        internal bool QuietTick;
+
         /// <summary>A node's content was built or rebuilt, or a flush re-resolved a character's parts: what names its bones looks again in this Apply.</summary>
         public event Action<NodeRealization> ContentChanged;
 
@@ -747,8 +809,9 @@ namespace HS2Next.Scenes.Runtime
             get => postStage;
             set
             {
+                if (disposed) { postStage = null; return; }
                 bool had = postStage != null;
-                postStage = disposed ? null : value;
+                postStage = value;
                 bool on = postStage != null;
                 if (on == had || !hasDrivers) return;
                 if (on) Root.AddComponent<ScenePostDriver>().Runtime = this;
@@ -844,7 +907,8 @@ namespace HS2Next.Scenes.Runtime
                 if (buried)
                 {
                     BeforeRevive(r);
-                    Graveyard.Unbury(r);
+                    Graveyard.TakeTop(r);
+                    RequeueDeferred(r);
                 }
                 var expected = AttachParentFor(n);
                 if (r.Holder.parent != expected)
@@ -856,6 +920,7 @@ namespace HS2Next.Scenes.Runtime
                 }
                 if (buried)
                 {
+                    AfterRevive(r);
                     transformDirty.Add(id);
                     visibilityDirty.Add(id);
                     LastRevived++;
@@ -875,6 +940,8 @@ namespace HS2Next.Scenes.Runtime
         /// their rest pose back first (DynamicBoneChain.ResetBeforeUpdate), because re-activating the holder re-enables the Animator,
         /// which binds the current local values of the bones it drives as its defaults; bones left at the last physics write-back
         /// would become the chain's rest pose (verified by UiOpsTest O12).
+        /// The characters' neck fix angles and eye rotations are saved here and loaded back by <see cref="AfterRevive"/>, since the
+        /// re-activation resets every motion stage (CharaMotion.OnEnable; UiOpsTest O13).
         /// </summary>
         void BeforeRevive(NodeRealization top)
         {
@@ -884,12 +951,38 @@ namespace HS2Next.Scenes.Runtime
                     c.BeforeRevive();
         }
 
+        /// <summary>A buried subtree was re-activated: its characters get the look saved by <see cref="BeforeRevive"/> back.</summary>
+        void AfterRevive(NodeRealization top)
+        {
+            if (!top.HasHolder) return;
+            foreach (var h in top.Holder.GetComponentsInChildren<SceneNodeHolder>(true))
+                if (h.NodeId != null && reals.TryGetValue(h.NodeId, out var m) && m.Holder == h.transform && m is CharaRealization c)
+                    c.AfterRevive();
+        }
+
+        /// <summary>
+        /// A buried subtree was revived: the dirty paths its members received while out of the model (a field change undone
+        /// together with the add, <c>scene.undo {n:2}</c>) are queued again, so this Apply's ApplyDirtyPaths shows the model's
+        /// values (correctness never depends on the graveyard). Every member of the revived top, as BeforeRevive walks them:
+        /// the descendants are no longer in the graveyard once the top is taken out.
+        /// </summary>
+        void RequeueDeferred(NodeRealization top)
+        {
+            if (!top.HasHolder) return;
+            foreach (var h in top.Holder.GetComponentsInChildren<SceneNodeHolder>(true))
+                if (h.NodeId != null && reals.TryGetValue(h.NodeId, out var m) && m.Holder == h.transform && m.DeferredPaths != null)
+                {
+                    foreach (var p in m.DeferredPaths) Dirty(m.NodeId, p);
+                    m.DeferredPaths = null;
+                }
+        }
+
         void DestroyRealization(NodeRealization r)
         {
             if (r.HasHolder)
             {
                 Graveyard.TakeTop(r);
-                r.DestroyHolder();
+                DestroyHolderTree(r);
             }
             if (reals.TryGetValue(r.NodeId, out var cur) && cur == r) reals.Remove(r.NodeId);
         }
@@ -897,15 +990,30 @@ namespace HS2Next.Scenes.Runtime
         void DestroyEntry(Graveyard.Entry e)
         {
             var top = e.Top;
-            if (top.HasHolder)
-                foreach (var h in top.Holder.GetComponentsInChildren<SceneNodeHolder>(true))
-                {
-                    if (h.NodeId == null || !reals.TryGetValue(h.NodeId, out var r) || r.Holder != h.transform || IsInModel(r)) continue;
-                    try { r.ReleaseContent(); } catch (Exception ex) { Debug.LogWarning("scene runtime: release failed: " + ex.Message); }
-                    if (r != top) reals.Remove(r.NodeId);
-                }
-            top.DestroyHolder();
+            DestroyHolderTree(top);
             if (reals.TryGetValue(top.NodeId, out var cur) && cur == top) reals.Remove(top.NodeId);
+        }
+
+        /// <summary>
+        /// Destroys the holder of <paramref name="r"/> together with every holder under it. Each realization whose holder lies
+        /// under it gets its own DestroyHolder first (deepest first: its ReleaseContent runs once, its holder reference is
+        /// cleared). Those out of the model leave <c>reals</c>; those still in the model keep their entry without a holder and
+        /// the next structural pass rebuilds them (Reconcile step 2). <paramref name="r"/> itself is released by its
+        /// DestroyHolder; the caller removes it from <c>reals</c>.
+        /// </summary>
+        void DestroyHolderTree(NodeRealization r)
+        {
+            if (!r.HasHolder) return;
+            var holders = r.Holder.GetComponentsInChildren<SceneNodeHolder>(true);
+            for (int i = holders.Length - 1; i >= 0; i--)   // pre-order reversed: every member before its ancestors
+            {
+                var h = holders[i];
+                if (!h || h.NodeId == null || !reals.TryGetValue(h.NodeId, out var m) || m == r || m.Holder != h.transform) continue;
+                try { m.DestroyHolder(); } catch (Exception ex) { Debug.LogWarning("scene runtime: release failed: " + ex.Message); }
+                if (IsInModel(m)) structureDirty = true;
+                else reals.Remove(m.NodeId);
+            }
+            r.DestroyHolder();
         }
 
         NodeRealization Create(TreeNode n)
@@ -1031,7 +1139,9 @@ namespace HS2Next.Scenes.Runtime
             foreach (var kv in batch)
             {
                 if (builtThisApply.Contains(kv.Key)) continue;
-                if (!reals.TryGetValue(kv.Key, out var r) || !r.HasHolder || !IsInModel(r)) continue;
+                if (!reals.TryGetValue(kv.Key, out var r) || !r.HasHolder) continue;
+                // a node out of the model (buried) keeps its paths: they are queued again when its holder is revived
+                if (!IsInModel(r)) { (r.DeferredPaths ??= new HashSet<string>(StringComparer.Ordinal)).UnionWith(kv.Value); continue; }
                 try { r.ApplyChanges(kv.Value); }
                 catch (Exception e)
                 {
@@ -1124,6 +1234,7 @@ namespace HS2Next.Scenes.Runtime
                 catch (Exception e) { Debug.LogWarning("scene runtime: disposing part " + p.GetType().Name + " threw: " + e); }
             }
             partDisposers.Clear();
+            postStage = null;   // its driver component goes with the root
             if (Root) Object.DestroyImmediate(Root);
         }
     }

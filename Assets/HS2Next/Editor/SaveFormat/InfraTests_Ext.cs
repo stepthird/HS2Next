@@ -16,8 +16,10 @@ namespace HS2Next.Save.Tests
         public static void Run(TestRunner t)
         {
             T6(t);
+            T6NamespaceCase(t);
             T5Ext(t);
             T13(t);
+            TMixedNodeVersions(t);
         }
 
         static ExtRegistry Writers(List<string> log, out FakeHandler a, out FakeHandler b)
@@ -140,6 +142,15 @@ namespace HS2Next.Save.Tests
             view.Register(new FakeHandler("com.example.plugin.sub", log));
             t.Throws<ArgumentException>(() => view.Register(new FakeHandler("com.other", log)), "T6: a plugin may register only its own GUID and <guid>.*");
             t.Check(r.Unregister("stp3.x") && r.Get("stp3.x") == null, "T6: unregister");
+            // the namespace read at registration is used for listing, dispatch and removal, whatever the getter returns later
+            var rc = new ExtRegistry();
+            var fh = new FakeHandler("stp3.ren", new List<string>()) { OnWrite = ctx => ctx.SetJson("1") };
+            rc.ForOwner("stp3.ren").Register(fh);
+            fh.Namespace = "stp3.other";
+            t.Equal("stp3.ren", string.Join(",", rc.NamespacesOf("stp3.ren")), "T6: NamespacesOf lists the namespace as registered");
+            var rcj = Encoding.UTF8.GetString(ContainerReader.Read(SmallChara().ToBytes(Opts(rc))).Get("chara.json").Data);
+            t.Check(rcj.Contains("\"stp3.ren\"") && !rcj.Contains("stp3.other"), "T6: the block is written under the namespace as registered");
+            t.Equal(1, rc.UnregisterOwner("stp3.ren"), "T6: UnregisterOwner removes the handler under the namespace as registered");
 
             // Api validation in write contexts
             var reg4 = new ExtRegistry();
@@ -147,11 +158,63 @@ namespace HS2Next.Save.Tests
             var badPath = new FakeHandler("stp3.badpath", log) { OnWrite = ctx => ctx.AddFile("../x", new byte[1]) };
             reg4.Register(bad4);
             reg4.Register(badPath);
-            var s4 = new SaveResult();
             var b4 = SmallChara().ToBytes(Opts(reg4));
             var cj = Encoding.UTF8.GetString(ContainerReader.Read(b4).Get("chara.json").Data);
             t.Check(!cj.Contains("stp3.bad") && reg4.FaultCount("stp3.bad") == 2 && reg4.FaultCount("stp3.badpath") >= 1,
                 "T6: invalid SetJson text and unsafe AddFile paths throw ArgumentException inside Write (isolated)");
+        }
+
+        static void T6NamespaceCase(TestRunner t)
+        {
+            // A stored namespace spelled in another case than the registered handler's is an unknown block: never offered to
+            // Read or Write, written back unchanged, and the handler's spelling is never added beside it.
+            var wlog = new List<string>();
+            var wreg = new ExtRegistry();
+            wreg.Register(new FakeHandler("Stp3.Lab", wlog) { Scopes = ExtScope.Chara, OnWrite = ctx => ctx.AddFile("data/x.bin", new byte[] { 1, 2, 3 }) });
+            var filesBytes = SmallChara().ToBytes(Opts(wreg));
+            var ireg = new ExtRegistry();
+            ireg.Register(new FakeHandler("Stp3.Lab", wlog) { Scopes = ExtScope.Chara, OnWrite = ctx => ctx.SetJson("{\"v\": 1}") });
+            var inlineBytes = SmallChara().ToBytes(Opts(ireg));
+
+            var log = new List<string>();
+            var reg = new ExtRegistry();
+            reg.Register(new FakeHandler("stp3.lab", log)
+            {
+                Scopes = ExtScope.Chara,
+                OnWrite = ctx => { ctx.AddFile("data/x.bin", new byte[] { 9 }); ctx.SetJson("{\"v\": 2}"); },
+            });
+
+            // files only
+            var lf = CharaContainer.Load(filesBytes, LOpts(reg));
+            t.Check(lf.Ok && !log.Any(x => x.StartsWith("R stp3.lab", StringComparison.Ordinal)) && lf.Findings.Has("ext.unknown"),
+                "T6: a files-only block spelled in another case is not read (ext.unknown) (" + lf + ")");
+            if (lf.Ok)
+            {
+                log.Clear();
+                string pf = System.IO.Path.Combine(t.TempDir, "t6case_files.hs2nchara");
+                var sf = lf.Value.Save(pf, Opts(reg));
+                var rawf = ContainerReader.Read(System.IO.File.ReadAllBytes(pf));
+                var mjf = JObject.Parse(Encoding.UTF8.GetString(rawf.Get("manifest.json").Data));
+                var nsf = ((JArray)mjf["ext"]).Select(e => (string)e["ns"]).Where(n => string.Equals(n, "stp3.lab", StringComparison.OrdinalIgnoreCase)).ToList();
+                t.Check(sf.Ok && !log.Contains("W stp3.lab Chara -") && rawf.Contains("ext/Stp3.Lab/data/x.bin") && rawf.Get("ext/Stp3.Lab/data/x.bin").Data.SequenceEqual(new byte[] { 1, 2, 3 }) &&
+                        !rawf.Entries.Any(e => e.Name.StartsWith("ext/stp3.lab/", StringComparison.Ordinal)) && nsf.Count == 1 && nsf[0] == "Stp3.Lab",
+                    "T6: on save the block is not offered to Write and is kept once under its stored spelling (" + sf + "; " + string.Join(" | ", log) + ")");
+            }
+
+            // inline value
+            log.Clear();
+            var li = CharaContainer.Load(inlineBytes, LOpts(reg));
+            t.Check(li.Ok && !log.Any(x => x.StartsWith("R stp3.lab", StringComparison.Ordinal)) && li.Findings.Has("ext.unknown"),
+                "T6: an inline block spelled in another case is not read (ext.unknown) (" + li + ")");
+            if (li.Ok)
+            {
+                log.Clear();
+                string pi = System.IO.Path.Combine(t.TempDir, "t6case_inline.hs2nchara");
+                var si = li.Value.Save(pi, Opts(reg));
+                var cj = Encoding.UTF8.GetString(ContainerReader.Read(System.IO.File.ReadAllBytes(pi)).Get("chara.json").Data);
+                t.Check(si.Ok && !si.Findings.Has("ext.applyFailed") && !log.Contains("W stp3.lab Chara -") && cj.Contains("\"Stp3.Lab\": {") && cj.Contains("\"v\": 1") && !cj.Contains("\"stp3.lab\""),
+                    "T6: on save the inline block is kept under its stored spelling, no ext.applyFailed (" + si + ")");
+            }
         }
 
         static void T5Ext(TestRunner t)
@@ -226,6 +289,46 @@ namespace HS2Next.Save.Tests
             t.Check(lo.Ok && lo.Findings.Has("scene.orphanSubtree") && lo.Findings.Has("container.orphan"), "T5: orphan subtree and node ext reported (" + lo + ")");
             var oraw = ContainerReader.Read(lo.Value.ToBytes(Opts(none)));
             t.Check(!oraw.Entries.Any(e => e.Name.Contains(Id(9999)) || e.Name.Contains(Id(8888))) && oraw.Contains("nodes/readme.txt"), "T5: orphans dropped at save, foreign nodes/readme.txt kept");
+
+            // an upper-case node id: its subtree, node ext folder, ext entry roots and manifest.charas key spelled in upper case too
+            string lowId = Id(0xabc42), up = lowId.ToUpperInvariant();
+            string lowRoot = "charas/" + lowId + "/", upRoot = "charas/" + up + "/";
+            var upScene = new SceneContainer { Title = "upper" };
+            upScene.Scene.Nodes.Add(new SceneNode(lowId, new CharaNodeState()));
+            upScene.PlaceCharacter(lowId, l);
+            var upper = Repack(upScene.ToBytes(Opts(none)), m =>
+            {
+                foreach (var k in m.Keys.Where(k => k.StartsWith(lowRoot, StringComparison.Ordinal)).ToList())
+                {
+                    m[upRoot + k.Substring(lowRoot.Length)] = m[k];
+                    m.Remove(k);
+                }
+                m["nodes/" + up + "/ext/org.node/n.bin"] = new byte[] { 5 };
+                EditJson(m, "scene.json", j => { foreach (var n in (JArray)j["nodes"]) if ((string)n["id"] == lowId) n["id"] = up; });
+                EditJson(m, "manifest.json", j =>
+                {
+                    var charas = (JObject)j["charas"];
+                    var mc = (JObject)charas[lowId];
+                    charas.Remove(lowId);
+                    mc["futureFlag"] = "c";
+                    charas[up] = mc;
+                    foreach (var e in (JArray)j["ext"]) e["root"] = ((string)e["root"]).Replace(lowId, up);
+                    ((JArray)j["ext"]).Add(JObject.Parse("{\"ns\":\"org.node\",\"scope\":\"node\",\"root\":\"\",\"version\":1,\"required\":false}"));
+                });
+            }, "scene.json");
+            var lu = SceneContainer.Load(upper, LOpts(none));
+            t.Check(lu.Ok && !lu.Findings.Has("scene.charaMissing") && !lu.Findings.Has("scene.orphanSubtree") && !lu.Findings.Has("container.orphan") &&
+                    lu.Value.Charas.ContainsKey(lowId) && lu.Value.NodeExt.TryGetValue(lowId, out var une) && une.Get("org.node") != null,
+                "T5: an upper-case node id finds its subtree, node ext folder and manifest.charas entry ignoring case (" + lu + ")");
+            if (lu.Ok)
+            {
+                var uraw = ContainerReader.Read(lu.Value.ToBytes(Opts(none)));
+                var umj = JObject.Parse(Encoding.UTF8.GetString(uraw.Get("manifest.json").Data));
+                t.Check(uraw.Contains(lowRoot + "chara.json") && uraw.Contains(lowRoot + "ext/org.future/a/b.bin") && uraw.Contains("nodes/" + lowId + "/ext/org.node/n.bin") &&
+                        !uraw.Entries.Any(e => e.Name.Contains(up)) && (string)umj["charas"]?[lowId]?["futureFlag"] == "c" &&
+                        umj["ext"].Any(e => (string)e["root"] == lowRoot && (string)e["futureFlag"] == "x") && !umj.ToString().Contains(up),
+                    "T5: an upper-case node id is saved in lower case (entry names, ext entry roots with their unknown members, manifest.charas key with its unknown member)");
+            }
         }
 
         static void T13(TestRunner t)
@@ -256,11 +359,31 @@ namespace HS2Next.Save.Tests
                     mj["ext"].Any(e => (string)e["ns"] == "hs2.kkex" && (string)e["scope"] == "coord" && (string)e["root"] == "coord/"), "T13: manifest entries for hs2.kkex");
             var l = CharaContainer.Load(bytes, LOpts()).Unwrap();
             t.Check(l.Subtree.CharaExt.Kkex.Entries.Count == 5 && l.ToBytes(Opts()).SequenceEqual(bytes), "T13: index round trip byte-identical");
+            // an unknown member of the hs2.kkex manifest entry survives a load and save; version and required stay 1 / false
+            var withUnknown = Repack(bytes, m => EditJson(m, "manifest.json", j => ((JObject)j["ext"].First(e => (string)e["ns"] == "hs2.kkex" && (string)e["scope"] == "chara"))["futureFlag"] = "x"));
+            var lku = CharaContainer.Load(withUnknown, LOpts());
+            var kuBytes = lku.Ok ? lku.Value.ToBytes(Opts()) : null;
+            var kuEntry = kuBytes == null ? null : JObject.Parse(Encoding.UTF8.GetString(ContainerReader.Read(kuBytes).Get("manifest.json").Data))["ext"]
+                .FirstOrDefault(e => (string)e["ns"] == "hs2.kkex" && (string)e["scope"] == "chara");
+            t.Check(kuEntry != null && (string)kuEntry["futureFlag"] == "x" && (int)kuEntry["version"] == 1 && !(bool)kuEntry["required"] && kuBytes.SequenceEqual(withUnknown),
+                "T13: an unknown member of the hs2.kkex manifest entry is written back, version 1 and required false, byte-identical (" + lku + ")");
             // the SHA-256 of every file is verified at load: a wrong but well-formed hash is reported and corrected on save
             var badHash = Repack(bytes, m => EditJson(m, "ext/hs2.kkex/index.json", j => j["entries"][0]["sha256"] = new string('0', 64)));
             var lh = CharaContainer.Load(badHash, LOpts());
             t.Check(lh.Ok && lh.Findings.CountOf("kkex.indexMismatch") == 1, "T13: a wrong SHA-256 in index.json is reported at load (" + lh + ")");
             t.Check(lh.Ok && lh.Value.ToBytes(Opts()).SequenceEqual(bytes), "T13: the index is corrected on save");
+            // a store without index.json is written back without one (the coordinate scope keeps its index)
+            var noIdx = Repack(bytes, m => m.Remove("ext/hs2.kkex/index.json"));
+            var lni = CharaContainer.Load(noIdx, LOpts());
+            t.Check(lni.Ok && lni.Findings.CountOf("kkex.noIndex") == 1, "T13: a store without index.json is reported at load (" + lni + ")");
+            if (lni.Ok)
+            {
+                var resaved = lni.Value.ToBytes(Opts());
+                var rr = ContainerReader.Read(resaved);
+                t.Check(!rr.Contains("ext/hs2.kkex/index.json") && rr.Contains("ext/hs2.kkex/eyecontrol.msgpack"), "T13: a store without index.json is written back without one");
+                var l2 = CharaContainer.Load(resaved, LOpts());
+                t.Check(l2.Ok && l2.Findings.CountOf("kkex.noIndex") == 1 && l2.Findings.CountOf("kkex.unindexedFile") == 0, "T13: the reload reports kkex.noIndex again, no unindexed file (" + l2 + ")");
+            }
             var o = Opts();
             o.StripImportSources = true;
             var stripped = ContainerReader.Read(l.ToBytes(o));
@@ -276,6 +399,37 @@ namespace HS2Next.Save.Tests
             only.Subtree.CharaExt.Kkex.Add("KSOX", "kkex", null, 2, "chara", "source", null, new byte[] { 1 });
             var ob = ContainerReader.Read(only.ToBytes(o));
             t.Check(!ob.Entries.Any(e => e.Name.Contains("hs2.kkex")) && !Encoding.UTF8.GetString(ob.Get("manifest.json").Data).Contains("hs2.kkex"), "T13: namespace removed when nothing is left");
+            // a file name longer than MaxFileLength (965) is refused: nothing is stored
+            var lk = new KkexStore { Source = "hs2.chara", BlockVersion = "3" };
+            t.Check(lk.Add(new string('a', 957), "kkex", null, null, "chara", "opaque", "noDecoder", new byte[] { 1 }) != null, "T13: Add keeps a file name of exactly MaxFileLength");
+            t.Check(lk.Add(new string('a', 958), "kkex", null, null, "chara", "opaque", "noDecoder", new byte[] { 1 }) == null, "T13: Add refuses a file name one over MaxFileLength");
+            t.Check(lk.Add(new string('ü', 161), "kkex", null, null, "chara", "opaque", "noDecoder", new byte[] { 1 }) == null, "T13: Add refuses a non-ASCII id whose escaped name is too long");
+            t.Check(lk.Add("x", "object", new string('o', 1000), null, "chara", "opaque", "noDecoder", new byte[] { 1 }) == null, "T13: Add refuses a too long object name");
+            t.Check(lk.Entries.Count == 1 && lk.Files.Count == 1, "T13: Add refuses a file name over KkexStore.MaxFileLength and stores nothing");
+        }
+
+        static void TMixedNodeVersions(TestRunner t)
+        {
+            // Node blocks of one namespace with different versions (no handler: both stay unknown and are written back): the
+            // single node-scope manifest entry records the highest version, and the save reports it once.
+            var scene = SmallScene(2, 2);
+            string id0 = scene.Scene.Nodes[0].Id, id1 = scene.Scene.Nodes[1].Id;
+            scene.NodeExt[id0] = new ExtScopeData(ExtScope.Node);
+            var b0 = scene.NodeExt[id0].GetOrAdd("org.mix");
+            b0.Version = 1;
+            b0.Files["a.bin"] = new byte[] { 1 };
+            scene.NodeExt[id1] = new ExtScopeData(ExtScope.Node);
+            var b1 = scene.NodeExt[id1].GetOrAdd("org.mix");
+            b1.Version = 2;
+            b1.Files["a.bin"] = new byte[] { 2 };
+            string p = System.IO.Path.Combine(t.TempDir, "mixed.hs2nscene");
+            var r = scene.Save(p, Opts(new ExtRegistry()));
+            t.Check(r.Ok, "T6: a scene with mixed node ext versions saves (" + r + ")");
+            if (!r.Ok) return;
+            var mj = JObject.Parse(Encoding.UTF8.GetString(ContainerReader.Read(System.IO.File.ReadAllBytes(p)).Get("manifest.json").Data));
+            var entry = mj["ext"].FirstOrDefault(e => (string)e["ns"] == "org.mix" && (string)e["scope"] == "node" && (string)e["root"] == "");
+            t.Check(entry != null && (int)entry["version"] == 2 && r.Findings.CountOf("ext.mixedVersions") == 1,
+                "T6: the node-scope manifest entry records the highest version of the node blocks, reported once (ext.mixedVersions): " + entry);
         }
     }
 }

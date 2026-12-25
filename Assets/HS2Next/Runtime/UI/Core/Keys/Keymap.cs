@@ -38,9 +38,6 @@ namespace HS2Next.UI.Core
 
         public Keymap(string name = null) { Name = name; }
 
-        /// <summary>Action ids with at least one chord, ordinal order.</summary>
-        public IEnumerable<string> BoundActions => bindings.Where(kv => kv.Value.Count > 0).Select(kv => kv.Key).OrderBy(k => k, StringComparer.Ordinal);
-
         static readonly IReadOnlyList<Chord> None = new Chord[0];
 
         public IReadOnlyList<Chord> ChordsOf(string actionId) => actionId != null && bindings.TryGetValue(actionId, out var l) ? l : None;
@@ -143,7 +140,7 @@ namespace HS2Next.UI.Core
         }
 
         /// <summary>Problems of the map itself: unknown action ids, modifier-only chords on non-Modifier actions, wheel chords on
-        /// Held actions that need a key held, two-stroke chords on Held / Modifier actions.</summary>
+        /// Modifier actions, two-stroke chords on Held / Modifier actions.</summary>
         public List<string> Validate()
         {
             var p = new List<string>();
@@ -233,6 +230,14 @@ namespace HS2Next.UI.Core
             var o = new JObject { ["version"] = Keymap.Version, ["preset"] = Preset, ["bindings"] = b };
             foreach (var p in extra.Properties()) o[p.Name] = p.Value.DeepClone();
             return o.ToString(Formatting.Indented);
+        }
+
+        /// <summary>Copies the unknown members of another overrides object that this one lacks (kept for the round trip).</summary>
+        internal void KeepUnknownOf(KeymapOverrides from)
+        {
+            if (from == null || ReferenceEquals(from, this)) return;
+            foreach (var p in from.extra.Properties())
+                if (extra[p.Name] == null) extra[p.Name] = p.Value.DeepClone();
         }
     }
 }

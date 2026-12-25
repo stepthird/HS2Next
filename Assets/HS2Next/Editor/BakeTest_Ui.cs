@@ -9,7 +9,8 @@
 //   BY4   the panels appear when asked for (lazy, region bottom, the View menu, «Reset layout»); the State tab's section and the item inspector's section; a closed panel and a
 //         closed section read nothing
 //   BY4p  the panel «Chara to Item»: «Use selected», the presets and parts, «Bake» in one entry «Bake to item» with its progress line, the name used once
-//   BY4c  the panel «Cutter»: the target, «Add plane», the mode, the section colour, «Cut» stepped one mesh per frame in one entry «Cut», «Apply to piece» in one entry «Edit cut»,
+//   BY4c  the panel «Cutter»: the target, «Add plane», the mode, the section colour, «Cut» stepped one mesh per frame in one entry «Cut» (a layout rebuild while
+//         it steps keeps it), «Apply to piece» in one entry «Edit cut»,
 //         the inspector's «Edit cut» and «Re-cut from source»
 //   BY5   the store's list: rows, "damaged", rename in place (Enter confirms, Esc cancels; the items with the old name in one entry), delete asked twice, «Show deleted», «Restore»,
 //         the purge dialog lists what it removes, «Import old bakes…» from the test's folder of synthetic old bakes; with a list that defines 731406 (the app's group absent)
@@ -167,6 +168,13 @@ public static partial class BakeTest
             catch (Exception e)
             {
                 Check("the group ran without an exception", false, e.GetType().Name + ": " + e.Message + " " + e.StackTrace);
+                // dispose what is left, innermost first, so the suspended coroutines run their finally blocks
+                while (stack.Count > 0)
+                {
+                    var en = stack.Pop();
+                    try { (en as IDisposable)?.Dispose(); }
+                    catch (Exception de) { UnityEngine.Debug.LogWarning("USafe dispose: " + de.Message); }
+                }
                 yield break;
             }
             if (cur is IEnumerator inner) stack.Push(inner);
@@ -416,16 +424,16 @@ public static partial class BakeTest
         }
         Check("the " + SpecStrings.Count + " keys spec 15.4 and the packages give hold their texts", wrong == 0, wrong + " differ");
         var marks = new Regex(@"\{\d\}");
-        int placeholders = 0;
+        int placeholders = 0, mismatched = 0;
         foreach (var k in keys)
         {
             var en = marks.Matches(tb.Cell(k, "en") ?? "").Cast<Match>().Select(m => m.Value).OrderBy(x => x).ToList();
             bool same = en.SequenceEqual(marks.Matches(tb.Cell(k, "ja") ?? "").Cast<Match>().Select(m => m.Value).OrderBy(x => x)) &&
                         en.SequenceEqual(marks.Matches(tb.Cell(k, "zh-Hans") ?? "").Cast<Match>().Select(m => m.Value).OrderBy(x => x));
-            if (!same) Check(k + ": the same placeholders in every language", false);
+            if (!same) { mismatched++; Check(k + ": the same placeholders in every language", false); }
             if (en.Count > 0) placeholders++;
         }
-        Check("the same placeholders in every language", true, placeholders + " keys with placeholders");
+        Check("the same placeholders in every language", mismatched == 0, placeholders + " keys with placeholders, " + mismatched + " differ");
         var unmarked = rows.Where(r => r.Length < 5 || r[4] != "zh?").Select(r => r[0]).ToList();
         Check("every zh-Hans cell awaits its review (zh?), as the neighbouring blocks", unmarked.Count == 0, string.Join(", ", unmarked.Take(10)));
         var history = new Dictionary<string, string>
@@ -771,9 +779,30 @@ public static partial class BakeTest
         var drop = (DropdownField)UQ("cut-marker");
         Check("the scene's markers in the drop-down, the chosen one shown", drop.choices.Contains(marker) && drop.value == marker, string.Join(",", drop.choices));
         u = UUndos;
-        int stepFrames0 = Time.frameCount;
-        yield return UClick("cut-make");
+        // no frame waited after the click: the cut of a one-mesh item steps and commits within a few frames, so the wait for its
+        // first step starts at once
+        yield return UClickNow("cut-make");
+        // a layout rebuild while the cut steps (the panel's region collapsed and opened again): the cut goes on
+        var ok2 = new bool[1];
+        yield return UWait(() => p.Stepped >= 1 || !p.Cutting, 30, ok2);
+        bool rebuilt = false, cuttingAfter = false;
+        int steppedAt = p.Stepped, detached = 0;
+        // after its first step and before its commit (the commit ends the cut in the same tick as its last step)
+        if (p.Cutting && p.Stepped >= 1)
+        {
+            EventCallback<DetachFromPanelEvent> onDetach = _ => detached++;
+            p.RegisterCallback(onDetach);
+            var reg = ui.Shell.Regions[ui.Shell.RegionOf(CutUiModule.PanelId)];
+            bool was = reg.Collapsed;
+            ui.Shell.SetCollapsed(reg, !was, false);
+            ui.Shell.SetCollapsed(reg, was, false);
+            p.UnregisterCallback(onDetach);
+            cuttingAfter = p.Cutting;
+            rebuilt = detached > 0 && p.panel != null;
+        }
         yield return UWait(() => !p.Cutting && UUndos > u, 120, ok);
+        Check("a layout rebuild during the cut keeps it: the cut commits its entry", rebuilt && cuttingAfter && ok[0] && UUndos == u + 1 && UTop == OpLabels.CutMake,
+            "rebuilt while cutting " + rebuilt + " (detached " + detached + ", stepped " + steppedAt + " at the rebuild, cutting after it " + cuttingAfter + "), stepped " + p.Stepped);
         yield return PFrames(3);
         var pieces = ui.Model.PreOrder().Where(x => x.State is ItemNodeState s && s.Cut != null).ToList();
         Check("«Cut»: one entry «Cut», one piece (front), the target hidden", ok[0] && UUndos == u + 1 && UTop == OpLabels.CutMake && pieces.Count == 1 && ui.Model.Find(src)?.Doc.Visible == false,
@@ -818,7 +847,6 @@ public static partial class BakeTest
         Check("«Edit cut»: the Cutter on the piece, a marker at its last step selected, one entry «Add item»", p != null && CutUiModule.PanelShown(ui) && p.Target == piece && ui.Ops.CutMarkerNodes().Count == markers + 1 &&
             p.Marker == ui.Selection.Primary && UUndos == u + 1 && UTop == OpLabels.AddItem, p?.Target + " " + p?.Marker + " " + (UUndos - u));
         Check("«Edit cut» takes the piece's values: its colour", p != null && Mathf.Approximately(p.RequestNow().Section.Color.X, 0.45f) && p.RequestNow().Mode == "front", p?.RequestNow().Mode);
-        var stepAt = ui.Ops.CutStatus(piece).Value as CutStatusInfo;
         var m = URt.HolderOf(p.Marker);
         Info("the marker of «Edit cut» stands at " + (m ? m.position.ToString("F4") : "?"));
         ui.Ops.Select(new[] { piece });
@@ -850,8 +878,8 @@ public static partial class BakeTest
         foreach (var (nm, c) in new[] { ("by5 one", new Color32(200, 30, 30, 255)), ("by5 two", new Color32(30, 200, 30, 255)), ("by5 three", new Color32(30, 30, 200, 255)), ("by5 damaged", new Color32(90, 90, 90, 255)) })
         {
             var job = SyntheticJob(nm, c);
-            nos.Add(store.Add(job.Row(nm), job.AllBlobs()).Number);
-            job.Dispose();
+            try { nos.Add(store.Add(job.Row(nm), job.AllBlobs()).Number); }
+            finally { job.Dispose(); }
         }
         var damagedRow = store.Find(nos[3]);
         string lost = damagedRow.Data.FirstOrDefault(sha => !store.AllRows().Any(x => x.Number != nos[3] && x.Blobs().Contains(sha)));

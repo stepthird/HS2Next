@@ -60,8 +60,6 @@ namespace HS2Next.Scenes.Bake
         public byte[] MainBlob;
         public string MainSha;
         public readonly Dictionary<string, byte[]> Blobs = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        /// <summary>The mesh blobs' data in the main's order (the Cutter reads them).</summary>
-        public readonly List<BakeMeshData> MeshData = new List<BakeMeshData>();
 
         readonly List<Task<(string sha, byte[] blob)>> textureTasks = new List<Task<(string, byte[])>>();
         // the encoders not yet taken out of the texels in flight, oldest first
@@ -165,7 +163,9 @@ namespace HS2Next.Scenes.Bake
         public static BakeJob OfChara(CharaRealization c, BakeOptions o)
         {
             var j = new BakeJob { shareIn = BakeCache.Of(c?.Runtime, true) };
-            j.Capture = BakeCapture.Chara(c, o, j);
+            // a capture that throws still frees the textures it built
+            try { j.Capture = BakeCapture.Chara(c, o, j); }
+            catch { j.Dispose(); throw; }
             return j;
         }
 
@@ -173,7 +173,8 @@ namespace HS2Next.Scenes.Bake
         public static BakeJob OfItem(ItemRealization it)
         {
             var j = new BakeJob { shareIn = BakeCache.Of(it?.Runtime, true) };
-            j.Capture = BakeCapture.Item(it, j);
+            try { j.Capture = BakeCapture.Item(it, j); }
+            catch { j.Dispose(); throw; }
             return j;
         }
 
@@ -184,8 +185,12 @@ namespace HS2Next.Scenes.Bake
         public static BakeJob OfData(BakeData b, IReadOnlyList<TexData> textures)
         {
             var j = new BakeJob { Capture = new BakeCaptureResult { Bake = b } };
-            for (int i = 0; i < b.Textures.Count && textures != null && i < textures.Count; i++)
-                if (textures[i] != null) j.Texture(b, i, textures[i]);
+            try
+            {
+                for (int i = 0; i < b.Textures.Count && textures != null && i < textures.Count; i++)
+                    if (textures[i] != null) j.Texture(b, i, textures[i]);
+            }
+            catch { j.Dispose(); throw; }
             return j;
         }
 
@@ -193,7 +198,8 @@ namespace HS2Next.Scenes.Bake
         public static BakeJob OfProp(Transform root, IReadOnlyList<string> fk, string kind)
         {
             var j = new BakeJob();
-            j.Capture = BakeCapture.Prop(root, fk, kind, j);
+            try { j.Capture = BakeCapture.Prop(root, fk, kind, j); }
+            catch { j.Dispose(); throw; }
             return j;
         }
 
@@ -206,14 +212,12 @@ namespace HS2Next.Scenes.Bake
         {
             var sw = Stopwatch.StartNew();
             var b = Capture.Bake;
-            MeshData.Clear();
             var meshTasks = new List<Task<(string, byte[])>>();
             foreach (var m in b.Meshes)
             {
                 // a mesh given by its blob alone (a piece's untouched mesh) keeps that blob
-                if (m.Data == null) { MeshData.Add(null); meshTasks.Add(null); continue; }
+                if (m.Data == null) { meshTasks.Add(null); continue; }
                 var d = BakeBlobs.ToMesh(m.Data);
-                MeshData.Add(d);
                 meshTasks.Add(Task.Run(() => Encode(BakeBlobKind.Mesh, d.BodyLength(), d.WriteBody)));
             }
             for (int i = 0; i < meshTasks.Count; i++)
@@ -236,6 +240,9 @@ namespace HS2Next.Scenes.Bake
             inFlight.Clear();
             inFlightBytes = 0;
             Main = BakeBlobs.ToMain(b);
+            // the writer refuses a main its own reader would refuse
+            string problem = Main.Problem();
+            if (problem != null) throw new BakeFormatException("the bake would not read back: " + problem);
             MainBlob = Main.ToBlob();
             MainSha = BakeBlob.Sha256(MainBlob);
             Add("finish", sw.Elapsed.TotalMilliseconds);
@@ -322,7 +329,7 @@ namespace HS2Next.Scenes.Bake
         }
 
         /// <summary>Destroys what the job made and nobody took (its textures when no prototype owns them, an unrecorded prototype) and releases
-        /// the shared textures it holds.</summary>
+        /// the shared textures it holds; the capture's meshes as data are dropped.</summary>
         public void Dispose()
         {
             foreach (var t in textureTasks) try { t?.Wait(); } catch (Exception) { }
@@ -337,6 +344,9 @@ namespace HS2Next.Scenes.Bake
             sharedIndex.Clear();
             Textures.Clear();
             TextureData.Clear();
+            // the meshes as data are dropped once built (a prototype loaded from blobs never holds them)
+            var bk = Capture?.Bake;
+            if (bk != null) foreach (var m in bk.Meshes) m.Data = null;
         }
     }
 
@@ -399,15 +409,24 @@ namespace HS2Next.Scenes.Bake
                     Bounds = new[] { r.Bounds.center.x, r.Bounds.center.y, r.Bounds.center.z, r.Bounds.size.x, r.Bounds.size.y, r.Bounds.size.z },
                     Shadow = r.Shadow, Receive = r.Receive, LightProbe = r.LightProbe, ReflProbe = r.ReflProbe, Anchor = r.Anchor,
                     UpdateOffscreen = r.UpdateOffscreen, Quality = r.Quality, Part = r.Part ?? "", Member = r.Member, Inside = r.Inside ?? BakeData.InsideNone,
+                    Look = r.Look == null ? null : new BakeMainLook { Values = (float[])r.Look.Values.Clone(), Holes = r.Look.Holes.ConvertAll(h => new[] { h.x, h.y, h.z, h.w }) },
                 });
             return m;
+        }
+
+        static BakeData.LookData LookOf(BakeMainLook l)
+        {
+            if (l == null) return null;
+            var d = new BakeData.LookData { Values = (float[])l.Values.Clone() };
+            foreach (var h in l.Holes) if (h != null && h.Length >= 4) d.Holes.Add(new Vector4(h[0], h[1], h[2], h[3]));
+            return d;
         }
 
         public static BakeData FromMain(BakeMain m)
         {
             var b = new BakeData
             {
-                Id = m.Id, Kind = m.Kind, Created = m.Created, Origin = m.Origin, Unknown = m,
+                Id = m.Id, Kind = m.Kind, Created = m.Created, Origin = m.Origin,
                 Source = new BakeData.SourceInfo { Kind = m.Source?.Kind, Name = m.Source?.Name ?? "", Sex = m.Source?.Sex ?? -1, Ref = m.Source?.Ref, Group = m.Source?.Group ?? 0, Category = m.Source?.Category ?? 0 },
                 Parts = m.Parts == null ? null : new List<string>(m.Parts),
                 Correction = m.Correction == null ? null : (bool[])m.Correction.Clone(),
@@ -453,6 +472,7 @@ namespace HS2Next.Scenes.Bake
                     Bounds = new Bounds(new Vector3(bb[0], bb[1], bb[2]), new Vector3(bb[3], bb[4], bb[5])),
                     Shadow = r.Shadow, Receive = r.Receive, LightProbe = r.LightProbe, ReflProbe = r.ReflProbe, Anchor = r.Anchor,
                     UpdateOffscreen = r.UpdateOffscreen, Quality = r.Quality, Part = r.Part, Member = r.Member, Inside = r.Inside,
+                    Look = LookOf(r.Look),
                 });
             }
             return b;
@@ -573,9 +593,6 @@ namespace HS2Next.Scenes.Bake
 
         // ------------------------------------------------------------ textures
 
-        public static BakeTextureData ToTexture(TexData t) =>
-            new BakeTextureData { Width = t.W, Height = t.H, Format = t.Format.ToString(), SourceFormat = t.SourceFormat ?? "", Levels = new List<byte[]>(t.Levels) };
-
         /// <summary>Null when the stored format is not one this build knows.</summary>
         public static TexData FromTexture(BakeTextureData d)
         {
@@ -598,11 +615,6 @@ namespace HS2Next.Scenes.Bake
             HS2Next.Scenes.Cut.CutMarkers.Install();
         }
 
-
-        /// <summary>Prototypes built from blobs in this process (every runtime), and of them the pieces made again from their cut (tests).</summary>
-        public static int Loads => loads;
-        public static int Recomputed => recomputed;
-        static int loads, recomputed;
 
         /// <summary>
         /// A piece's result made again from its cut (set by the Cutter): called when the blobs of a node with a cut block do not gather. A set: the
@@ -670,8 +682,6 @@ namespace HS2Next.Scenes.Bake
                 // a piece whose result is missing: made again from its source and steps
                 findings = new FindingList();
                 set = again(cut, bake, res, store, findings, nodeId);
-                cache.Recomputed++;
-                recomputed++;
             }
             double recomputedAt = sw.Elapsed.TotalMilliseconds;
             foreach (var f in findings) rt.ReportOnce(f.Severity, f.Code, nodeId, f.Message);
@@ -682,24 +692,18 @@ namespace HS2Next.Scenes.Bake
             p.Ms["load.gather"] = gathered - started;
             p.Ms["load.recompute"] = recomputedAt - gathered;
             cache.Loads++;
-            loads++;
             return p;
         }
 
         /// <summary>Builds a prototype from a gathered blob set; a texture the runtime's table already holds (by blob and sampler state) is taken
         /// from it, neither read nor built again. The blobs are inflated on workers (<see cref="BakeInflate"/>) and taken on the main thread in the
-        /// order of the main, the textures uploaded there in that order.</summary>
-        public static BakePrototype Build(BakeCache cache, BakeBlobSet set, string nodeId, SceneRuntime rt) => Build(cache, set, nodeId, rt, null);
-
+        /// order of the main, the textures uploaded there in that order. <paramref name="inflate"/> is the one <see cref="Load"/> started
+        /// (ignored on the old path).</summary>
         static BakePrototype Build(BakeCache cache, BakeBlobSet set, string nodeId, SceneRuntime rt, BakeInflate inflate)
         {
             var b = BakeBlobs.FromMain(set.Main);
             if (BakeJob.Legacy) inflate = null;
-            else
-            {
-                inflate = inflate ?? new BakeInflate();
-                inflate.Plan(b, set, cache);
-            }
+            else inflate.Plan(b, set, cache);
             double meshMs = 0, texMs = 0, uploadMs = 0;
             var p = cache.Build(set.MainSha, b, i =>
             {

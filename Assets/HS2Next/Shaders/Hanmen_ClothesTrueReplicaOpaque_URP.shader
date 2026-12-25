@@ -7,6 +7,10 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Replica Opaque"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         _Cutoff ("Mask Clip Value", Float) = 0.5
         [NoScaleOffset] _MainTex ("MainTex", 2D) = "white" {}
         [NoScaleOffset] _ColorMask ("ColorMask", 2D) = "black" {}
@@ -101,6 +105,8 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Replica Opaque"
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
             #pragma multi_compile_local _ _EMISSIONCOLOR1_ON
             #define HS2_HANMEN_REPLICA
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
         }
@@ -114,8 +120,9 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Replica Opaque"
             #pragma vertex HS2HanmenShadowVert
             #pragma fragment HS2HanmenDepthFrag
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
-            #pragma multi_compile_local _ _EMISSIONCOLOR1_ON
             #define HS2_HANMEN_REPLICA
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
         }
@@ -128,8 +135,9 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Replica Opaque"
             HLSLPROGRAM
             #pragma vertex HS2HanmenVert
             #pragma fragment HS2HanmenDepthFrag
-            #pragma multi_compile_local _ _EMISSIONCOLOR1_ON
             #define HS2_HANMEN_REPLICA
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             ENDHLSL
         }
@@ -142,8 +150,9 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Replica Opaque"
             HLSLPROGRAM
             #pragma vertex HS2MotionVert
             #pragma fragment HS2MotionFrag
-            #pragma multi_compile_local _ _EMISSIONCOLOR1_ON
             #define HS2_HANMEN_REPLICA
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             #define HS2_PASS_A HS2HanmenAttributes
             #define HS2_PASS_V HS2HanmenVaryings
@@ -163,8 +172,9 @@ Shader "HS2Next/Compatible/Hanmen/Clothes True Replica Opaque"
             HLSLPROGRAM
             #pragma vertex HS2DepthNormalsVert
             #pragma fragment HS2DepthNormalsFrag
-            #pragma multi_compile_local _ _EMISSIONCOLOR1_ON
             #define HS2_HANMEN_REPLICA
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHanmen.hlsl"
             #define HS2_PASS_A HS2HanmenAttributes
             #define HS2_PASS_V HS2HanmenVaryings

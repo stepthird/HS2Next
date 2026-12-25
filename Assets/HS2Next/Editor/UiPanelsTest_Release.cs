@@ -4,7 +4,8 @@
 //     and of the browser's shared loader as they were, and the lists of the first build are collected; with nothing selected the
 //     counts are back to those before any list was shown; the browser's source listens to its loader only while its tab is
 //     shown. An Edit tab built while another tab is shown holds lists that never reach a panel: they leave nothing either. A list still works: a list shown again finishes the thumbnails it asked for before it was hidden, and a shown list
-//     follows the language.
+//     follows the language. FL2: the character, pose and light browsers listen to the favourites, the deletes and the language
+//     only while on a panel, and catch up on a favourite changed while they were off it.
 //   FU: every shown `partlist-expand` of every page lies inside the inspector pane at the sidebar's default width and at its
 //     minimum. The first button's parents go to the report with their bounds, for a reader who wants to see what is too wide.
 // Characters: the SFW targets of Tools/targets.json; thumbnails are counted, never viewed.
@@ -72,11 +73,63 @@ public static partial class UiPanelsTest
             c.Check(false, $"every kind of list is shown (push grid {grid != null}, slot list {slots != null}, part list {head != null}, browser {files != null})");
     }
 
+    // FL2: the shell's character, pose and light browsers (never a new CharaBrowser: its constructor makes it the current one)
+    // taken off the panel stop listening to the favourites, the deletes and the language; put back, they listen again and the
+    // light list catches up with a favourite added meanwhile. The light list shows its «★» view before it goes: a list that
+    // was off the panel and did not catch up keeps the old rows there.
+    static IEnumerator FlBrowsers(Ctx c)
+    {
+        var sh = c.Ui.Shell;
+        var pids = new[] { CharaBrowser.PanelId, PoseBrowser.PanelId, "add.light" };
+        var active = new Dictionary<string, string>();
+        foreach (var pid in pids)
+        {
+            string rid = sh.RegionOf(pid);
+            if (rid != null && !active.ContainsKey(rid)) active[rid] = sh.Regions[rid].Active;
+        }
+        foreach (var pid in pids)
+            if (!sh.ShowPanel(pid)) { c.Check(false, "FL2 " + pid + " shown"); yield break; }
+        yield return PlayModeHarness.WaitFrames(3);
+        var lb = AddModule.LightBrowser;
+        var roots = pids.Select(p => sh.PanelRoot(p)).ToList();
+        if (lb == null || roots.Any(r => r?.parent == null || r.panel == null)) { c.Check(false, "FL2 the character, pose and light browsers are on the panel"); yield break; }
+        string view0 = lb.View;
+        lb.ShowView(BrowserViews.Favorites);
+        yield return PlayModeHarness.WaitFrames(1);
+        int fav0 = Favorites.ChangedListeners, del0 = BrowserFiles.DeletedListeners, lang0 = L10n.Default.LanguageListeners;
+        int shown0 = lb.Index.Indices.Count;
+        var store = Favorites.Of(c.Ui);
+        string lightRef = lb.Index.Rows.Select(r => lb.RowInfo(r)?.Ref).FirstOrDefault(r => r != null && !store.IsRow(FavoriteStore.Lights, r));
+        // off the panel (in reverse order back to the same places)
+        var places = new List<(VisualElement root, VisualElement parent, int at)>();
+        foreach (var r in roots) { places.Add((r, r.parent, r.parent.IndexOf(r))); r.RemoveFromHierarchy(); }
+        yield return PlayModeHarness.WaitFrames(2);
+        int fav1 = Favorites.ChangedListeners, del1 = BrowserFiles.DeletedListeners, lang1 = L10n.Default.LanguageListeners;
+        // the language: the three browsers' own handlers and those of the two thumbnail grids, which already let go off the panel
+        c.Check(fav0 - fav1 == 3 && del0 - del1 == 2 && lang0 - lang1 >= 3,
+            $"FL2 off the panel the character, pose and light browsers stop listening (favourites {fav0} -> {fav1}, deletes {del0} -> {del1}, language {lang0} -> {lang1})");
+        if (lightRef != null) store.SetRow(FavoriteStore.Lights, lightRef, true);
+        for (int i = places.Count - 1; i >= 0; i--) places[i].parent.Insert(places[i].at, places[i].root);
+        yield return PlayModeHarness.WaitFrames(2);
+        int fav2 = Favorites.ChangedListeners, del2 = BrowserFiles.DeletedListeners, lang2 = L10n.Default.LanguageListeners;
+        c.Check(fav2 == fav0 && del2 == del0 && lang2 == lang0, $"FL2 back on the panel they listen again (favourites {fav2}, deletes {del2}, language {lang2} against {fav0}, {del0}, {lang0})");
+        int shown1 = lb.Index.Indices.Count;
+        if (lightRef != null)
+            c.Check(lb.View == BrowserViews.Favorites && shown1 == shown0 + 1, $"FL2 the light list catches up with the favourite added while it was off the panel (★ {shown0} -> {shown1})");
+        else c.Info("FL2 every light is a favourite already: the catch-up is not checked");
+        // restore
+        if (lightRef != null) store.SetRow(FavoriteStore.Lights, lightRef, false);
+        lb.ShowView(view0);
+        foreach (var kv in active) if (kv.Value != null) sh.ShowPanel(kv.Value);
+        yield return PlayModeHarness.WaitFrames(2);
+    }
+
     static IEnumerator ReleaseGroup(Ctx c)
     {
         var ui = c.Ui;
         string keepTab = CharaInspector.LastTab;
         yield return NewScene(c);
+        yield return FlBrowsers(c);
         var insp0 = Inspector(c);
         insp0?.Refresh(true);
         yield return PlayModeHarness.WaitFrames(3);

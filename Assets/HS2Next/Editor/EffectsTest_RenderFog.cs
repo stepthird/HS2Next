@@ -11,11 +11,14 @@
 //   FG3 transparents in front of a fogged wall (fog Exp2): a fitted alpha-blended quad and a fitted additive quad with the
 //       material's fog modes = the scene's mode get the forward fog of FogMath (alpha-blended: toward the fog colour; additive:
 //       its contribution times the factor) within 1 / 255; with modes 0 or another mode's bit they are not fogged in the
-//       shader (0 / 255 against modes 0); a fitted opaque quad is fogged once (the pass's opaque factor)
+//       shader (0 / 255 against modes 0); a fitted opaque quad is fogged once (the pass's opaque factor); a missing fitted
+//       shader or fog modes property fails FG3 (FG3 / FG4 do not run, FG5 / FG6 still do)
 //   FG4 a URP-native opaque quad is fogged once (FG2's quads are URP-native); a URP-native transparent quad is not fogged in
 //       its shader (only the wall behind it changes) and StudioFog counts it (fog.urpNativeTransparent)
 //   FG5 no shader under Assets/HS2Next/Shaders declares a fog keyword (the program counts against HEAD's: the build report)
 //   FG6 cost: 2560 x 1440 capture time with the fog on and off (reported)
+//   FG7 the per-material fog modes come from the originals' keyword space (character copy: exponential; item copy: none);
+//       skipped without an HS2 install or when no bundle loads
 // The group drives the pass through HS2FogFeature.Override (the scene keeps writing Inputs) and removes what it creates.
 using System;
 using System.Collections;
@@ -221,7 +224,9 @@ public static partial class EffectsTest
         HS2FogFeature.Override = null;
         RenderSettings.fogMode = mode0;
         foreach (Transform q in root) q.gameObject.SetActive(false);
-        yield return FogTransparents(root);
+        // pumped here (not yielded as a nested iterator) so that its exceptions reach the group's catch
+        var ft = FogTransparents(root);
+        while (ft.MoveNext()) yield return ft.Current;
         FogModesOfOriginals();
         if (added && rd) { rd.rendererFeatures.Remove(added); rd.SetDirty(); Object.Destroy(added); }
     }
@@ -293,9 +298,14 @@ public static partial class EffectsTest
         var shO = Shader.Find("HS2Next/Unlit/Color");
         if (!shT || !shA || !shO || shT.FindPropertyIndex(HS2FogFeature.ModesProperty) < 0)
         {
-            Info($"FG3: the fitted shaders have no fog modes property yet (HS2Next/Unlit/Transparent {(shT ? "found" : "missing")}): FG3 / FG4 skipped");
+            Check($"FG3 the fitted shaders resolve and HS2Next/Unlit/Transparent declares {HS2FogFeature.ModesProperty} (Transparent {(shT ? "found" : "missing")}, " +
+                  $"Additive {(shA ? "found" : "missing")}, Color {(shO ? "found" : "missing")})", false);
+            Info("FG3 / FG4 not run: the fitted shaders are incomplete");
+            FogKeywordAudit();
+            FogCost(FogInput(3, 0.02f, 0, 300, -100f, 0.01f, 124, 118, 111, false), new GameObject[0]);
             Object.Destroy(stage3.gameObject);
             Object.Destroy(tex);
+            Object.Destroy(wallMat);
             yield break;
         }
         var mT = new Material(shT); mT.SetTexture("_MainTex", tex); mT.renderQueue = 3000;
@@ -396,7 +406,16 @@ public static partial class EffectsTest
         Check($"FG4 URP-native transparent quad: not fogged in its shader, only the wall behind it (max {wU} / 255); counted for fog.urpNativeTransparent: {urp}",
             wU <= 1 && urp == 1);
 
-        // FG5 no fog keyword in HS2Next's shaders
+        FogKeywordAudit();
+        FogCost(fi, fronts);
+        Object.Destroy(stage3.gameObject);
+        Object.Destroy(tex); Object.Destroy(mesh);
+        foreach (var m in new[] { mT, mA, mO, mU, wallMat }) Object.Destroy(m);
+    }
+
+    // FG5 no fog keyword in HS2Next's shaders
+    static void FogKeywordAudit()
+    {
         var withFog = new List<string>();
         int nSh = 0;
         foreach (var guid in UnityEditor.AssetDatabase.FindAssets("t:Shader", new[] { "Assets/HS2Next/Shaders" }))
@@ -408,8 +427,11 @@ public static partial class EffectsTest
                 if (s.keywordSpace.FindKeyword(k).isValid) { withFog.Add(s.name); break; }
         }
         Check($"FG5 no fog keyword in the {nSh} shaders under Assets/HS2Next/Shaders ({(withFog.Count == 0 ? "none" : string.Join(", ", withFog))})", withFog.Count == 0 && nSh > 100);
+    }
 
-        // FG6 cost
+    // FG6 cost (reported, no bar): capture time with the fog on and off, the front quads shown
+    static void FogCost(HS2FogFeature.Input fi, GameObject[] fronts)
+    {
         foreach (var g in fronts) g.SetActive(true);
         var tOn = new List<double>(); var tOff = new List<double>();
         HS2FogFeature.Override = fi;
@@ -417,11 +439,7 @@ public static partial class EffectsTest
         HS2FogFeature.Override = new HS2FogFeature.Input { Enabled = false };
         for (int k = 0; k < 3; k++) tOff.Add(Capture(null, 2560, 1440).Ms);
         HS2FogFeature.Override = null;
-        Info($"FG6 (rough): 2560 x 1440 capture (2 renders + readback) with the fog {F(tOn.Min())} ms, without {F(tOff.Min())} ms -> about {F((tOn.Min() - tOff.Min()) / 2)} ms per frame");
-        Check("FG6 cost measured", tOn.Count == 3 && tOff.Count == 3);
-        Object.Destroy(stage3.gameObject);
-        Object.Destroy(tex); Object.Destroy(mesh);
-        foreach (var m in new[] { mT, mA, mO, mU, wallMat }) Object.Destroy(m);
+        Info($"FG6 (rough): 2560 x 1440 capture (2 renders + readback) with the fog {F(tOn.Min())} ms, without {F(tOff.Min())} ms -> about {F((tOn.Min() - tOff.Min()) / 2)} ms per frame{(fronts.Length == 0 ? " (wall only)" : "")}");
     }
 
     /// <summary>The viewport point of <paramref name="q"/> in a capture of RW x RH (the capture's aspect, not the view's).</summary>

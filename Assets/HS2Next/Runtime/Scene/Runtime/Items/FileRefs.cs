@@ -47,14 +47,14 @@ namespace HS2Next.Scenes.Runtime
         public const string Hs2Prefix = "hs2:";
 
         /// <summary>The picked file as a reference; throws <see cref="ArgumentException"/> with the reason.</summary>
-        public static FileRef FromPicked(string picked, string kind = null, FileRefContext ctx = null)
+        public static FileRef FromPicked(string picked, FileRefContext ctx = null)
         {
-            if (TryFromPicked(picked, kind, ctx, out var f, out var why)) return f;
+            if (TryFromPicked(picked, ctx, out var f, out var why)) return f;
             throw new ArgumentException(why);
         }
 
         /// <summary>The picked file as a reference (see the file header); false with <paramref name="error"/> otherwise.</summary>
-        public static bool TryFromPicked(string picked, string kind, FileRefContext ctx, out FileRef result, out string error)
+        public static bool TryFromPicked(string picked, FileRefContext ctx, out FileRef result, out string error)
         {
             result = null;
             error = null;

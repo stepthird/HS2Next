@@ -2,9 +2,10 @@
 //   A scene script's timeline is a Timeline document whose tracks' keys and dof keys' focus nodes may be "$role". Compiling replaces every
 //   such role by the cast's node id and substitutes every timed command's request (strings "$role" at any depth; "$$" escapes), and keeps
 //   the ids of tracks and events, the duration, loop and autoplay. A track whose key names a role that is not cast, or no declared role, is
-//   left out; a dof key whose focus names one is left out (a dof track left without keys is left out); a timed command that names one is
-//   left out; each is counted. The result is read with the Timeline reader (its repairs and findings) and carries the marker {the script's
-//   id, compiled}, compiled = the document's CompiledHash (the first 16 hex of SHA-256 of its canonical JSON without the marker).
+//   left out; a dof key whose focus names one is left out (a dof track left without keys is left out); a timed command that names one, or
+//   that a script may never send (ScriptSteps.EventRefusal), is left out; each is counted. The result is read with the Timeline reader (its
+//   repairs and findings) and carries the marker {the script's id, compiled}, compiled = the document's CompiledHash (the first 16 hex of
+//   SHA-256 of its canonical JSON without the marker).
 using System.Collections.Generic;
 using HS2Next.Save;
 using Newtonsoft.Json.Linq;
@@ -28,8 +29,8 @@ namespace HS2Next.Scenes.Scripts
         public readonly List<string> UncastRoles = new List<string>();
         /// <summary>Strings "$name" naming no declared role (distinct).</summary>
         public readonly List<string> UnknownRoles = new List<string>();
-        /// <summary>Track types compiled (distinct, in order of first appearance).</summary>
-        public readonly List<string> TrackTypes = new List<string>();
+        /// <summary>Warnings for timed commands left out because a script may never send them (ScriptSteps.EventRefusal).</summary>
+        public readonly List<string> Refused = new List<string>();
         /// <summary>The Timeline reader's findings (repairs).</summary>
         public readonly FindingList Findings = new FindingList();
 
@@ -127,7 +128,6 @@ namespace HS2Next.Scenes.Scripts
                     if (kept.Count == 0 && keys.Count > 0) { r.TracksSkipped++; continue; }
                     c["keys"] = kept;
                 }
-                if (type != null && !r.TrackTypes.Contains(type)) r.TrackTypes.Add(type);
                 outA.Add(c);
             }
             return outA;
@@ -155,6 +155,16 @@ namespace HS2Next.Scenes.Scripts
             foreach (var e in a)
             {
                 if (!(e is JObject eo)) { outA.Add(e.DeepClone()); continue; }
+                if (eo["do"] is JObject d0)
+                {
+                    string why = ScriptSteps.EventRefusal(d0);
+                    if (why != null)
+                    {
+                        r.EventsSkipped++;
+                        r.Refused.Add("the timed command at t = " + (eo["t"]?.ToString() ?? "?") + " s (" + (ScriptSteps.CommandOf(d0) ?? "no cmd") + ") is left out: " + why);
+                        continue;
+                    }
+                }
                 var c = new JObject();
                 bool skip = false;
                 foreach (var p in eo.Properties())
@@ -175,6 +185,92 @@ namespace HS2Next.Scenes.Scripts
             }
             return outA;
         }
+
+        /// <summary>
+        /// <paramref name="captured"/> (a captured script timeline) with what the compile of <paramref name="scriptTimeline"/> over
+        /// <paramref name="declared"/> and <paramref name="cast"/> leaves out put back, matched by id (script.capture after a partial play):
+        /// a track the compile leaves out whose id the capture lacks is appended; a dof key whose focus the cast does not resolve is put back into
+        /// the captured dof track of the same id (unless it holds a key at that time); a timed command the compile leaves out whose id the capture
+        /// lacks is appended. Values are copied as stored. What resolved was loaded, so an element deleted from the loaded Timeline stays deleted.
+        /// <paramref name="kept"/>: the elements put back.
+        /// </summary>
+        public static TimelineDocument KeepLeftOut(TimelineDocument captured, TimelineDocument scriptTimeline, ICollection<string> declared, IReadOnlyDictionary<string, string> cast, out int kept)
+        {
+            kept = 0;
+            if (captured == null || scriptTimeline == null) return captured;
+            var o = captured.ToJObject();
+            var old = scriptTimeline.ToJObject();
+            if (!(o["tracks"] is JArray tracks)) o["tracks"] = tracks = new JArray();
+            if (!(o["events"] is JArray events)) o["events"] = events = new JArray();
+            var trackById = new Dictionary<string, JObject>(System.StringComparer.Ordinal);
+            foreach (var t in tracks) if (t is JObject to && to["id"] is JValue iv && iv.Type == JTokenType.String && !trackById.ContainsKey((string)iv)) trackById[(string)iv] = to;
+            if (old["tracks"] is JArray oldTracks)
+                foreach (var t in oldTracks)
+                {
+                    if (!(t is JObject ot)) continue;
+                    string id = ot["id"] is JValue idv && idv.Type == JTokenType.String ? (string)idv : null;
+                    bool isDof = ot["type"] is JValue tv && tv.Type == JTokenType.String && (string)tv == TimelineTypes.Dof;
+                    var oldKeys = ot["keys"] as JArray;
+                    bool leftOut = ot["key"] is JValue kv && kv.Type == JTokenType.String && !Resolves((string)kv, declared, cast);
+                    if (!leftOut && isDof && oldKeys != null && oldKeys.Count > 0)
+                    {
+                        leftOut = true;
+                        foreach (var k in oldKeys) if (!(FocusNode(k) is JValue nv && nv.Type == JTokenType.String && !Resolves((string)nv, declared, cast))) { leftOut = false; break; }
+                    }
+                    if (id == null || !trackById.TryGetValue(id, out var ct))
+                    {
+                        if (leftOut) { tracks.Add(ot.DeepClone()); kept++; }
+                        continue;
+                    }
+                    if (!isDof || oldKeys == null || !(ct["keys"] is JArray ck)) continue;
+                    foreach (var k in oldKeys)
+                    {
+                        if (!(FocusNode(k) is JValue nv) || nv.Type != JTokenType.String || Resolves((string)nv, declared, cast)) continue;
+                        double t0 = TimeOf(k);
+                        if (double.IsNaN(t0)) continue;
+                        int at = 0;
+                        bool same = false;
+                        for (int i = 0; i < ck.Count; i++)
+                        {
+                            double ti = TimeOf(ck[i]);
+                            if (ti == t0) { same = true; break; }
+                            if (ti < t0) at = i + 1;
+                        }
+                        if (same) continue;
+                        ck.Insert(at, k.DeepClone());
+                        kept++;
+                    }
+                }
+            var eventIds = new HashSet<string>(System.StringComparer.Ordinal);
+            foreach (var e in events) if (e is JObject eo && eo["id"] is JValue ev && ev.Type == JTokenType.String) eventIds.Add((string)ev);
+            if (old["events"] is JArray oldEvents)
+            {
+                var sr = new ScriptSubstResult();
+                foreach (var e in oldEvents)
+                {
+                    if (!(e is JObject oe) || !(oe["do"] is JObject d)) continue;
+                    if (oe["id"] is JValue ev && ev.Type == JTokenType.String && eventIds.Contains((string)ev)) continue;
+                    bool leftOut = ScriptSteps.EventRefusal(d) != null;
+                    if (!leftOut)
+                    {
+                        ScriptSubst.Request(d, declared, cast, false, sr);
+                        leftOut = !sr.Complete;
+                    }
+                    if (leftOut) { events.Add(oe.DeepClone()); kept++; }
+                }
+            }
+            return TimelineDocument.FromScriptToken(o, new FindingList(), Entry);
+        }
+
+        /// <summary>A string resolves to a node with <paramref name="cast"/> (Resolve's rule, nothing counted): not a role reference, or a declared role cast to a node.</summary>
+        static bool Resolves(string s, ICollection<string> declared, IReadOnlyDictionary<string, string> cast)
+        {
+            if (!ScriptSubst.IsRoleRef(s, out string role)) return true;
+            return declared != null && declared.Contains(role) && cast != null && cast.TryGetValue(role, out string id) && !string.IsNullOrEmpty(id);
+        }
+
+        /// <summary>The time of a key object (NaN when it has none).</summary>
+        static double TimeOf(JToken key) => key is JObject k && k["t"] is JValue v && (v.Type == JTokenType.Float || v.Type == JTokenType.Integer) ? (double)v : double.NaN;
 
         // ------------------------------------------------------------ the reverse (script.capture)
 

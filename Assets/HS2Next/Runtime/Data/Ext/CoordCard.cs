@@ -21,11 +21,11 @@ namespace HS2Next.Data.Ext
         public byte[] KKExRaw;
         /// <summary>Trailer data version (3), or -1 without a trailer.</summary>
         public int KKExVersion = -1;
+        /// <summary>True when a version 3 trailer is cut short (<see cref="KKExRaw"/> is then null) or its bytes are not a
+        /// MessagePack map (<see cref="KKEx"/> is then null).</summary>
+        public bool KKExUnreadable;
         /// <summary>Sideloader resolve entries (properties without the "outfit." prefix).</summary>
         public List<Card.ResolveInfo> Resolve = new List<Card.ResolveInfo>();
-
-        /// <summary>Plugin data block by id: the data map, or null.</summary>
-        public object Ext(string id) => KKEx.Get(id).At(1);
 
         public const string MarkerText = "AIS_Clothes";
 
@@ -48,6 +48,7 @@ namespace HS2Next.Data.Ext
                     c.Language = br.ReadInt32();
                     c.Name = br.ReadString();
                     int n = br.ReadInt32();
+                    if (n >= 0 && n > br.BaseStream.Length - br.BaseStream.Position) throw new InvalidDataException("coordinate body truncated");
                     var body = br.ReadBytes(n);
                     if (body.Length != n) throw new InvalidDataException("coordinate body truncated");
                     int p = 0;
@@ -68,11 +69,14 @@ namespace HS2Next.Data.Ext
             }
             catch (EndOfStreamException) { throw new InvalidDataException("coordinate card truncated"); }
             catch (IndexOutOfRangeException) { throw new InvalidDataException("coordinate card truncated (MessagePack)"); }
+            catch (FormatException e) { throw new InvalidDataException("coordinate card truncated (MessagePack)", e); }
             Card.ReadResolveInfo(c.KKEx, c.Resolve);
             return c;
         }
 
-        // ESF reads the trailer only when the marker is "KKEx", the version is 3 and the length > 0.
+        // ESF reads the trailer only when the marker is "KKEx", the version is 3 and the length > 0. A version 3 trailer
+        // that runs past the end of the file, or whose bytes are not a MessagePack map, is marked KKExUnreadable (the
+        // importer reports it and keeps the bytes it has).
         static void ReadTrailer(BinaryReader br, CoordCard c)
         {
             var s = br.BaseStream;
@@ -82,10 +86,13 @@ namespace HS2Next.Data.Ext
             if (marker != "KKEx" || s.Length - s.Position < 8) return;
             int ver = br.ReadInt32();
             int len = br.ReadInt32();
-            if (ver != 3 || len <= 0 || len > s.Length - s.Position) return;
+            if (ver != 3 || len <= 0) return;
             c.KKExVersion = ver;
+            if (len > s.Length - s.Position) { c.KKExUnreadable = true; return; }
             c.KKExRaw = br.ReadBytes(len);
-            c.KKEx = MsgPack.Read(c.KKExRaw);
+            try { c.KKEx = MsgPack.Read(c.KKExRaw); }
+            catch (Exception e) when (e is FormatException || e is IndexOutOfRangeException || e is ArgumentException) { c.KKEx = null; }
+            if (!(c.KKEx is Dictionary<object, object>)) { c.KKEx = null; c.KKExUnreadable = true; }
         }
     }
 }

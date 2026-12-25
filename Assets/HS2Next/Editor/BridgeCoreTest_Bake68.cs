@@ -25,7 +25,7 @@ public static partial class BridgeCoreTest
     static readonly string[] C49Cut = { "cut.marker", "cut.make", "cut.set", "cut.status" };
     static readonly string[] C49Reads = { "bake.parts", "bake.list", "bake.status", "cut.status" };
     /// <summary>Commands and experimental ones of the registry with this phase's commands in.</summary>
-    const int C49Total = 265, C49Experimental = 107;
+    const int C49Total = 313, C49Experimental = 155;
     static readonly string[] C49FkGroups = { "Hair", "Neck", "Breast", "Body", "RightHand", "LeftHand", "Skirt" };
 
     /// <summary>The name and the default of each argument, in order, as the spec's table gives them.</summary>
@@ -331,6 +331,15 @@ public static partial class BridgeCoreTest
             c.Check(put.Ok && BakeCmdKit.Item(x.App, piece).Cut.Steps.Count == BakeLimits.MaxSteps, "BG3: Present: the piece holds " + BakeLimits.MaxSteps + " steps", put.ToString());
             C45Refused(c, new { cmd = "cut.make", key = piece, marker }, "bad_args", "key", "BG3: a cut past the limit of steps");
             c.Check(((string)c.Call(new { cmd = "cut.make", key = piece, marker })["error"] ?? "").Contains(BakeFindings.CutLimit), "BG3: the limit's name in the text", Ctx.Short(c.LastText));
+            // a piece over the limit, as a file can hold one: its steps past the limit are not run, so cut.set refuses it
+            var live = BakeCmdKit.Item(x.App, piece);
+            live.Cut.Steps.Add(live.Cut.Steps[live.Cut.Steps.Count - 1]);
+            try
+            {
+                C45Refused(c, new { cmd = "cut.set", key = piece, recut = true }, "bad_args", "key", "BG3: cut.set of a piece over the limit of steps");
+                c.Check(((string)c.Call(new { cmd = "cut.set", key = piece, recut = true })["error"] ?? "").Contains(BakeFindings.CutLimit), "BG3: cut.set over the limit names it in the text", Ctx.Short(c.LastText));
+            }
+            finally { live.Cut.Steps.RemoveAt(live.Cut.Steps.Count - 1); }
         }
     }
 

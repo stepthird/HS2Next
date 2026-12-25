@@ -12,7 +12,8 @@
 //     characters that pass the gate (female primary + male: the † rows and the futanari toggle skip the male);
 //   the futanari toggle (Special): one entry "Edit body", its tooltip; the option maker.bodyThrottle → CharaEditFlush;
 //   ThumbGrid cells that show no entry are named `cell-hidden`; ui.input Delete / Backspace / Ctrl+A edit the paint list's
-//     search (UiCommands.Send, the bridge's path); the paint list (≈1,400 rows) scrolled with thumbnails loading (UB5).
+//     search (UiCommands.Send, the bridge's path); the paint list (≈1,400 rows) scrolled with thumbnails loading (UB5);
+//   7.4a: favourites on the skin list (UiPanelsTest_PartFavorites.cs: PF1-PF16, PK1-PK8).
 // Characters: the SFW targets of Tools/targets.json; body thumbnails are drawn by the grid and counted, never viewed; body
 // values are checked as numbers only.
 // Run alone: & Tools\unity_batch.ps1 -Method UiPanelsTest.Run -NoQuit -MethodArgs @('-only','MB')
@@ -53,19 +54,33 @@ public static partial class UiPanelsTest
     static List<VisualElement> MbRows(VisualElement page) =>
         page == null ? new List<VisualElement>() : page.Query<VisualElement>().Where(e => e is MakerSliderRow || e is MakerColorRow || e is PartList || e is PushGrid || e is MakerToggleRow).ToList();
 
-    static string MbRowPath(VisualElement e) => e.name.StartsWith("field-", StringComparison.Ordinal) ? e.name.Substring(6) : e.name;
-
     static IEnumerator MbSend(Ctx c, string json, int frames = 1)
     {
         UiCommands.Send(c.Host, JObject.Parse(json), out _);
         yield return PlayModeHarness.WaitFrames(frames);
     }
 
+    /// <summary>Runs the MB group and restores the male height pin and the body throttle however the group ends
+    /// (completed, left early or thrown).</summary>
     static IEnumerator MakerBodyGroup(Ctx c)
     {
-        var ui = c.Ui;
         bool pin0 = CharaAssembler.MaleHeightPin075;
         var throttle0 = CharaEditFlush.BodyThrottle;
+        try
+        {
+            var body = MakerBodyGroupBody(c);
+            while (body.MoveNext()) yield return body.Current;
+        }
+        finally
+        {
+            CharaAssembler.MaleHeightPin075 = pin0;
+            CharaEditFlush.BodyThrottle = throttle0;
+        }
+    }
+
+    static IEnumerator MakerBodyGroupBody(Ctx c)
+    {
+        var ui = c.Ui;
         CharaAssembler.MaleHeightPin075 = false;
         yield return NewScene(c);
         var ids = new List<string>();
@@ -171,6 +186,13 @@ public static partial class UiPanelsTest
             c.Check(UndoCount(c) == n1, "a push of the current value adds no entry (" + grid.LastResult?.Code + ")");
             yield return MfUndoTo(c, n);
             c.Check(MfText(c, f, BodyRoot + "skin.color") == before, "undo restores the skin colour");
+        }
+
+        // ---------------------------------------------------------------- favourites (7.4a): the skin list
+        {
+            var bskin = MfQ<PartList>(tab, "field-" + BodyRoot + "skin.item");
+            yield return PfCheck(c, bskin, "body", MfQ<PartList>(tab, "field-" + BodyRoot + "detail.item"));
+            yield return PfKeep(c, bskin, "body");
         }
 
         // ---------------------------------------------------------------- paint sections, region list
@@ -429,9 +451,6 @@ public static partial class UiPanelsTest
             c.Check(fRows.Count == 36, "the female keeps the height row whatever the pin (36 rows)");
         }
         else c.Check(false, "the male's Edit tab is shown");
-
-        CharaAssembler.MaleHeightPin075 = pin0;
-        CharaEditFlush.BodyThrottle = throttle0;
     }
 
     // ---------------------------------------------------------------- W-1 diagnostics (opt-in: -only MBW1 -w1diag)
@@ -540,6 +559,10 @@ public static partial class UiPanelsTest
     {
         var args = Environment.GetCommandLineArgs();
         if (!args.Contains("-w2diag")) yield break;
+        // the verdict on made-up inputs first (review note T110#22: the line was a constant PASS): it must fail on a pass short,
+        // a list missing, loads left pending and no pass asked for
+        c.Check(W2Verdict(6, 6, 2, true) && !W2Verdict(5, 6, 2, true) && !W2Verdict(6, 6, 1, true) && !W2Verdict(6, 6, 2, false) && !W2Verdict(0, 0, 2, true),
+            "W-1 second-hang diag: the verdict's self-test on made-up inputs (all passes, both lists, nothing pending passes; anything short fails)");
         var ui = c.Ui;
         long cap = (long)(double.Parse(W1Arg(args, "-w2cap", "2"), System.Globalization.CultureInfo.InvariantCulture) * 1024 * 1024);
         int passes = int.Parse(W1Arg(args, "-w2passes", "6"), System.Globalization.CultureInfo.InvariantCulture);
@@ -575,6 +598,7 @@ public static partial class UiPanelsTest
             var paint = MfQ<PartList>(tab, "field-" + BodyRoot + "paint[0].item");
             if (paint != null) { paint.SetExpanded(true); lists.Add(paint); }
             yield return PlayModeHarness.WaitFrames(5);
+            int done = 0;
             for (int pass = 0; pass < passes; pass++)
             {
                 foreach (var pl in lists)
@@ -588,15 +612,22 @@ public static partial class UiPanelsTest
                     }
                     Line($"pass {pass} {pl.name} ({pl.Items.Count} rows): {Counters()}");
                 }
+                done++;
             }
             var ok = new bool[1];
             yield return WaitFor(() => pt.Pending == 0, 30, ok);
             Line($"end: {Counters()}");
-            c.Check(true, $"W-1 second-hang diag: {passes} passes of {lists.Count} lists with a {cap / 1048576.0:0.0} MB thumbnail LRU without a device loss");
+            c.Check(W2Verdict(done, passes, lists.Count, ok[0]),
+                $"W-1 second-hang diag: {done} of {passes} passes over {lists.Count} of 2 lists with a {cap / 1048576.0:0.0} MB thumbnail LRU, thumbnails pending at the end {pt.Pending} (without a device loss)");
             foreach (var pl in lists) if (pl.name == "w2-skin-all") pl.RemoveFromHierarchy();
         }
         pt.CapBytes = cap0;
         pt.ReadDisk = rd0;
         pt.WriteDisk = wd0;
     }
+
+    /// <summary>MBW2's verdict: every pass asked for ran over both lists (the skin list without its head filter and the paint
+    /// list) and no thumbnail load was left pending at the end.</summary>
+    static bool W2Verdict(int passesDone, int passesWanted, int lists, bool drained) =>
+        passesWanted > 0 && passesDone == passesWanted && lists == 2 && drained;
 }

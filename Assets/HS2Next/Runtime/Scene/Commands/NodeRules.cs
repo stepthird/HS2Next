@@ -71,11 +71,16 @@ namespace HS2Next.Scenes
                 throw new CommandException(CommandCodes.WrongKind, "a subtree with a route cannot be placed under a route");
         }
 
-        /// <summary>Transform rules of a node of kind <paramref name="k"/>: finite values (checked by the writer elsewhere), unit scale without a scale channel.</summary>
-        public static void CheckTransform(NodeKind k, NodeTransform t)
+        /// <summary>
+        /// Transform rules of a node of kind <paramref name="k"/>: finite values (checked by the writer elsewhere), unit
+        /// scale without a scale channel. <paramref name="keepStoredScale"/> is for copies of stored nodes (duplicate,
+        /// import): they keep a stored non-unit scale of a kind without a scale channel (the rules bind changes);
+        /// the finite test still applies.
+        /// </summary>
+        public static void CheckTransform(NodeKind k, NodeTransform t, bool keepStoredScale = false)
         {
             if (t == null) throw new CommandException(CommandCodes.BadArgs, "transform is null");
-            if (!HasScale(k) && !IsUnitScale(t.Scale))
+            if (!keepStoredScale && !HasScale(k) && !IsUnitScale(t.Scale))
                 throw new CommandException(CommandCodes.BadArgs, "a " + k.ToString().ToLowerInvariant() + " node has no scale channel: transform.scale stays (1, 1, 1)");
             foreach (var v in new[] { t.Pos, t.Rot, t.Scale })
                 if (float.IsNaN(v.X) || float.IsInfinity(v.X) || float.IsNaN(v.Y) || float.IsInfinity(v.Y) || float.IsNaN(v.Z) || float.IsInfinity(v.Z))

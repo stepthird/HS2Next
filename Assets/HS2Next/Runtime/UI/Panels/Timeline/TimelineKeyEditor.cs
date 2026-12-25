@@ -3,7 +3,9 @@
 // numbers), a vector field (position, scale, rotation in Euler degrees), a colour swatch with the picker, an animation row
 // (group / category / no), the camera (target, rotation, distance, field of view) and the depth of field (on, focus: a node
 // or the camera pivot, focal size, aperture, blur with 0 = the renderer's). A drag is one UI edit, one history entry; Esc takes
-// it back and records nothing; a typed value is one entry and a second typed value of the same key merges with it. A new time
+// it back and records nothing; a typed value is one entry and a second typed value of the same key merges with it. A drag
+// whose key or track goes away mid-drag ends there: the edit is committed (one entry with the change from elsewhere); a
+// drag cut by the panel leaving the UI is cancelled. A new time
 // moves the key («Move keys»); a new ease is «Key». Element names: timeline-keyedit-<part>-widget / -field / -slider /
 // -c0..2 / -swatch / -dropdown / -toggle / -ref (parts t, ease, v, target, rot, dist, fov, on, focus, size, aperture, blur,
 // group, category, no).
@@ -41,6 +43,8 @@ namespace HS2Next.UI.Panels
             name = "timeline-keyedit";
             AddToClassList("hs-tl__keyedit");
             style.display = DisplayStyle.None;
+            // the panel leaves the UI during a drag (a region collapsed, the layout rebuilt): the widget's drag never ends, so the edit is cancelled
+            RegisterCallback<DetachFromPanelEvent>(_ => { if (dragging || dragEdit != null) EndDrag(false); });
         }
 
         /// <summary>The track id and time of the key shown, or null.</summary>
@@ -149,7 +153,11 @@ namespace HS2Next.UI.Panels
             }
             var doc = ctx.Model.Timeline;
             var tr = doc?.FindTrack(trackId);
-            if (tr == null) return;
+            // the track or the key went away (a change from elsewhere): a running drag ends here with what it holds
+            if (tr == null) { EndDrag(true); return; }
+            var c = tr.Clone();
+            int i = c.IndexOfTime(time);
+            if (i < 0) { EndDrag(true); return; }
             if (phase == ApiPhase.Preview && !dragging)
             {
                 dragging = true;
@@ -159,9 +167,6 @@ namespace HS2Next.UI.Panels
             string merge = typed ? "timeline.typed:" + trackId + ":" + time.ToString("R", CultureInfo.InvariantCulture)
                 : "timeline.drag:" + trackId + ":" + time.ToString("R", CultureInfo.InvariantCulture) + ":" + dragSeq.ToString(CultureInfo.InvariantCulture);
             bool end = phase != ApiPhase.Preview;
-            var c = tr.Clone();
-            int i = c.IndexOfTime(time);
-            if (i < 0) { dragging = false; return; }
             set(c.Keys[i]);
             var r = Svc.ReplaceTrack(c, TimelineEditCommand.LabelKey, dragging || typed ? merge : null);
             if (end)
@@ -172,6 +177,23 @@ namespace HS2Next.UI.Panels
                 if (e != null) ctx.ShowResult(e.Commit());
             }
             if (!r.Ok) owner.Show(r);
+        }
+
+        /// <summary>Ends a running drag outside its own release: commits its edit (the change from elsewhere that joined it
+        /// stays, one entry) or cancels it, and rebuilds the panel on the next update so the editor follows the selection.</summary>
+        void EndDrag(bool commit)
+        {
+            var e = dragEdit;
+            dragEdit = null;
+            bool was = dragging || e != null;
+            dragging = false;
+            if (e != null && e.IsOpen)
+            {
+                if (commit) ctx.ShowResult(e.Commit());
+                else e.Cancel();
+            }
+            // not at once: the call comes from inside the widget's own callback
+            if (was) schedule.Execute(() => owner.Rebuild()).ExecuteLater(0);
         }
 
         void NumberRow(string t)

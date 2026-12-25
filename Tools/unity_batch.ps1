@@ -10,11 +10,13 @@
        "Successfully changed project path"),
     1. waits until Temp\UnityLockfile is gone (a stale lock without a Unity.exe on this project
        is removed after -StaleAfterSec seconds),
-    2. waits until at least -MinFreeGB of physical memory is free,
+    2. waits until at least -MinFreeGB of physical memory is free, at most -RamWaitMin minutes (default 10; 0 = no limit),
+       else exits 125,
     3. starts Unity -batchmode [-nographics] -projectPath <project> [-executeMethod <Method> <Args>] -logFile <log> -quit
        (-Compile always adds -nographics),
     4. waits for the Unity.exe process itself (not Start-Process -Wait: the compiler server keeps that hanging),
-    5. prints the exit code, compile errors ("error CS"), exceptions, and the last lines of the log.
+    5. prints the exit code, compile errors ("error CS"), exceptions, and the last lines of the log (also after a timeout or
+       a stall stop; not after a lock or free-RAM wait timeout, when no Unity was started).
   The stall watcher: beside the wait, a thread job reads this job's log. When the log has not changed for -StallMin minutes
   (default 30; 0 turns the watcher off), or for -StallEndMin minutes (default 3) once its last 16 KB show that Unity is shutting
   down, it stops this script's own Unity by PID with its process tree, prints why and the script exits 125. It never looks for
@@ -38,8 +40,11 @@
   & Tools\unity_batch.ps1 -StallSelfTest
 
 .NOTES
-  Exit code: Unity's exit code (0 = ok; 1 = compile errors or the method threw; 124 = timeout; 125 = lock wait timeout, or the
-  stall watcher stopped Unity: the "[unity_batch] stalled:" line says which).
+  Exit code: Unity's exit code (0 = ok; 1 = compile errors or the method threw; 124 = timeout; 125 = lock wait timeout, free RAM
+  wait timeout (-RamWaitMin), or the stall watcher stopped Unity: the "[unity_batch] stalled:" line says which; 198 = the licence:
+  Unity could not use its licence (the token expired: "'com.unity.editor.headless' was not found"), with a "[unity_batch] licence
+  failure:" line and the remedy - start Unity Hub once so that it refreshes the licence, then run again). A job that ran while the
+  token could not be refreshed keeps its code and prints a "[unity_batch] licence warning:" line. -StallSelfTest also checks these.
   With -NoQuit and Editor/PlayModeHarness.cs also 2 = play-mode guard, 3 = play mode not entered, 4 = play mode left early.
   Logs go to <LogDir>\<LogName>.log (the directory is created).
   Defaults that depend on the machine are derived, not written in: -Project = the folder above Tools; -Unity = the
@@ -62,6 +67,7 @@ param(
     [string]$Unity,                         # default: HS2N_UNITY, else the Hub install of the project's editor version
     [string]$LogDir,                        # default: HS2N_LOG_DIR, else tmp\hs2next_logs on the system drive
     [double]$MinFreeGB = 8,
+    [double]$RamWaitMin = 10,               # step 2 gives up after so many minutes below -MinFreeGB: exit 125; 0 = no limit
     [int]$TimeoutMin = 90,
     [int]$LockWaitMin = 120,
     [int]$StaleAfterSec = 90,
@@ -74,6 +80,14 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# The licence lines of a job's log (Phase 7.4a): @{ Lines = the distinct "[Licensing::Module] Error:" lines; Failure = the job failed for its
+# licence: Unity's exit 198, or another failing exit (not 124 / 125) with "'com.unity.editor.<edition>' was not found" in the log }.
+function Get-LicenceState([object[]]$logLines, [int]$exitCode) {
+    $ll = @($logLines | Where-Object { $_ -and $_.Contains('[Licensing::Module] Error:') } | ForEach-Object { $_.Trim() } | Select-Object -Unique)
+    $expired = @($ll | Where-Object { $_ -match "'com\.unity\.editor\.[\w.-]+' was not found" }).Count -gt 0
+    return @{ Lines = $ll; Failure = ($exitCode -eq 198) -or ($exitCode -ne 0 -and $exitCode -ne 124 -and $exitCode -ne 125 -and $expired) }
+}
 
 # ---- the stall watcher's self-test (no Unity, no project, not the shared mutex).
 # The fake is a small program named Unity.exe, because the watcher must not be able to tell it from the real one. It holds its log
@@ -136,7 +150,7 @@ static class FakeUnity
         return (Test-Path -LiteralPath $path)
     }
     # One run of this script against a fake: returns its exit code, its output, the fake's PID and the second fake's PID.
-    function Run-Case([string]$name, [string[]]$plan, [double]$stall, [double]$end, [string]$second) {
+    function Run-Case([string]$name, [string[]]$plan, [double]$stall, [double]$end, [string]$second, [double]$minFree = 0, [double]$ramWait = 10) {
         $dir = Join-Path $root $name
         $proj = Join-Path $dir 'project'
         $logs = Join-Path $dir 'logs'
@@ -156,7 +170,7 @@ static class FakeUnity
             $null = Wait-File "$otherLog.pid" 10
         }
         $mutex = "Global\HS2Next_unity_batch_selftest_$PID"
-        $out = @(& $PSCommandPath -Compile -Project $proj -Unity $fake -LogDir $logs -LogName 'run' -SkipOfflineCompile -MinFreeGB 0 -MutexName $mutex `
+        $out = @(& $PSCommandPath -Compile -Project $proj -Unity $fake -LogDir $logs -LogName 'run' -SkipOfflineCompile -MinFreeGB $minFree -RamWaitMin $ramWait -MutexName $mutex `
                 -TimeoutMin 3 -LockWaitMin 1 -Tail 2 -StallMin $stall -StallEndMin $end *>&1 | ForEach-Object { "$_" })
         $code = $LASTEXITCODE
         $log = Join-Path $logs 'run.log'
@@ -174,6 +188,7 @@ static class FakeUnity
         Say ($r.Out -match ('(?m)^\[unity_batch\] stalled: log unchanged for [0-9.]+ min, last line: the last line of the fake; stopped PID ' + $r.Fake + '\s*$')) "stall: the reason is printed: $(($r.Out -split "`n" | Where-Object { $_ -match 'stalled:' }) -join ' / ')"
         Say ($r.Fake -gt 0 -and -not (Alive $r.Fake)) "stall: the child (PID $($r.Fake)) is gone"
         Say ($r.Grand -gt 0 -and -not (Alive $r.Grand)) "stall: the child's own child (PID $($r.Grand)) is gone"
+        Say ($r.Out -match '(?m)^\[unity_batch\] last 2 lines of ') 'stall: the log report (last -Tail lines) is printed after the stop'
         Say ($r.Other -gt 0 -and (Alive $r.Other)) "stall: the second Unity.exe, not its child (PID $($r.Other)), is alive"
         Say (-not (Test-Path -LiteralPath $r.Lock)) 'stall: the lock file is removed'
 
@@ -206,6 +221,23 @@ static class FakeUnity
         # 7. no log at all
         $r = Run-Case 'nolog' @('l', 'h') $short 30 $null
         Say ($r.Code -eq 125 -and -not (Alive $r.Fake) -and $r.Out -like '*last line: (no log);*') "no log written: stopped by the limit (exit $($r.Code))"
+
+        # 8. free RAM never reaches -MinFreeGB: the wait ends after -RamWaitMin (1.2 s), no Unity is started and no log is reported
+        $r = Run-Case 'ramwait' @('h') 30 30 $null 1000000 0.02
+        Say ($r.Code -eq 125 -and $r.Fake -eq 0 -and $r.Out -match '\[unity_batch\] free RAM wait timeout' -and $r.Out -notmatch '\[unity_batch\] (last \d+ lines of|no log written at) ') "free RAM never reaches -MinFreeGB: exit 125 after -RamWaitMin, no Unity started, no log report (exit $($r.Code))"
+
+        # 9. the licence (Phase 7.4a): Unity's exit 198 with the expired token's lines: exit 198 and the remedy on one line
+        $r = Run-Case 'licence' @('l', 'w [Licensing::Module] Error: Access token is unavailable; failed to update', "w [Licensing::Module] Error: 'com.unity.editor.headless' was not found.", 'x 198') 30 30 $null
+        Say ($r.Code -eq 198 -and $r.Out -match '(?m)^\[unity_batch\] licence failure: Unity exited 198; .*was not found.*Remedy: start Unity Hub once') "licence: exit 198 and the remedy line (exit $($r.Code))"
+        # 10. the expired token's line with another failing exit: still the licence class 198
+        $r = Run-Case 'licence1' @('l', "w [Licensing::Module] Error: 'com.unity.editor.headless' was not found.", 'x 1') 30 30 $null
+        Say ($r.Code -eq 198 -and $r.Out -match 'licence failure: Unity exited 1;') "licence: exit 1 with the expired token's line -> 198 (exit $($r.Code))"
+        # 11. a job that ran while the token could not be refreshed: its own exit and a warning line
+        $r = Run-Case 'licencewarn' @('l', 'w [Licensing::Module] Error: Access token is unavailable; failed to update', 'w the job', 'x 0') 30 30 $null
+        Say ($r.Code -eq 0 -and $r.Out -match '(?m)^\[unity_batch\] licence warning: \[Licensing::Module\] Error: Access token is unavailable; failed to update' -and $r.Out -notmatch 'licence failure') "licence: a job that ran keeps exit 0 and prints the warning (exit $($r.Code))"
+        # 12. a plain failure: no licence line, Unity's own code
+        $r = Run-Case 'plainfail' @('l', 'w error CS0001: a compile error', 'x 1') 30 30 $null
+        Say ($r.Code -eq 1 -and $r.Out -notmatch 'licence') "a failure without licence lines keeps its exit 1 and prints no licence line (exit $($r.Code))"
     } finally {
         foreach ($id in $started) { if (Alive $id) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } }
         Start-Sleep -Seconds 1
@@ -321,14 +353,17 @@ $t0 = Get-Date
 $mutex = New-Object System.Threading.Mutex($false, $MutexName)
 $owned = $false
 $watch = $null
+$unityStarted = $false
 try { $owned = $mutex.WaitOne([TimeSpan]::FromMinutes($LockWaitMin)) }
 catch [System.Threading.AbandonedMutexException] { $owned = $true }
 if (-not $owned) { Write-Host '[unity_batch] runner mutex wait timeout'; exit 125 }
 $code = 125
 try {
 
-# 1. lock
+# 1. lock (its wait has its own -LockWaitMin from here: a runner that waited long for the mutex still gets the whole budget for a lock file
+# left by an editor that is closing; Phase 7.4a: before, the mutex wait was counted against it)
 $staleSince = $null; $lockTimedOut = $false
+$lockT0 = Get-Date
 while (Test-Path $lock) {
     $busy = @(Get-ProjectUnity)
     if ($busy.Count -eq 0) {
@@ -339,19 +374,28 @@ while (Test-Path $lock) {
             break
         }
     } else { $staleSince = $null }
-    if (((Get-Date) - $t0).TotalMinutes -ge $LockWaitMin) { Write-Host '[unity_batch] lock wait timeout'; $lockTimedOut = $true; break }
+    if (((Get-Date) - $lockT0).TotalMinutes -ge $LockWaitMin) { Write-Host '[unity_batch] lock wait timeout'; $lockTimedOut = $true; break }
     Start-Sleep -Seconds 10
 }
 if ($lockTimedOut) { $code = 125 } else {
 
 # 2. memory
+$ramT0 = Get-Date; $ramTimedOut = $false
 while ($true) {
     $os = Get-CimInstance Win32_OperatingSystem
     $free = $os.FreePhysicalMemory / 1MB
     if ($free -ge $MinFreeGB) { break }
+    $waited = ((Get-Date) - $ramT0).TotalMinutes
+    if ($RamWaitMin -gt 0 -and $waited -ge $RamWaitMin) {
+        Write-Host ("[unity_batch] free RAM wait timeout: {0:N1} GB < {1} GB after {2} min" -f $free, $MinFreeGB, $RamWaitMin)
+        $ramTimedOut = $true
+        break
+    }
     Write-Host ("[unity_batch] free RAM {0:N1} GB < {1} GB, waiting" -f $free, $MinFreeGB)
-    Start-Sleep -Seconds 20
+    $sleepSec = if ($RamWaitMin -gt 0) { [Math]::Max(1, [Math]::Min(20, [int][Math]::Ceiling(($RamWaitMin - $waited) * 60))) } else { 20 }
+    Start-Sleep -Seconds $sleepSec
 }
+if ($ramTimedOut) { $code = 125 } else {
 
 # 3. start
 $argv = @('-batchmode', '-projectPath', $Project, '-logFile', $log)
@@ -382,6 +426,7 @@ $argv = $argv | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $
 if (Test-Path $log) { Remove-Item $log -Force }
 Write-Host ("[unity_batch] {0} start: {1}" -f (Get-Date -Format 'HH:mm:ss'), ($argv -join ' '))
 $p = Start-Process -FilePath $Unity -ArgumentList $argv -PassThru -WindowStyle Hidden
+$unityStarted = $true
 $null = $p.Handle   # kept open: Windows does not reuse this PID while the handle is held, so the watcher can only ever stop this process
 $stall = [hashtable]::Synchronized(@{ Stopped = $false })
 if ($StallMin -gt 0) {
@@ -401,7 +446,7 @@ while (-not $p.HasExited) {
     }
     if ((Get-Date) -gt $deadline) {
         Write-Host "[unity_batch] timeout after $TimeoutMin min: killing Unity"
-        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+        & taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null
         Start-Sleep -Seconds 3
         if ((Test-Path $lock) -and @(Get-ProjectUnity).Count -eq 0) { Remove-Item $lock -Force -ErrorAction SilentlyContinue }
         $code = 124
@@ -421,6 +466,7 @@ if ($stall.Stopped) {
 }
 # A failed compile leaves the lock behind; never remove one that another Unity on this project holds.
 if ((Test-Path $lock) -and @(Get-ProjectUnity).Count -eq 0) { Remove-Item $lock -Force -ErrorAction SilentlyContinue }
+}   # not $ramTimedOut
 }   # not $lockTimedOut
 
 } finally {
@@ -428,9 +474,11 @@ if ((Test-Path $lock) -and @(Get-ProjectUnity).Count -eq 0) { Remove-Item $lock 
     if ($owned) { try { $mutex.ReleaseMutex() } catch { } }
     $mutex.Dispose()
 }
-if ($code -eq 124 -or $code -eq 125) { exit $code }
+# no Unity of this run started (mutex, lock or free-RAM wait): the log is an earlier run's, no report
+if (($code -eq 124 -or $code -eq 125) -and -not $unityStarted) { exit $code }
 
 # 5. report
+$lines = @()
 if (Test-Path $log) {
     $lines = Get-Content $log
     $errs = $lines | Select-String -Pattern 'error CS\d+', 'Exception', 'Error:' -CaseSensitive | Select-Object -First 30
@@ -438,4 +486,15 @@ if (Test-Path $log) {
     Write-Host "[unity_batch] last $Tail lines of $log"
     $lines | Select-Object -Last $Tail | ForEach-Object { Write-Host ('  ' + $_) }
 } else { Write-Host "[unity_batch] no log written at $log" }
+# 6. the licence (Phase 7.4a). Unity exits 198 when its licence token expired ("[Licensing::Module] Error: 'com.unity.editor.headless' was not
+# found."): every job of an unattended night then fails at its start. Such a job exits 198 here whatever Unity's own code (not after a timeout or
+# a stall stop), with the remedy on one line. The token can also fail to refresh while the licence still holds ("Access token is unavailable;
+# failed to update"): the job runs, and its licence lines are printed as a warning (run_tests.ps1 counts them in summary.md).
+$lic = Get-LicenceState @($lines | Select-String -SimpleMatch -Pattern '[Licensing::Module] Error:' | ForEach-Object { $_.Line }) $code
+if ($lic.Failure) {
+    Write-Host ("[unity_batch] licence failure: Unity exited {0}; {1}. Remedy: start Unity Hub once so that it refreshes the licence, then run again" -f $code, $(if ($lic.Lines.Count) { ($lic.Lines -join ' / ').TrimEnd('.') } else { 'no licence line in the log' }))
+    $code = 198
+} elseif ($lic.Lines.Count) {
+    Write-Host ("[unity_batch] licence warning: {0} (the job ran; start Unity Hub once before an unattended run so that it refreshes the licence)" -f ($lic.Lines -join ' / '))
+}
 exit $code

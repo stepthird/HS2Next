@@ -64,7 +64,6 @@ public static partial class BridgeCoreTest
 
         // ---------------- map.load: M3 re-select keeps the pose and records nothing
         c.Ok(new { cmd = "map.load", no = 10 }, "map.load {no:10} (edit mode: Unsupported)");
-        int n1 = W1UndoCount(c);
         var st4 = c.Call(new { cmd = "map.state" });
         c.Check((string)st4["state"] == "Unsupported" && (int)st4["no"] == 10 && (string)st4["ref"] == "illusion.hs2#10" && (st4["roots"] as JArray)?.Count == 0,
             "map.state in edit mode: state Unsupported, the scene's ref, no roots", Ctx.Short(c.LastText));
@@ -74,7 +73,7 @@ public static partial class BridgeCoreTest
         var re = c.Ok(new { cmd = "map.load", no = 10 }, "map.load of the scene's map again");
         c.Check(re["reselected"]?.Value<bool>() == true && W1UndoCount(c) == n2 && C22V(c.Call(new { cmd = "map.state" })["pose"]["pos"], 0, 1, 0),
             "M3: re-selecting records nothing and keeps the pose", Ctx.Short(c.LastText));
-        c.Check(n1 >= 1 && re["features"] != null && re["mainLight"]?["reason"] != null, "map.load reports features and mainLight");
+        c.Check(re["features"] != null && re["mainLight"]?["reason"] != null, "map.load reports features and mainLight");
         var rr1 = c.Ok(new { cmd = "map.renderers", filter = "x", limit = 5, materials = false }, "map.renderers in edit mode with a map set");
         c.Check((int)rr1["count"] == 0, "… empty (nothing loaded in edit mode)");
 

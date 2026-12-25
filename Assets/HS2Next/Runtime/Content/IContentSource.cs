@@ -37,7 +37,8 @@ namespace HS2Next.Content
         /// The source's own list rows (for an HS2 install: the vanilla abdata/list/characustom
         /// TextAssets). Each row's <see cref="ListEntry.Key"/> is in the source's namespace:
         /// <see cref="ContentIds.Vanilla"/> for base-game rows, the pack GUID for pack rows. Within one
-        /// source, later rows override earlier ones with the same (category, key).
+        /// source's lists, the first row of a (category, key) is kept (the base game skips ids it already has); later
+        /// duplicates are counted in <see cref="ContentCatalog.SameListDuplicates"/>.
         /// Bundles needed to read the lists are opened through <paramref name="cache"/>.
         /// </summary>
         IEnumerable<ListEntry> ReadLists(IBundleCache cache);

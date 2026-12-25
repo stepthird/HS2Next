@@ -47,9 +47,9 @@ namespace HS2Next.Motion.Fk
     {
         public readonly int[] Rows = new int[FkGroupInfo.Count], Found = new int[FkGroupInfo.Count], NotFound = new int[FkGroupInfo.Count];
         public int NoGroup, Level2Skipped, Partners, PartnersMissing, HairNormalised, SkirtUsed, SkirtUnused, UnreadableMeshes, Renderers;
-        public int NodeRows, NodesFound, NodesNotFound, NodesShadowed;
+        public int NodeRows, NodesFound, NodesShadowed;
         public readonly List<string> NotFoundNames = new List<string>();
-        public double Milliseconds, NodeMilliseconds;
+        public double Milliseconds;
 
         public override string ToString()
         {
@@ -99,9 +99,6 @@ namespace HS2Next.Motion.Fk
 
         public IReadOnlyList<FkBone> Of(FkGroup g) => groups[(int)g];
 
-        /// <summary>True when the key names a row of the Bone lists given to discovery.</summary>
-        public bool HasRow(int no) => rowNos.Contains(no) || nodeNos.Contains(no);
-
         /// <summary>Normalised hair name (transforms are never renamed).</summary>
         public static string NormaliseHairName(string name)
         {
@@ -132,7 +129,6 @@ namespace HS2Next.Motion.Fk
         public void JoinNodes(IReadOnlyList<FkRow> nodeRows, List<string> log)
         {
             if (nodeRows == null) return;
-            var sw = System.Diagnostics.Stopwatch.StartNew();
             NodesJoined = true;
             foreach (var r in nodeRows)
             {
@@ -144,8 +140,6 @@ namespace HS2Next.Motion.Fk
                 Stats.NodeRows++;
                 AddRow(row, null, log);
             }
-            sw.Stop();
-            Stats.NodeMilliseconds += sw.Elapsed.TotalMilliseconds;
         }
 
         void AddRow(FkRow row, Dictionary<int, FkBone> created, List<string> log)
@@ -176,7 +170,6 @@ namespace HS2Next.Motion.Fk
             if (!tr)
             {
                 Stats.NotFound[g]++;
-                if (row.Additional) Stats.NodesNotFound++;
                 if (Stats.NotFoundNames.Count < 400) Stats.NotFoundNames.Add(row.Name);
                 return;
             }

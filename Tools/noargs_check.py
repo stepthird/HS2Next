@@ -13,7 +13,9 @@ The player writes Player.log to the per-user folder (LocalLow/stp3/HS2Next); it 
 
 Usage:  python -I Tools/noargs_check.py --dist <project>/Builds/Dist/HS2Next --project <project> --out <out>
         [--port 17322] [--timeout-min 10] [--gpu-lock FILE] [--input-lock FILE]
-The runner holds the GPU and input locks (windowed players take the focus), applies the game gate and waits for the port.
+The runner holds the GPU and input locks (windowed players take the focus), applies the game gate and waits for the port;
+the script also polls the game gate of Tools/session_gate.json while it waits for a player (no gate, with a note, when the
+file is absent).
 Report <out>/noargs_report.txt: first and last line "SUMMARY: N PASS, M FAIL"; one "PASS|FAIL <id> <text>" line per check;
 numbers only. Exit code: 0 pass, 1 a check failed, 2 setup error / refused (no dist, port busy, no project settings),
 3 aborted by the game gate (the owner's game started).
@@ -32,7 +34,10 @@ import urllib.request
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-GAME = "sp26-cod"
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from maker_session import read_game_gate  # noqa: E402
+
 USERDATA_WORK = {"scene", "chara", "coordinate", "pose", "Bridge", "cap", "bg", "frame"}
 USERDATA_ALLOWED = USERDATA_WORK | {"config", "content", "Plugins", "migration.json", "app.lock"}
 ROOT_ALLOWED = {"Config", "UserData", "Cache"}
@@ -71,12 +76,29 @@ def port_busy(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def game_running():
+def gate_names():
+    """The process name prefixes of Tools/session_gate.json (empty when the file is absent or names nothing)."""
+    return read_game_gate(os.path.join(HERE, "session_gate.json"))[0]
+
+
+def game_running(names=None):
+    """The image name of a running process whose name starts with one of the gate's names (case ignored), else None;
+    without names it reads Tools/session_gate.json."""
+    if names is None:
+        names = gate_names()
+    if not names:
+        return None
     try:
-        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq %s.exe" % GAME, "/NH"], capture_output=True, text=True, timeout=10).stdout
-        return GAME.lower() in out.lower()
+        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, timeout=60, creationflags=0x08000000).stdout
+        text = out.decode("utf-8", "replace").lower()
     except Exception:
-        return False
+        return None
+    for line in text.splitlines():
+        image = line.split('","')[0].strip('"')
+        for n in names:
+            if image.startswith(n.lower()):
+                return image
+    return None
 
 
 def is_reparse(path):
@@ -180,11 +202,13 @@ def start(exe, env, out_log):
     return subprocess.Popen([exe], cwd=os.path.dirname(exe), env=env, stdout=out_log, stderr=subprocess.STDOUT)
 
 
-def wait_endpoint(bridge_dir, pid, seconds, p):
+def wait_endpoint(bridge_dir, pid, seconds, p, names=None):
+    if names is None:
+        names = gate_names()
     ep = os.path.join(bridge_dir, "endpoint.json")
     t0 = time.time()
     while time.time() - t0 < seconds and p.poll() is None:
-        if game_running():
+        if game_running(names):
             return "game"
         try:
             with open(ep, encoding="utf-8") as f:
@@ -221,6 +245,9 @@ def main():
     a = ap.parse_args()
     t_all = time.time()
     rep = Report()
+    names, _poll, warn = read_game_gate(os.path.join(HERE, "session_gate.json"))
+    if warn:
+        rep.info("game gate: " + warn)
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
     report_path = os.path.join(out, "noargs_report.txt")
@@ -244,7 +271,7 @@ def main():
         rep.check("setup", False, "port %d is free" % a.port)
         finish(2)
     try:
-        with open(os.path.join(a.project, "Config", "settings.local.json"), encoding="utf-8") as f:
+        with open(os.path.join(a.project, "Config", "settings.local.json"), encoding="utf-8-sig") as f:
             proj = json.load(f)
         hs2 = proj.get("hs2Root")
         hs2 = os.path.abspath(os.path.join(a.project, hs2)) if hs2 else None
@@ -255,7 +282,11 @@ def main():
         finish(2)
     for lk in (a.gpu_lock, a.input_lock):
         if lk:
-            fd = os.open(lk, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            try:
+                fd = os.open(lk, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except OSError:
+                rep.check("setup", False, "the lock %s is free" % lk)
+                finish(2)
             os.write(fd, ("F noargs_check PID %d start %s\n" % (os.getpid(), time.strftime("%Y-%m-%d %H:%M:%S"))).encode())
             os.close(fd)
             locks.append(lk)
@@ -281,7 +312,7 @@ def main():
             t0 = time.time()
             p = start(exe, env, so)
             try:
-                info = wait_endpoint(os.path.join(root, "UserData", "Bridge"), p.pid, 60, p)
+                info = wait_endpoint(os.path.join(root, "UserData", "Bridge"), p.pid, 60, p, names)
                 if info == "game":
                     stop(p)
                     rep.info("aborted by the game gate")
@@ -344,7 +375,7 @@ def main():
         with open(os.path.join(out, "run2_stdout.txt"), "w", encoding="utf-8") as so:
             p = start(exe2, env2, so)
             try:
-                info = wait_endpoint(os.path.join(copy2, "UserData", "Bridge"), p.pid, 60, p)
+                info = wait_endpoint(os.path.join(copy2, "UserData", "Bridge"), p.pid, 60, p, names)
                 if info == "game":
                     stop(p)
                     rep.info("aborted by the game gate")

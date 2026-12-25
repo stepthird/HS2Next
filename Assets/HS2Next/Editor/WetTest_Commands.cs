@@ -334,10 +334,26 @@ public static partial class WetTest
                 var rig = RigOf(h, key);
                 var runRow = rig.Runs.First(x => x.Doc.Id == sid);
                 Check("and shows at once, with no picture", runRow.Preview.Count > 0, runRow.Preview.Count + " preview maps");
+                h.Rt.ApplyNow();
+                int kept = RigOf(h, key).Runs.First(x => x.Doc.Id == sid).Preview.Count;
+                Check("the preview stays across an Apply", kept > 0, kept + " preview maps");
                 ops.WetDragCancel(key);
                 Check("a drag given up shows the document again", RigOf(h, key).Runs.First(x => x.Doc.Id == sid).Preview.Count == 0);
                 var commit = ops.WetSet(key, sid, "shape.up", 1.5f, new ExecuteOptions { MergeKey = "wet:shape" });
                 Check("the commit is one entry and bakes", commit.Ok && CmdUndo(h) == undo + 1 && St(h, key).Wet.Find(sid).Shape.Up == 1.5f && string.Join(",", St(h, key).Wet.Find(sid).Maps.Select(m => m.Res)) != string.Join(",", CharaWet.Parse(before).Find(sid).Maps.Select(m => m.Res)));
+
+                // a floor read on a running stain: its clock runs on (the read syncs nothing from the document)
+                ops.WetStart(key, sid);
+                h.Rt.ApplyNow();
+                h.Ok(new { cmd = "scene.pause", paused = true }, "the pause");
+                h.Ok(new { cmd = "scene.step", n = 30, dt = Dt }, "half a second");
+                float t1 = Part(h).TimeOf(key, sid);
+                var read = ops.WetFloorSet(key);
+                h.Rt.ApplyNow();
+                float t2 = Part(h).TimeOf(key, sid);
+                Check("a floor read leaves a running stain's clock", read.Ok && t1 > 0f && t2 == t1, t1 + " / " + t2);
+                h.Ok(new { cmd = "scene.pause", paused = false }, "the pause ends");
+                ops.WetDry(key, sid, true);
 
                 // the floor, kept and removed
                 var fl = ops.WetFloorSet(key, WetFloorValues.ModeFeet, 0.5f);

@@ -1,7 +1,7 @@
 // Row source of the plain-Mono maker suite: the zipmod rows of the zipmod scan
 // cache (`Cache/modlists-<source>.tsv`, read with the catalog's rules: first definition of a (category, id) wins inside a
 // zipmod, a later zipmod's row replaces an earlier one's, rows of the reserved vanilla namespace ignored) and the vanilla
-// rows of the list fixture `Cache/maker/vanilla_lists.tsv` (written from the catalog by MakerListsDump in Unity; gated rows
+// rows of the list fixture `Cache/maker/vanilla_lists.tsv` (written from the catalog by MakerListTest.Run in Unity; gated rows
 // included and marked). The manifest infos come through MakerInfoCache (`Cache/makerinfo-<source>.tsv`). Unity-free.
 using System;
 using System.Collections.Generic;
@@ -40,13 +40,29 @@ namespace HS2Next.Content.Maker.Tests
         public string ModCacheFile { get; private set; }
         List<ZipMakerInfo> loadOrder;
 
-        /// <summary>The zipmod scan cache of the HS2 install source under <paramref name="cacheDir"/> (the HS2N_MAKER_MODCACHE variable wins), or null.</summary>
-        public static string FindModCache(string cacheDir)
+        /// <summary>The zipmod scan cache of the HS2 install source under <paramref name="cacheDir"/> (the HS2N_MAKER_MODCACHE
+        /// variable wins), or null with <paramref name="reason"/> set. The cache name carries a hash of the mods folder, so several
+        /// files mean several install folders: then the result is null with a reason naming them, never an arbitrary one.</summary>
+        public static string FindModCache(string cacheDir, out string reason)
         {
+            reason = null;
             var env = Environment.GetEnvironmentVariable("HS2N_MAKER_MODCACHE");
-            if (!string.IsNullOrEmpty(env)) return File.Exists(env) ? env : null;
-            if (cacheDir == null || !Directory.Exists(cacheDir)) return null;
-            return Directory.GetFiles(cacheDir, "modlists-hs2-install-*.tsv").OrderBy(f => f, StringComparer.Ordinal).FirstOrDefault();
+            if (!string.IsNullOrEmpty(env))
+            {
+                if (File.Exists(env)) return env;
+                reason = "HS2N_MAKER_MODCACHE names a missing file: " + env;
+                return null;
+            }
+            if (cacheDir == null || !Directory.Exists(cacheDir)) { reason = "no cache folder " + (cacheDir ?? "(none)"); return null; }
+            var files = Directory.GetFiles(cacheDir, "modlists-hs2-install-*.tsv").OrderBy(f => f, StringComparer.Ordinal).ToArray();
+            if (files.Length == 0) { reason = "no zipmod cache Cache/modlists-hs2-install-*.tsv"; return null; }
+            if (files.Length > 1)
+            {
+                reason = "several zipmod caches (" + string.Join(", ", files.Select(Path.GetFileName)) +
+                    "): one per install folder; set HS2N_MAKER_MODCACHE to the one to use or delete the stale ones";
+                return null;
+            }
+            return files[0];
         }
 
         /// <summary>Reads the caches. <paramref name="vanillaFixture"/> may be missing (then only mod rows exist).</summary>

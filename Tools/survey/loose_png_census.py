@@ -5,14 +5,15 @@
 # referenced files. No image is decoded.
 #
 # The rule (Sideloader, behaviour only; see the spec section):
-#   - every zip entry of a loaded zipmod (one per GUID) whose name starts with "abdata/" and ends with ".png" is a loose PNG,
-#     keyed by its exact name (case-sensitive); the first zipmod in GUID load order (lower-cased ordinal) keeps a duplicate;
+#   - every zip entry of a loaded zipmod (one per GUID; Sideloader's set: maker_clothes_census.select_zipmods) whose name
+#     starts with "abdata/" and ends with ".png" is a loose PNG, keyed by its exact name (case-sensitive); the first zipmod in
+#     GUID load order (lower-cased ordinal) keeps a duplicate;
 #   - a texture request for (bundle B, asset A) looks up "abdata/" + B with every ".unity3d" removed (any case) + "/" + A +
 #     ".png" exactly; a hit wins over the bundle's own asset (also when the bundle exists);
 #   - a bundle path that no source ships but whose folder holds a loose PNG "exists" (an empty bundle) for the game's checks.
-# Rows: the vanilla character lists (abdata/list/characustom, every row) and the zipmod rows of the scan cache with the
-# catalog's de-duplication (a later zipmod of the same (category, GUID, id) wins, inside a zipmod the first row). The
-# (bundle column, asset column) pairs tried are the texture requests HS2 makes from list rows (TEXTURE_PAIRS: thumbnails,
+# Rows: the vanilla character lists (abdata/list/characustom, every row) and the rows of the loaded zipmods in the scan
+# cache with the catalog's de-duplication (a later zipmod of the same (category, GUID, id) wins, inside a zipmod the first
+# row). The (bundle column, asset column) pairs tried are the texture requests HS2 makes from list rows (TEXTURE_PAIRS: thumbnails,
 # the MainAB textures, patterns, hair textures, clothes masks); a PNG that only matches another pair (a prefab or text
 # column, or a thumbnail name under the main bundle) is counted apart: it is never requested as a texture.
 #
@@ -21,9 +22,19 @@
 # texture reference, read by Editor/LooseTextureTest.cs):
 #   category  ref(guid#id)  bundleColumn  assetColumn  bundle  asset  pngEntry  pngGuid  method  size  crc32  width  height
 #   bitDepth  colourType  clamp  bundleExists  thumb
-import sys, os, re, argparse, collections, zipfile, struct, zlib
+# --cache (Phase 7.4a; run_tests.ps1 passes it): the result is kept in <out> with <out>/census_key.txt, and a run whose key equals the
+# kept one prints the kept report instead of reading the zipmods again (on a cold file cache the census took 5.9 and 6.6 minutes of
+# a -Quick). The key is the SHA-256 of this script and the census modules it imports, the --modcache file's path, size and time,
+# the --hs2 path and the name, size and time of every file of abdata/list/characustom; a changed key, a missing output file or an
+# output whose SHA-256 is not the recorded one recomputes. The last line says "cached" or "computed" and the seconds.
+import sys, os, re, argparse, collections, zipfile, struct, hashlib, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# the modules whose code decides the census (this script and what it imports from Tools/survey and Tools)
+KEY_SOURCES = ('loose_png_census.py', 'maker_clothes_census.py', 'maker_hair_census.py', 'maker_core_census.py',
+               'shadowed_bundle_census.py', os.path.join('..', 'hs2card.py'))
+KEY_FILE = 'census_key.txt'
+OUTPUTS = ('refs.tsv', 'report.txt')
 sys.path.insert(0, HERE)
 
 VANILLA = 'illusion.hs2'
@@ -134,23 +145,112 @@ def png_header(zf, info):
     return w, h, b[24], b[25]
 
 
+def file_sha(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
+    return h.hexdigest()
+
+
+def census_key(hs2, modcache):
+    """The cache key (see the header): sources, the zipmod scan cache's stamp, the install's character list files."""
+    h = hashlib.sha256()
+
+    def add(label, data):
+        h.update(label.encode('utf-8') + b'\0' + data + b'\0')
+    for name in KEY_SOURCES:
+        p = os.path.normpath(os.path.join(HERE, name))
+        add(name, file_sha(p).encode('ascii') if os.path.isfile(p) else b'(absent)')
+    st = os.stat(modcache)
+    add('modcache', ('%s|%d|%d' % (os.path.normcase(os.path.abspath(modcache)), st.st_size, st.st_mtime_ns)).encode('utf-8'))
+    add('hs2', os.path.normcase(os.path.abspath(hs2)).encode('utf-8'))
+    root = os.path.join(hs2, 'abdata', 'list', 'characustom')
+    lines = []
+    try:
+        for e in sorted(os.scandir(root), key=lambda e: e.name):
+            if e.is_file():
+                s = e.stat()
+                lines.append('%s|%d|%d' % (e.name, s.st_size, s.st_mtime_ns))
+    except OSError:
+        lines.append('(no list folder)')
+    add('lists', '\n'.join(lines).encode('utf-8'))
+    return h.hexdigest()
+
+
+def read_key_file(out):
+    p = os.path.join(out, KEY_FILE)
+    kv = {}
+    if os.path.isfile(p):
+        with open(p, encoding='utf-8') as f:
+            for line in f:
+                if '=' in line:
+                    k, v = line.rstrip('\n').split('=', 1)
+                    kv[k] = v
+    return kv
+
+
+def cache_hit(out, key):
+    """'' when the kept result answers this key, else why not."""
+    kv = read_key_file(out)
+    if not kv: return 'no %s' % KEY_FILE
+    if kv.get('key') != key: return 'the key changed'
+    for n in OUTPUTS:
+        p = os.path.join(out, n)
+        if not os.path.isfile(p): return 'no ' + n
+        if file_sha(p) != kv.get(n): return n + ' differs from the kept one'
+    return ''
+
+
+def write_key_file(out, key, seconds):
+    lines = ['key=' + key] + ['%s=%s' % (n, file_sha(os.path.join(out, n))) for n in OUTPUTS] + \
+            ['computed=' + time.strftime('%Y-%m-%d %H:%M:%S'), 'seconds=%.1f' % seconds]
+    tmp = os.path.join(out, KEY_FILE + '.tmp')
+    with open(tmp, 'w', encoding='utf-8', newline='\n') as f: f.write('\n'.join(lines) + '\n')
+    os.replace(tmp, os.path.join(out, KEY_FILE))
+
+
 def main():
     utf8()
+    t0 = time.perf_counter()
     ap = argparse.ArgumentParser()
     ap.add_argument('--hs2', required=True)
     ap.add_argument('--modcache', required=True)
     ap.add_argument('--out', required=True)
+    ap.add_argument('--cache', action='store_true', help='keep the result in --out and reuse it while the key holds (see the header)')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    zs = read_cache(a.modcache)
+    key = None
+    if a.cache:
+        key = census_key(a.hs2, a.modcache)
+        why = cache_hit(a.out, key)
+        if not why:
+            with open(os.path.join(a.out, 'report.txt'), encoding='utf-8') as f: print(f.read())
+            kv = read_key_file(a.out)
+            print('[loose_png_census] cached: key %s (computed %s in %s s); %.2f s' % (key[:12], kv.get('computed', '?'), kv.get('seconds', '?'),
+                                                                                   time.perf_counter() - t0))
+            return
+        # a stale key file must not survive a census that fails half way
+        try: os.remove(os.path.join(a.out, KEY_FILE))
+        except OSError: pass
+        print('[loose_png_census] computing (%s)' % why)
+    compute(a)
+    secs = time.perf_counter() - t0
+    if a.cache: write_key_file(a.out, key, secs)
+    print('[loose_png_census] computed%s; %.1f s' % ((': key %s kept' % key[:12]) if a.cache else '', secs))
+
+
+def compute(a):
+    # imported here, not at the top: maker_clothes_census imports maker_hair_census, which imports read_cache from this module
+    from maker_clothes_census import read_modcache, select_zipmods
+    zs = read_modcache(a.modcache)
+    loaded, _, skipped, _ = select_zipmods(zs, games=True)
     rep = []
     w = rep.append
 
-    # ---- the zipmods HS2Next uses: one per GUID (the last file of the scan, as ContentCatalog.ZipmodsByGuid)
-    by_guid = {}
-    for z in zs:
-        if z['guid']: by_guid[z['guid'].lower()] = z
-    load_order = sorted(by_guid.values(), key=lambda z: z['guid'].lower())
+    # ---- the zipmods the catalog loads: Sideloader's set (one file per GUID by the version rule, the game filter;
+    # ContentCatalog.ApplyZipmodSet)
+    by_guid = {z['guid'].lower(): z for z in loaded}
+    load_order = loaded   # select_zipmods sorts by the lower-cased ordinal GUID
     abdata = os.path.join(a.hs2, 'abdata')
 
     # ---- loose PNGs: exact zip entry names (zip directory listings of the zipmods that hold any .png under abdata/)
@@ -196,7 +296,9 @@ def main():
     rows = vanilla_rows(a.hs2)
     nvan = len(rows)
     mod = {}
+    loaded_ids = {id(z) for z in loaded}
     for zi, z in enumerate(zs):
+        if id(z) not in loaded_ids: continue   # only the loaded zipmods, in scan order
         if not z['guid'] or z['guid'].lower() == VANILLA: continue
         seen = set()
         for cat, rid, kv in z['rows']:
@@ -249,7 +351,8 @@ def main():
 
     # ---- report
     w('Loose-PNG census (Phase 4.2 package L, GB10). Zip directory listings + the zipmod scan cache; PNG headers only, nothing decoded.')
-    w('zipmods in the scan cache %d, one per GUID %d; zipmods with a .png under abdata/ listed %d' % (len(zs), len(by_guid), listed))
+    w('zipmods in the scan cache %d, loaded (Sideloader set) %d, left out by the game filter %d; zipmods with a .png under abdata/ '
+      'listed %d' % (len(zs), len(loaded), len(skipped), listed))
     w('loose PNG entries (exact "abdata/...png", first in GUID load order): %d in %d folders; duplicates in later zipmods %d '
       '(same CRC and size %d, different %d)' % (len(pngs), len(folders), dup_same + dup_diff, dup_same, dup_diff))
     w('entries never matched by Sideloader (lookup is "abdata/" + ... + ".png" in lower case): prefix not "abdata/" %d, '

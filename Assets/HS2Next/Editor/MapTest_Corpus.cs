@@ -78,9 +78,11 @@ public static partial class MapTest
         string src = CArg("-src");
         int limit = int.TryParse(CArg("-limit"), out var l) ? l : int.MaxValue;
         int from = int.TryParse(CArg("-from"), out var fr) && fr > 0 ? fr : 0;
-        var rows = sv.Db.Maps.All.Where(r => src == null || (src == "vanilla" ? r.IsVanilla : !r.IsVanilla)).Skip(from).Take(limit).ToList();
+        var all = sv.Db.Maps.All.Where(r => src == null || (src == "vanilla" ? r.IsVanilla : !r.IsVanilla)).ToList();
+        var rows = all.Skip(from).Take(limit).ToList();
         var census = Census();
         Info($"{rows.Count} rows (src {src ?? "all"}, from {from}, of {sv.Db.Maps.All.Count}); link {MapAudio.LinkState}");
+        Info($"rows after this chunk: {Math.Max(0, all.Count - from - rows.Count)}");
 
         string currentFile = Path.Combine(OutDir, "map_corpus_current" + (tag != null ? "_" + tag : "") + ".txt");
         string crashFile = Path.Combine(ContentSettings.ProjectRoot, "Cache", "maps", "corpus_crashes.txt");
@@ -125,7 +127,7 @@ public static partial class MapTest
             if (crashed.Contains(mref)) { crashRows++; tsv.Append(mref).Append('\t').Append(row.Name).Append("\tskipped (native crash in an earlier run)\n"); continue; }
             File.WriteAllText(currentFile, mref);
             census.TryGetValue(mref, out var crow);
-            int f0 = findings.Count, ex0 = exceptions.Count;
+            int ex0 = exceptions.Count;
             var sw = Stopwatch.StartNew();
             map.SetFlags(true, true);
             map.SetTarget(mref, Vec3.Zero, Vec3.Zero);
@@ -200,6 +202,9 @@ public static partial class MapTest
                 else { unexpectedFail++; probs.Add("state " + map.State); }
             }
             var fs = map.MapFindingsOfLoad.ToList();   // this load's map findings (the session merges repeated codes)
+            // the row's state and load time, taken before the unload sets the state to None
+            var stateBefore = map.State;
+            long msBefore = stateBefore == MapState.Loaded && loadMs.Count > 0 ? loadMs[loadMs.Count - 1] : 0;
             // unload and the leak check
             map.SetTarget(null, Vec3.Zero, Vec3.Zero);
             yield return PlayModeHarness.WaitUntil(() => { map.Apply(); return !map.IsBusy && map.PendingUnloads == 0; }, 300, ok);
@@ -224,8 +229,8 @@ public static partial class MapTest
             if (fs.Any(f => f.Code == "map.stepFailed")) { stepFailed++; probs.Add("stepFailed: " + string.Join(" | ", fs.Where(f => f.Code == "map.stepFailed").Select(f => f.Message).Take(2))); }
             if (exceptions.Count > ex0) { exceptionMaps++; probs.Add("exception: " + string.Join(" | ", exceptions.Skip(ex0).Take(2))); }
             if (probs.Count > 0) problemMaps++;
-            tsv.Append(mref).Append('\t').Append(row.Name).Append('\t').Append(map.State == MapState.None ? "unloaded" : map.State.ToString()).Append('\t')
-               .Append(loadMs.Count > 0 && map.State != MapState.Failed ? loadMs[loadMs.Count - 1] : 0).Append('\t').Append(steps).Append('\t')
+            tsv.Append(mref).Append('\t').Append(row.Name).Append('\t').Append(stateBefore == MapState.None ? "unloaded" : stateBefore.ToString()).Append('\t')
+               .Append(msBefore).Append('\t').Append(steps).Append('\t')
                .Append(lights).Append('\t').Append(folded).Append('\t').Append(crow?.Renderers ?? 0).Append('\t').Append(slots).Append('\t')
                .Append(slots > 0 ? (mapped / (double)slots).ToString("F4") : "1").Append('\t').Append(lmCount).Append('\t').Append(crow?.Lightmaps ?? -1).Append('\t')
                .Append(lmd).Append('\t').Append(crow?.Lightmapped ?? -1).Append('\t').Append(probes).Append('\t').Append(gfx / (1024 * 1024)).Append('\t')

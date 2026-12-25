@@ -40,11 +40,6 @@ namespace HS2Next.Chara.Edit
             if (m) m.SetVector(prop, v);
         }
 
-        public static void SetInt(Material m, string prop, int v)
-        {
-            if (m) m.SetInt(prop, v);
-        }
-
         /// <summary>The scale and offset of a texture property (Phase 4.3, the hair mesh pattern's `_MeshColorMask_B_ST`,
         /// 4), written only when the shader declares the property (Unity logs an error for a texture
         /// scale / offset of an unknown property).</summary>

@@ -30,7 +30,7 @@ namespace HS2Next.App.Plugins.Engine
             if (entry == null) return null;
             var app = host?.App;
             var forms = new PluginUiForms(host, entry);
-            var s = new PluginEngineServices(entry.Guid, entry.Guard, Debug.Log, Debug.LogWarning,
+            var s = new PluginEngineServices(entry.Guid, entry.Guard, Debug.LogWarning,
                 () => app?.Runtime, () => UiHost.Current != null && UiHost.Current.Context?.App == app ? UiHost.Current.Context : null);
             return new PluginEngineParts
             {
@@ -46,7 +46,8 @@ namespace HS2Next.App.Plugins.Engine
 
         /// <summary>plugin.list members: hooks ("id@Stage"), supplies, ui {panels, sections, actions, strings, forms (the declarative forms, drawn or not)}, mosaicProtected,
         /// skinLayers (the plugin's skin layers on the built scene characters, set by its hooks and outside builds), bodyParts
-        /// (the body parts it supplied in their last builds).</summary>
+        /// (the body parts it supplied in their last builds), itemGroups (its item groups in the Studio list), clothColliders (its colliders of
+        /// the scene's cloth).</summary>
         public static JObject Report(PluginEngineServices s, PluginUiForms forms = null)
         {
             var ui = s.UiCounts;
@@ -58,6 +59,8 @@ namespace HS2Next.App.Plugins.Engine
                 ["mosaicProtected"] = s.MosaicProtected,
                 ["skinLayers"] = s.SkinLayerCount,
                 ["bodyParts"] = s.BodyPartCount,
+                ["itemGroups"] = s.ItemRowGroups,
+                ["clothColliders"] = s.ClothColliders,
             };
         }
     }

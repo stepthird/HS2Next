@@ -1,8 +1,8 @@
 // M2: do/undo/redo of every command kind with canonical bytes compared,
 // NoOp on equal values (−0 included), the value rules, transactions (collapse, cancel, nesting, undo while
 // open), merging by merge key, history limits (entries and bytes), redo-branch disposal and NodeForgotten,
-// history cleared by new/bind, unrecorded view paths, selection restored by undo/redo, and failure atomicity of
-// composites.
+// history cleared by new/bind, unrecorded view paths, selection restored by undo/redo, failure atomicity of
+// composites, and a redo whose command refuses (the error answered, that redo branch dropped, the undo list kept).
 using System;
 using System.Collections.Generic;
 
@@ -28,6 +28,7 @@ namespace HS2Next.Scenes.Tests
             ViewState(t);
             SelectionContext(t);
             Atomicity(t);
+            RedoRefused(t);
         }
 
         /// <summary>Executes <paramref name="op"/>, then undo and redo, comparing canonical bytes.</summary>
@@ -247,7 +248,7 @@ namespace HS2Next.Scenes.Tests
             // net nothing
             var tx4 = s.Commands.Begin("Nothing");
             tx4.Set(Kit.GoldenChara, "chara.face.eyes", 5);
-            tx4.Set(Kit.GoldenChara, "chara.face.eyes", ((CharaNodeState)s.Model.Find(Kit.GoldenChara).State).Face.Eyes == 5 ? 2 : 2);
+            tx4.Set(Kit.GoldenChara, "chara.face.eyes", 2);
             tx4.Set(Kit.GoldenChara, "chara.face.eyes", 2);
             Kit.NoOp(t, tx4.Commit(), "a transaction whose net effect is nothing");
             t.Equal(entries, s.Commands.UndoList.Count, "net-nothing transaction records nothing");
@@ -434,6 +435,29 @@ namespace HS2Next.Scenes.Tests
             t.Equal(0, rec.Log.Count, "failure delivers no events");
             t.Check(s.Model.Find(Kit.GoldenCamera) != null, "the removed node is back");
             Kit.Valid(t, s, "atomicity");
+        }
+
+        static void RedoRefused(TestRunner t)
+        {
+            var s = Kit.GoldenSession(t);
+            string r = Kit.GoldenRoute;
+            Func<List<RoutePoint>> points = () => ((RouteNodeState)s.Model.Find(r).State).Points;
+            Kit.Ok(t, s.Set(Kit.GoldenChara, "chara.face.eyes", 7), "redo refused: an unrelated recorded set");
+            while (points().Count < 3)
+                Kit.Ok(t, s.Commands.Execute(new ListInsertCommand(r, "route.points", points().Count, new RoutePoint { Id = s.NewId() })), "redo refused: add a route point");
+            int last = points().Count - 1;
+            string ease = points()[last].Ease == "easeInQuad" ? "easeOutQuad" : "easeInQuad";
+            Kit.Ok(t, s.Set(r, "route.points[" + last + "].ease", ease), "redo refused: a recorded set of the last route point");
+            int entries = s.Commands.UndoList.Count;
+            Kit.Ok(t, s.Commands.Undo(), "redo refused: undo the point set");
+            var firstTwo = new List<RoutePoint> { DocClone.Clone(points()[0]), DocClone.Clone(points()[1]) };
+            Kit.Ok(t, s.Commands.Execute(new SetPropertyCommand(r, "route.points", firstTwo), ExecuteOptions.NotRecorded), "redo refused: shorten the points without history");
+            t.Check(s.Commands.CanRedo && s.Commands.UndoList.Count == entries - 1, "redo refused: an unrecorded property set keeps the history");
+            Kit.Fails(t, s.Commands.Redo(), CommandCodes.NotFound, "redo refused: the redo of a set on a point that is gone answers its own error, not internal");
+            t.Check(s.Commands.UndoList.Count == entries - 1 && s.Commands.CanUndo && !s.Commands.CanRedo,
+                "redo refused: the refused entry is dropped, the undo list stays (" + s.Commands.UndoList.Count + " undo, " + s.Commands.RedoList.Count + " redo)");
+            t.Equal(2, points().Count, "redo refused: the model is as it was");
+            Kit.Valid(t, s, "redo refused");
         }
     }
 }

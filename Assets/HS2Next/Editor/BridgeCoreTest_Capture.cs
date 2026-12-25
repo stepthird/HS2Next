@@ -44,7 +44,7 @@ public static partial class BridgeCoreTest
         long prev = CaptureLimits.MaxPixels;
         try
         {
-            CaptureLimits.MaxPixels = 12_441_600;
+            CaptureLimits.MaxPixels = CaptureLimits.ReducedMaxPixels;
             c.Fails(new { cmd = "capture", width = 3840, height = 3600 }, "bad_args", "with capture.maxPixels 12,441,600: capture 3840 × 3600 (13.8 Mpix) is refused");
             CaptureLimits.MaxPixels = 99_000_000;
             c.Check(CaptureLimits.MaxPixels == CaptureLimits.HardMaxPixels, "capture.maxPixels is clamped to 33,177,600", "" + CaptureLimits.MaxPixels);

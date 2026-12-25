@@ -517,8 +517,8 @@ namespace HS2Next.UI.Panels
             bool changed = false;
             // the bones the solve owns (known one solve after IK turns on)
             var owned = r != null && (r.Node?.State as CharaNodeState)?.Ik.Enabled == true ? IkDriver.Of(r)?.Owned : null;
-            int count = owned?.Count ?? 0;
-            if (count != ikOwned.Count)
+            bool sameOwned = owned == null ? ikOwned.Count == 0 : ikOwned.Count == owned.Count && ikOwned.SetEquals(owned);
+            if (!sameOwned)
             {
                 ikOwned.Clear();
                 if (owned != null) foreach (var t in owned) ikOwned.Add(t);

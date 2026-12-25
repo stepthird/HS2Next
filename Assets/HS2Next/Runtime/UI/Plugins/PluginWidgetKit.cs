@@ -4,7 +4,8 @@
 // forms are drawn by these builders, so both look and behave as the host's inspector rows. Phases: a drag reports Preview
 // values and ends with Commit, or with Cancel (the value before the drag) when Esc is pressed while it runs (the drag takes
 // Esc before the shortcut router); a typed value, a reset, a toggle, a choice and a pick report one Commit; the colour
-// picker previews while it moves and commits on OK, Enter or a click outside, and cancels on Esc or Cancel. The Maker list
+// picker previews while it moves and commits on OK, Enter or a click outside, and cancels on Esc or Cancel; a press released
+// without a move and a picker closed without a change send nothing (no Commit; no Preview and Cancel). The Maker list
 // and push grid hand their pick to the callback and change no character; the attach-point picker's keys do the same.
 // Element names: the widget "<name>-widget" (a list, grid or picker: "<name>-widget" too), its label "<name>-label", and
 // "<name>-field", "-slider", "-reset" (numbers), "-c0".."-c3" (vectors), "-toggle", "-seg-<i>" / "-dropdown" (choices),
@@ -110,12 +111,16 @@ namespace HS2Next.UI.Plugins
 
         /// <summary>
         /// A number slider with a field (a slider only when both ends are set and max &gt; min), the reset button when
-        /// <paramref name="reset"/> gives a value; <paramref name="changed"/> gets (value, phase, typed).
+        /// <paramref name="reset"/> gives a value; <paramref name="changed"/> gets (value, phase, typed). <paramref name="typedMin"/> /
+        /// <paramref name="typedMax"/> (display units) clamp typed values and the label drag.
         /// </summary>
         public static HostWidget Number(string name, string labelKey, double? min, double? max, bool whole, string format, Func<double?> reset,
-            Action<double, ApiPhase, bool> changed)
+            Action<double, ApiPhase, bool> changed, double? typedMin = null, double? typedMax = null)
         {
-            var ns = new NumberSlider(Text(labelKey), min, max) { Whole = whole, Format = format ?? (whole ? "0" : "0.###"), DefaultValue = reset };
+            var ns = new NumberSlider(Text(labelKey), min, max)
+            {
+                Whole = whole, Format = format ?? (whole ? "0" : "0.###"), DefaultValue = reset, TypedMin = typedMin, TypedMax = typedMax,
+            };
             ns.name = name + "-widget";
             ns.AddToClassList(WidgetClass);
             ns.LabelElement.name = name + "-label";
@@ -125,12 +130,14 @@ namespace HS2Next.UI.Plugins
             ns.ResetButton.name = name + "-reset";
             var drag = new Drag();
             double start = 0, last = 0;
+            bool moved = false;
             ns.Edited += (phase, v) =>
             {
                 switch (phase)
                 {
                     case HostPhase.Begin:
                         start = last = v;
+                        moved = false;
                         drag.Begin(ns, () =>
                         {
                             changed(start, ApiPhase.Cancel, false);
@@ -141,6 +148,7 @@ namespace HS2Next.UI.Plugins
                         if (!drag.Active) { changed(v, ApiPhase.Commit, false); break; }
                         if (drag.Cancelled) break;
                         last = v;
+                        moved = true;
                         changed(v, ApiPhase.Preview, false);
                         break;
                     case HostPhase.End:
@@ -148,7 +156,7 @@ namespace HS2Next.UI.Plugins
                         bool cancelled = drag.Cancelled;
                         drag.End();
                         if (cancelled) ns.SetDisplay(start, false);
-                        else changed(last, ApiPhase.Commit, false);
+                        else if (moved) changed(last, ApiPhase.Commit, false);
                         break;
                     case HostPhase.Commit:
                         changed(v, ApiPhase.Commit, false);
@@ -173,12 +181,14 @@ namespace HS2Next.UI.Plugins
             for (int i = 0; i < vf.Fields.Length; i++) vf.Fields[i].name = name + "-c" + i;
             var drag = new Drag();
             Vector4 start = default, last = default;
+            bool moved = false;
             vf.Edited += (phase, v) =>
             {
                 switch (phase)
                 {
                     case HostPhase.Begin:
                         start = last = v;
+                        moved = false;
                         drag.Begin(vf, () =>
                         {
                             changed(start, ApiPhase.Cancel, false);
@@ -189,6 +199,7 @@ namespace HS2Next.UI.Plugins
                         if (!drag.Active) { changed(v, ApiPhase.Commit, false); break; }
                         if (drag.Cancelled) break;
                         last = v;
+                        moved = true;
                         changed(v, ApiPhase.Preview, false);
                         break;
                     case HostPhase.End:
@@ -196,7 +207,7 @@ namespace HS2Next.UI.Plugins
                         bool cancelled = drag.Cancelled;
                         drag.End();
                         if (cancelled) vf.SetDisplay(start, null);
-                        else changed(last, ApiPhase.Commit, false);
+                        else if (moved) changed(last, ApiPhase.Commit, false);
                         break;
                     default:
                         changed(v, ApiPhase.Commit, phase == HostPhase.Typed);
@@ -311,13 +322,19 @@ namespace HS2Next.UI.Plugins
                 if (layer == null) return;
                 Color start = sw.Value, last = start;
                 float startI = intensity, lastI = intensity;
+                string startTip = sw.Button.tooltip;
                 var picker = new ColorPicker(start, alpha, hdr, intensity);
+                bool moved = false;
                 picker.Changed += (c, i) =>
                 {
+                    // a cancelled picker reports its start colour once it is closed: an untouched one previewed nothing to take back
+                    if (picker.IsClosed && !moved) return;
+                    moved = true;
                     if (!alpha) c.a = hdr ? 1 : start.a;
                     last = c;
                     lastI = i;
                     sw.SetDisplay(c, false);
+                    ShowTip(c, i);
                     changed(c, i, ApiPhase.Preview);
                 };
                 var blocker = new VisualElement { name = "color-blocker" };
@@ -330,13 +347,14 @@ namespace HS2Next.UI.Plugins
                     if (commit)
                     {
                         intensity = lastI;
-                        changed(last, lastI, ApiPhase.Commit);
+                        if (moved) changed(last, lastI, ApiPhase.Commit);
                     }
                     else
                     {
                         sw.SetDisplay(start, false);
+                        sw.Button.tooltip = startTip;
                         intensity = startI;
-                        changed(start, startI, ApiPhase.Cancel);
+                        if (moved) changed(start, startI, ApiPhase.Cancel);
                     }
                 };
                 picker.style.position = Position.Absolute;

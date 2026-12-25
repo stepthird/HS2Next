@@ -272,9 +272,9 @@ public static partial class SceneRuntimeTest
                   $"before {before}; after {after}");
             Check($"{id}: face, look and physics switches restored",
                   face != null && SameFace(faceBefore, face.Status) && Mathf.Abs(face.MouthOpen - mouthBefore) < 1e-6f &&
-                  braR.Look.EyePattern == eyeBefore && braR.Look.NeckPattern == neckBefore &&
+                  braR.Look && braR.Look.EyePattern == eyeBefore && braR.Look.NeckPattern == neckBefore &&
                   braR.Motion.Stages.Where(s => s is DynamicBoneStage || s is BustStage).Select(s => s.Enabled).SequenceEqual(stagesBefore),
-                  $"eyes {eyeBefore}->{braR.Look.EyePattern}, neck {neckBefore}->{braR.Look.NeckPattern}");
+                  $"eyes {eyeBefore}->{(braR.Look ? braR.Look.EyePattern : -1)}, neck {neckBefore}->{(braR.Look ? braR.Look.NeckPattern : -1)}");
             Check($"{id}: HERO107's renderers kept their layers", heroRenderers.Select(r => r.gameObject.layer).SequenceEqual(heroLayers));
             int changed = 0, onIso = 0;
             for (int i = 0; i < braRenderers.Count; i++) if (braRenderers[i] && braRenderers[i].gameObject.layer != braLayers[i]) changed++;   // option items of the old motion are gone

@@ -49,17 +49,6 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>Decoded images alive in the cache (tests: back to the baseline after releases).</summary>
         public static int CachedCount => cache.Count;
 
-        /// <summary>Sum of the references of every cached image.</summary>
-        public static int ReferenceCount
-        {
-            get
-            {
-                int n = 0;
-                foreach (var e in cache.Values) n += e.Refs;
-                return n;
-            }
-        }
-
         // ------------------------------------------------------------ sources
 
         /// <summary>The texture of a stored pattern: `item` first, else `file`, else none.</summary>

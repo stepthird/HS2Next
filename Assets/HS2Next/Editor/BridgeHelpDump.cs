@@ -10,7 +10,9 @@
 // and key arrays. Error replies are kept whole without the request id; successful ones as their member names and warnings.
 // The corpus runs twice on fresh hosts with the same id seed; both texts must be equal. Commands that capture or save images,
 // replace or save the scene, load a map, undo, delete nodes, report the process or end it are left out; file writers get a
-// name and a path that the write guard refuses, and those two arguments are not varied.
+// name and a path that the write guard refuses, and those two arguments are not varied. A request of a command that defers its reply
+// (CommandFlags.Defers: cloth.settle, cloth.bake) waits by real time - a frame pumped with a 1 ms sleep each, at most 120 s - since its
+// work (the body field's jobs) needs real time, not frames; the other requests wait as before (AppCore.Call's 600 frames).
 // Run: -executeMethod BridgeHelpDump.Run [-corpus] [-out <dir>] (headless, -nographics, edit mode). Report
 // <out>/help_dump_report.txt, first line "SUMMARY: ..."; EditorApplication.Exit(1) on a failure.
 using System;
@@ -131,7 +133,13 @@ public static class BridgeHelpDump
             fails++;
             rep.AppendLine("FAIL exception: " + e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace);
         }
-        finally { c.EndCheck(); }
+        // a failure the shared context recorded on a reply (an envelope clash) fails the dump too
+        if (c.Failed > 0)
+        {
+            fails += c.Failed;
+            rep.AppendLine();
+            rep.Append(c.Rep);
+        }
         string head1 = $"SUMMARY: {(fails == 0 ? "PASS" : fails + " FAIL")}; {summary}; {sw.Elapsed.TotalSeconds:F0} s";
         rep.Insert(0, head1 + "\n");
         File.WriteAllText(Path.Combine(outDir, ReportFile), rep.ToString(), new UTF8Encoding(false));
@@ -264,10 +272,11 @@ public static class BridgeHelpDump
         {
             st.Commands++;
             int n = 0;
+            bool defers = (s.Flags & CommandFlags.Defers) != 0;
             foreach (var req in Requests(s, fx))
             {
                 string text = req.ToString(Formatting.None);
-                string reply = app.Call(text);
+                string reply = defers ? CallRealTime(app, text) : app.Call(text);
                 var (norm, ok, code) = Normalize(reply);
                 if (ok) st.Oks++;
                 else
@@ -284,6 +293,25 @@ public static class BridgeHelpDump
         }
         st.Seconds = sw.Elapsed.TotalSeconds;
         return "[\n" + string.Join(",\n", lines) + "\n]\n";
+    }
+
+    /// <summary>
+    /// A request of a command that defers its reply: executed, then a frame pumped with a 1 ms sleep each until the reply or <paramref name="seconds"/> of
+    /// real time (an edit-mode host's frame costs microseconds, while the body field's jobs need real time).
+    /// </summary>
+    static string CallRealTime(AppCore app, string text, double seconds = 120)
+    {
+        if (app.Bridge == null || app.Bridge.IsDisposed) return app.Call(text);
+        var t = app.Bridge.Execute(text);
+        var sw = Stopwatch.StartNew();
+        while (!t.IsCompleted && sw.Elapsed.TotalSeconds < seconds)
+        {
+            app.Frame(1f / 60f);
+            System.Threading.Thread.Sleep(1);
+        }
+        if (!t.IsCompleted) return "{\"ok\":false,\"code\":\"timeout\",\"error\":\"no reply within " + seconds + " s of real time\"}";
+        if (t.IsFaulted) return "{\"ok\":false,\"code\":\"internal\",\"error\":" + JsonConvert.ToString(t.Exception?.GetBaseException().Message) + "}";
+        return t.Result;
     }
 
     /// <summary>The base request of <paramref name="s"/> and its argument variants.</summary>

@@ -1,5 +1,5 @@
 // The BGM / user-audio frame of a realized scene (decision E17): state, lists and
-// HS2's one-channel rule; no playback until Phase 6. The state is `scene.sound {bgm {ref, play, repeat},
+// HS2's one-channel rule; no playback (E17; playback deferred). The state is `scene.sound {bgm {ref, play, repeat},
 // userAudio {file, play, repeat}}`; the part never writes it.
 //   lists       BGM rows of the Studio DB (StudioDb.Bgm, visible rows: T23's aiInstall rule decides the vanilla 40 / 21);
 //               user audio = `*.wav` in HS2Next's UserData/audio (file ref {user: "audio/<name>"}) and, read only, the HS2
@@ -63,14 +63,7 @@ namespace HS2Next.Scenes.Runtime
         }
 
         /// <summary>The absolute path of a user / hs2 file reference, or null (res entries, no folder, unsafe path).</summary>
-        public static string PathOf(FileRef f, string userData, string hs2Root)
-        {
-            if (f == null || !ItemTextures.SafeRelative(f.Value)) return null;
-            string root = f.Kind == FileRef.Kinds.User ? userData : f.Kind == FileRef.Kinds.Hs2 ? hs2Root : null;
-            if (string.IsNullOrEmpty(root)) return null;
-            try { return Path.GetFullPath(Path.Combine(root, f.Value)); }
-            catch (Exception) { return null; }
-        }
+        public static string PathOf(FileRef f, string userData, string hs2Root) => FileRefs.PathOf(f, hs2Root, userData);
 
         /// <summary>True when the referenced file exists (res entries count as present: they travel inside the scene).</summary>
         public static bool FileExists(FileRef f, string userData, string hs2Root)
@@ -103,9 +96,9 @@ namespace HS2Next.Scenes.Runtime
             var s = runtime.Model.Settings.Sound;
             if (s == null) return;
             if (s.Bgm.Ref != null && runtime.Services?.Db != null && Bgm(runtime.Services.Db, s.Bgm.Ref) == null)
-                runtime.ReportOnce(FindingSeverity.Warning, "sound.bgmMissing", null, "BGM " + s.Bgm.Ref + " is not in the BGM list");
+                runtime.ReportOnce(FindingSeverity.Warning, "sound.bgmMissing", null, s.Bgm.Ref, "BGM " + s.Bgm.Ref + " is not in the BGM list");
             if (s.UserAudio.File != null && !FileExists(s.UserAudio.File, UserData, Hs2Root))
-                runtime.ReportOnce(FindingSeverity.Warning, "sound.fileMissing", null, "user audio file " + s.UserAudio.File.Kind.ToString().ToLowerInvariant() + ":" + s.UserAudio.File.Value + " not found");
+                runtime.ReportOnce(FindingSeverity.Warning, "sound.fileMissing", null, s.UserAudio.File.Kind + ":" + s.UserAudio.File.Value, "user audio file " + s.UserAudio.File.Kind.ToString().ToLowerInvariant() + ":" + s.UserAudio.File.Value + " not found");
             if (loaded && s.Bgm.Play && s.UserAudio.Play)
                 runtime.ReportOnce(FindingSeverity.Info, "sound.channelConflict", null,
                     "the scene has both BGM and user audio playing; HS2's load would play " + LoadWinner(s, UserData, Hs2Root) + " (one channel)");

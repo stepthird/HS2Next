@@ -12,10 +12,12 @@
 //   WB8  a removed material edit under a stain
 //   WB9  character thumbnails are dry
 //   WB11 a deleted node and its end, a hidden node, a new scene
+//   WB11a a deleted character evicted from the graveyard: hidden, its clock stands, its slots released; undo rebuilds it and the rig binds again
 //   WB14 a copy: duplicate and scene import carry the stains, not the puddles, and do not run
 //   WB15 a stain's clock by itself: it stops at its end, a loop dries and goes on, a kept stain stands
 //   WD8  two runs of the same steps: bytes equal, drops included
 //   WD8a the same run after a save and a load emits the same drops
+//   WD8b the same steps run twice in one rig (the stain started again) draw the same splashes
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -74,7 +76,13 @@ public static partial class WetTest
     {
         var q = AsyncGPUReadback.Request(rt, 0);
         q.WaitForCompletion();
-        return q.hasError ? null : q.GetData<byte>().ToArray();
+        if (q.hasError)
+        {
+            // a failed readback is a FAIL: two failed reads must not compare equal
+            Check("GPU readback", false, rt.name);
+            throw new InvalidOperationException("GPU readback failed: " + rt.name);
+        }
+        return q.GetData<byte>().ToArray();
     }
 
     static string Digest(byte[] b)
@@ -203,10 +211,12 @@ public static partial class WetTest
         Group("WB8", "a removed material edit under a stain", Wb8);
         Group("WB9", "thumbnails are dry", Wb9);
         Group("WB11", "a deleted node, a hidden node, a new scene", Wb11);
+        Group("WB11a", "a deleted character evicted from the graveyard", Wb11a);
         Group("WB14", "duplicate and scene import", Wb14);
         Group("WB15", "a stain's clock by itself", Wb15);
         Group("WD8", "two runs of the same steps", Wd8);
         Group("WD8a", "the same run across a save and a load", Wd8a);
+        Group("WD8b", "the same steps draw the same splashes again in one rig", Wd8b);
         Group("WT1", "accessories, shoes and gloves by their switches", Wt1);
     }
 
@@ -262,8 +272,8 @@ public static partial class WetTest
         using (var h = NewHost())
         {
             string key = LoadChara(h);
-            string a = Stain(h, key, WetPreset.Blood, 2.5f);
-            string b = Stain(h, key, WetPreset.Water, 1.5f, false, s => s.Shape.Radius = 1.4f);
+            Stain(h, key, WetPreset.Blood, 2.5f);
+            Stain(h, key, WetPreset.Water, 1.5f, false, s => s.Shape.Radius = 1.4f);
             var before = Digests(h, key);
             Check("composites before the save", before.Count > 0, before.Count.ToString());
             var res = St(h, key).Wet.Stains.SelectMany(s => s.Maps.Select(m => m.Res)).ToList();
@@ -431,10 +441,9 @@ public static partial class WetTest
             Info("rows " + back + " and " + cur);
 
             // the state of a part
-            var slot = RigOf(h, key).Slots[tkey];
             h.Ok(new { cmd = "chara.clothes", key, states = new Dictionary<string, object> { [c.Value.kind.ToString()] = 2 } }, "the part off");
             h.Frames(1);
-            slot = RigOf(h, key).Slots[tkey];
+            var slot = RigOf(h, key).Slots[tkey];
             bool hidden = !slot.Target.Renderer.gameObject.activeInHierarchy || !slot.Target.Renderer.enabled;
             Check("off: the garment is hidden", hidden, "");
             Check("off: the film follows", slot.Film == null || !slot.Film.Renderer.enabled, "");
@@ -578,7 +587,7 @@ public static partial class WetTest
             Stain(h, key);
             var c = ClothesSlot(h, key);
             if (!Check("a clothes slot with a stain", c != null, "")) return;
-            string tkey = c.Value.slot.Target.Key, name = UnitMap.ClothesKinds[c.Value.kind];
+            string tkey = c.Value.slot.Target.Key;
             var before = Digests(h, key);
             var mat = c.Value.slot.Target.Material;
             string matName = HS2Next.Chara.Ext.MaterialEditorApplier.Fmt(mat.name);
@@ -591,7 +600,7 @@ public static partial class WetTest
             var png = image.EncodeToPNG();
             UnityEngine.Object.DestroyImmediate(image);
             string res = h.Session.Model.File.Res.Add(png);
-            var set = h.Ok(new
+            h.Ok(new
             {
                 cmd = "chara.edit.materials.set", key, target = "clothes:" + c.Value.kind, material = matName, property = "MainTex", type = "texture", image = res,
             }, "a material edit of the main texture");
@@ -683,6 +692,46 @@ public static partial class WetTest
         }
     }
 
+    static void Wb11a()
+    {
+        using (var h = NewHost())
+        {
+            string key = LoadChara(h);
+            string id = Stain(h, key, WetPreset.Water, 3f, true);
+            h.Frames(120);
+            float tRun = Part(h).TimeOf(key, id);
+            h.Frames(2);
+            Check("present: the clock runs and the rig has slots before the delete", Part(h).TimeOf(key, id) > tRun && RigOf(h, key).Slots.Count > 0,
+                  Part(h).TimeOf(key, id) + " after " + tRun + ", " + RigOf(h, key).Slots.Count + " slots");
+            // as SceneRuntimeTest's graveyard limit 0: the delete evicts the character at once
+            var set = h.Rt.Settings;
+            int mc = set.GraveyardMaxCharas, mn = set.GraveyardMaxNodes;
+            set.GraveyardMaxCharas = 0; set.GraveyardMaxNodes = 0;
+            try
+            {
+                h.Ok(new { cmd = "delete", key }, "deleted");
+                h.Frames(2);
+                var rig = RigOf(h, key);
+                Check("present: evicted at once, the rig waits", rig != null && rig.Real != null && !rig.Real.HasHolder,
+                      rig == null ? "no rig" : rig.Real == null ? "no realization" : "holder " + rig.Real.HasHolder);
+                if (rig == null || rig.Real == null) return;
+                Check("evicted: drops and puddles hidden", rig.Drops.Hidden && rig.Puddles.Hidden, "drops " + rig.Drops.Hidden + ", puddles " + rig.Puddles.Hidden);
+                Check("evicted: the slots released", rig.Slots.Count == 0, rig.Slots.Count + " slots");
+                float t = Part(h).TimeOf(key, id);
+                h.Frames(10);
+                Check("evicted: the clock stands", Part(h).TimeOf(key, id) == t, Part(h).TimeOf(key, id) + " vs " + t);
+                h.Session.Commands.Undo();
+                h.Rt.ApplyNow();
+                h.Frames(3);
+                var back = RigOf(h, key);
+                Check("undo: a new realization, shown again, its slots back", back != null && back.Real != null && back.Real.HasHolder && !back.Drops.Hidden && back.Slots.Count > 0,
+                      back == null ? "no rig" : "holder " + (back.Real?.HasHolder ?? false) + ", drops hidden " + back.Drops.Hidden + ", " + back.Slots.Count + " slots");
+                Check("undo: the clock is where it was", Part(h).TimeOf(key, id) >= t, Part(h).TimeOf(key, id) + " vs " + t);
+            }
+            finally { set.GraveyardMaxCharas = mc; set.GraveyardMaxNodes = mn; }
+        }
+    }
+
     static void Wb15()
     {
         using (var h = NewHost())
@@ -753,7 +802,7 @@ public static partial class WetTest
 
             h.Ok(new { cmd = "delete", key = copy }, "the copy deleted");
             string path = SaveScene(h, "wet_wb14");
-            var ri = h.Ok(new { cmd = "scene.import", path }, "scene.import");
+            h.Ok(new { cmd = "scene.import", path }, "scene.import");
             h.Rt.ApplyNow();
             string imported = h.Session.Model.PreOrder().First(n => n.Kind == NodeKind.Chara && n.Id != key).Id;
             Copied(imported, "an imported scene");
@@ -815,6 +864,33 @@ public static partial class WetTest
             var again = RigOf(h, k2);
             Check("the same number of drops", again.Drops.Emitted == count, again.Drops.Emitted + " / " + count);
             Check("the same drops, step by step", again.Drops.EmitHash == straight, again.Drops.EmitHash.ToString("x") + " / " + straight.ToString("x"));
+        }
+    }
+
+    static void Wd8b()
+    {
+        using (var h = NewHost())
+        {
+            h.Ok(new { cmd = "scene.pause", paused = true }, "paused");
+            string key = LoadChara(h);
+            h.Ok(new { cmd = "chara.motion", key, paused = true }, "the character stands");
+            Stain(h, key, WetPreset.Blood, 0f, true, s => { s.Shape.Spread = 1.5f; s.Drips.Tail = 1f; s.Drips.Rate = 40f; });
+            // the stain runs 2.5 s; the rest lets every drop land and every splash die
+            RigOf(h, key).Drops.ResetHash();
+            h.Ok(new { cmd = "scene.step", n = 240, dt = Dt }, "the first run");
+            var rig = RigOf(h, key);
+            Check("drops emitted", rig.Drops.Emitted > 0, rig.Drops.Emitted.ToString());
+            Check("nothing flies at the end", rig.Drops.Drops == 0 && rig.Drops.Splashes == 0, rig.Drops.Drops + " drops, " + rig.Drops.Splashes + " splashes");
+            ulong e1 = rig.Drops.EmitHash, s1 = rig.Drops.SplashHash;
+            int n1 = rig.Drops.Emitted;
+
+            h.Ok(new { cmd = "wet.start", key }, "started again");
+            h.Rt.ApplyNow();
+            RigOf(h, key).Drops.ResetHash();
+            h.Ok(new { cmd = "scene.step", n = 240, dt = Dt }, "the second run");
+            rig = RigOf(h, key);
+            Check("the same drops again", rig.Drops.Emitted == n1 && rig.Drops.EmitHash == e1, rig.Drops.Emitted + " / " + n1 + ", " + rig.Drops.EmitHash.ToString("x") + " / " + e1.ToString("x"));
+            Check("the same splashes again", rig.Drops.SplashHash == s1, rig.Drops.SplashHash.ToString("x") + " / " + s1.ToString("x"));
         }
     }
 }

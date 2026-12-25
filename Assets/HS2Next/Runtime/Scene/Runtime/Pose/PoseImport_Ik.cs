@@ -87,8 +87,6 @@ namespace HS2Next.Scenes.Runtime
     {
         // limbs in PoseIkBody order (left arm, right arm, left leg, right leg): root, bend goal, end target indices
         static readonly int[,] IkLimbs = { { 1, 2, 3 }, { 4, 5, 6 }, { 7, 8, 9 }, { 10, 11, 12 } };
-        // activeIK index of each limb's group (Body 0, RightLeg 1, LeftLeg 2, RightArm 3, LeftArm 4)
-        static readonly int[] IkLimbGroup = { 4, 3, 2, 1 };
         /// <summary>Targets whose stored rotation is used (hands and feet).</summary>
         public static bool IkUsesRotation(int i) => i == 3 || i == 6 || i == 9 || i == 12;
 

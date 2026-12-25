@@ -595,14 +595,14 @@ namespace HS2Next.Scenes.Runtime
         }
 
         /// <summary>
-        /// A jump of the bones is no motion: a chain would take it as a whip and could lie elsewhere for good. Its history goes, particles at the bones; the look and the blink keep theirs.
+        /// A jump of the bones is no motion: a chain would take it as a whip and could lie elsewhere for good. Its history goes, particles at the bones (the jump rule's
+        /// set, PhysicsJumps); the look and the blink keep theirs.
         /// </summary>
         void ResetChains()
         {
             var m = Realization?.Motion;
             if (!m || LeaveChains) return;
-            m.Get<DynamicBoneStage>()?.Reset();
-            foreach (var bust in m.GetAll<BustStage>()) bust.Reset();
+            PhysicsJumps.ResetNow(Realization, PhysicsJumps.Ragdoll, includeInactiveChains: false);
         }
 
         /// <summary>The bones will jump at the next write: the chains start again from there.</summary>

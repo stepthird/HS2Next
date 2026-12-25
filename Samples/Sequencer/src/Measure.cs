@@ -5,11 +5,12 @@
 // inline transform write (pm2) and its whole update (pm3); 60 queued camera reads are spread over the run and timed in
 // frames to their reply (pm4); the frame times of the windows with and without the sequence are compared (pm5). The
 // measurement replies at once and runs in the plugin's frame updates, because a reply that waits would hold every
-// queued request (the queued reads of pm4 among them) behind it. The nodes' transforms and the view are put back at the end.
+// queued request (the queued reads of pm4 among them) behind it. The nodes' transforms and the view are put back at the end;
+// a write answered busy is retried at the following frames (up to RestoreFrames), as the player does, before the result
+// is built.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 using System.Threading.Tasks;
 using HS2Next.Api.Bridge;
@@ -25,6 +26,8 @@ namespace Stp3.Samples.Sequencer
         public const int AsyncReads = 60;
         /// <summary>Frames to wait for the last queued reads after the measured frames.</summary>
         public const int DrainFrames = 600;
+        /// <summary>Frames to retry the closing restore while its writes are answered busy.</summary>
+        public const int RestoreFrames = 600;
         const string CameraGet = "{\"cmd\":\"camera.get\"}";
 
         readonly IPluginContext ctx;
@@ -39,6 +42,8 @@ namespace Stp3.Samples.Sequencer
         readonly List<int> pm4 = new List<int>();
         readonly object gate = new object();
         int frame, asyncSent, drain;
+        List<string> restorePending;
+        int restoreTries;
         bool lastWith;
         string state = "running", error, result;
 
@@ -152,6 +157,9 @@ namespace Stp3.Samples.Sequencer
             int done;
             lock (gate) done = pm4.Count;
             if (done < asyncSent && drain++ < DrainFrames) return;
+            if (!Restore() && restoreTries++ < RestoreFrames) return;
+            if (restorePending.Count > 0)
+                ctx.Log.Warning("measure: " + restorePending.Count + " restore writes still answered busy after " + RestoreFrames + " frames");
             Finish();
         }
 
@@ -163,22 +171,33 @@ namespace Stp3.Samples.Sequencer
             catch (Exception) { return; }
             task.ContinueWith(t =>
             {
-                int now = ctx.Frames.Frame;
+                // after an unload the context is disposed (the measurement was aborted then): the sample is dropped;
+                // the sample declares Api 1.0, which has no IPluginContext.IsActive
+                int now;
+                try { now = ctx.Frames.Frame; }
+                catch (ObjectDisposedException) { return; }
                 lock (gate) pm4.Add(now - sentFrame);
             }, TaskContinuationOptions.ExecuteSynchronously);
         }
 
         static double Us(long t0) => (Stopwatch.GetTimestamp() - t0) * 1e6 / Stopwatch.Frequency;
 
-        void Restore()
+        /// <summary>
+        /// Sends the restore writes still pending (all of them, the view last, at the first call) and keeps those answered
+        /// busy for the next call; a write refused for another reason is dropped. True when none is left.
+        /// </summary>
+        bool Restore()
         {
-            foreach (var r in restoreTransforms) ctx.Call(r);
-            ctx.Call(restoreCamera);
+            if (restorePending == null) restorePending = new List<string>(restoreTransforms) { restoreCamera };
+            var busy = new List<string>();
+            foreach (var r in restorePending)
+                if (Player.Code(ctx.Call(r)) == "busy") busy.Add(r);
+            restorePending = busy;
+            return busy.Count == 0;
         }
 
         void Finish()
         {
-            Restore();
             List<int> p4;
             lock (gate) p4 = new List<int>(pm4);
             var sb = new StringBuilder(512);

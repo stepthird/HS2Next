@@ -33,7 +33,6 @@ using Object = UnityEngine.Object;
 
 public static class SkinFit
 {
-    public static readonly string[] Family = { "AIT/Skin True", "AIT/Skin True Face", "AIT/Skin Translucency", "AIT/Skin Translucency simple" };
     // The output folder, created when first used (a fresh checkout has no Spike/out).
     static string FitDir { get { var d = Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "fit"); Directory.CreateDirectory(d); return d; } }
     // Arguments: the command line, or one line of a Jobs file while that job runs.
@@ -54,7 +53,6 @@ public static class SkinFit
     public static void Jobs()
     {
         string file = Arg("-jobFile", null);
-        Directory.CreateDirectory(FitDir);
         var log = new StringBuilder();
         string logPath = Path.Combine(FitDir, "jobs_" + Path.GetFileNameWithoutExtension(file) + ".log");
         foreach (var raw in File.ReadAllLines(file))
@@ -226,7 +224,6 @@ public static class SkinFit
     // ------------------------------------------------------------------ inventory
     public static void Inventory()
     {
-        Directory.CreateDirectory(FitDir);
         var charas = BuildCharas(int.Parse(Arg("-limit", "3")));
         // -fitItem "bundle:prefab": also inventory a studio item prefab (e.g. a hair-type studio item).
         foreach (var itemGo in LoadItems(Arg("-fitItem", null))) charas.Add(("item " + itemGo.name, itemGo));
@@ -431,7 +428,6 @@ public static class SkinFit
     // Needs graphics for the render step.
     public static void KwCheck()
     {
-        Directory.CreateDirectory(FitDir);
         var only = Arg("-fitShader", null)?.Split(';');
         var built = new List<GameObject>();
         if (Arg("-fitItem", null) is string items) built.AddRange(LoadItems(items)); else built.AddRange(BuildCharas(1).Select(c => c.go));
@@ -796,7 +792,7 @@ public static class SkinFit
         backdrop.transform.position = new Vector3(0, 0, -0.5f);
         var sh = Shader.Find(urp ? "Universal Render Pipeline/Unlit" : bgDepth ? "Legacy Shaders/Diffuse" : "Unlit/Texture");
         if (!backdrop.sharedMaterial || backdrop.sharedMaterial.shader != sh) backdrop.sharedMaterial = new Material(sh);
-        var tex = value.StartsWith("ramp:") ? Ramp(value) : value == "rampu" || value == "rampv" ? Ramp(value == "rampu") : ShaderProbe.Const(ParseColor(value));
+        var tex = TexOf(value);
         backdrop.sharedMaterial.SetTexture(urp ? "_BaseMap" : "_MainTex", tex);
         if (urp) backdrop.sharedMaterial.SetColor("_BaseColor", Color.white);
         backdrop.enabled = true;
@@ -894,13 +890,13 @@ public static class SkinFit
     {
         var names = Arg("-fitShader", "AIT/Skin True Face").Split(';');
         var bgs = Arg("-probeBgs", "0:0:0").Split(';');
-        Directory.CreateDirectory(FitDir);
-        FindOriginal(names[0], out _, out var built);
+        FindOriginal(names[0], out var first, out var built);
         ShaderFit.SetPipeline(null);
         foreach (var shaderName in names)
         {
             var src = built.SelectMany(g => g.GetComponentsInChildren<Renderer>(true)).SelectMany(r => r.sharedMaterials)
                 .FirstOrDefault(m => m && m.shader && m.shader.name == shaderName);
+            if (!src && shaderName == names[0]) src = first;
             if (!src) { Debug.LogWarning("no material for " + shaderName); continue; }
             var sh = src.shader;
             var sb = new StringBuilder($"# probe {shaderName} (material {src.name}, keywords [{string.Join(" ", src.shaderKeywords)}])\n");
@@ -996,7 +992,6 @@ public static class SkinFit
                             rig.Lighting(l.mode, l.euler);
                             ResetMesh();
                             var m = Base(shader, src);
-                            if (m.HasProperty("_HS2Fit")) m.SetVector("_HS2Fit", Vector4.one);
                             foreach (var (k, v) in jb.sets) SetProp(m, k, v);
                             if (jb.p1 != null) SetProp(m, jb.p1, jb.v1[ia]);
                             if (jb.p2 != null) SetProp(m, jb.p2, jb.v2[ib]);
@@ -1135,7 +1130,7 @@ public static class SkinFit
         foreach (var smr in charas[0].go.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.name == want))
         {
             sb.AppendLine($"{smr.name}: transform lossyScale {smr.transform.lossyScale.ToString("F4")}, rootBone {(smr.rootBone ? smr.rootBone.name : "-")}");
-            var m = smr.sharedMesh; var bw = m.GetAllBoneWeights(); var bpv = m.GetBonesPerVertex();
+            var m = smr.sharedMesh; var bw = m.GetAllBoneWeights();
             var used = new HashSet<int>(); foreach (var w in bw) if (w.weight > 0) used.Add(w.boneIndex);
             foreach (var bi in used)
             {
@@ -1147,13 +1142,14 @@ public static class SkinFit
             var baked = new Mesh(); smr.BakeMesh(baked, true);
             var nl = baked.normals.Select(v => v.magnitude).ToArray(); var tl = baked.tangents.Select(v => ((Vector3)v).magnitude).ToArray();
             sb.AppendLine($"  baked normals |n| {nl.Min():F4}..{nl.Max():F4}, tangents |t| {(tl.Length > 0 ? tl.Min().ToString("F4") + ".." + tl.Max().ToString("F4") : "none")}, tangent.w {string.Join(",", baked.tangents.Select(v => v.w).Distinct())}");
+            Object.DestroyImmediate(baked);
             var mn = m.normals; var mt = m.tangents; var muv = m.uv;
             if (mt.Length == mn.Length)
             {
                 var dots = Enumerable.Range(0, mn.Length).Select(k => Mathf.Abs(Vector3.Dot(mn[k].normalized, ((Vector3)mt[k]).normalized))).ToArray();
                 sb.AppendLine($"  mesh |dot(n, t)| mean {dots.Average():F3} max {dots.Max():F3}; normal z mean {mn.Average(v => v.normalized.z):F3} min {mn.Min(v => v.normalized.z):F3}; tangent mean {new Vector3(mt.Average(v => v.x), mt.Average(v => v.y), mt.Average(v => v.z)).ToString("F3")}");
                 sb.AppendLine($"  uv0 u {muv.Min(v => v.x):F3}..{muv.Max(v => v.x):F3} v {muv.Min(v => v.y):F3}..{muv.Max(v => v.y):F3}; position z {m.vertices.Min(v => v.z):F3}..{m.vertices.Max(v => v.z):F3}, x {m.vertices.Min(v => v.x):F3}..{m.vertices.Max(v => v.x):F3}");
-                for (int k = 0; k < mn.Length; k += mn.Length / 8) sb.AppendLine($"   v{k}: pos {m.vertices[k].ToString("F3")} n {mn[k].ToString("F3")} t {mt[k].ToString("F3")} uv {muv[k].ToString("F3")}");
+                for (int k = 0, step = Math.Max(1, mn.Length / 8); k < mn.Length; k += step) sb.AppendLine($"   v{k}: pos {m.vertices[k].ToString("F3")} n {mn[k].ToString("F3")} t {mt[k].ToString("F3")} uv {muv[k].ToString("F3")}");
             }
             var on = m.normals.Select(v => v.magnitude).ToArray();
             sb.AppendLine($"  mesh normals |n| {on.Min():F4}..{on.Max():F4}");
@@ -1169,13 +1165,14 @@ public static class SkinFit
     {
         var names = Arg("-fitShader", "AIT/Liquid").Split(';');
         string dir = Path.Combine(FitDir, "tex"); Directory.CreateDirectory(dir);
-        FindOriginal(names[0], out _, out var built);
+        FindOriginal(names[0], out var first, out var built);
         var sb = new StringBuilder("# texture statistics (stored values, 0..1): min / mean / max per channel\n");
         foreach (var shaderName in names)
         {
             var src = built.SelectMany(g => g.GetComponentsInChildren<Renderer>(true)).SelectMany(r => r.sharedMaterials)
                 .FirstOrDefault(m => m && m.shader && m.shader.name == shaderName);
-            if (!src) continue;
+            if (!src && shaderName == names[0]) src = first;
+            if (!src) { Debug.LogWarning("no material for " + shaderName); continue; }
             for (int i = 0; i < src.shader.GetPropertyCount(); i++)
             {
                 if (src.shader.GetPropertyType(i) != ShaderPropertyType.Texture) continue;

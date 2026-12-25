@@ -20,7 +20,7 @@ Checks (one report line each):
          times of the phases -100, 450, 950 (app.perf {motion}), the restore at -100 counted as it runs in every mode; 64: at most 0.5 ms
          (over the bar: WARN with the numbers; the lead decides); the sum exceeds the phases 450 + 950 at 64 bones (a restore that does no work: FAIL)
   AT2    after clearing: the character's stage list holds no pose.* stage and 60 frames time none of those phases
-  AT3    16 blend-shape overrides on o_head over --measure-frames frames: the median of phase 610 at most 0.1 ms (over the bar: WARN);
+  AT3    16 blend-shape overrides on o_head over --measure-frames frames: the median of phase 610 at most 0.1 ms (over the bar: WARN; phase 610 not timed at all: FAIL);
          `pose.chains.set` of the longest chain's soft members, 200 calls: the command's time as information (the stage's own time is in the
          headless row, AJ3)
   FM15   the card modifiers' stages: the card with the most modifiers of the local list (Cache\\compare_mods\\cards.json, or --modifier-card <rel>
@@ -56,6 +56,11 @@ import time
 import traceback
 import zipfile
 from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)  # python -I does not add the script's folder
+from player_checks import port_listeners  # noqa: E402  (the listener table and netstat: netstat's state column can be wrong)
 
 DEFAULT_PORT = 17389
 BAR_BONES_MS = 0.5
@@ -155,24 +160,11 @@ def free_gb():
     return None
 
 
-def port_listeners(port):
-    p = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
-    pids = set()
-    for line in p.stdout.decode("oem", "replace").splitlines():
-        t = line.split()
-        if len(t) >= 5 and t[0] == "TCP" and t[3] == "LISTENING" and t[1].rpartition(":")[2] == str(port):
-            try:
-                pids.add(int(t[-1]))
-            except ValueError:
-                pass
-    return pids
-
-
 def game_processes():
     """(process name prefixes of the game gate, warning or None) from Tools\\session_gate.json (a local file naming the
     machine owner's processes; never shipped). Missing or unreadable: no game gate, with a warning."""
     try:
-        with open(GATE_FILE, encoding="utf-8") as f:
+        with open(GATE_FILE, encoding="utf-8-sig") as f:
             names = [str(x).lower() for x in json.load(f).get("processes") or [] if str(x).strip()]
         return names, (None if names else "session_gate.json names no process: no game gate")
     except (OSError, ValueError, TypeError, AttributeError) as e:
@@ -240,14 +232,6 @@ class Ctx:
         self.alive()
         try:
             return self.br.call(req, timeout=timeout, check=check)
-        except (OSError, http.client.HTTPException):
-            self.alive()
-            raise
-
-    def text(self, req, timeout=120):
-        self.alive()
-        try:
-            return self.br.text(req, timeout=timeout)
         except (OSError, http.client.HTTPException):
             self.alive()
             raise
@@ -411,7 +395,7 @@ def kill_player(C):
 
 def check_log(C):
     path = os.path.join(C.out, "player.log")
-    if C.a.attach or not os.path.isfile(path):
+    if C.a.attach or C.proc is None or not os.path.isfile(path):
         return
     with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
@@ -622,8 +606,11 @@ def at3(C):
     C.frames(a.measure_frames)
     m = perf_read(C)
     med = median(m["stages"], 610)
-    C.R.add("AT3", "PASS" if 0.0 < med <= BAR_BLEND_MS else "WARN", "16 overrides on o_head: phase 610 median %.4f ms over %d frames; bar %.1f ms" % (med, m["frames"], BAR_BLEND_MS),
-            medianMs=med)
+    if "610" not in m["stages"]:
+        C.R.add("AT3", "FAIL", "16 overrides on o_head: phase 610 was not timed over %d frames (no blend stage ran)" % m["frames"], medianMs=med)
+    else:
+        C.R.add("AT3", "PASS" if med <= BAR_BLEND_MS else "WARN", "16 overrides on o_head: phase 610 median %.4f ms over %d frames; bar %.1f ms" % (med, m["frames"], BAR_BLEND_MS),
+                medianMs=med)
     C.call({"cmd": "pose.blendShapes.clear", "key": k, "all": True})
     chains = C.call({"cmd": "pose.chains", "key": k})["chains"]
     if not chains:
@@ -633,7 +620,7 @@ def at3(C):
     t0 = time.perf_counter()
     for i in range(200):
         C.call({"cmd": "pose.chains.set", "key": k, "chain": longest["chain"], "damping": 0.1 + (i % 7) * 0.05, "undo": False})
-    C.R.add("AT3c", "PASS", "pose.chains.set on %d particles, 200 calls over HTTP: %.2f ms a call (the command and the transport, as information)"
+    C.R.add("AT3c", "INFO", "pose.chains.set on %d particles, 200 calls over HTTP: %.2f ms a call (the command and the transport, as information)"
             % (longest.get("particles", 0), (time.perf_counter() - t0) * 1000.0 / 200.0))
     C.call({"cmd": "pose.chains.clear", "key": k, "all": True})
 

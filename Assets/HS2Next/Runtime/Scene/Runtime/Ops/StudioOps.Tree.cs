@@ -61,7 +61,6 @@ namespace HS2Next.Scenes.Runtime
                 var cs = ApplyCardState(tx, res.NewId, path, r.Warnings);
                 if (cs != null && cs.Status == CommandStatus.Error) return OpResult.From(cs, "useCardState");
                 r = Commit(tx, r);
-                if (r.NewIds.Count == 0 && res.NewIds.Count > 0) r.NewIds = res.NewIds;
             }
             rt.ApplyNow();
             return r;

@@ -14,7 +14,8 @@
 //     (`_Color`, alpha honoured; HS2Next/Custom/Silhouette: a depth pass, then the colour blended once); the body mesh, the
 //     body tongue, the head, hair, clothes and accessories hidden; the body's mosaic and the son stay as without it (HS2:
 //     the son object follows the son toggle only, and the simple body shows its own son and tongue with them); items attached
-//     to the character and animation option items are not touched. Everything returns when it is switched off.
+//     to the character and animation option items are not touched. Everything returns when it is switched off. When the simple
+//     body cannot be built (chara.silhouetteMissing) nothing is hidden: the character stays dressed.
 //   7 (after 1.1.0) nippleThroughClothes off: while a top or a bra is on and shown (the realized state On, its object active),
 //     the body engine evaluates the nipple ids flat and the bone modifiers of the nipple bones are left out; the body shape
 //     unit runs again through the edit flush (shapes, bust chains re-set, the bone modifiers on top, the shape captures), as
@@ -36,8 +37,8 @@ namespace HS2Next.Scenes.Runtime
     {
         readonly CharaRealization real;
         CharaContext Ctx => real.Context;
-        /// <summary>The body / face draw materials the renderers hold now (the URP copies; Context.BodyDraw / FaceDraw are the
-        /// pre-replacement objects after the scene builder's ShaderMap.ApplyUrp).</summary>
+        /// <summary>The body / face draw materials the renderers hold now. Since 4.0 (C2) these equal Context.BodyDraw / FaceDraw;
+        /// the lookup matters when the builder maps with copies (OwnAllMaterials or UrpInPlace off).</summary>
         Material Body => real.Assembler != null ? real.Assembler.LiveBodyDraw() : Ctx.BodyDraw;
         Material Face => real.Assembler != null ? real.Assembler.LiveFaceDraw() : Ctx.FaceDraw;
 
@@ -55,8 +56,11 @@ namespace HS2Next.Scenes.Runtime
 
         float baseGloss = float.NaN, baseFaceGloss = float.NaN;
         Material baseFaceMat;
-        float lastNipple = 0f, lastSonLength = float.NaN;
+        float lastSonLength = float.NaN;
         bool silOn;
+        /// <summary>The silhouette's body could not be built (chara.silhouetteMissing): the silhouette is not drawn and the
+        /// clothes stay shown.</summary>
+        bool silUnavailable;
         GameObject simpleRoot;
         CmpBody simpleCmp;
         readonly List<Material> simpleColored = new List<Material>();
@@ -102,10 +106,10 @@ namespace HS2Next.Scenes.Runtime
             baseGloss = float.NaN;
             baseFaceGloss = float.NaN;
             baseFaceMat = null;
-            lastNipple = 0f;
             lastSonLength = float.NaN;
             // the old root (and a simple body under it) went with the rebuild
             silOn = false;
+            silUnavailable = false;
             simpleRoot = null;
             simpleCmp = null;
             simpleColored.Clear();
@@ -162,7 +166,7 @@ namespace HS2Next.Scenes.Runtime
                     break;
                 }
             Realized = e;
-            bool sil = s.Silhouette != null && s.Silhouette.Enabled;
+            bool sil = s.Silhouette != null && s.Silhouette.Enabled && !silUnavailable;
             const int On = ClothesStateSet.On, Half = ClothesStateSet.Half, Off = ClothesStateSet.Off;
             var objs = Ctx.Clothes ?? new GameObject[0];
             GameObject Obj(int k) => k < objs.Length ? objs[k] : null;
@@ -416,11 +420,10 @@ namespace HS2Next.Scenes.Runtime
             var shape = Ctx.BodyShape;
             if (shape == null) return;
             float v = 0f;
-            // the document is the truth (Maker edits change it after the build); card builds without documents read the card
-            var values = Ctx.Chara?.Body?.Shape ?? Ctx.Card?.Body.Get("shapeValueBody").Floats();
+            // the document is the truth (Maker edits change it after the build)
+            var values = Ctx.Chara?.Body?.Shape;
             if (values != null && values.Length > 32) v = values[32];
             shape.SetValue(32, Mathf.Lerp(0f, 0.8f, v) + 0.2f * rate);
-            lastNipple = rate;
             // the body shape unit adds the same 0.2 x rate when an edit re-applies the shapes
             if (Ctx.Edit != null) Ctx.Edit.NipStandRate = rate;
             var ed = Ctx.Editor;
@@ -472,7 +475,9 @@ namespace HS2Next.Scenes.Runtime
             if (t.name == name) return t;
             for (int i = 0; i < t.childCount; i++)
             {
-                var r = FindDeep(t.GetChild(i), name);
+                var c = t.GetChild(i);
+                if (SceneNodeHolder.IsHolder(c)) continue;   // another scene node attached to this body
+                var r = FindDeep(c, name);
                 if (r) return r;
             }
             return null;
@@ -491,7 +496,18 @@ namespace HS2Next.Scenes.Runtime
                 if (silOn) SilhouetteOff();
                 return;
             }
-            if (!EnsureSimpleBody()) return;
+            if (!EnsureSimpleBody())
+            {
+                // without its body the silhouette is not drawn: the clothes the stored flag hid are shown again (once, when
+                // the body first turns out unavailable; later applies read the flag in ApplyClothes)
+                if (!silUnavailable)
+                {
+                    silUnavailable = true;
+                    if (real.Node?.State is CharaNodeState cs) ApplyClothes(cs.State);
+                }
+                return;
+            }
+            silUnavailable = false;
             SetSimpleColor(UnityObjects.C(s.Color));
             if (silOn) return;
             silOn = true;
@@ -548,9 +564,16 @@ namespace HS2Next.Scenes.Runtime
                 if (r) foreach (var m in r.sharedMaterials) if (m && !simpleColored.Contains(m)) simpleColored.Add(m);
             if (te != null && te.objTongue) real.Expression?.AddBodyTongue(te.objTongue);
             if (te != null && te.objDanTop) te.objDanTop.SetActive(false);
-            VisibilityApplier.SetOwn(go.transform, real.Node == null || real.Node.EffectiveVisible);
+            VisibilityApplier.SetOwn(go.transform, real.ShownInView(real.Node == null || real.Node.EffectiveVisible));
             Ctx.Log?.Add("silhouette: " + asset + " built (" + go.GetComponentsInChildren<Renderer>(true).Length + " renderers, " + simpleColored.Count + " coloured materials)");
             return true;
+        }
+
+        /// <summary>After the face facade was replaced (head swap): the simple body's tongue follows the new facade.</summary>
+        internal void ReregisterSimpleTongue()
+        {
+            var te = simpleRoot && simpleCmp != null ? simpleCmp.targetEtc : null;
+            if (te != null && te.objTongue) real.Expression?.AddBodyTongue(te.objTongue);
         }
 
         void SetSimpleColor(Color c)

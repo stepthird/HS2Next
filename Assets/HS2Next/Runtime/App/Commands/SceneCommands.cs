@@ -196,14 +196,7 @@ namespace HS2Next.App.Commands
 
         static string Sha256(MemoryStream m)
         {
-            using (var sha = SHA256.Create()) return Hex(sha.ComputeHash(m.GetBuffer(), 0, (int)m.Length));
-        }
-
-        static string Hex(byte[] b)
-        {
-            var sb = new StringBuilder(b.Length * 2);
-            foreach (var x in b) sb.Append(x.ToString("x2", CultureInfo.InvariantCulture));
-            return sb.ToString();
+            using (var sha = SHA256.Create()) return JsonText.Hex(sha.ComputeHash(m.GetBuffer(), 0, (int)m.Length));
         }
 
         // ------------------------------------------------------------ scene.new / save / load / list
@@ -219,10 +212,15 @@ namespace HS2Next.App.Commands
 
         static object Save(CoreContext c)
         {
+            if (c.Session.Commands.ActiveTransaction != null)
+                throw new BridgeException(BridgeError.Busy("finish or cancel the current edit before saving"));
             bool overwrite = c.Args.Get("overwrite", false);
             string full = FileRoots.ForWrite(c, c.Paths.SceneDir, SceneExt, overwrite, out string rel);
+            int excess = SceneContainer.SavePathExcess(full);
+            if (excess > 0) throw CommandKit.BadArgs(c.Args.Has("name") ? "name" : "path", "a shorter scene path",
+                "shorten the scene path by at least " + excess + " UTF-16 units");
             string thumb = c.Args.Get("thumb", "render");
-            var o = new SaveOptions();
+            var o = new SaveOptions { Collision = overwrite ? SaveCollision.Replace : SaveCollision.Refuse };
             switch (thumb)
             {
                 case "render": o.Thumbnail = ThumbnailMode.Render; break;

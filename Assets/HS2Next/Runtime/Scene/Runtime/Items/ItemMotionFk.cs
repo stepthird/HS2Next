@@ -30,8 +30,6 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>item.fk.enabled as applied.</summary>
         public bool On { get; private set; }
-        /// <summary>Steps that wrote the bones (diagnostics).</summary>
-        public int Writes { get; private set; }
 
         public ItemFkStage(IList<string> names, IList<Transform> bones)
         {
@@ -60,12 +58,6 @@ namespace HS2Next.Scenes.Runtime
             int i = IndexOf(name);
             return i < 0 ? (Vector3?)null : Base[i].eulerAngles;
         }
-
-        /// <summary>Whether the model has a value for bone i (else the base is applied).</summary>
-        public bool HasValue(int i) => stored[i];
-
-        /// <summary>The rotation FK applies to bone i while on.</summary>
-        public Quaternion Target(int i) => target[i];
 
         /// <summary>
         /// Reads item.fk from the model. Switching off writes the base once; switching on (or new values while on) writes
@@ -98,7 +90,6 @@ namespace HS2Next.Scenes.Runtime
             if (!On) return;
             for (int i = 0; i < Bones.Length; i++)
                 if (Bones[i]) Bones[i].localRotation = target[i];
-            Writes++;
         }
 
         /// <summary>HS2's OnDisable: the base rotation of every bone once.</summary>

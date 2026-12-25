@@ -49,7 +49,8 @@ namespace HS2Next.Chara.Edit
             public string Row;
             /// <summary>The row's columns of <see cref="RowColumns"/> (non-empty values only).</summary>
             public readonly SortedDictionary<string, string> Columns = new SortedDictionary<string, string>(System.StringComparer.Ordinal);
-            /// <summary>The prefab asset name of the row (MainData; MainData02 for male rows that name one); null without a row.</summary>
+            /// <summary>The prefab asset name of the row (MainData; MainData02 for a male when the row names one, in any list,
+            /// as the build: EditContext.DataKey); null without a row.</summary>
             public string Prefab;
             /// <summary>With <c>served</c> asked for: the source the catalog serves the prefab from ("zipmod" / "abdata" / "none")
             /// and the serving zipmod's GUID (null for abdata), as the per-asset redirect decides; null otherwise.</summary>
@@ -197,8 +198,7 @@ namespace HS2Next.Chara.Edit
                     string v = row[col];
                     if (!string.IsNullOrEmpty(v)) p.Columns[col] = v;
                 }
-                string d2 = row["MainData02"];
-                p.Prefab = ctx.IsMale && row.Category >= 100 && row.Category < 200 && !string.IsNullOrEmpty(d2) && d2 != "0" ? d2 : row["MainData"];
+                p.Prefab = row[EditContext.DataKey(row, ctx.IsMale)];
                 p.OnePiece = row["Coordinate"] == "1";
                 p.NotBra = row["NotBra"] == "1";
                 p.StateType = row["StateType"];

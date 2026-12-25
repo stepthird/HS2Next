@@ -4,7 +4,7 @@
 // They pass the readiness gate at every stage (Phase 5.3): while the setup host runs (the first-run guide or the progress
 // page of a long scan) they drive its panel; while the app starts with the UI on and no panel is up yet they answer
 // not_ready.
-// This file: the host links (Attach / Detach / Tick, the setup host); the command bodies follow in UiCommands.Handlers.
+// This file: the host links (Attach / Detach, the setup host); the command bodies follow in UiCommands.Handlers.
 using System.Collections.Generic;
 using HS2Next.UI.Setup;
 
@@ -42,11 +42,5 @@ namespace HS2Next.UI.Bridge
 
         /// <summary>The setup host runs with its panel up.</summary>
         static bool SetupActive => Setup != null && !Setup.Closed && Setup.IsReady && Setup.Root != null;
-
-        /// <summary>Per frame (pending ui.input frames, screenshots).</summary>
-        internal static void Tick(UiHost h) => TickPending(h);
-
-        static partial void TickPendingImpl(UiHost h);
-        static void TickPending(UiHost h) => TickPendingImpl(h);
     }
 }

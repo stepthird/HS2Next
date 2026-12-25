@@ -41,7 +41,7 @@ public static partial class PauseTest
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perTest = new Dictionary<string, (int, int)>();
     static readonly List<string> measurements = new List<string>();
-    static string[] only;
+    static TestOnly only;
     static RuntimeServices services;
     static string femaleCard, maleCard;
     static readonly ExecuteOptions User = new ExecuteOptions { Source = CommandSource.User };
@@ -82,7 +82,7 @@ public static partial class PauseTest
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perTest.Clear(); measurements.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
         var sw = Stopwatch.StartNew();
         var head = new StringBuilder();
@@ -102,6 +102,7 @@ public static partial class PauseTest
             Guard("K7", "costs (R-M4)", K7);
         }
         catch (Exception e) { current = "run"; Check("run (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -458,8 +459,11 @@ public static partial class PauseTest
             Check("scene.save while paused", save.Value<bool?>("ok") == true, save.ToString(Formatting.None));
             Check("still paused after the save (a save does not change the pause)", f.Rt.Paused);
             var path = save.Value<string>("path");
-            bool noPause = path != null && File.Exists(path) && !Encoding.UTF8.GetString(File.ReadAllBytes(path)).Contains("\"paused\"");
-            Check("the scene file has no pause member", noPause, path);
+            // the container's entries are deflate-compressed: search the decoded scene and manifest documents
+            byte[] sj = path != null && File.Exists(path) ? ContainerEntry(path, "scene.json") : null;
+            byte[] mj = sj != null ? ContainerEntry(path, "manifest.json") : null;
+            bool noPause = sj != null && mj != null && !Encoding.UTF8.GetString(sj).Contains("\"paused\"") && !Encoding.UTF8.GetString(mj).Contains("\"paused\"");
+            Check("the scene file has no pause member", noPause, path + (sj == null ? " (no scene.json entry)" : mj == null ? " (no manifest.json entry)" : ""));
             var load = Call(f.App, new { cmd = "scene.load", name = "pause_k5" });
             // AppCore.Frame begins clock frames in edit mode (2a2491d): the frame AppCore.Call pumps after the reset counts
             Check("scene.load: running, time 0 + the one frame AppCore.Call pumps, steps 0", load.Value<bool?>("ok") == true && !f.Rt.Paused && f.Rt.Clock.Time <= 1f / 60f + 1e-9 && f.Rt.StepsTaken == 0, $"paused {f.Rt.Paused}, time {f.Rt.Clock.Time}, steps {f.Rt.StepsTaken}");
@@ -470,6 +474,18 @@ public static partial class PauseTest
             Check("scene.new: running, time 0 + the one frame AppCore.Call pumps", nw.Value<bool?>("ok") == true && !f.Rt.Paused && f.Rt.Clock.Time <= 1f / 60f + 1e-9, $"paused {f.Rt.Paused}, time {f.Rt.Clock.Time}");
         }
         finally { f.Dispose(); }
+    }
+
+    /// <summary>One entry of a saved container (a PNG followed by a ZIP), decompressed; null when the entry is missing.</summary>
+    static byte[] ContainerEntry(string path, string name)
+    {
+        using (var ms = new MemoryStream(File.ReadAllBytes(path)))
+        using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Read))
+        {
+            var e = zip.GetEntry(name);
+            if (e == null) return null;
+            using (var s = e.Open()) using (var o = new MemoryStream()) { s.CopyTo(o); return o.ToArray(); }
+        }
     }
 
     // ================================================================ K6
@@ -497,8 +513,7 @@ public static partial class PauseTest
             int undo0 = f.App.Session.Commands.UndoList.Count;
             var doc0 = Doc(f.App);
             var rd = Call(f.App, new { cmd = "scene.pause" });
-            var res = rd;
-            Check("scene.pause (read): {paused false, time, frame, steps, shaderTime all}", rd.Value<bool?>("ok") == true && res?.Value<bool>("paused") == false && res["time"] != null && res["frame"] != null && res["steps"] != null && (string)res["shaderTime"] == "all", rd.ToString(Formatting.None));
+            Check("scene.pause (read): {paused false, time, frame, steps, shaderTime all}", rd.Value<bool?>("ok") == true && rd.Value<bool>("paused") == false && rd["time"] != null && rd["frame"] != null && rd["steps"] != null && (string)rd["shaderTime"] == "all", rd.ToString(Formatting.None));
             var st0 = Call(f.App, new { cmd = "scene.step", n = 2 });
             Check("scene.step while running → unavailable (pause first)", Code(st0) == "unavailable", st0.ToString(Formatting.None));
             var p = Call(f.App, new { cmd = "scene.pause", paused = true });
@@ -507,8 +522,7 @@ public static partial class PauseTest
             var st = Call(f.App, new { cmd = "scene.step", n = 30 });
             double expect = t0;
             for (int i = 0; i < 30; i++) expect += Dt;
-            var sr = st;
-            Check("scene.step {n: 30}: time + 30 × 1/60 (the clock's double sum), steps 30, ms", st.Value<bool?>("ok") == true && f.Rt.Clock.Time == expect && sr?.Value<long>("steps") == 30 && sr["ms"] != null,
+            Check("scene.step {n: 30}: time + 30 × 1/60 (the clock's double sum), steps 30, ms", st.Value<bool?>("ok") == true && f.Rt.Clock.Time == expect && st.Value<long>("steps") == 30 && st["ms"] != null,
                 $"time {f.Rt.Clock.Time:R} expected {expect:R}; {st.ToString(Formatting.None)}");
             Check("0.5 s within float rounding", Math.Abs(f.Rt.Clock.Time - t0 - 0.5) < 1e-5);
             foreach (var (args, what) in new[] { ((object)new { cmd = "scene.step", n = 0 }, "n 0"), (new { cmd = "scene.step", n = 10001 }, "n 10001"),

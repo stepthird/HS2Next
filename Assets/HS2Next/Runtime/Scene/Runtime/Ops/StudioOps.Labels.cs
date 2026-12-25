@@ -1,7 +1,9 @@
 // The history labels of StudioOps, one table used by the UI and the bridge handlers.
-// Unity-free and self-contained: package P mirrors these constants for the mono schema check, so the
-// values here are the contract: the labels of the FK / IK / pose operations and the item
-// labels (the item.set default per first path).
+// Unity-free: package P mirrors these constants for the mono schema check, so the values here are the
+// contract: the labels of the FK / IK / pose operations and the item labels
+// (the item.set default per first path). The constraint, stain, ragdoll and cloth labels
+// alias the edit commands' constants (Scene/Commands), so each of those strings has one definition; the mirror check
+// resolves an alias from the command's source.
 namespace HS2Next.Scenes.Runtime
 {
     public sealed partial class StudioOps
@@ -128,33 +130,33 @@ namespace HS2Next.Scenes.Runtime
             public const string MaterialShader = "Material shader";
             public const string HairBoneAdjust = "Hair bone adjustment";
             // Phase 6.5 package C: constraints (StudioOps.Constraints)
-            public const string ConstraintAdd = "Add constraint";
-            public const string Constraint = "Constraint";
-            public const string ConstraintRemove = "Remove constraint";
-            public const string ConstraintClear = "Clear constraints";
-            public const string ConstraintReorder = "Reorder constraints";
-            public const string ConstraintTakeOffset = "Take offset";
+            public const string ConstraintAdd = ConstraintEditCommand.LabelAdd;
+            public const string Constraint = ConstraintEditCommand.LabelEdit;
+            public const string ConstraintRemove = ConstraintEditCommand.LabelRemove;
+            public const string ConstraintClear = ConstraintEditCommand.LabelClear;
+            public const string ConstraintReorder = ConstraintEditCommand.LabelReorder;
+            public const string ConstraintTakeOffset = ConstraintEditCommand.LabelTakeOffset;
             // Phase 6.6 package C: stains (StudioOps.Wet)
-            public const string WetAdd = "Add stain";
-            public const string WetRemove = "Remove stain";
-            public const string WetEdit = "Stain";
-            public const string WetKeep = "Keep layer";
-            public const string WetStart = "Start stain";
-            public const string WetDry = "Dry stain";
-            public const string WetClearPuddles = "Clear puddles";
-            public const string WetFloor = "Floor";
-            public const string WetOrigin = "Move origin";
+            public const string WetAdd = WetEditCommand.LabelAdd;
+            public const string WetRemove = WetEditCommand.LabelRemove;
+            public const string WetEdit = WetEditCommand.LabelEdit;
+            public const string WetKeep = WetEditCommand.LabelKeep;
+            public const string WetStart = WetEditCommand.LabelStart;
+            public const string WetDry = WetEditCommand.LabelDry;
+            public const string WetClearPuddles = WetEditCommand.LabelClearPuddles;
+            public const string WetFloor = WetEditCommand.LabelFloor;
+            public const string WetOrigin = WetEditCommand.LabelOrigin;
             // Phase 6.7 package C: ragdolls (StudioOps.Ragdoll)
-            public const string RagdollBuild = "Ragdoll";
-            public const string RagdollRelease = "Release ragdoll";
-            public const string RagdollPin = "Pin";
-            public const string RagdollUnpin = "Unpin";
-            public const string RagdollTie = "Tie";
-            public const string RagdollHold = "Hold";
-            public const string RagdollSettings = "Ragdoll settings";
-            public const string RagdollPusher = "Pusher";
-            public const string RagdollObstacle = "Obstacle";
-            public const string RagdollBake = "Bake pose to FK";
+            public const string RagdollBuild = RagdollEditCommand.LabelRagdoll;
+            public const string RagdollRelease = RagdollEditCommand.LabelRelease;
+            public const string RagdollPin = RagdollEditCommand.LabelPin;
+            public const string RagdollUnpin = RagdollEditCommand.LabelUnpin;
+            public const string RagdollTie = RagdollEditCommand.LabelTie;
+            public const string RagdollHold = RagdollEditCommand.LabelHold;
+            public const string RagdollSettings = RagdollEditCommand.LabelSettings;
+            public const string RagdollPusher = RagdollWorldEditCommand.LabelPusher;
+            public const string RagdollObstacle = RagdollWorldEditCommand.LabelObstacle;
+            public const string RagdollBake = RagdollEditCommand.LabelBake;
             public const string RagdollFollower = "Follower";
             // Phase 6.8 package C: bakes and cuts (StudioOps.Bake); Move marker is the Cutter tool's
             public const string BakeMake = "Bake to item";
@@ -171,6 +173,46 @@ namespace HS2Next.Scenes.Runtime
             public const string ScriptPrepare = "Prepare script";
             public const string ScriptCapture = "Save edits into script";
             public const string ScriptBorrow = "Borrow";
+            // Phase 7.1 package C: cloth and hair physics (StudioOps.Cloth; the strings of ClothEditCommand)
+            public const string Cloth = ClothEditCommand.LabelCloth;
+            public const string ClothDrape = ClothEditCommand.LabelDrape;
+            public const string HairPhysics = ClothEditCommand.LabelHair;
+            // Phase 7.2 package C: the drape tools and the garment operations (StudioOps.Drape; a session's commit carries its mode's label). A pin stroke's
+            // label is «Pin», the one of a ragdoll pin (labels are distinct): ClothPin names it.
+            public const string ClothDrag = "Drag";
+            public const string ClothFreeze = "Freeze";
+            public const string ClothPush = "Push";
+            public const string ClothSmooth = "Smooth";
+            public const string ClothRestore = "Restore";
+            public const string ClothButton = "Button";
+            public const string ClothFlaps = "Inner flaps";
+            public const string ClothWeights = "Weights";
+            public const string ClothMasks = "Body masks";
+            public const string ClothDoubleSided = "Double-sided";
+            /// <summary>The label of a pin or unpin stroke («Pin», the same text as <see cref="RagdollPin"/>).</summary>
+            public static string ClothPin => RagdollPin;
+            // Phase 7.3 package C: undressing, tearing and grabbing (StudioOps.Undress; a session's commit carries its operation's label). The cloth cut is «Cut cloth»,
+            // distinct from 6.8's «Cut» of a bake (the lead's ruling Q1, 2026-11-11 03:22); the tool's mode keeps the word «Cut».
+            public const string ClothSlide = "Slide";
+            public const string ClothTakeOff = "Take off";
+            public const string ClothTear = "Tear";
+            public const string ClothCut = "Cut cloth";
+            public const string ClothHole = "Hole";
+            public const string ClothMend = "Mend tears";
+            public const string ClothGrab = "Grab";
+            public const string ClothRelease = "Release grab";
+            public const string ClothFollow = "Grab follows";
+            // 73f package Q: «Quick tear» (StudioOps.UndressQuickTear), the Drape panel's one-click tear look
+            public const string ClothQuickTear = "Quick tear";
+            // Phase 7.3a package C: the look of torn clothes (StudioOps.Undress): the «Tear look» section's values and presets, the «Weak spots» brush; small holes reuse
+            // «Hole» and «Mend tears», a damage set «Quick tear»
+            public const string ClothLook = "Tear look";
+            public const string ClothWeakSpots = "Weak spots";
+            // Phase 7.4 package C: hair physics (StudioOps.Hair): a paint stroke by its channel, the scene's wind, a neighbours edit; hair.use and hair.set keep «Hair physics»
+            public const string HairPaintShape = "Paint hair stiffness";
+            public const string HairPaintAngle = "Paint movable angle";
+            public const string HairWind = "Wind";
+            public const string HairNeighbours = "Hair neighbours";
 
             /// <summary>Every label above, for the schema check and UiOpsTest.</summary>
             public static readonly string[] All =
@@ -196,6 +238,12 @@ namespace HS2Next.Scenes.Runtime
                 RagdollBuild, RagdollRelease, RagdollPin, RagdollUnpin, RagdollTie, RagdollHold, RagdollSettings, RagdollPusher, RagdollObstacle, RagdollBake, RagdollFollower,
                 BakeMake, BakeRename, CutMake, CutEdit, CutMoveMarker,
                 ScriptAdd, ScriptEdit, ScriptRemove, ScriptCast, ScriptLoad, ScriptPrepare, ScriptCapture, ScriptBorrow,
+                Cloth, ClothDrape, HairPhysics,
+                ClothDrag, ClothFreeze, ClothPush, ClothSmooth, ClothRestore, ClothButton, ClothFlaps, ClothWeights, ClothMasks, ClothDoubleSided,
+                ClothSlide, ClothTakeOff, ClothTear, ClothCut, ClothHole, ClothMend, ClothGrab, ClothRelease, ClothFollow,
+                ClothQuickTear,
+                ClothLook, ClothWeakSpots,
+                HairPaintShape, HairPaintAngle, HairWind, HairNeighbours,
             };
 
             /// <summary>The label of a Maker edit by its area (MakerEdits.AreaOf / AppearancePaths.Area).</summary>

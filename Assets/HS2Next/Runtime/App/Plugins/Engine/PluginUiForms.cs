@@ -184,7 +184,7 @@ namespace HS2Next.App.Plugins.Engine
 
         // ------------------------------------------------------------ IPluginFormHost
 
-        public bool Live => !unloaded && entry.IsLoaded && entry.State != PluginStates.Faulted;
+        public bool Live => !unloaded && entry.IsLoaded;
 
         public string Call(string envelope) => host.Bridge.RunNow(envelope);
 

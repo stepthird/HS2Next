@@ -6,7 +6,8 @@
 //   MO2  shader to each of the three mosaic names on a clothes material and on the body skin: refused, no candidate, the shader stays.
 //   MO3  hand-edited arrays with such items, through chara.edit.set and in a file: byte round trip, materials and renderers unchanged, the members' materials intact, listed.
 //   MO4  undo and redo around a change that makes a renderer a member: nothing is written to the member.
-//   MO5  a renderer added to the set: refused; the other renderers of the part stay editable.
+//   MO5  a renderer added to the set: refused; the other renderers of the part stay editable; an add after the shader map tracked the renderer gives every
+//        slot the mosaic material.
 //   MO8  the body skin: MainTex, AlphaMask, a shader swap, Enabled 0 on o_body_cf are allowed; the members keep their mosaic materials; after a MainTex value pass the member's source is the new texture.
 using System;
 using System.Collections.Generic;
@@ -393,11 +394,23 @@ public static partial class MosaicTest
             t.Baseline.Begin();
             t.Baseline.Sweep(MaterialMember.All);
             Check("MO5 the sweep gives the plain renderer back", b.GetFloat("_alpha_a") == wasB && plain.enabled, "");
+            var dm = Mat("tracked_d", plainShader);
+            var tracked = New("tracked", dm, Mat("tracked_m", mosaic));
+            MosaicSet.Track(tracked);
+            Check("MO5 a tracked renderer keeps its ordinary slot", tracked.sharedMaterials[0] == dm, "");
+            MosaicSet.Add(tracked);
+            Check("MO5 an add after the tracking gives every slot the mosaic material, as an add before it", tracked.sharedMaterials.All(MosaicUnit.IsUnitMaterial),
+                string.Join(", ", tracked.sharedMaterials.Select(x => x ? x.name + "/" + x.shader.name : "null")));
+            var rec = MosaicSet.Standalone().Where(x => x.Renderer == tracked).ToList();
+            Check("MO5 one record for it, marked added", rec.Count == 1 && rec[0].Added, rec.Count.ToString());
         }
         finally
         {
+            // the mosaic materials the set made for the renderers (the set's prune normally destroys them already)
+            var units = objects.OfType<GameObject>().Where(g => g).SelectMany(g => g.GetComponent<Renderer>().sharedMaterials).Where(MosaicUnit.IsUnitMaterial).Distinct().ToList();
             foreach (var o in objects) if (o) UnityEngine.Object.DestroyImmediate(o);
             MosaicSet.Standalone();
+            foreach (var u in units) if (u) UnityEngine.Object.DestroyImmediate(u);
         }
     }
 

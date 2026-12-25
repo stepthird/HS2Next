@@ -327,13 +327,6 @@ namespace HS2Next.Content.Studio
         /// <summary>The group <paramref name="group"/>, or null.</summary>
         public GeneratedGroup Group(int group) => groups.Count > 0 && groups.TryGetValue(group, out var g) ? g : null;
 
-        /// <summary>The group of a generated row, or null (a list row, a row of a removed group).</summary>
-        public GeneratedGroup GroupOf(StudioItem row)
-        {
-            if (row == null || groups.Count == 0 || !groups.TryGetValue(row.Group, out var g)) return null;
-            return g.TryGetRow(row.Key, out var r) && ReferenceEquals(r, row) ? g : null;
-        }
-
         /// <summary>Every row of every group: groups in registration order, each group's rows as <see cref="GeneratedGroup.Rows"/>.</summary>
         public IEnumerable<StudioItem> Rows()
         {
@@ -387,7 +380,7 @@ namespace HS2Next.Content.Studio
             if (group == StudioDb.AccessoryGroup) return TakenCode + ": item group " + group + " is the accessory group";
             if (Db.itemSpace.Groups.ContainsKey(group)) return TakenCode + ": item group " + group + " is defined by the lists";
             foreach (var k in Db.itemSpace.Categories.Keys) if (k.Item1 == group) return TakenCode + ": item group " + group + " has categories in the lists";
-            foreach (var k in Db.itemsByCategory.Keys) if (k.Item1 == group) return TakenCode + ": item group " + group + " has rows in the lists";
+            foreach (var it in Db.Items.All) if (it.Group == group) return TakenCode + ": item group " + group + " has rows in the lists";
             return null;
         }
 
@@ -427,14 +420,6 @@ namespace HS2Next.Content.Studio
             return true;
         }
 
-        /// <summary>Removes every group of <paramref name="owner"/>; returns how many.</summary>
-        public int RemoveOwner(string owner)
-        {
-            int n = 0;
-            foreach (var g in order.Where(x => x.Owner == owner).ToList()) if (Remove(g)) n++;
-            return n;
-        }
-
         internal long NextPosition() => position++;
 
         internal void Touched(GeneratedGroup g, GeneratedChangeKind kind, IReadOnlyCollection<ContentId> keys)
@@ -468,12 +453,8 @@ namespace HS2Next.Content.Studio
         public const string GroupName = "Chara to Item", BakesName = "Baked objects", MarkersName = "Cut tools";
         public static readonly IReadOnlyList<string> MarkerNames = new[] { "Plane", "Box", "Tear", "Hole" };
 
-        /// <summary>The object of a bake row (set by the bake code); null, or a null result: the item builds the fallback item.</summary>
-        public static Func<GeneratedRowRequest, GameObject> BakeObject { get; set; }
         /// <summary>The object of a marker row (set by the cut code); null, or a null result: the item builds the fallback item.</summary>
         public static Func<GeneratedRowRequest, GameObject> MarkerObject { get; set; }
-        /// <summary>Called once the group is registered, with the group and the UserData folder (the bake code lists the store's rows).</summary>
-        public static Action<GeneratedGroup, string> Registered { get; set; }
 
         /// <summary>Registers the group on <paramref name="db"/>; null when the number is taken (rows.groupTaken: counted, a diagnostic line
         /// and a warning in the log).</summary>
@@ -493,12 +474,6 @@ namespace HS2Next.Content.Studio
             for (int i = 0; i < MarkerNames.Count; i++) markers.Add(new GeneratedRowSpec(MarkersCategory, i + 1, MarkerNames[i], null, CutGuid));
             g.SetRows(MarkersCategory, markers);
             RefreshBakes(db, userData);
-            var reg = Registered;
-            if (reg != null)
-            {
-                try { reg(g, userData); }
-                catch (Exception e) { Debug.LogWarning("[app] the app's item group: filling its rows threw " + e); }
-            }
             return g;
         }
 
@@ -540,11 +515,7 @@ namespace HS2Next.Content.Studio
             return g != null && g.Owner == Owner && db.Generated.Remove(g);
         }
 
-        static GameObject Make(GeneratedRowRequest r)
-        {
-            var f = string.Equals(r.Guid, CutGuid, StringComparison.OrdinalIgnoreCase) ? MarkerObject
-                : string.Equals(r.Guid, BakeGuid, StringComparison.OrdinalIgnoreCase) ? BakeObject : null;
-            return f?.Invoke(r);
-        }
+        static GameObject Make(GeneratedRowRequest r) =>
+            string.Equals(r.Guid, CutGuid, StringComparison.OrdinalIgnoreCase) ? MarkerObject?.Invoke(r) : null;
     }
 }

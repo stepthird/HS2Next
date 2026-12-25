@@ -52,14 +52,14 @@ namespace HS2Next.UI.Panels
         /// <paramref name="arg"/>) of every target (node rows) or of the scene (scene rows): numbers clamped with the typed
         /// clamp, a component row merged into each target's own vector, then <see cref="Route"/>. Shows errors / warnings.
         /// </summary>
-        public static OpResult Write(UiContext ctx, FieldSpec f, string arg, IReadOnlyList<string> ids, object value, string mergeKey = null)
+        public static OpResult Write(UiContext ctx, FieldSpec f, string arg, IReadOnlyList<string> ids, object value)
         {
             if (ctx?.Ops == null || f == null) return OpResult.NothingToDo();
             if (f.Kind == FieldKind.Button) return RunButton(ctx, f, arg, ids);
             if (f.Target == FieldTarget.Option) return OpResult.NothingToDo();   // view options: UiOptions (A's FieldWriters)
             string path = f.Expand(arg);
             value = Clamp(f, value, true);
-            var o = UiContext.User(string.IsNullOrEmpty(f.OpLabel) ? null : f.OpLabel, mergeKey);
+            var o = UiContext.User(string.IsNullOrEmpty(f.OpLabel) ? null : f.OpLabel);
             if (f.Target == FieldTarget.Scene)
                 return ctx.ShowResult(Route(ctx, f, path, new string[] { null }, f.Component >= 0 ? Merge(ctx, f, path, null, value) : value, o));
             var targets = TargetsOf(ctx.Ops, f, ids);
@@ -378,25 +378,11 @@ namespace HS2Next.UI.Panels
             }));
         }
 
-        /// <summary>
-        /// The item emission picker (items T5): the picked LDR colour is stored with alpha 1 and each item keeps
-        /// its own HDR intensity unless <paramref name="intensity"/> is given.
-        /// </summary>
-        public static OpResult WriteEmission(UiContext ctx, FieldSpec f, IReadOnlyList<string> ids, Color4? ldr, float? intensity)
-        {
-            var targets = TargetsOf(ctx.Ops, f, ids);
-            if (targets.Count == 0 || (ldr == null && intensity == null)) return OpResult.NothingToDo();
-            var values = new List<(string, object)>();
-            if (ldr != null) values.Add(("item.emission.color", new Color4(ldr.Value.R, ldr.Value.G, ldr.Value.B, 1f)));
-            if (intensity != null) values.Add(("item.emission.intensity", intensity.Value));
-            return ctx.ShowResult(ctx.Ops.SetItem(targets, values, O(f)));
-        }
-
         // ------------------------------------------------------------ buttons
 
         /// <summary>
-        /// Runs a button row: "ops.&lt;Method&gt;[:arg]" on the targets ({k} / {slot} … replaced by <paramref name="arg"/>). "ui.*"
-        /// and action ids are the panel's (returns NothingToDo with Value = the action string so the caller can route it).
+        /// Runs a button row: "ops.&lt;Method&gt;[:arg]" on the targets ({k} / {slot} … replaced by <paramref name="arg"/>). An
+        /// action without a handler here ("ui.*", ops.SavePose, which ButtonActions registers itself) answers Unsupported.
         /// </summary>
         public static OpResult RunButton(UiContext ctx, FieldSpec f, string arg, IReadOnlyList<string> ids) => ctx?.ShowResult(RunAction(ctx, f, arg, ids));
 
@@ -406,12 +392,7 @@ namespace HS2Next.UI.Panels
             var ops = ctx?.Ops;
             if (ops == null || f?.Action == null) return OpResult.NothingToDo();
             string action = f.Action.Replace("{k}", arg ?? "").Replace("{slot}", arg ?? "");
-            if (!action.StartsWith("ops.", StringComparison.Ordinal))
-            {
-                var ui = OpResult.NothingToDo();
-                ui.Value = action;
-                return ui;
-            }
+            if (!action.StartsWith("ops.", StringComparison.Ordinal)) return OpResult.Unsupported("no handler for button " + action);
             int colon = action.IndexOf(':');
             string m = colon > 0 ? action.Substring(4, colon - 4) : action.Substring(4);
             string a = colon > 0 ? action.Substring(colon + 1) : null;
@@ -454,12 +435,7 @@ namespace HS2Next.UI.Panels
                 case "ResetEffects": r = ops.ResetEffects(new[] { a }, o); break;
                 case "SaveCameraSlot": r = ops.SaveCameraSlot(I(a), o); break;
                 case "LoadCameraSlot": r = ops.LoadCameraSlot(I(a), o); break;
-                default:
-                {
-                    var ui = OpResult.NothingToDo();
-                    ui.Value = action;   // LoadPose / SavePose need a file: the panel's flows
-                    return ui;
-                }
+                default: return OpResult.Unsupported("no handler for button " + action);
             }
             return r;
         }

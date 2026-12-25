@@ -34,6 +34,8 @@ namespace HS2Next.Save
 
     public sealed class SaveOptions
     {
+        /// <summary>How an existing destination is handled at the final atomic move.</summary>
+        public SaveCollision Collision = SaveCollision.Replace;
         /// <summary>Remove every `role: source` entry of `hs2.kkex` from the written file. The in-memory copy keeps them.</summary>
         public bool StripImportSources;
         /// <summary>Re-open the written tmp file and check the end record, central directory and the documents' CRC before replacing the target.</summary>
@@ -55,6 +57,8 @@ namespace HS2Next.Save
         internal ExtRegistry RegistryOrDefault => Registry ?? ExtRegistry.Default;
         internal DateTime Now => JsonText.TruncateToSeconds(Clock != null ? Clock() : DateTime.UtcNow);
     }
+
+    public enum SaveCollision { Replace, Refuse, Number }
 
     /// <summary>Outcome of a load: the container (null on failure), the error, findings and the version flags.</summary>
     public sealed class LoadResult<T> where T : class
@@ -79,6 +83,8 @@ namespace HS2Next.Save
 
     public sealed class SaveResult
     {
+        /// <summary>Actual destination of a successful disk save, including any collision suffix.</summary>
+        public string SavedPath;
         /// <summary>Null on success (the target is then replaced); on failure the target is unchanged.</summary>
         public SaveFormatException Error;
         public FindingList Findings = new FindingList();

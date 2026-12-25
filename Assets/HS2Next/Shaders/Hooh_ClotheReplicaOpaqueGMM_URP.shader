@@ -7,6 +7,10 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaOpaque (GlossMetalMap copy)"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         _DetailNormalMap2 ("DetailNormalMap2", 2D) = "bump" {}
         _DetailNormalMap ("DetailNormalMap", 2D) = "bump" {}
         _Color1_2 ("Color1_2", Color) = (1,1,1,1)
@@ -62,6 +66,8 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaOpaque (GlossMetalMap copy)"
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
             #define HS2_HOOH_REPLICA
             #define HS2_HOOH_GMM
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHooh.hlsl"
             ENDHLSL
         }
@@ -77,6 +83,8 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaOpaque (GlossMetalMap copy)"
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #define HS2_HOOH_REPLICA
             #define HS2_HOOH_GMM
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHooh.hlsl"
             ENDHLSL
         }
@@ -91,6 +99,8 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaOpaque (GlossMetalMap copy)"
             #pragma fragment HS2HoohDepthFrag
             #define HS2_HOOH_REPLICA
             #define HS2_HOOH_GMM
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHooh.hlsl"
             ENDHLSL
         }
@@ -105,6 +115,8 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaOpaque (GlossMetalMap copy)"
             #pragma fragment HS2MotionFrag
             #define HS2_HOOH_REPLICA
             #define HS2_HOOH_GMM
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHooh.hlsl"
             #define HS2_PASS_A HS2HoohAttributes
             #define HS2_PASS_V HS2HoohVaryings
@@ -126,6 +138,8 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaOpaque (GlossMetalMap copy)"
             #pragma fragment HS2DepthNormalsFrag
             #define HS2_HOOH_REPLICA
             #define HS2_HOOH_GMM
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHooh.hlsl"
             #define HS2_PASS_A HS2HoohAttributes
             #define HS2_PASS_V HS2HoohVaryings

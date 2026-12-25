@@ -16,6 +16,7 @@ Requirements: Python 3.14 with UnityPy (tested with 1.25.4). Run with `python -I
 python -I Tools/typetree_scan.py scan "<HS2 install>" [--out Cache/typetree] [--workers 5] [--big-workers 1]
 
 # test on a subset
+# (a subset or another --out does not write Tools/survey; add --survey-dir DIR to write the census TSVs)
 python -I Tools/typetree_scan.py scan "<HS2 install>" --out "<scratch folder>" --include "mods/*Tunnel*" --limit 30
 python -I Tools/typetree_scan.py scan "<HS2 install>" --out "<scratch folder>" --file-list my_relpaths.txt
 
@@ -36,6 +37,9 @@ Options of `scan`:
   scans exactly the listed relpaths (one per line, in that order), `--limit N` keeps the first N.
 - `--tasks-per-child` recycles worker processes (default 40) to keep memory from creeping.
 - `--no-merge` skips the automatic merge at the end.
+- `--survey-dir DIR` writes the census TSVs to DIR; by default they go to Tools/survey only for a full
+  scan of the default cache (`--out` left at `Cache/typetree`, no `--include`, `--exclude`, `--file-list`, `--limit`);
+  `--survey-dir ""` skips them.
 
 Long runs on Windows: start the scan detached (for example PowerShell
 `Start-Process python -ArgumentList ... -WindowStyle Hidden -RedirectStandardOutput ...`), not as a
@@ -102,7 +106,8 @@ Field merge rule (same as the original `gen_compat_stubs.py`): sources are proce
 order (`abdata/...` before `mods/...`, so vanilla wins), the first node seen for a field name is
 kept, fields only present in later variants are appended, and a later node with the same name
 but another top-level type is listed in `conflicts`. `--file-list` merges only the listed
-relpaths in that order. `merge --survey-dir ""` skips the TSVs.
+relpaths in that order. `merge` writes the TSVs to Tools/survey only for the default cache without
+`--file-list`, otherwise only with an explicit `--survey-dir DIR`; `--survey-dir ""` always skips them.
 
 Merging is safe at any time, also while a scan is running; it only reads finished results.
 

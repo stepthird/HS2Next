@@ -42,7 +42,8 @@ Workload (seeded; every chosen id goes to events.tsv), cycles of --cycle-sec unt
           the category, remove); half of them are first found through the list's search field and hovered on their
           cell through ui.input (text, pointer, then --hover-dwell-ms at rest: the prefetch path); every list touched is shown (its first-view settle
           time measured), expanded and scrolled with 20 wheel steps through ui.input; the saved coordinate re-applied; 20 Studio items added, 10 deleted, undo / redo bursts of 5; one map
-          load (the five largest maps by lightmap bytes in the first six cycles); every third cycle scene.save ->
+          load (the five largest maps by lightmap bytes that the build lists and the crash list does not name in the
+          first six cycles); every third cycle scene.save ->
           scene.new -> scene.load and one character deleted and re-added from its card.
   The synchronous cost of each edit, item add and map load is the realtime difference of a batch [ping, command,
   camera.get (which settles the runtime), ping].
@@ -79,6 +80,9 @@ import traceback
 from datetime import datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)  # python -I does not add the script's folder
+from player_checks import port_listeners  # noqa: E402  (the listener table and netstat: netstat's state column can be wrong)
 DEFAULT_PORT = 17396
 DEFAULT_SEED = 5201
 MIB = 1 << 20
@@ -279,24 +283,11 @@ def running_processes(prefixes):
     return sorted(found)
 
 
-def port_listeners(port):
-    p = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
-    pids = set()
-    for line in p.stdout.decode("oem", "replace").splitlines():
-        t = line.split()
-        if len(t) >= 5 and t[0] == "TCP" and t[3] == "LISTENING" and t[1].rpartition(":")[2] == str(port):
-            try:
-                pids.add(int(t[-1]))
-            except ValueError:
-                pass
-    return pids
-
-
 def read_game_gate(path):
     """(process name prefixes, poll seconds <= 30, warning or None) from the game-gate file (a local file that names the
     processes of the machine's owner; never shipped). A missing or unreadable file means no game gate, with a warning."""
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:
             g = json.load(f)
         names = [str(x) for x in g.get("processes") or [] if str(x).strip()]
         poll = min(float(g.get("pollSec") or 10.0), 30.0)
@@ -662,7 +653,6 @@ class Session:
         self.events = []
         self.views = []
         self.view_counts = {}
-        self.list_sizes = {}
         self.errors = []
         self.info = {"stamp": stamp, "seed": a.seed, "minutes": a.minutes, "port": a.port}
         self.missing = {}
@@ -682,6 +672,7 @@ class Session:
         self.memory_stop = None
         self.scroll_moved = {}
         self.searched = None
+        self.search_skipped = 0       # searches skipped: the field stayed outside its scroller's viewport (search_box)
         self.click_note = ""
         os.makedirs(self.out, exist_ok=True)
         self.logf = open(os.path.join(self.out, "run.log"), "a", encoding="utf-8")
@@ -743,13 +734,6 @@ class Session:
         if check and not r.get("ok"):
             raise CmdError(req.get("cmd", "?"), r)
         return r
-
-    def try_call(self, req, timeout=120):
-        """The reply or None (ok false or a transport error); Abort still propagates."""
-        try:
-            return self.call(req, timeout=timeout, check=True)
-        except CmdError:
-            return None
 
     def timed(self, req, timeout=300, settle=True):
         """Runs req inside a batch [ping, req, (camera.get,) ping]: (ok, member reply, sync ms, round-trip ms, error text).
@@ -877,14 +861,15 @@ class Session:
                             if b is not None and r.get("guid") is not None and r.get("no") is not None:
                                 sizes.append((b, "%s#%s" % (r["guid"], r["no"])))
             sizes.sort(key=lambda x: -x[0])
-            seen = []
+            seen, seen_b = [], []
             for b, ref in sizes:
                 if ref not in seen:
                     seen.append(ref)
+                    seen_b.append(b)
                 if len(seen) == 5:
                     break
             largest = seen
-            self.info["largestMapsMB"] = [round(b / MIB) for b, _ in sizes[:5]]
+            self.info["largestMapsMB"] = [round(b / MIB) for b in seen_b]
         except Exception as e:
             self.log("map scan cache not read (%s)" % e)
         source = "map scan cache"
@@ -1098,7 +1083,7 @@ class Session:
 
     # ------------------------------------------------------------ sampling
 
-    def sample(self, final=False):
+    def sample(self):
         """One sample row (dict). OS counters first (their time is the sample's time), then the bridge numbers."""
         t = time.perf_counter()
         row = {"t_s": t - self.t_player if self.t_player else None, "session_min": None, "wall": now_text(),
@@ -1512,16 +1497,57 @@ class Session:
                 out.add(n)
         return frozenset(out)
 
-    def search_box(self, member):
-        """(the center, the value) of the search field of a member's shown list, or (None, None)."""
-        lb, _ = self.find_list(member)
-        if lb is None:
-            return None, None
-        q = self.call({"cmd": "ui.query", "name": "partlist-search", "all": True}, timeout=60, check=False)
+    def scroller_viewport(self, lb):
+        """The viewport of the scroller a list sits in (bound lb): among the shown ScrollView viewports inside the inspector
+        pane that span the list's width and are not the list's own (inside lb), the smallest; None when there is none.
+        ui.query's "visible" does not look at scroll clipping: an element scrolled out of its scroller reports its bound
+        outside the viewport, over whatever the window shows there (7.4a: the toolbar's history button took such a click)."""
+        pane = self.inspector_bound()
+        q = self.call({"cmd": "ui.query", "name": "unity-content-viewport", "all": True}, timeout=60, check=False)
+        best = None
         for e in q.get("elements") or []:
-            b = e.get("worldBound")
-            if e.get("visible") and b and b[2] > 4 and b[3] > 4 and self._inside(b, lb):
-                return self._clip_center(b, self.root), e.get("value")
+            v = e.get("worldBound")
+            if not (e.get("visible") and v and v[2] > 4 and v[3] > 4) or not self._inside(v, pane) or self._inside(v, lb):
+                continue
+            if v[0] > lb[0] + 1 or v[0] + v[2] < lb[0] + lb[2] - 1:
+                continue
+            if best is None or v[2] * v[3] < best[2] * best[3]:
+                best = v
+        return best
+
+    def search_box(self, member):
+        """(the center, the value) of the search field of a member's shown list, or (None, None). The point lies in the
+        viewport of the list's scroller (wheel steps bring the field into it, at most 12); a field that stays outside is
+        skipped and counted (self.search_skipped)."""
+        b, view = None, None
+        for step in range(13):
+            lb, _ = self.find_list(member)
+            if lb is None:
+                return None, None
+            q = self.call({"cmd": "ui.query", "name": "partlist-search", "all": True}, timeout=60, check=False)
+            b, value = None, None
+            for e in q.get("elements") or []:
+                eb = e.get("worldBound")
+                if e.get("visible") and eb and eb[2] > 4 and eb[3] > 4 and self._inside(eb, lb):
+                    b, value = eb, e.get("value")
+                    break
+            if b is None:
+                return None, None
+            view = self.scroller_viewport(lb) or self.inspector_bound()
+            shown = [max(b[0], view[0]), max(b[1], view[1])]
+            shown += [min(b[0] + b[2], view[0] + view[2]) - shown[0], min(b[1] + b[3], view[1] + view[3]) - shown[1]]
+            c = self._clip_center(shown, self.root) if shown[2] >= 4 and shown[3] >= 4 else None
+            if c is not None and shown[3] >= min(b[3], 12.0):
+                return c, value
+            if step == 12:
+                break
+            # a wheel step over the viewport towards the field (up when it lies above, down when below)
+            delta = -self.a.wheel_delta if b[1] < view[1] else self.a.wheel_delta
+            self.call({"cmd": "ui.input", "events": [{"type": "wheel", "x": round(view[0] + view[2] / 2.0, 1), "y": round(view[1] + view[3] / 2.0, 1),
+                                                      "delta": delta}], "frames": 2}, timeout=60, check=False)
+        self.search_skipped += 1
+        self.event("search.skipped", member, note="the search field stayed outside its scroller's viewport (%s, viewport %s)"
+                   % ([round(x) for x in b], [round(x) for x in view]))
         return None, None
 
     def type_search(self, member, text):
@@ -1607,7 +1633,6 @@ class Session:
                     continue
                 rows.append((ref, x.get("name") or ""))
         self.row_cache[cache_key] = rows
-        self.list_sizes[path or "category %s" % category] = r.get("total") if r.get("ok") else None
         return rows
 
     def current_values(self, key, paths):
@@ -1673,7 +1698,6 @@ class Session:
         self.item_rows = self.collect_items()
         self.maps_all = self.collect_maps()
         self.item_keys = []
-        self.acc_added = {"female": [], "male": []}
 
     def collect_items(self):
         rows = []
@@ -1697,8 +1721,10 @@ class Session:
         if self.loadable_maps is not None:
             refs = [x for x in refs if x in self.loadable_maps]
         refs = [x for x in refs if x not in self.crash_refs]
-        largest = [x for x in self.largest_maps if x in refs or self.loadable_maps is None]
-        self.info["maps"] = {"loadable": len(refs), "largest": largest, "largestSource": self.map_source}
+        # only the largest maps the build lists and the crash list does not name (possibly fewer than five)
+        largest = [x for x in self.largest_maps if x in refs]
+        dropped = [x for x in self.largest_maps if x not in largest]
+        self.info["maps"] = {"loadable": len(refs), "largest": largest, "largestDropped": dropped, "largestSource": self.map_source}
         # the schedule: the largest in the first six cycles (seeded positions), the rest seeded among the loadable rows
         n = max(12, int(math.ceil(self.a.minutes * 60.0 / self.a.cycle_sec)) + 2)
         sched = [None] * n
@@ -2133,8 +2159,11 @@ class Session:
         # KS7
         dbm = [r.get("ap_dbMed") for r in work if r.get("ap_dbMed") is not None]
         dbp = [r.get("ap_dbP95") for r in work if r.get("ap_dbP95") is not None]
-        if dbm:
-            ks["KS7"] = ("PASS" if median(dbm) <= 1.0 and median(dbp or [0]) <= 2.0 else "FAIL",
+        if dbm and median(dbm) <= 1.0 and not dbp:
+            # the measured half holds but the p95 half has no measurement
+            ks["KS7"] = ("n/a", "DynamicBone stage median %s ms; p95 not reported by this build (no ap_dbP95 samples)" % fmt(median(dbm), 3))
+        elif dbm:
+            ks["KS7"] = ("PASS" if median(dbm) <= 1.0 and median(dbp) <= 2.0 else "FAIL",
                          "DynamicBone stage median %s ms, p95 %s ms per frame (median of the samples)" % (fmt(median(dbm), 3), fmt(median(dbp), 3)))
         else:
             ks["KS7"] = ("n/a", "no app.perf motion stages in this build")
@@ -2152,8 +2181,11 @@ class Session:
         scroll = phases.get("scroll") or {}
         if big_views:
             bv = [x if x is not None else 10000.0 for x in big_views]
-            ok8 = median(bv) <= 500 and (scroll.get("p95Ms") or 0) <= 20
-            ks["KS8"] = ("PASS" if ok8 else "FAIL",
+            # the scroll half is n/a without a frame of the scroll phase (e.g. --frame-poll-ms 0); a measured cold-view failure still FAILs
+            sp = scroll.get("p95Ms") if scroll.get("frames") else None
+            st8 = "FAIL" if median(bv) > 500 else "n/a" if sp is None else ("PASS" if sp <= 20 else "FAIL")
+            ks["KS8"] = (st8,
+                         ("no scroll frames measured; " if st8 == "n/a" else "") +
                          "largest list touched %s (%s cells): first views %s ms (median %s; <= 500); first views of all lists median %s ms, "
                          "p95 %s ms; scroll frames %s, p95 %s ms (<= 20)" % (big, max(v["cells"] for v in self.views if v["list"] == big),
                                                                           [fmt(x, 0) for x in big_views], fmt(median(bv), 0),
@@ -2215,6 +2247,7 @@ class Session:
         lines.append("  synchronous cost (ms, median / p95 / max): " + "; ".join("%s n %d %s / %s / %s" % (k, len(v), fmt(median(v), 1), fmt(pct(v, 95), 1), fmt(max(v), 0))
                                                                                for k, v in sorted(by_kind.items())))
         lines.append("  edits: %d ok, %d failed operations in all (%s)" % (len(ed), len(fails), "; ".join("%s %s %s" % (e["op"], e["what"], str(e["note"])[:80]) for e in fails[:6])))
+        lines.append("  searches skipped (the search field outside its scroller's viewport after 12 wheel steps): %d" % self.search_skipped)
         lines.append("  list views: %d (%d lists); first views settle median %s ms, p95 %s ms, max %s ms; scrolls that moved the shown cells %s, did not %s"
                      % (len(self.views), len(self.view_counts), fmt(median(first_views), 0), fmt(pct(first_views, 95), 0), fmt(max(first_views) if first_views else None, 0),
                         self.scroll_moved.get(True, 0), self.scroll_moved.get(False, 0)))
@@ -2256,11 +2289,13 @@ def run(a):
     S.poll_index = 0
     S.log("maker_session: out %s, minutes %g, wall %g min, port %d, seed %d" % (S.out, a.minutes, a.wall_min, a.port, a.seed))
     watch = None
+    refused = False                     # a refused run keeps its 'refused' summary: no final sample, no tables
     try:
         try:
             S.load_config()
             S.preflight()
         except SetupError as e:
+            refused = True
             S.status = "refused: %s" % e
             S.log(S.status)
             with open(os.path.join(S.out, "summary.txt"), "w", encoding="utf-8") as f:
@@ -2304,9 +2339,9 @@ def run(a):
         S.sampler_stop.set()
         if S.sampler is not None:
             S.sampler.join(120)
-        if S.alive() and not S.abort_reason:
+        if not refused and S.alive() and not S.abort_reason:
             try:
-                S.sample(final=True)
+                S.sample()
             except Exception as e:
                 S.log("final sample failed: %s" % e)
         if S.poller is not None:
@@ -2321,7 +2356,7 @@ def run(a):
         if S.locks is not None:
             S.locks.release()
             S.log("locks removed")
-        if S.proc is not None or a.attach:
+        if not refused and (S.proc is not None or a.attach):
             dev1 = device_events()
             S.log("device events after: %s" % dev1)
             try:

@@ -40,7 +40,7 @@ namespace Stp3.Samples.Sequencer
 
         public void Unload()
         {
-            Measurement?.Abort("the plugin unloaded", restore: false);
+            Measurement?.Abort("the plugin unloaded", restore: true);
             ctx?.Log.Info("unloaded");
         }
 

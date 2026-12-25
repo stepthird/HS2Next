@@ -9,10 +9,11 @@
 //        the key); the read round trip (median and max over 100 reads)
 //   KU4  edits: a label drag through ui.input = preview writes, one commit, one undo entry (the row's label), undo / redo
 //        write the old / new value; Esc during a drag = cancel with the value before it, no entry; two typed values = one
-//        merged entry; previews of one frame = one write (the frame's last value follows in the next frame)
+//        merged entry; previews of one frame = one write (the frame's last value follows in the next frame); a press without a
+//        move = no write, no entry
 //   KU5  the item section: per-node values, read again when the inspected item changes, an edit writes that node only
 //   KU6  Refresh reads at once; a new scene reads again
-//   KU7  a failed read shows its error in place of the rows; a deferring read command is refused inline; a value of the
+//   KU7  a failed read shows its error (in the error colour) in place of the rows; a deferring read command is refused inline; a value of the
 //        wrong shape marks the row and logs one warning; a failed write is a toast
 //   KU8  the IUiWidgets factories (values, a callback through ui.input, SetValue without a callback), a dialog, a confirm, a
 //        prompt, a menu and a toast through ui.query / ui.input
@@ -152,14 +153,18 @@ public static partial class PluginLoaderTest
                 if (g != null && g != FormGuid) others.Add(g);
             }
             var h2 = new PluginHost(null, ud);
-            var launch = PluginLaunch.Resolve(dir, false, null, true, null, others, ContentSettings_ProjectRoot());
-            h2.Load(launch, false);
-            var o = new JObject
+            JObject o;
+            try
             {
-                ["list"] = h2.ListJson(),
-                ["state"] = JObject.Parse(h2.Bridge.RunNow("{\"cmd\":\"formprobe.state\"}")),
-            };
-            h2.Shutdown();
+                var launch = PluginLaunch.Resolve(dir, false, null, true, null, others, ContentSettings_ProjectRoot());
+                h2.Load(launch, false);
+                o = new JObject
+                {
+                    ["list"] = h2.ListJson(),
+                    ["state"] = JObject.Parse(h2.Bridge.RunNow("{\"cmd\":\"formprobe.state\"}")),
+                };
+            }
+            finally { h2.Shutdown(); }
             o["after"] = h2.Find(FormGuid)?.State;
             return o;
         });
@@ -354,6 +359,18 @@ public static partial class PluginLoaderTest
         var pv = pw.Where(s => s.Split('|')[3] == "preview").Select(s => s.Split('|')[4]).ToList();
         c.Check(pv.Count == 2 && pv[0] == "1.0" && pv[1] == "3.0" && pw.Last().Split('|')[3] == "commit", "KU4 three previews in one frame: one write, then the frame's last value in the next frame",
             string.Join(" ; ", pw));
+        // a press without a move: nothing written, no entry
+        int undo5 = UndoLabels(c).Count;
+        OnMain(() =>
+        {
+            var ns = UiHost.Current.Root.Q<HS2Next.UI.Widgets.NumberSlider>(FormBase + "-f-widget");
+            ns.Begin();
+            ns.End();
+            return true;
+        });
+        c.WaitFrames(2);
+        var nw = Writes(c, true).Where(s => s.Split('|')[2] == "f").ToList();
+        c.Check(nw.Count == 0 && UndoLabels(c).Count == undo5, "KU4 a press without a move: no write, no entry", string.Join(" ; ", nw) + "; entries " + undo5 + " -> " + UndoLabels(c).Count);
         c.Ok(new { cmd = "undo" }, "undo the preview test");
         KU4Picks(c);
     }
@@ -498,8 +515,8 @@ public static partial class PluginLoaderTest
         bool shown = Until(c, () => Shown(UiQ(c, FormBase + "-error")), 5);
         var err = UiQ(c, FormBase + "-error");
         var rows = UiQ(c, FormBase + "-rows");
-        c.Check(shown && ((string)err?["text"] ?? "").Contains("fails on purpose") && !Shown(rows) && (bool?)rows?["enabled"] == false,
-            "KU7 a failed read shows its error text in place of the rows (hidden, disabled)", S(err?["text"]));
+        c.Check(shown && ((string)err?["text"] ?? "").Contains("fails on purpose") && !Shown(rows) && (bool?)rows?["enabled"] == false && HasClass(err, "hs-text--error"),
+            "KU7 a failed read shows its error text in place of the rows (hidden, disabled; the error line in the error colour)", S(err?["text"]) + " " + S(err?["classes"]));
         c.Ok(new { cmd = "formprobe.fail" }, "formprobe.fail none");
         c.Ok(new { cmd = "formprobe.set", form = "panel", key = "t", value = "hello", refresh = true }, "refresh");
         bool back = Until(c, () => !Shown(UiQ(c, FormBase + "-error")) && Shown(UiQ(c, FormBase + "-rows")), 5);

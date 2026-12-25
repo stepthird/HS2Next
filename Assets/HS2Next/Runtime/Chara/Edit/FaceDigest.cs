@@ -4,7 +4,8 @@
 //   materials  the drawn materials of the part's renderers (face: every renderer under the head part; body: every renderer
 //              under the body part), in hierarchy order: renderer path, active / enabled, per slot the shader name, the
 //              sorted keywords, the render queue and every property the shader declares (floats, colours and vectors as
-//              float bits; textures as name, size and format, plus scale / offset)
+//              float bits; textures as name, size, format, wrap modes (u, v, w), filter mode and aniso level, plus
+//              scale / offset)
 //   creators   the part's compositing passes (face: create_skin_face, create_skin detail_face; body: the body pair): the
 //              create material (as above), the main texture, the layer counts and the texture input rows
 //   bones      face: the head-bone rig's local transforms (CharaContext.HeadBones, by name) as float bits, without the
@@ -134,7 +135,9 @@ namespace HS2Next.Chara.Edit
             else if (part == "body" && ctx.Body)
                 l.AddRange(ctx.Body.GetComponentsInChildren<Renderer>(true).Where(r => r && !(head && r.transform.IsChildOf(head))));
             else if (part == "hair" && ctx.Hair != null)
+            {
                 foreach (var go in ctx.Hair) if (go) l.AddRange(go.GetComponentsInChildren<Renderer>(true).Where(r => r));
+            }
             else if (part == "clothes") l.AddRange(ClothesRenderersOf(ctx, -1));
             else if (part == "accessories") l.AddRange(AccessoryRenderersOf(ctx, -1));
             return l;
@@ -545,11 +548,13 @@ namespace HS2Next.Chara.Edit
             if (!m) { sb.Append(indent).Append("material none\n"); return; }
             var sh = m.shader;
             sb.Append(indent).Append("material ").Append(m.name).Append(" shader ").Append(sh ? sh.name : "none")
-              .Append(" queue ").Append(m.renderQueue).Append(" keywords ").Append(string.Join(",", m.shaderKeywords.OrderBy(k => k, StringComparer.Ordinal))).Append('\n');
+              .Append(" queue ").Append(m.renderQueue).Append(" keywords ")
+              .Append(string.Join(",", m.shaderKeywords.Where(k => !TearLookNames.IsKeyword(k)).OrderBy(k => k, StringComparer.Ordinal))).Append('\n');
             if (!sh) return;
             int n = sh.GetPropertyCount();
             var names = new List<(string name, ShaderPropertyType type)>(n);
-            for (int i = 0; i < n; i++) names.Add((sh.GetPropertyName(i), sh.GetPropertyType(i)));
+            // the tear look's mark and hidden properties (Phase 7.3a) are the cloth block's state, not the material's: left out
+            for (int i = 0; i < n; i++) if (!TearLookNames.IsProperty(sh.GetPropertyName(i))) names.Add((sh.GetPropertyName(i), sh.GetPropertyType(i)));
             foreach (var (name, type) in names.OrderBy(p => p.name, StringComparer.Ordinal))
             {
                 sb.Append(indent).Append(' ').Append(name).Append(' ');
@@ -577,12 +582,15 @@ namespace HS2Next.Chara.Edit
             }
         }
 
-        /// <summary>A texture as name, size and format ("none" for null).</summary>
+        /// <summary>A texture as name, size, format and the sampler settings it is drawn with: wrap modes (u, v, w), filter mode
+        /// and aniso level ("none" for null).</summary>
         public static string TexText(Texture t)
         {
             if (!t) return "none";
             string fmt = t is Texture2D t2 ? t2.format.ToString() : t is RenderTexture rt ? "RT:" + rt.format : t.GetType().Name;
-            return (string.IsNullOrEmpty(t.name) ? "(unnamed)" : t.name) + " " + t.width + "x" + t.height + " " + fmt;
+            return (string.IsNullOrEmpty(t.name) ? "(unnamed)" : t.name) + " " + t.width + "x" + t.height + " " + fmt
+                   + " wrap " + t.wrapModeU + "," + t.wrapModeV + "," + t.wrapModeW + " filter " + t.filterMode
+                   + " aniso " + t.anisoLevel.ToString(CultureInfo.InvariantCulture);
         }
 
         static string PathOf(Transform t, Transform root)

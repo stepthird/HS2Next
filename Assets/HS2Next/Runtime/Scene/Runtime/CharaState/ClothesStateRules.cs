@@ -91,10 +91,10 @@ namespace HS2Next.Scenes.Runtime
                 if (br == 0) sh = 0;
                 else if (br == 1 && sh == 2) sh = 1;
             }
+            // a bra of type 2 is not reconciled from the shorts, so only the forcing to three states applies
             if (br != 0 && br != 2 && botDefOfShorts)
             {
                 if (sh == 0) br = 0;
-                else if (sh == 1 && br == 2) br = 1;
             }
             s.Types[Bra] = TypeOf(br);
             s.Types[Shorts] = TypeOf(sh);

@@ -3,7 +3,8 @@
 // cannot do:
 //   billboards  SpeedTree billboard materials live in BillboardAssets, not in renderer slots: each distinct asset of a
 //               BillboardRenderer gets a tracked copy of its material mapped through ShaderMap (in place on the bundle's
-//               asset, which is unloaded with the map's bundle).
+//               asset; the original is put back when the copies are released, so a reload that reuses the still-open
+//               bundle maps it again).
 //   water       HS2Next/Compatible/Water (M11) takes generic inputs; they are filled from the original material's own properties by a
 //               name table per family (tint, normal map, tiling, speed, smoothness).
 //   skyboxes    ShaderMap maps "Skybox/*" to Unity's shaders of the same name; Shader.Find may return the bundle's shader of
@@ -81,6 +82,9 @@ namespace HS2Next.Scenes.Runtime
                 var c = mats.Copy(src);
                 if (MapOne(c)) r.BillboardsMapped++;
                 a.material = c;
+                // the asset outlives the copy when the next load reuses the bundle: put the original back (unless a newer
+                // load already put its own copy there)
+                mats.Releasing += () => { if (a && a.material == c) a.material = src; };
             }
         }
 

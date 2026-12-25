@@ -416,7 +416,7 @@ half3 HS2HanmenShade(HS2Surface s, float3 positionWS, float2 screenUV)
     // measured: the ambient part is saturated, the direct part is not
     c += s.albedo * (_Translucency * trans + saturate(_Translucency * _TransAmbient * giDiffuse));
 #endif
-    return c + s.emission;
+    return c;   // the emission is added by the caller
 }
 
 #if defined(HS2_HM_FORWARD)   // the forward pass (declares _RECEIVE_SHADOWS_OFF)

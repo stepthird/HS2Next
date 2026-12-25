@@ -23,13 +23,9 @@ namespace HS2Next.Scenes.Runtime
         {
             /// <summary>Lightmaps in the merged set after the load, the scene's share and the first index of it.</summary>
             public int LightmapsTotal, SceneLightmaps, FirstIndex;
-            public LightmapsMode Mode;
             public int LightmappedRenderers, RoutedSlots;
             public int PrefabComponents, PrefabEntries, PrefabApplied, PrefabDead;
-            public int BakeryStorages, BakeryStorageMaps, BakeryOnlyMaps, BakeryModeStorages;
-            /// <summary>Renderers given their lightmap from a Bakery storage (bakedRenderers / bakedIDs); entries whose map is not in
-            /// LightmapSettings.</summary>
-            public int BakeryApplied, BakeryUnresolved;
+            public int BakeryStorages, BakeryOnlyMaps, BakeryModeStorages;
             public int Probes;
         }
 
@@ -39,7 +35,6 @@ namespace HS2Next.Scenes.Runtime
             var r = new Result();
             var lms = LightmapSettings.lightmaps;
             r.LightmapsTotal = lms.Length;
-            r.Mode = LightmapSettings.lightmapsMode;
             // The scene's range in the merged set (V4): the map is the scene loaded last, so its lightmaps are the tail of the
             // set; the first index is the smaller of the count at the request (clamped; it is stale-high when a previous map's
             // asynchronous unload completed between the request and the arrival) and the smallest lightmap index of its
@@ -47,7 +42,7 @@ namespace HS2Next.Scenes.Runtime
             int min = int.MaxValue;
             if (s != null)
                 foreach (var rd in s.Renderers)
-                    if (ShaderMap.IsLightmapped(rd) && rd.lightmapIndex < min) min = rd.lightmapIndex;
+                    if (ShaderMap.IsLightmapped(rd, lms.Length) && rd.lightmapIndex < min) min = rd.lightmapIndex;
             // the lowest lightmaps of a scene may be used by no renderer (lightmapped terrains, LightmapPrefab data, unused
             // slots): the count at the request bounds it from below when that count is not stale-high
             int atRequest = Mathf.Clamp(lightmapsBefore, 0, lms.Length);
@@ -87,12 +82,11 @@ namespace HS2Next.Scenes.Runtime
                 {
                     var rd = st.bakedRenderers[i];
                     int id = st.bakedIDs[i];
-                    if (!rd || id < 0 || id >= st.maps.Count || ShaderMap.IsLightmapped(rd)) continue;
+                    if (!rd || id < 0 || id >= st.maps.Count || ShaderMap.IsLightmapped(rd, lms.Length)) continue;
                     var t = st.maps[id];
-                    if (!t || !globalOf.TryGetValue(t, out int g)) { r.BakeryUnresolved++; continue; }
+                    if (!t || !globalOf.TryGetValue(t, out int g)) continue;
                     rd.lightmapIndex = g;
                     if (st.bakedScaleOffset != null && i < st.bakedScaleOffset.Count) rd.lightmapScaleOffset = st.bakedScaleOffset[i];
-                    r.BakeryApplied++;
                 }
             }
 
@@ -100,7 +94,7 @@ namespace HS2Next.Scenes.Runtime
             var routed = new Dictionary<Material, Material>();
             foreach (var rd in s.Renderers)
             {
-                if (!ShaderMap.IsLightmapped(rd)) continue;
+                if (!ShaderMap.IsLightmapped(rd, lms.Length)) continue;
                 r.LightmappedRenderers++;
                 var ms = rd.sharedMaterials;
                 bool pre = false;
@@ -131,7 +125,6 @@ namespace HS2Next.Scenes.Runtime
                         maps++;
                         if (!inSettings.Contains(t)) missing++;
                     }
-                r.BakeryStorageMaps += maps;
                 if (maps > 0 && missing == maps) r.BakeryOnlyMaps += maps;
                 bool mode = st.anyVolumes != 0 || Any(st.rnmMaps0) || Any(st.rnmMaps1) || Any(st.rnmMaps2);
                 if (st.mapsMode != null) foreach (var m in st.mapsMode) if (m >= 3) mode = true;

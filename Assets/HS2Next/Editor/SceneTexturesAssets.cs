@@ -64,7 +64,7 @@ public static class SceneTexturesAssets
         if (pp.objectReferenceValue != ppd) { pp.objectReferenceValue = ppd; log.AppendLine("postProcessData = URP default"); }
         rso.ApplyModifiedPropertiesWithoutUndo();
 
-        // features: SSAO (inactive) then HS2DofFeature (active)
+        // features: SSAO (active, intensity 0), the fog pass when present, HS2DofFeature (active), MosaicWideFeature (active), in this order
         var features = data.rendererFeatures;
         var ssao = features.OfType<ScreenSpaceAmbientOcclusion>().FirstOrDefault();
         if (!ssao)

@@ -19,15 +19,12 @@
 // #pragma vertex HS2DepthNormalsVert / fragment HS2DepthNormalsFrag (LightMode DepthNormals).
 // Motion vectors as URP's ObjectMotionVectors.hlsl: the jittered position for the raster, the non-jittered current and
 // previous clip positions (previous object position from TEXCOORD4 when Unity provides it, i.e. skinned meshes with
-// skinnedMotionVectors) → CalcNdcMotionVectorFromCsPositions. Normals as URP's DepthNormalsPass (world normal, octahedral
-// packing under _GBUFFER_NORMALS_OCT).
+// skinnedMotionVectors) → CalcNdcMotionVectorFromCsPositions. Normals as URP's DepthNormalsPass in forward rendering
+// (world normal; no octahedral packing: no pass declares _GBUFFER_NORMALS_OCT).
 #ifndef HS2NEXT_PASSES_INCLUDED
 #define HS2NEXT_PASSES_INCLUDED
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/MotionVectorsCommon.hlsl"
-#if defined(_GBUFFER_NORMALS_OCT)
-#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Packing.hlsl"
-#endif
 
 #if defined(HS2_PASS_SIMPLE)
 struct HS2PassSimpleA { float4 pos : POSITION; float3 n : NORMAL; };
@@ -104,11 +101,6 @@ half4 HS2DepthNormalsFrag(HS2DepthNormalsV i, bool front : SV_IsFrontFace) : SV_
     float3 n = normalize(cross(ddy(i.hs2Ws), ddx(i.hs2Ws)));
     if (dot(n, GetWorldSpaceViewDir(i.hs2Ws)) < 0) n = -n;   // face the camera
 #endif
-#if defined(_GBUFFER_NORMALS_OCT)
-    float2 oct = PackNormalOctQuadEncode(n);
-    return half4(PackFloat2To888(saturate(oct * 0.5 + 0.5)), smoothness);
-#else
     return half4(NormalizeNormalPerPixel(n), smoothness);
-#endif
 }
 #endif

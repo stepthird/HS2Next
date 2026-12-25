@@ -110,7 +110,7 @@ namespace HS2Next.UI.Core.Tests
             t.Check(InspectorSchemas.ClothesKindOfAction("ops.ResetClothesColours:innerBottom") == 3 && InspectorSchemas.ClothesKindOfAction("ops.ResetClothesColours:bra") == -1 &&
                     InspectorSchemas.ClothesKindOfAction("ops.ResetHairBundles:back") == -1 && InspectorSchemas.ClothesKindOfAction(null) == -1,
                 "clothes: ClothesKindOfAction reads the kind of «初期カラー»");
-            t.Check(InspectorSchemas.CoordinateModes.SequenceEqual(new[] { "clothes", "accessories", "all" }) && InspectorSchemas.ActionApplyCoordinateMode("all") == "ops.ApplyCoordinate:all" &&
+            t.Check(InspectorSchemas.CoordinateModes.SequenceEqual(new[] { "clothes", "accessories", "all" }) &&
                     Enum.GetNames(typeof(CoordinateApplyMode)).Select(x => x.ToLowerInvariant()).SequenceEqual(InspectorSchemas.CoordinateModes),
                 "clothes: the three coordinate modes clothes / accessories / all = CoordinateApplyMode");
         }
@@ -362,6 +362,7 @@ namespace HS2Next.UI.Core.Tests
                     string p = Root + "clothes." + Kinds[k] + ".";
                     int set = InspectorSchemas.ClothesSetOf(s.Id);
                     want = set > 0 ? new[] { p + "item", p + "colors[" + (set - 1) + "].pattern" } : new[] { p + "item" };
+                    if (set > 0 && InspectorSchemas.ClothesSetOfPath(want[1]) != set) { bad++; t.Check(false, "clothes watch: ClothesSetOfPath of " + want[1]); }
                 }
                 bool ok = want == null ? s.Watch == null : s.Watch != null && s.Watch.SequenceEqual(want);
                 if (!ok) { bad++; t.Check(false, "clothes watch: " + s.Id + " watches " + (s.Watch == null ? "nothing" : string.Join(", ", s.Watch))); }

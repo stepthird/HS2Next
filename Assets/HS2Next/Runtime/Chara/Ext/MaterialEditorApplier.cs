@@ -90,6 +90,10 @@ namespace HS2Next.Chara.Ext
             public MaterialBaseline B;
             /// <summary>A status read: every decision of a pass, no write, no copy, no decode.</summary>
             public bool Dry;
+            /// <summary>Objects whose RecalculateNormals items made a mesh copy in this pass.</summary>
+            public readonly HashSet<(OT, int)> MeshPass = new HashSet<(OT, int)>();
+            /// <summary>The previous passes' mesh copies of those objects: destroyed at the end of the pass unless a renderer draws them.</summary>
+            public readonly List<((OT, int) key, Mesh m)> RetiredMeshes = new List<((OT, int) key, Mesh m)>();
         }
 
         /// <summary>One object's lookups for a pass over its value items: the same answers as walking its renderers per item.</summary>
@@ -106,14 +110,13 @@ namespace HS2Next.Chara.Ext
         }
 
         /// <summary>What a character keeps between applications (CharaContext.MaterialEditorCache): decoded textures (shared
-        /// by identical ids), the texture settings done, the shaders reported missing, and per object the textures it uses
+        /// by identical ids), the shaders reported missing, and per object the textures it uses
         /// (MeTexturesDecoded / MeTextureBytes = the distinct textures in use).</summary>
         public sealed class Cache
         {
             internal readonly Dictionary<(int, bool), Texture2D> Tex = new Dictionary<(int, bool), Texture2D>();
             internal readonly Dictionary<(int, bool), byte[]> Source = new Dictionary<(int, bool), byte[]>();
             internal readonly HashSet<(int, bool)> TexFailed = new HashSet<(int, bool)>();
-            internal readonly HashSet<Texture> TexSettingsDone = new HashSet<Texture>();
             internal readonly HashSet<string> MissingShaders = new HashSet<string>();
             internal readonly Dictionary<(OT, int), HashSet<(int, bool)>> Used = new Dictionary<(OT, int), HashSet<(int, bool)>>();
             internal CharaExtResources Res;
@@ -132,6 +135,20 @@ namespace HS2Next.Chara.Ext
             internal readonly HashSet<(Material, string)> HeldOnly = new HashSet<(Material, string)>();
             /// <summary>Objects whose materials the running pass reached.</summary>
             internal readonly HashSet<(OT, int)> Reached = new HashSet<(OT, int)>();
+            /// <summary>Per object: the mesh copies its RecalculateNormals items made (destroyed by the object's next structural pass
+            /// or swap when no renderer draws them, and with the content).</summary>
+            internal readonly Dictionary<(OT, int), List<Mesh>> MeshCopies = new Dictionary<(OT, int), List<Mesh>>();
+
+            /// <summary>Destroys every RecalculateNormals mesh copy (the content is released); returns how many.</summary>
+            internal int ReleaseMeshCopies()
+            {
+                int n = 0;
+                foreach (var l in MeshCopies.Values)
+                    foreach (var m in l)
+                        if (m) { Object.DestroyImmediate(m); n++; }
+                MeshCopies.Clear();
+                return n;
+            }
         }
 
         static Cache CacheOf(CharaContext ctx) => ctx.MaterialEditorCache ?? (ctx.MaterialEditorCache = new Cache());
@@ -179,6 +196,62 @@ namespace HS2Next.Chara.Ext
             if (c.Baselines.TryGetValue(key, out var b)) b.Prune();
             if (c.PlainCopies.TryGetValue(key, out var l)) l.RemoveAll(m => !m);
             ctx.Edit?.LateCopies.RemoveWhere(m => !m);
+            // the object's RecalculateNormals copies no renderer draws any more go now (a swap to an object without the item
+            // would otherwise keep them until the content is released)
+            if (c.MeshCopies.TryGetValue(key, out var meshes) && meshes.Count > 0)
+            {
+                var drawn = DrawnMeshes(ctx);
+                if (drawn != null)
+                    meshes.RemoveAll(m =>
+                    {
+                        if (!m) return true;
+                        if (drawn.Contains(m)) return false;
+                        Object.DestroyImmediate(m);
+                        return true;
+                    });
+            }
+        }
+
+        /// <summary>The meshes the renderers under the character's root draw now; null without a root.</summary>
+        static HashSet<Mesh> DrawnMeshes(CharaContext ctx)
+        {
+            if (ctx == null || !ctx.Root) return null;
+            var set = new HashSet<Mesh>();
+            foreach (var smr in ctx.Root.GetComponentsInChildren<SkinnedMeshRenderer>(true)) if (smr.sharedMesh) set.Add(smr.sharedMesh);
+            foreach (var mf in ctx.Root.GetComponentsInChildren<MeshFilter>(true)) if (mf.sharedMesh) set.Add(mf.sharedMesh);
+            return set;
+        }
+
+        /// <summary>A RecalculateNormals item made <paramref name="copy"/> for the object of the pass: the object's copies of
+        /// earlier passes are retired on its first copy of this pass.</summary>
+        static void TrackCopy(State s, Mesh copy)
+        {
+            if (!s.C.MeshCopies.TryGetValue(s.Current, out var l)) s.C.MeshCopies[s.Current] = l = new List<Mesh>();
+            if (s.MeshPass.Add(s.Current))
+            {
+                // retired, not destroyed: another renderer of the object may still be copied from one later in this pass
+                foreach (var m in l) s.RetiredMeshes.Add((s.Current, m));
+                l.Clear();
+            }
+            l.Add(copy);
+        }
+
+        /// <summary>The end of a pass: the retired copies no renderer draws are destroyed, the others stay the object's.</summary>
+        static void DropRetired(State s)
+        {
+            if (s.RetiredMeshes.Count == 0) return;
+            var drawn = DrawnMeshes(s.Ctx);
+            foreach (var (key, m) in s.RetiredMeshes)
+            {
+                if (!m) continue;
+                if (drawn == null || drawn.Contains(m))
+                {
+                    if (!s.C.MeshCopies.TryGetValue(key, out var l)) s.C.MeshCopies[key] = l = new List<Mesh>();
+                    l.Add(m);
+                }
+                else Object.DestroyImmediate(m);
+            }
+            s.RetiredMeshes.Clear();
         }
 
         const string InstanceMark = " (Instance)";
@@ -248,7 +321,7 @@ namespace HS2Next.Chara.Ext
                     ExtTextures.Release(key);
                     c.Keys.Remove(k);
                 }
-                c.Tex.Remove(k); c.Source.Remove(k); c.TexSettingsDone.RemoveWhere(t => !t);
+                c.Tex.Remove(k); c.Source.Remove(k);
             }
             if (c.Res && c.Res.TextureKeys.Count == 0 && all.Count == 0) { Object.DestroyImmediate(c.Res); c.Res = null; }
         }
@@ -332,6 +405,7 @@ namespace HS2Next.Chara.Ext
                     if (why == null) share.MeApplied++; else ExtStats.Inc(share.MeSkipped, why);
                 }
             }
+            DropRetired(s);
             if (!log) return;
             var byType = me.AllItems().GroupBy(i => i.ObjectType).Select(g => $"{g.Key} {g.Count()}");
             ctx.Log.Add($"materialEditor: {me.ItemCount} items ({string.Join(", ", byType)}), applied {st.MeApplied - applied0}, textures {s.C.Tex.Count}/{me.Textures.Count}" +
@@ -362,7 +436,7 @@ namespace HS2Next.Chara.Ext
             else if (rends.Any(MosaicSet.IsMember)) rends = rends.Where(r => !MosaicSet.IsMember(r)).ToList();
             switch (item)
             {
-                case MaterialEditorData.RendererProperty rp: return RendererProp(rends, rp, s.B, s.Dry);
+                case MaterialEditorData.RendererProperty rp: return RendererProp(s, rends, rp);
                 case MaterialEditorData.NameProperty np:
                 {
                     int n = 0;
@@ -392,6 +466,9 @@ namespace HS2Next.Chara.Ext
 
             var pi = (MaterialEditorData.MaterialPropertyItem)item;
             string prop = "_" + pi.Property;
+            // the tear look's mark and hidden properties (Phase 7.3a) belong to the cloth runtime: an item naming them is skipped
+            if (item is MaterialEditorData.KeywordProperty ? TearLookNames.IsKeyword(prop) : TearLookNames.IsProperty(prop))
+                return "the tear look is set by cloth.look";
             if (item is MaterialEditorData.KeywordProperty kp)
             {
                 var declaring = mats.Where(m => MaterialWrites.Declares(m, prop)).ToList();
@@ -681,8 +758,9 @@ namespace HS2Next.Chara.Ext
 
         static void CollectBody(Transform t, List<Renderer> l)
         {
-            if (ClothesRoots.Contains(t.name)) return;
-            if (BodyParts.Contains(t.name))
+            string n = t.name;
+            if (ClothesRoots.Contains(n)) return;
+            if (BodyParts.Contains(n))
             {
                 var r = t.GetComponent<Renderer>();
                 if (r) l.Add(r);
@@ -727,12 +805,13 @@ namespace HS2Next.Chara.Ext
         static bool Owned(State s, Material m) => s.Ctx.OwnedMaterials.Contains(m) || m == s.Ctx.BodyDraw || m == s.Ctx.FaceDraw;
 
         // ---- list kinds
-        static string RendererProp(List<Renderer> rends, MaterialEditorData.RendererProperty rp, MaterialBaseline b, bool dry)
+        static string RendererProp(State s, List<Renderer> rends, MaterialEditorData.RendererProperty rp)
         {
+            var b = s.B;
             var hit = rends.Where(r => Fmt(r.name) == rp.RendererName).ToList();
             if (hit.Count == 0) return "renderer not found";
             if (!int.TryParse(rp.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v)) return "value not an int";
-            if (dry) return null;
+            if (s.Dry) return null;
             foreach (var r in hit)
                 switch (rp.Property)
                 {
@@ -740,14 +819,16 @@ namespace HS2Next.Chara.Ext
                     case MaterialEditorData.RendererPropertyType.ShadowCastingMode: r.shadowCastingMode = (ShadowCastingMode)v; break;
                     case MaterialEditorData.RendererPropertyType.ReceiveShadows: r.receiveShadows = v != 0; break;
                     case MaterialEditorData.RendererPropertyType.UpdateWhenOffscreen: if (r is SkinnedMeshRenderer smr) smr.updateWhenOffscreen = v != 0; break;
-                    case MaterialEditorData.RendererPropertyType.RecalculateNormals: if (v == 1) RecalculateNormals(r); break;
+                    case MaterialEditorData.RendererPropertyType.RecalculateNormals: if (v == 1) RecalculateNormals(s, r); break;
                     default: return "renderer property not supported";
                 }
             return null;
         }
 
         // bake the skinned mesh, recalculate its normals and give the renderer a copy of the shared mesh with them.
-        static void RecalculateNormals(Renderer r)
+        // The copy is the object's (Cache.MeshCopies): its next structural pass or a swap destroys it when no renderer draws it,
+        // and the content's release destroys the rest.
+        static void RecalculateNormals(State s, Renderer r)
         {
             if (r is SkinnedMeshRenderer smr && smr.sharedMesh)
             {
@@ -759,6 +840,7 @@ namespace HS2Next.Chara.Ext
                 if (baked.vertexCount == copy.vertexCount) copy.normals = baked.normals;
                 Object.DestroyImmediate(baked);
                 smr.sharedMesh = copy;
+                TrackCopy(s, copy);
             }
             else
             {
@@ -768,6 +850,7 @@ namespace HS2Next.Chara.Ext
                 copy.name = mf.sharedMesh.name;
                 copy.RecalculateNormals();
                 mf.sharedMesh = copy;
+                TrackCopy(s, copy);
             }
         }
 
@@ -932,7 +1015,7 @@ namespace HS2Next.Chara.Ext
         {
             var shader = ShaderMap.MappedFrom(m) ?? m.shader;
             string sn = shader ? shader.name : "";
-            if (sn.StartsWith("HS2Next/") || !ShaderMap.TryResolve(shader, out var fn)) return;
+            if (sn.StartsWith("HS2Next/", System.StringComparison.Ordinal) || !ShaderMap.TryResolve(shader, out var fn)) return;
             if (!fittedHas.TryGetValue((fn, prop), out bool has))
             {
                 var f = UnityEngine.Shader.Find(fn);
@@ -958,7 +1041,7 @@ namespace HS2Next.Chara.Ext
                 if (tp.TexAnimationDef != null) ExtStats.Inc(s.St.MeNotes, "texture animation shown as its first texture");
                 foreach (var m in mats)
                 {
-                    if (m.HasProperty(prop)) MaterialWrites.SetTexture(m, prop, tex, s.C.TexSettingsDone, s.B);
+                    if (m.HasProperty(prop)) MaterialWrites.SetTexture(m, prop, tex, s.B);
                     s.St.MeTextureAssignments++;
                 }
             }

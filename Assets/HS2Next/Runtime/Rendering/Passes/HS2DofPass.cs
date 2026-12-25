@@ -30,9 +30,6 @@ namespace HS2Next
         Vector4 parameters;
         bool debug;
 
-        /// <summary>The parameters of the last recorded frame (A, focalSize, focus eye depth, R in half-res texels).</summary>
-        public Vector4 LastParams => parameters;
-
         public HS2DofPass(Material material)
         {
             this.material = material;

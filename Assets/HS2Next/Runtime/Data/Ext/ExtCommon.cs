@@ -2,7 +2,6 @@
 // counters, nested-document decoding) and small value readers.
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using HS2Next.IO;
 using UnityEngine;
 
@@ -80,8 +79,5 @@ namespace HS2Next.Data.Ext
             o is List<object> l && l.Count >= 4 ? new Vector4(F(l[0], 0), F(l[1], 0), F(l[2], 0), F(l[3], 0)) : (Vector4?)null;
         public static Color? ColN(object o) =>
             o is List<object> l && l.Count >= 3 ? new Color(F(l[0], 0), F(l[1], 0), F(l[2], 0), l.Count > 3 ? F(l[3], 1) : 1) : (Color?)null;
-
-        public static float ParseFloat(string s, float def) =>
-            s != null && float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float f) ? f : def;
     }
 }

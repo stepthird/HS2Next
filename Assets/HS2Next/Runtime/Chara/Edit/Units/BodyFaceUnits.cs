@@ -16,17 +16,15 @@ namespace HS2Next.Chara.Edit.Units
         readonly string id;
         readonly EditStep step;
         readonly int order;
-        readonly string[] paths;
 
-        protected UnitBase(string id, EditStep step, int order, params string[] paths)
+        protected UnitBase(string id, EditStep step, int order)
         {
-            this.id = id; this.step = step; this.order = order; this.paths = paths ?? new string[0];
+            this.id = id; this.step = step; this.order = order;
         }
 
         public override string Id => id;
         public override EditStep Step => step;
         public override int Order => order;
-        public override IReadOnlyList<string> Paths => paths;
 
         protected static string N(int i) => i.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
@@ -36,7 +34,7 @@ namespace HS2Next.Chara.Edit.Units
     public sealed class SkinBodyUnit : UnitBase
     {
         public override bool LoadsAllEachRun => true;
-        public SkinBodyUnit() : base(UnitMap.SkinBody, EditStep.Composites, 0, "body.skin.item", "body.skin.color", "body.sunburn", "body.paint") { }
+        public SkinBodyUnit() : base(UnitMap.SkinBody, EditStep.Composites, 0) { }
 
         public override void Apply(EditContext x)
         {
@@ -128,13 +126,20 @@ namespace HS2Next.Chara.Edit.Units
     public sealed class DrawBodyUnit : UnitBase
     {
         public override bool LoadsAllEachRun => true;
-        public DrawBodyUnit() : base(UnitMap.DrawBody, EditStep.Materials, 0, "body.detail", "body.nipple", "body.underhair", "body.nail", "body.skin.gloss", "body.skin.metallic") { }
+        public DrawBodyUnit() : base(UnitMap.DrawBody, EditStep.Materials, 0) { }
 
         public override void Apply(EditContext x)
         {
             var b = x.Doc.Body;
             var d = x.Ctx.BodyDraw;
-            if (!d) return;
+            if (!d)
+            {
+                // every reference of the group is registered, whether or not the body has its draw material (as EyesUnit)
+                x.Register(PartKeys.BodyDetail, b.Detail.Item, x.S.DetailB, "body.detail.item");
+                x.Register(PartKeys.BodyNipple, b.Nipple.Item, 334, "body.nipple.item");
+                x.Register(PartKeys.BodyUnderhair, b.Underhair.Item, 335, "body.underhair.item");
+                return;
+            }
             var detail = x.Row(x.S.DetailB, b.Detail.Item, "ChaFileBody.detailId", PartKeys.BodyDetail, "body.detail.item");
             EM.SetTexture(d, "_OcclusionMap", x.Tex(detail, "MainAB", "OcclusionMapTex"));
             EM.SetTexture(d, "_BumpMap2", x.Tex(detail, "MainAB", "NormalMapTex"));
@@ -162,7 +167,7 @@ namespace HS2Next.Chara.Edit.Units
         ListEntry appliedRow;
         string appliedAB;
 
-        public HeadUnit() : base(UnitMap.Head, EditStep.Parts, 0, "face.head") { }
+        public HeadUnit() : base(UnitMap.Head, EditStep.Parts, 0) { }
 
         public override void Apply(EditContext x)
         {
@@ -184,34 +189,9 @@ namespace HS2Next.Chara.Edit.Units
             var head = EditContext.Spawn(prefab, "ct_head", null);
             x.RegisterAdditionalBones(head, he, headAB, he[x.DataKey(he)]);   // BonesFramework
             x.PartsLoaded++;
-            if (swapped)
-            {
-                // bone modifiers off first (their bases were taken on the old head), then the head bones back to the
-                // p_cf_head_bone rest pose (bones the new head prefab does not carry keep
-                // the old head's values otherwise), then the new head's own values, as a fresh build
-                ShapeBodyUnit.Bones(x)?.RestoreBases();
-                var hbPrefab = gd.LoadAsset<GameObject>("chara/oo_base.unity3d", "p_cf_head_bone");
-                if (hbPrefab) EditContext.CopySameNameTransforms(headBone.transform, hbPrefab.transform);
-            }
-            EditContext.CopySameNameTransforms(headBone.transform, head.transform);
-            head.transform.SetParent(headBone.transform, false);
-            if (sibling >= 0) head.transform.SetSiblingIndex(sibling);
-            x.Rebind(head, x.Ctx.HeadBones, "cf_J_FaceRoot", null);
-
-            var drawSrc = gd.LoadAssetAt<Material>(he, headAB, he["MatData"]);
-            var faceDraw = x.Clone(drawSrc);
-            var oHead = EditContext.Find(head.transform, "o_head")?.GetComponent<SkinnedMeshRenderer>();
-            if (oHead) EditContext.SetBaseMaterial(oHead, faceDraw);
-            x.Ctx.Head = head;
-            x.Ctx.HeadRow = he;
-            x.Ctx.FaceDraw = faceDraw;
-            DefaultExpression(head);
-
-            // Face shape keys come from the head bundle's ShapeAnime.
-            var keys = gd.LoadAssetAt<TextAsset>(he, headAB, he["ShapeAnime"]);
-            var info = gd.LoadAsset<TextAsset>("list/customshape.unity3d", S.FaceSliderList);
-            // The engine binds its rows by name under the head bone. In a fresh build the hair parts and accessories are not
-            // loaded yet; in an edit they are taken out while it binds (a part may carry a bone of the same name).
+            // The pose reset, the rebind and the face shape engine find bones by name under the head bone. In a fresh build
+            // the hair parts and accessories are not loaded yet; in an edit they are taken out for all of it (a part may
+            // carry a transform named like a rig bone, which the depth-first name lookup would take first).
             var outside = new List<(Transform t, Transform parent, int sibling)>();
             if (swapped)
             {
@@ -224,7 +204,37 @@ namespace HS2Next.Chara.Edit.Units
                         o.transform.SetParent(null, false);
                     }
             }
-            try { x.Ctx.FaceShape = keys && info ? ShapeEngine.Face(headBone.transform, keys.bytes, info.text) : null; }
+            Material faceDraw;
+            try
+            {
+                if (swapped)
+                {
+                    // bone modifiers off first (their bases were taken on the old head), then the head bones back to the
+                    // p_cf_head_bone rest pose (bones the new head prefab does not carry keep
+                    // the old head's values otherwise), then the new head's own values, as a fresh build
+                    ShapeBodyUnit.Bones(x)?.RestoreBases();
+                    var hbPrefab = gd.LoadAsset<GameObject>("chara/oo_base.unity3d", "p_cf_head_bone");
+                    if (hbPrefab) EditContext.CopySameNameTransforms(headBone.transform, hbPrefab.transform);
+                }
+                EditContext.CopySameNameTransforms(headBone.transform, head.transform);
+                head.transform.SetParent(headBone.transform, false);
+                if (sibling >= 0) head.transform.SetSiblingIndex(sibling);
+                x.Rebind(head, x.Ctx.HeadBones, "cf_J_FaceRoot", null);
+
+                var drawSrc = gd.LoadAssetAt<Material>(he, headAB, he["MatData"]);
+                faceDraw = x.Clone(drawSrc);
+                var oHead = EditContext.Find(head.transform, "o_head")?.GetComponent<SkinnedMeshRenderer>();
+                if (oHead) EditContext.SetBaseMaterial(oHead, faceDraw);
+                x.Ctx.Head = head;
+                x.Ctx.HeadRow = he;
+                x.Ctx.FaceDraw = faceDraw;
+                DefaultExpression(head);
+
+                // Face shape keys come from the head bundle's ShapeAnime.
+                var keys = gd.LoadAssetAt<TextAsset>(he, headAB, he["ShapeAnime"]);
+                var info = gd.LoadAsset<TextAsset>("list/customshape.unity3d", S.FaceSliderList);
+                x.Ctx.FaceShape = keys && info ? ShapeEngine.Face(headBone.transform, keys.bytes, info.text) : null;
+            }
             finally
             {
                 for (int i = outside.Count - 1; i >= 0; i--)
@@ -298,7 +308,7 @@ namespace HS2Next.Chara.Edit.Units
     public sealed class SkinFaceUnit : UnitBase
     {
         public override bool LoadsAllEachRun => true;
-        public SkinFaceUnit() : base(UnitMap.SkinFace, EditStep.Composites, 10, "face.skin", "face.makeup", "face.mole", "body.skin.color") { }
+        public SkinFaceUnit() : base(UnitMap.SkinFace, EditStep.Composites, 10) { }
 
         public override void Apply(EditContext x)
         {
@@ -376,7 +386,7 @@ namespace HS2Next.Chara.Edit.Units
     public sealed class DrawFaceUnit : UnitBase
     {
         public override bool LoadsAllEachRun => true;
-        public DrawFaceUnit() : base(UnitMap.DrawFace, EditStep.Materials, 10, "face.detail", "face.eyebrow", "face.beard", "body.skin.gloss", "body.skin.metallic") { }
+        public DrawFaceUnit() : base(UnitMap.DrawFace, EditStep.Materials, 10) { }
 
         public override void Apply(EditContext x)
         {
@@ -384,7 +394,14 @@ namespace HS2Next.Chara.Edit.Units
             var b = x.Doc.Body;
             var faceDraw = x.Ctx.FaceDraw;
             if (!x.Male) x.Register(PartKeys.FaceBeard, f.Beard.Item, 121, "face.beard.item");
-            if (!faceDraw) return;
+            if (!faceDraw)
+            {
+                // every reference of the group is registered, whether or not the head has its draw material (as EyesUnit)
+                x.Register(PartKeys.FaceDetail, f.Detail.Item, x.S.DetailF, "face.detail.item");
+                x.Register(PartKeys.FaceEyebrow, f.Eyebrow.Item, 314, "face.eyebrow.item");
+                if (x.Male) x.Register(PartKeys.FaceBeard, f.Beard.Item, x.S.Beard, "face.beard.item");
+                return;
+            }
             EM.SetFloat(faceDraw, "_Gloss", Mathf.Lerp(0, 0.8f, b.Skin.Gloss));
             EM.SetFloat(faceDraw, "_Metallic", b.Skin.Metallic);
             EM.SetTexture(faceDraw, "_BumpMap2", x.Tex(x.Row(x.S.DetailF, f.Detail.Item, "ChaFileFace.detailId", PartKeys.FaceDetail, "face.detail.item"), "MainAB", "AddTex"));
@@ -401,7 +418,6 @@ namespace HS2Next.Chara.Edit.Units
             EM.SetTexture(faceDraw, "_Texture3", x.Tex(x.Row(314, f.Eyebrow.Item, null, PartKeys.FaceEyebrow, "face.eyebrow.item"), "MainAB", "AddTex"));
             EM.SetColor(faceDraw, "_Color3", EditContext.U(f.Eyebrow.Color));
             var el = EditContext.U(f.Eyebrow.Layout);
-            var cur = faceDraw.HasProperty("_Texture3UV") ? faceDraw.GetVector("_Texture3UV") : Vector4.zero;
             EM.SetVector(faceDraw, "_Texture3UV", new Vector4(Mathf.Lerp(-0.2f, 0.2f, el.x), Mathf.Lerp(0.16f, 0, el.y), Mathf.Lerp(2, 0.5f, el.z), Mathf.Lerp(2, 0.5f, el.w)));
             EM.SetFloat(faceDraw, "_Texture3Rotator", Mathf.Lerp(-0.15f, 0.15f, f.Eyebrow.Tilt));
             // _Gloss was rewritten: the scene's gloss state goes on top again (CharaStateRealizer)
@@ -415,7 +431,7 @@ namespace HS2Next.Chara.Edit.Units
     public sealed class EyesUnit : UnitBase
     {
         public override bool LoadsAllEachRun => true;
-        public EyesUnit() : base(UnitMap.Eyes, EditStep.Materials, 20, "face.eyes", "face.eyelashes") { }
+        public EyesUnit() : base(UnitMap.Eyes, EditStep.Materials, 20) { }
 
         public override void Apply(EditContext x)
         {

@@ -165,6 +165,15 @@ public static partial class RouteTest
         yield return PlayModeHarness.WaitFrames(3);
         Build();
         Check("the start point shows a rotate gizmo", gz.Visible && gz.ShownTool == GizmoTool.Rotate, $"{gz.ShownTool}");
+        // nothing selected: the markers still draw, and a point's marker still takes the click (its sub-selection)
+        ops.Select(Array.Empty<string>());
+        ui.SubSelection = null;
+        yield return PlayModeHarness.WaitFrames(2);
+        var rrE = ops.RouteReal(id);
+        var p1 = st.Points[1].Pos;
+        var mark1 = rrE != null && rrE.Holder ? gz.ToPanel(rrE.Holder.TransformPoint(new Vector3(p1.X, p1.Y, p1.Z))) : new Vector3(-1, -1, -1);
+        var hE = gz.HitTest(mark1);
+        Check("with nothing selected a point marker is still picked", hE.Kind == HandleKind.Sub && hE.Sub == id + "/points/" + st.Points[1].Id, $"{hE} at {mark1}");
         ui.SubSelection = null;
         ops.Select(new[] { id });
 
@@ -187,7 +196,7 @@ public static partial class RouteTest
         app.Runtime.SetPaused(true);
         var p0 = real.ChildRoot.localPosition; double tp = real.Time;
         yield return PlayModeHarness.WaitFrames(20);
-        Check("the global pause holds the route (τ and the child root bit-equal over 20 frames)", real.Time == tp && real.ChildRoot.localPosition == p0);
+        Check("the global pause holds the route (τ and the child root bit-equal over 20 frames)", real.Time == tp && SameBits(real.ChildRoot.localPosition, p0));
         app.Runtime.SetPaused(false);
         yield return PlayModeHarness.WaitFrames(5);
         Check("resume continues", real.Time > tp);

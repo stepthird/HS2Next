@@ -32,6 +32,9 @@ namespace HS2Next.UI.Panels
 
         /// <summary>The folders of a picker kind (existing ones only).</summary>
         public static List<string> FoldersOf(UiContext ctx, string kind)
+            => ConfiguredFolders(ctx, kind).Where(Directory.Exists).ToList();
+
+        static List<string> ConfiguredFolders(UiContext ctx, string kind)
         {
             var p = ctx.App.Paths;
             var l = new List<string>();
@@ -39,7 +42,7 @@ namespace HS2Next.UI.Panels
             {
                 if (parts.Any(x => x == null)) return;
                 string d = Path.Combine(parts);
-                if (Directory.Exists(d) && !l.Contains(d, StringComparer.OrdinalIgnoreCase)) l.Add(d);
+                if (!l.Contains(d, StringComparer.OrdinalIgnoreCase)) l.Add(d);
             }
             bool all = kind != "background" && kind != "frame" && kind != "pattern";
             if (kind == "background" || all) { Add(p?.Hs2Root, "DefaultData", "bg"); Add(p?.Hs2UserData, "bg"); Add(p?.UserData, "bg"); }
@@ -50,13 +53,16 @@ namespace HS2Next.UI.Panels
         }
 
         public static List<ImageEntry> Scan(IEnumerable<string> folders)
+            => Scan(folders, new List<string>());
+
+        public static List<ImageEntry> Scan(IEnumerable<string> folders, List<string> problems)
         {
             var l = new List<ImageEntry>();
             foreach (var d in folders)
             {
-                string[] files;
-                try { files = Directory.GetFiles(d, "*.*", SearchOption.AllDirectories); } catch (Exception) { continue; }
-                Array.Sort(files, StringComparer.Ordinal);
+                var files = new List<string>();
+                FolderWalk.Collect(d, "*.*", files, problems);
+                files.Sort(StringComparer.Ordinal);
                 foreach (var f in files)
                 {
                     string ext = Path.GetExtension(f).ToLowerInvariant();
@@ -72,13 +78,17 @@ namespace HS2Next.UI.Panels
             name = "image-browser";
             PanelKit.Style(this);
             AddToClassList("hs-scene-browser");
-            index = new ListIndex<ImageEntry>(Scan(FoldersOf(ctx, kind)), e => e.SearchText);
+            var problems = new List<string>();
+            index = new ListIndex<ImageEntry>(Scan(ConfiguredFolders(ctx, kind), problems), e => e.SearchText);
             var header = new VisualElement();
             header.AddToClassList("hs-panel__header");
             var search = PanelKit.SearchField("image-search", q => { index.SetQuery(q); Refresh(); });
             search.AddToClassList("hs-grow");
             header.Add(search);
             Add(header);
+            var warning = new Label { name = "image-scan-warning" };
+            SceneBrowser.ShowScanProblems(warning, problems);
+            Add(warning);
             grid = new CardGrid<ImageEntry>("image-grid", loader, e => e.FullPath, e => e.FileName, null, 9f / 16f);
             grid.AddToClassList("hs-grow");
             Add(grid);

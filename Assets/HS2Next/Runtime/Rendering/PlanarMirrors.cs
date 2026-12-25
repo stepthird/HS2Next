@@ -115,6 +115,8 @@ namespace HS2Next
 
         static readonly List<Plane> planes = new List<Plane>();
         static readonly List<Binding> bindings = new List<Binding>();
+        // released bindings (no camera, no targets), reused so a frame that shows a puddle allocates none
+        static readonly Stack<Binding> pool = new Stack<Binding>();
         static readonly List<(float d, Plane p)> picks = new List<(float, Plane)>();
         static readonly Comparison<(float d, Plane p)> Nearest = (a, b) => a.d.CompareTo(b.d);
         static readonly List<Renderer> hidden = new List<Renderer>();
@@ -211,7 +213,8 @@ namespace HS2Next
             }
             if (picks.Count == 0) return;
             picks.Sort(Nearest);
-            var binding = new Binding { Camera = cam };
+            var binding = pool.Count > 0 ? pool.Pop() : new Binding();
+            binding.Camera = cam;
             var heights = Vector4.zero;
             for (int i = 0; i < picks.Count; i++)
             {
@@ -234,6 +237,8 @@ namespace HS2Next
             {
                 if (bindings[i].Camera != cam) continue;
                 Release(bindings[i]);
+                bindings[i].Camera = null;
+                pool.Push(bindings[i]);
                 bindings.RemoveAt(i);
                 Clear();
                 return;
@@ -309,7 +314,7 @@ namespace HS2Next
                         if (pr && !pr.forceRenderingOff) { pr.forceRenderingOff = true; hidden.Add(pr); }
             var outer = MosaicCamera.FrameOf(view);
             int k = Mathf.Max(1, Mathf.RoundToInt((outer != null ? outer.OutputScale : 1) * scale));
-            bool inv = GL.invertCulling, entered = false;
+            bool inv = GL.invertCulling, entered = false, texEntered = false;
             var stack = VolumeManager.instance.stack;
             VolumeManager.instance.stack = mirrorStack;
             GL.invertCulling = !inv;
@@ -318,6 +323,10 @@ namespace HS2Next
             {
                 MosaicCamera.Enter(rc, k);
                 entered = true;
+                // the single-camera render raises no camera event: the hidden camera's scene-texture and dither values by hand
+                SceneTextures.Enter(rc);
+                TemporalAAControl.Enter(rc);
+                texEntered = true;
 #if UNITY_EDITOR
                 BeforeRender?.Invoke(rc);
 #endif
@@ -336,6 +345,7 @@ namespace HS2Next
             finally
             {
                 inside = false;
+                if (texEntered) { TemporalAAControl.Leave(); SceneTextures.Leave(); }
                 if (entered) MosaicCamera.Leave(rc);
                 foreach (var pr in hidden) if (pr) pr.forceRenderingOff = false;
                 hidden.Clear();

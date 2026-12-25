@@ -28,12 +28,7 @@ public static partial class EffectsTest
         SetFx("effects.ssr.enabled", flag);
         rr.Apply(); rr.LateApply();
         var st = SsrControl.Last;
-        if (st.Option != (option == "on") || st.SceneFlag != flag)
-        {
-            // the scene part does not drive the override (yet): drive it directly and say so
-            Info($"SR: SceneEffects did not apply block 6 (state option {st.Option}, flag {st.SceneFlag}); SsrControl.Apply called by the test");
-            st = SsrControl.Apply(Fx.Volume.Profile, flag);
-        }
+        Check($"SR SceneEffects drives SsrControl: render.ssr {option}, scene flag {flag} (state option {st.Option}, flag {st.SceneFlag})", st.Option == (option == "on") && st.SceneFlag == flag);
         return st;
     }
 
@@ -49,7 +44,37 @@ public static partial class EffectsTest
         return n > 0 ? s / n : 0;
     }
 
+    /// <summary>What the SR body has changed and not yet put back; the wrapper restores it when the body throws.</summary>
+    sealed class SsrRestore
+    {
+        public bool Done, FeatureOff;
+        public ScriptableRendererFeature Feature;
+        public System.Reflection.FieldInfo AoField;
+        public bool? AssetMode;
+        public Transform Root;
+    }
+
     static IEnumerator RenderGroup_SR(Transform stage)
+    {
+        // the body restores the state at its end; when it throws, the finally restores the same state for the later groups
+        var r = new SsrRestore();
+        var e = SsrBody(stage, r);
+        try { while (e.MoveNext()) yield return e.Current; }
+        finally
+        {
+            if (!r.Done)
+            {
+                if (r.Feature && r.AssetMode.HasValue) { r.AoField.SetValue(r.Feature, r.AssetMode.Value); r.Feature.Create(); }
+                if (r.Feature && r.FeatureOff) r.Feature.SetActive(true);
+                if (r.Root) Object.Destroy(r.Root.gameObject);
+                HS2SunShaftsFeature.Override = null;
+                if (Fx != null) Fx.BaseGradeOverride = null;
+                SsrSet("off", true);
+            }
+        }
+    }
+
+    static IEnumerator SsrBody(Transform stage, SsrRestore r)
     {
         Section("SR screen-space reflections (opt-in)");
         var fx = Fx;
@@ -64,6 +89,7 @@ public static partial class EffectsTest
         var asset = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
         var urd = asset ? asset.rendererDataList[0] as UniversalRendererData : null;
         var feature = SsrFeature(urd);
+        r.Feature = feature;
         Check($"SR1 the define is compiled in (SsrControl.Available {SsrControl.Available})", SsrControl.Available);
         Check($"SR1 the reflection feature is in the production renderer and active ({(feature ? feature.isActive.ToString() : "absent")})", feature && feature.isActive);
         var tpl = Resources.Load<VolumeProfile>(EffectVolume.TemplateResource);
@@ -86,6 +112,7 @@ public static partial class EffectsTest
         SetView(new Vector3(0f, 0.6f, 0f), new Vector3(25f, 180f, 0f), 6f, 40f);
         yield return PlayModeHarness.WaitFrames(2);
         var root = new GameObject("ssr_stage").transform; root.SetParent(stage, false);
+        r.Root = root;
         var litFloor = Lit(new Color(0.08f, 0.08f, 0.08f, 1f), 0f, 0.97f);
         var stdShader = Shader.Find("HS2Next/Standard");
         var stdFloor = new Material(stdShader ? stdShader : Shader.Find("Universal Render Pipeline/Lit"));
@@ -102,15 +129,18 @@ public static partial class EffectsTest
         var pL = cam.WorldToViewportPoint(new Vector3(1.6f, 0f, 0.6f));
         var pS = cam.WorldToViewportPoint(new Vector3(-1.6f, 0f, 0.6f));
         Info($"SR stage: URP/Lit floor below its box at viewport ({F(pL.x)}, {F(pL.y)}), Standard floor at ({F(pS.x)}, {F(pS.y)}); HS2Next/Standard found {(bool)stdShader}");
-        bool stdReceiver = stdShader && stdShader.FindPassTagValue(stdShader.passCount - 1, new UnityEngine.Rendering.ShaderTagId("LightMode")).name == "DepthNormals" && stdShader.keywordSpace.FindKeyword("_WRITE_SMOOTHNESS").isValid;
+        bool stdReceiver = stdShader && Enumerable.Range(0, stdShader.passCount).Any(i => stdShader.FindPassTagValue(i, new ShaderTagId("LightMode")).name == "DepthNormals") && stdShader.keywordSpace.FindKeyword("_WRITE_SMOOTHNESS").isValid;
+        Check("SR3 HS2Next/Standard is an SSR receiver (a DepthNormals pass, _WRITE_SMOOTHNESS)", stdReceiver);
 
         // ---------------- SR2 off = no feature work
         var st = SsrSet("off", true);
         Check($"SR4 option off, flag on: not drawn, reason {st.Reason ?? "null"}", !st.Drawn && st.Reason == "option-off");
         var offA = CaptureAa(RW, RH, ViewCapture.Smaa);
+        r.FeatureOff = true;
         feature?.SetActive(false);
         var offB = CaptureAa(RW, RH, ViewCapture.Smaa);
         feature?.SetActive(true);
+        r.FeatureOff = false;
         Check($"SR2 render.ssr off: bit-equal to the feature switched off (max {MaxDiff(offA, offB)} / 255)", MaxDiff(offA, offB) == 0);
 
         // ---------------- SR3 on + flag
@@ -126,14 +156,14 @@ public static partial class EffectsTest
         double dSky = MeanDelta(on, offA, 0f, 1f, 0.92f, 1f);
         Info($"SR3 brightening below the boxes: URP/Lit floor {F(dLit)} / 255, Standard floor {F(dStd)} / 255, top band {F(dSky)} / 255");
         Check($"SR3 the URP/Lit floor reflects the box (mean +{F(dLit)} / 255 below it)", dLit > 2);
-        if (stdReceiver) Check($"SR3 the fitted Standard floor reflects the box (mean +{F(dStd)} / 255 below it)", dStd > 2);
-        else Info($"SR3 the fitted Standard floor is not a receiver in this tree (no _WRITE_SMOOTHNESS keyword in its DepthNormals pass): +{F(dStd)} / 255");
+        Check($"SR3 the fitted Standard floor reflects the box (mean +{F(dStd)} / 255 below it)", dStd > 2);
         Check($"SR3 nothing above the floors changes (top band {F(dSky)} / 255)", Math.Abs(dSky) <= 1);
         // the feature's other placement (information: before the opaques with last frame's colour, or after them)
         var aoField = feature ? feature.GetType().GetField("afterOpaque") : null;
         if (aoField != null)
         {
             bool assetMode = (bool)aoField.GetValue(feature);
+            r.AoField = aoField; r.AssetMode = assetMode;
             aoField.SetValue(feature, !assetMode);
             feature.Create();
             CaptureAa(RW, RH, ViewCapture.Smaa);
@@ -141,6 +171,7 @@ public static partial class EffectsTest
             Info($"SR3 information: afterOpaque {!assetMode} (the asset has {assetMode}): URP/Lit floor {F(MeanDelta(alt, offA, Mathf.Clamp01(pL.x - 0.08f), Mathf.Clamp01(pL.x + 0.08f), bandLo, bandHi))} / 255, Standard floor {F(MeanDelta(alt, offA, Mathf.Clamp01(pS.x - 0.08f), Mathf.Clamp01(pS.x + 0.08f), bandLo, bandHi))} / 255, frame mean |d| {F(alt.Px.Select((c, i) => (double)Math.Abs(c.g - offA.Px[i].g)).Average())}");
             aoField.SetValue(feature, assetMode);
             feature.Create();
+            r.AssetMode = null;
         }
         var tOn = new List<double>(); var tOff = new List<double>();
         CaptureAa(2560, 1440, ViewCapture.Smaa);
@@ -158,6 +189,7 @@ public static partial class EffectsTest
         HS2SunShaftsFeature.Override = null;
         fx.BaseGradeOverride = null;
         Object.Destroy(root.gameObject);
+        r.Done = true;
         yield return PlayModeHarness.WaitFrames(1);
     }
 }

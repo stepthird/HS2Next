@@ -50,6 +50,10 @@ namespace HS2Next.UI.Panels
         public static string FileOverride;
         /// <summary>A favourite was added or removed in the store of the app run (the list kind or root id; null = reloaded).</summary>
         public static event Action<string> Changed;
+        /// <summary>Raises of <see cref="Changed"/> so far: a browser that was off the panel compares it with the value it last saw.</summary>
+        public static int Revision { get; private set; }
+        /// <summary>The handlers of <see cref="Changed"/> (tests: a browser off the panel leaves none behind).</summary>
+        public static int ChangedListeners => Changed?.GetInvocationList().Length ?? 0;
 
         public static FavoriteStore Of(UiContext ctx)
         {
@@ -58,7 +62,7 @@ namespace HS2Next.UI.Panels
             {
                 store = FavoriteStore.Load(path);
                 storePath = path;
-                store.Changed += k => UiContext.Guard(() => Changed?.Invoke(k));
+                store.Changed += k => { Revision++; UiContext.Guard(Changed, k); };
             }
             else if (!string.Equals(storePath, path, StringComparison.OrdinalIgnoreCase))
             {
@@ -78,7 +82,7 @@ namespace HS2Next.UI.Panels
         /// <summary>Tests: reads the file again into the store of the app run (the browsers keep the same instance) and tells them.</summary>
         public static void Reload()
         {
-            if (store == null) { UiContext.Guard(() => Changed?.Invoke(null)); return; }
+            if (store == null) { Revision++; UiContext.Guard(Changed, (string)null); return; }
             store.Reload();
         }
     }
@@ -201,6 +205,17 @@ namespace HS2Next.UI.Panels
         public static string LastProblem { get; private set; }
         /// <summary>A file went to the recycle bin (its full path): every browser that lists it drops it.</summary>
         public static event Action<string> Deleted;
+        /// <summary>The handlers of <see cref="Deleted"/> (tests: a browser off the panel leaves none behind).</summary>
+        public static int DeletedListeners => Deleted?.GetInvocationList().Length ?? 0;
+        // the full paths of the files recycled so far, in order (DeletesDone of them): a browser that was off the panel drops them
+        static readonly List<string> deleted = new List<string>();
+
+        /// <summary>The full paths of the files recycled after the first <paramref name="seen"/> (compare with <see cref="DeletesDone"/>).</summary>
+        public static IReadOnlyList<string> DeletedSince(int seen)
+        {
+            seen = Math.Max(0, Math.Min(seen, deleted.Count));
+            return deleted.GetRange(seen, deleted.Count - seen);
+        }
 
         static bool Under(string full, string dir)
         {
@@ -239,9 +254,10 @@ namespace HS2Next.UI.Panels
                 return err;
             }
             DeletesDone++;
+            deleted.Add(full);
             if (ctx != null) Favorites.Of(ctx).SetFile(f.RootId, f.RelPath, false);
             CardNameIndex.Forget(full);
-            UiContext.Guard(() => Deleted?.Invoke(full));
+            UiContext.Guard(Deleted, full);
             ctx?.Shell?.Overlay?.BringToFront();
             ctx?.Toasts?.Show(L10n.Format("list.delete.done", f.FileName), ToastKind.Success);
             return null;

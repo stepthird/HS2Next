@@ -85,7 +85,7 @@ public static partial class PauseTest
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perTest.Clear(); measurements.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         var sw = System.Diagnostics.Stopwatch.StartNew();
         rep.AppendLine($"PauseTest.play (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}, screen {Screen.width}x{Screen.height})");
         IEnumerator body = null;
@@ -97,6 +97,7 @@ public static partial class PauseTest
             catch (Exception e) { Check("play body ran without an exception", false, e.ToString()); break; }
             yield return cur;
         }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");

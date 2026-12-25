@@ -131,10 +131,7 @@ namespace HS2Next.Scenes.Bake
         // ------------------------------------------------------------ captures
 
         /// <summary>A character's FK: its FK table's bones of the chosen groups (all seven when null) found among the captured
-        /// nodes, pruned and renamed.</summary>
-        public static void ForChara(BakeData b, BakeCaptureResult res, CharaRealization c, bool[] groups) => ForChara(b, res, FkDriver.TableFor(c), groups);
-
-        /// <summary>As above with the character's FK table given (null: no FK).</summary>
+        /// nodes, pruned and renamed; a null table: no FK.</summary>
         public static void ForChara(BakeData b, BakeCaptureResult res, FkBoneTable table, bool[] groups)
         {
             if (table == null) { b.Fk.Clear(); return; }
@@ -176,10 +173,8 @@ namespace HS2Next.Scenes.Bake
 
         // ------------------------------------------------------------ joint correction
 
-        /// <summary>The character's joint-correction categories when the bake holds the body skeleton and one category is on; else null.</summary>
-        public static bool[] CorrectionOf(CharaRealization c, BakeData b) => CorrectionOf(c?.Correction, b);
-
-        /// <summary>As above with the character's joint correction given (null: none).</summary>
+        /// <summary>The character's joint-correction categories when the bake holds the body skeleton and one category is on; else null
+        /// (also for a null correction).</summary>
         public static bool[] CorrectionOf(CharaJointCorrection jc, BakeData b)
         {
             if (jc == null) return null;

@@ -9,8 +9,9 @@
 //             sun rotation, clear flags) here.
 //   Unloaded  raised when a dropped map's scene unload has completed and its owned materials are destroyed; the
 //             runtime's own scene is active again.
-// Multicast delegates: subscribe with +=. A subscriber that throws is logged (finding map.stepFailed on the realization)
-// and does not stop the others.
+// Loaded / Unloaded are multicast (subscribe with +=); a subscriber that throws is logged (a warning, no finding) and does
+// not stop the others (Raise). Mirrors and Terrains take one handler, set with = (MapShaderHooks.Install); they run inside
+// their pipeline step, so a throw becomes the finding map.stepFailed of that step.
 using System;
 using UnityEngine;
 

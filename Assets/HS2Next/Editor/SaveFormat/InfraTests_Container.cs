@@ -55,21 +55,34 @@ namespace HS2Next.Save.Tests
 
         static int pyCount;
 
-        static string Python(string script, string arg)
+        /// <summary>Runs a Python script on one argument and returns its stdout and stderr, trimmed; a failure to
+        /// start, or a run over 60 s, returns a message instead (which no caller's expected value matches).</summary>
+        static string Python(string script, string arg, string dir)
         {
-            string file = Path.Combine(Path.GetTempPath(), "hs2n_py_" + Process.GetCurrentProcess().Id + "_" + (pyCount++) + ".py");
+            string file = Path.Combine(dir, "hs2n_py_" + Process.GetCurrentProcess().Id + "_" + (pyCount++) + ".py");
             File.WriteAllText(file, script);
-            var psi = new ProcessStartInfo("python", "-I \"" + file + "\" \"" + arg + "\"")
+            try
             {
-                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
-            };
-            using (var p = Process.Start(psi))
-            {
-                string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-                p.WaitForExit();
-                File.Delete(file);
-                return o.Trim();
+                var psi = new ProcessStartInfo("python", "-I \"" + file + "\" \"" + arg + "\"")
+                {
+                    UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
+                };
+                Process p;
+                try { p = Process.Start(psi); }
+                catch (System.ComponentModel.Win32Exception e) { return "python not started: " + e.Message; }
+                using (p)
+                {
+                    var outTask = p.StandardOutput.ReadToEndAsync();
+                    var errTask = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(60000))
+                    {
+                        try { p.Kill(); } catch (InvalidOperationException) { }
+                        return "python timed out after 60 s";
+                    }
+                    return (outTask.Result + errTask.Result).Trim();
+                }
             }
+            finally { try { File.Delete(file); } catch (IOException) { } }
         }
 
         static void T4(TestRunner t)
@@ -81,18 +94,30 @@ namespace HS2Next.Save.Tests
 
             using (var z = ZipFile.OpenRead(path))
             {
-                t.Equal(c.ToBytes(Opts()).Length > 0, true, "T4: saved");
                 t.Check(z.Entries.Count >= 4 && z.Entries[0].FullName == "manifest.json", "T4: Mono ZipFile.OpenRead reads it (" + z.Entries.Count + " entries)");
                 using (var s = z.GetEntry("chara.json").Open())
                 using (var sr = new StreamReader(s)) t.Check(sr.ReadToEnd().Contains("\"Test Chara\""), "T4: Mono reads chara.json content");
             }
-            string py = Python("import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); print(z.testzip(), len(z.namelist()), z.namelist()[0])", path);
+            string py = Python("import zipfile,sys; z=zipfile.ZipFile(sys.argv[1]); print(z.testzip(), len(z.namelist()), z.namelist()[0])", path, t.TempDir);
             t.Check(py.StartsWith("None ") && py.EndsWith(" manifest.json"), "T4: Python zipfile reads it and every CRC is good (" + py + ")");
 
             // library listing: the manifest alone, nothing else inflated
             var lib = ContainerReader.Read(path, null, n => n == "manifest.json");
             var lm = lib.ReadManifest();
             t.Check(lm.Title == "Test Chara" && lm.Sex == 1 && lm.Format == "hs2next.chara" && lib.Get("chara.json").Skipped, "T4: manifest read alone for library lists");
+            // a broken local header of another entry: not read by the manifest-only read, reported by a full load and Probe
+            var brokenLh = SmallChara().ToBytes(Opts());
+            brokenLh[ParseZip(brokenLh, out _, out _, out _, out _).First(e => e.Name == "chara.json").Lho] ^= 0xFF;
+            bool manifestOnly = false;
+            try
+            {
+                var lb = ContainerReader.Read(brokenLh, null, n => n == "manifest.json");
+                manifestOnly = lb.ReadManifest().Title == "Test Chara" && lb.Get("chara.json").Skipped;
+            }
+            catch (SaveFormatException e) { t.Info("T4: manifest-only read of a broken local header threw " + e.Code + ": " + e.Message); }
+            t.Check(manifestOnly, "T4: a manifest-only read does not read the local headers of skipped entries");
+            t.Equal(SaveErrorCode.CorruptContainer, CharaContainer.Load(brokenLh, LOpts()).ErrorCode, "T4: a broken local header fails the full load (CorruptContainer)");
+            t.Equal(SaveErrorCode.CorruptContainer, ContainerReader.Probe(WriteTemp(t, "brokenlh.hs2nchara", brokenLh)), "T4: Probe checks every local header (CorruptContainer)");
 
             // plain ZIP without prefix
             var bytes = File.ReadAllBytes(path);
@@ -146,6 +171,21 @@ namespace HS2Next.Save.Tests
             var c = SmallChara();
             c.Save(target, Opts()).ThrowIfFailed();
             var before = File.ReadAllBytes(target);
+
+            // Create the destination during the write, after any early existence check.
+            string race = Path.Combine(t.TempDir, "concurrent.hs2nchara");
+            var exclusive = Opts();
+            exclusive.Collision = SaveCollision.Refuse;
+            exclusive.StreamWrapper = stream => { File.WriteAllText(race, "first"); return stream; };
+            t.Check(!c.Save(race, exclusive).Ok && File.ReadAllText(race) == "first", "T10: late destination is not overwritten");
+            string next = Path.Combine(t.TempDir, "concurrent_01.hs2nchara");
+            File.WriteAllText(next, "second");
+            var numbered = Opts();
+            numbered.Collision = SaveCollision.Number;
+            var saved = c.Save(race, numbered);
+            t.Check(saved.Ok && saved.SavedPath == Path.Combine(t.TempDir, "concurrent_02.hs2nchara") &&
+                File.ReadAllText(race) == "first" && File.ReadAllText(next) == "second" &&
+                CharaContainer.Load(saved.SavedPath).Ok, "T10: numbered save skips occupied names and returns the actual readable path");
 
             // fault after N bytes
             foreach (long n in new long[] { 0, 10, before.Length / 2, before.Length - 30 })
@@ -214,6 +254,20 @@ namespace HS2Next.Save.Tests
             var rio = SmallChara().Save(Path.Combine(t.TempDir, "no_such_folder", "x.hs2nchara"), Opts());
             t.Equal(SaveErrorCode.IoFailure, rio.Error?.Code, "T10: a missing folder stays IoFailure");
             t.Check(!rio.Findings.Has("save.unexpectedException"), "T10: no unexpected-exception finding for an I/O error");
+
+            // Load never throws either: an unexpected exception comes back as BadDocument with a finding.
+            LoadResult<CharaContainer> lt = null;
+            try { lt = CharaContainer.Load(new ThrowingReadStream(SmallChara().ToBytes(Opts())), LOpts()); }
+            catch (Exception e) { t.Check(false, "Load threw " + e.GetType().Name + " instead of returning the error"); }
+            t.Check(lt != null && !lt.Ok && lt.ErrorCode == SaveErrorCode.BadDocument && lt.Error.InnerException is InvalidOperationException && lt.Findings.Has("load.unexpectedException"),
+                "T10: an unexpected exception during Load comes back as BadDocument (" + lt + ")");
+        }
+
+        /// <summary>A seekable stream whose every read throws InvalidOperationException (not an I/O error).</summary>
+        sealed class ThrowingReadStream : MemoryStream
+        {
+            public ThrowingReadStream(byte[] b) : base(b, false) { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new InvalidOperationException("injected read fault");
         }
 
         static void T11(TestRunner t)
@@ -276,6 +330,10 @@ namespace HS2Next.Save.Tests
             t.Check(lb.Ok && lb.Findings.Has("EntryCorrupt") && !lb.Value.ForeignEntries.ContainsKey("big.txt"), "T11: inflation stops at the declared size (" + lb + ")");
             // a minimal crafted file loads (documents {} → every member absent)
             t.Check(lb.Ok && lb.Value.Chara.Profile.Name == "", "T11: minimal hand-made container loads");
+            // deflate data no inflater can decode (first block: final, reserved type 3) in res/ → missing resource + finding
+            var undec = new RawItem { Name = Encoding.UTF8.GetBytes(resName), Data = FakePng(7, 4000), Method = 8, RawPayload = new byte[] { 0xFF, 0xFF, 0xFF, 0xFF } };
+            var lu = CharaContainer.Load(RawZip(new[] { Item("manifest.json", man), Item("chara.json", "{}"), Item("coord/coord.json", "{}"), undec }), LOpts());
+            t.Check(lu.Ok && !lu.Value.Res.Contains(resName) && lu.Findings.Has("res.unreadable"), "T11: undecodable deflate data in res/ → missing resource + finding, the load goes on (" + lu + ")");
             var noCoord = RawZip(new[] { Item("manifest.json", man), Item("chara.json", "{}") });
             t.Equal(SaveErrorCode.MissingDocument, CharaContainer.Load(noCoord, LOpts()).ErrorCode, "T11: missing coord document → MissingDocument");
             var badJson = RawZip(new[] { Item("manifest.json", man), Item("chara.json", "{\"profile\": "), Item("coord/coord.json", "{}") });
@@ -290,11 +348,15 @@ namespace HS2Next.Save.Tests
             var h = PngInfo.ReadHeader(p);
             t.Check(h.HasValue && h.Value.Width == 504 && h.Value.Height == 704 && h.Value.BitDepth == 8 && h.Value.ColorType == 2 && h.Value.Interlace == 0,
                 "T16: placeholder is a 504x704 8-bit RGB PNG, no interlace (" + p.Length + " bytes)");
-            string path = Path.Combine(Path.GetTempPath(), "hs2n_ph_" + Process.GetCurrentProcess().Id + ".png");
+            string path = Path.Combine(t.TempDir, "hs2n_ph.png");
             File.WriteAllBytes(path, p);
-            string py = Python("import zlib,struct,sys; b=open(sys.argv[1],'rb').read(); i=8; out=b''\nwhile i < len(b):\n n=struct.unpack('>I',b[i:i+4])[0]; ty=b[i+4:i+8]; d=b[i+8:i+8+n]; assert zlib.crc32(ty+d)==struct.unpack('>I',b[i+8+n:i+12+n])[0]; out+=d if ty==b'IDAT' else b''; i+=12+n\nr=zlib.decompress(out); print(len(r), set(r[1:1513]))", path);
-            File.Delete(path);
-            t.Check(py == "1065152 {128}", "T16: placeholder chunk CRCs and zlib data valid, all pixels 128 (python: " + py + ")");
+            string py;
+            try
+            {
+                py = Python("import zlib,struct,sys; b=open(sys.argv[1],'rb').read(); i=8; out=b''\nwhile i < len(b):\n n=struct.unpack('>I',b[i:i+4])[0]; ty=b[i+4:i+8]; d=b[i+8:i+8+n]; assert zlib.crc32(ty+d)==struct.unpack('>I',b[i+8+n:i+12+n])[0]; out+=d if ty==b'IDAT' else b''; i+=12+n\nr=zlib.decompress(out); rows=[r[k*1513:(k+1)*1513] for k in range(704)]; print(len(r), set(x[0] for x in rows), set(c for x in rows for c in x[1:]))", path, t.TempDir);
+            }
+            finally { File.Delete(path); }
+            t.Check(py == "1065152 {0} {128}", "T16: placeholder chunk CRCs and zlib data valid, all pixels 128 (python: " + py + ")");
             var c = SmallChara();
             var bytes = c.ToBytes(Opts());
             t.Check(bytes.Take(p.Length).SequenceEqual(p), "T16: headless save writes the placeholder");

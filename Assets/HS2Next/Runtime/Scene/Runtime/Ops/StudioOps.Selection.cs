@@ -25,6 +25,7 @@ namespace HS2Next.Scenes.Runtime
         bool subHooked, settingSub;
 
         /// <summary>The selected sub-object address ("&lt;id&gt;/fk/&lt;bone&gt;", "&lt;id&gt;/ik/&lt;Target&gt;", "&lt;id&gt;/look",
+        /// "&lt;id&gt;/bone/&lt;address&gt;", "&lt;id&gt;/hair/&lt;part&gt;/&lt;index&gt;", "&lt;id&gt;/accmove/&lt;accessoryId&gt;/&lt;0|1&gt;",
         /// "&lt;routeId&gt;/points/&lt;pointId&gt;[/aid]") or null.</summary>
         public string SubSelection
         {
@@ -195,7 +196,7 @@ namespace HS2Next.Scenes.Runtime
             if (subAddress != null)
             {
                 if (!TryParseSub(subAddress, out var cid, out var kind, out var name))
-                    return OpResult.BadArgs("sub", "\"<id>/fk/<bone>\", \"<id>/ik/<Target>\", \"<id>/look\", \"<id>/hair/<part>/<index>\", \"<id>/accmove/<accessoryId>/<0|1>\" or \"<routeId>/points/<pointId>[/aid]\"");
+                    return OpResult.BadArgs("sub", "\"<id>/fk/<bone>\", \"<id>/ik/<Target>\", \"<id>/look\", \"<id>/bone/<address>\", \"<id>/hair/<part>/<index>\", \"<id>/accmove/<accessoryId>/<0|1>\" or \"<routeId>/points/<pointId>[/aid]\"");
                 if (kind == "points")
                 {
                     var rn = RouteNode(cid, "sub", out var rfail);
@@ -213,7 +214,7 @@ namespace HS2Next.Scenes.Runtime
                 }
                 var nodes = Charas(new[] { cid }, "sub", out var fail);
                 if (nodes == null) return fail;
-                if (kind == "ik" && !Enum.TryParse(name, false, out IkTargetId _))
+                if (kind == "ik" && Array.IndexOf(Enum.GetNames(typeof(IkTargetId)), name) < 0)
                     return OpResult.BadArgs("sub", "an IK target (" + string.Join(", ", Enum.GetNames(typeof(IkTargetId))) + ")");
                 settingSub = true;
                 try { Session.Selection.Set(new[] { nodes[0].Id }); }

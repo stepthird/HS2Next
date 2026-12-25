@@ -535,9 +535,9 @@ public static partial class RagdollTest
                 step.Add((t1 - t0) * 1000.0 / Stopwatch.Frequency);
                 mesh.Add((t2 - t1) * 1000.0 / Stopwatch.Frequency);
             }
+            var both = step.Zip(mesh, (x, y) => x + y).OrderBy(x => x).ToList();
             step.Sort();
             mesh.Sort();
-            var both = step.Zip(mesh, (x, y) => x + y).OrderBy(x => x).ToList();
             Measure($"RD8t Editor: at least {least} droplets, {fx.Splats} splats: step median {step[150]:F4} ms, mesh median {mesh[150]:F4} ms, both p95 {both[285]:F4} ms (the bar of RW8 is the player's)");
             Check("the reading ran on the caps", least >= RagdollFx.MaxDroplets - 60 && fx.Splats >= RagdollFx.MaxSplats, $"{least} droplets, {fx.Splats} splats");
         }

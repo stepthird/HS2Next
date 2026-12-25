@@ -466,9 +466,12 @@ def cmd_header_rows(a):
         except Exception:
             letters['unreadable zip'] += 1; continue
         with zf:
+            exact = set(zf.namelist())
+            lower = {n.lower(): n for n in exact}   # the cache drops the prefix's case; zip names are case-sensitive
             for p in bs:
+                q = 'abdata/' + p
                 try:
-                    with zf.open('abdata/' + p) as f: head = f.read(64)
+                    with zf.open(q if q in exact else lower.get(q.lower(), q)) as f: head = f.read(64)
                 except Exception:
                     letters['unreadable'] += 1; continue
                 ver, t = unity_release(head)
@@ -564,7 +567,7 @@ def latest_map_rows(pattern):
     return rows, use
 
 
-def map_refused(maps_glob):
+def map_refused():
     """Map refs the map corpus reports name as rows whose scene neither Unity 6 nor HS2 loads (repacked bundles)."""
     refs = set()
     d = os.path.join(ROOT, 'Spike', 'out', 'maps')
@@ -649,7 +652,7 @@ def cmd_report(a):
     zipset = read_zipset(d)
     items, item_chunks = latest_item_rows(a.items or os.path.join(ROOT, 'Spike', 'out', 'items'))
     maps, map_files = latest_map_rows(a.maps or os.path.join(ROOT, 'Cache', 'maps', 'corpus_*_*.tsv'))
-    refused = map_refused(a.maps)
+    refused = map_refused()
     cb = corpus_crash_bundles()
     verdicts = read_verdicts(a.verdicts or os.path.join(ROOT, 'Cache', 'texcheck', 'verdicts-v1.tsv'))
     baseline = read_baseline(a.baseline or SUMMARY)

@@ -117,8 +117,34 @@ namespace HS2Next.Scenes.Tests
             t.Check(d1.Ok && s4.Model.Find(d1.NewId).Point == null && d2.Ok && s4.Model.Find(d2.NewId).Point == "N_Future", "copies keep a kept point case (15.21, unknown point)");
             var d3 = s4.Duplicate(new[] { "c0000000000000000000000000000001" });
             t.Check(d3.Ok && s4.Model.Find(d3.NewId).Children.Count == 4, "a character with kept point cases is copied whole");
+
+            // a stored non-unit scale of a kind without a scale channel (a loaded file may hold one) is kept by a copy
+            var s5 = Kit.Session(5);
+            var big = new Vec3(2, 2, 2);
+            string sf = s5.AddFolder().NewId;
+            string sl = s5.AddLight("test.mod#2", sf).NewId;
+            s5.Model.Find(sf).Doc.Transform.Scale = big;
+            s5.Model.Find(sl).Doc.Transform.Scale = big;
+            var dl = s5.Duplicate(new[] { sl });
+            Kit.Ok(t, dl, "duplicate a light with a stored non-unit scale");
+            t.Check(dl.Ok && s5.Model.Find(dl.NewId).Doc.Transform.Scale.Equals(big), "the copy of a light keeps its stored scale");
+            var df = s5.Duplicate(new[] { sf });
+            Kit.Ok(t, df, "duplicate a folder subtree holding stored non-unit scales");
+            var fcopy = df.Ok ? s5.Model.Find(df.NewId) : null;
+            bool kept = fcopy != null && fcopy.Doc.Transform.Scale.Equals(big) && fcopy.Children.Count == 2;
+            if (kept) foreach (var n in fcopy.Children) kept &= n.Doc.Transform.Scale.Equals(big);
+            t.Check(kept, "the copied folder subtree keeps the stored scales");
+            Kit.Ok(t, s5.Commands.Undo(), "undo the folder duplicate");
+            t.Check(df.Ok && s5.Model.Find(df.NewId) == null, "undo removes the copied subtree");
+            Kit.Ok(t, s5.Commands.Redo(), "redo the folder duplicate");
+            t.Check(df.Ok && s5.Model.Find(df.NewId) != null && s5.Model.Find(df.NewId).Doc.Transform.Scale.Equals(big), "redo restores the copy with its stored scale");
+            var nl = NodeDefaults.Light(null, "test.mod#2");
+            nl.Transform.Scale = big;
+            Kit.Fails(t, s5.AddNodes(new[] { new NodeSpec { Doc = nl } }), CommandCodes.BadArgs, "a new light with a non-unit scale is still refused");
+
             Kit.Valid(t, s, "duplicate");
             Kit.Valid(t, s4, "duplicate 15.21");
+            Kit.Valid(t, s5, "duplicate of stored scales");
         }
     }
 }

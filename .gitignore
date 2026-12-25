@@ -140,7 +140,6 @@ __pycache__/
 # (Builds/ is ignored anyway); never commit one
 /abdata
 
-
 # Plugins (Phase 5.1): the Editor's plugin folder (<project>/Plugins/, staged by Tools/plugins.ps1, never committed); the build
 # output of the plugin projects outside Assets (the samples, Tests/Plugins and the player rows' test plugins Tests/*Probe); their project files are
 # tracked although *.csproj is ignored above

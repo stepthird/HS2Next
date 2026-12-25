@@ -102,10 +102,8 @@ namespace HS2Next.App.Commands
 
         static TreeNode RouteKey(CoreContext c, string arg = "key") => CommandKit.KeyKind.Route.Check(CommandKit.Node(c, arg), arg);
 
-        static List<string> RouteKeys(CoreContext c, bool allowAll)
+        static List<string> RouteKeys(CoreContext c)
         {
-            if (allowAll && c.Args.Get("all", false))
-                return CommandKit.Ops(c).AllRoutes().Select(n => n.Id).ToList();
             // keys is read without the array check (a non-array answers as the args view converts it)
             return CommandKit.Ids(CommandKit.Keys(c, CommandKit.KeyKind.Route, out _, CommandKit.KeysRule.NoArrayCheck));
         }
@@ -117,7 +115,7 @@ namespace HS2Next.App.Commands
             var raw = new List<string>();
             string Text(Newtonsoft.Json.Linq.JToken t) => t.Type == Newtonsoft.Json.Linq.JTokenType.Integer || t.Type == Newtonsoft.Json.Linq.JTokenType.String ? t.ToString() : null;
             Newtonsoft.Json.Linq.JToken tok;
-            try { tok = Newtonsoft.Json.Linq.JToken.Parse(c.Args.RawJson(parg)); }
+            try { tok = CommandKit.ParseRaw(c.Args.RawJson(parg)); }
             catch (Exception) { throw CommandKit.BadArgs(parg, "a point id or index"); }
             if (parg == "point") raw.Add(Text(tok) ?? throw CommandKit.BadArgs(parg, "a point id or index"));
             else if (tok is Newtonsoft.Json.Linq.JArray arr) foreach (var t in arr) raw.Add(Text(t) ?? throw CommandKit.BadArgs(parg, "point ids or indices"));
@@ -162,8 +160,8 @@ namespace HS2Next.App.Commands
             return Describe(c.App, n, c.Args.Get("line", true));
         }
 
-        /// <summary>route.state's reply for one route (also used by RT1 and the tests).</summary>
-        public static BridgeReply Describe(AppCore app, TreeNode n, bool withLine)
+        /// <summary>route.state's reply for one route.</summary>
+        static BridgeReply Describe(AppCore app, TreeNode n, bool withLine)
         {
             var st = (RouteNodeState)n.State;
             var ops = StudioOps.For(app.Runtime);
@@ -242,7 +240,7 @@ namespace HS2Next.App.Commands
 
         static object Set(CoreContext c)
         {
-            var keys = RouteKeys(c, false);
+            var keys = RouteKeys(c);
             var values = new List<(string, object)>();
             if (c.Args.TryGet<bool>("loop", out var loop)) values.Add(("loop", loop));
             if (c.Args.TryGet<bool>("showLine", out var sl)) values.Add(("showLine", sl));
@@ -338,7 +336,7 @@ namespace HS2Next.App.Commands
             return reply;
         }
 
-        static object States(CoreContext c, OpResult r)
+        static object States(OpResult r)
         {
             var states = r.Value as Dictionary<string, string> ?? new Dictionary<string, string>();
             var l = new List<object>();
@@ -352,19 +350,19 @@ namespace HS2Next.App.Commands
             var ops = CommandKit.Ops(c);
             OpResult r;
             if (c.Args.Get("all", false)) r = ops.PlayAllRoutes(restart, Exec(c, null));
-            else r = ops.PlayRoutes(RouteKeys(c, false), restart, Exec(c, null));
+            else r = ops.PlayRoutes(RouteKeys(c), restart, Exec(c, null));
             CommandKit.Check(c, r, "key");
             c.Runtime.LateApply();
-            return States(c, r);
+            return States(r);
         }
 
         static object Stop(CoreContext c)
         {
             var ops = CommandKit.Ops(c);
-            var r = c.Args.Get("all", false) ? ops.StopAllRoutes(Exec(c, null)) : ops.StopRoutes(RouteKeys(c, false), Exec(c, null));
+            var r = c.Args.Get("all", false) ? ops.StopAllRoutes(Exec(c, null)) : ops.StopRoutes(RouteKeys(c), Exec(c, null));
             CommandKit.Check(c, r, "key");
             c.Runtime.LateApply();
-            return States(c, r);
+            return States(r);
         }
 
         static object List(CoreContext c)

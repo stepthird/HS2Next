@@ -3,6 +3,8 @@
 // AssetBundle.LoadFromFile(path, 0, offset) — the same trick Sideloader relies on.
 // The central directory is read in one piece and parsed in memory (a cold scan of the whole mod folder reads every zip's
 // directory; reading it field by field through the file took minutes); an entry's local header is read with its data.
+// ReadAll returns exactly the declared bytes: it refuses methods other than stored / deflate, a short read and inflation past the
+// declared size (InvalidDataException); the CRC is not checked.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -115,17 +117,24 @@ namespace HS2Next.IO
         static long FindEocd(FileStream fs)
         {
             int max = (int)Math.Min(fs.Length, 65557);
-            var buf = new byte[max];
-            fs.Position = fs.Length - max;
-            fs.Read(buf, 0, max);
-            for (int i = max - 22; i >= 0; i--)
+            long start = fs.Length - max;
+            var buf = ReadAt(fs, start, max);
+            for (int i = buf.Length - 22; i >= 0; i--)
                 if (buf[i] == 0x50 && buf[i + 1] == 0x4b && buf[i + 2] == 5 && buf[i + 3] == 6)
-                    return fs.Length - max + i;
+                    return start + i;
             throw new InvalidDataException("zip: end of central directory not found: " + fs.Name);
         }
 
         public byte[] ReadAll(Entry e)
         {
+            if (e.Method != 0 && e.Method != 8)
+                throw new InvalidDataException("zip: entry " + e.Name + " uses compression method " + e.Method + " (only stored and deflate are read): " + Path);
+            if (e.Size < 0 || e.Size > int.MaxValue) throw new InvalidDataException("zip: entry " + e.Name + " declares " + e.Size + " bytes: " + Path);
+            if (e.Method == 0 && e.CompressedSize != e.Size)
+                throw new InvalidDataException("zip: stored entry " + e.Name + " sizes differ (" + e.CompressedSize + " and " + e.Size + " bytes): " + Path);
+            // deflate gives at most about 1032 bytes per compressed byte (+64 for tiny entries)
+            if (e.Method == 8 && e.Size > e.CompressedSize * 1032L + 64)
+                throw new InvalidDataException("zip: entry " + e.Name + " declares " + e.Size + " bytes, more than deflate can give from " + e.CompressedSize + ": " + Path);
             using (var fs = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 if (e.dataOffset < 0)
@@ -140,13 +149,18 @@ namespace HS2Next.IO
                     var buf = new byte[e.Size];
                     int got = 0;
                     while (got < buf.Length) { int n = fs.Read(buf, got, buf.Length - got); if (n <= 0) break; got += n; }
+                    if (got < buf.Length) throw new InvalidDataException("zip: entry " + e.Name + " truncated (" + got + " of " + e.Size + " bytes): " + Path);
                     return buf;
                 }
+                // inflated into exactly the declared size: fewer bytes or one byte more is an error
                 using (var ds = new DeflateStream(fs, CompressionMode.Decompress))
-                using (var ms = new MemoryStream((int)Math.Min(e.Size, int.MaxValue)))
                 {
-                    ds.CopyTo(ms);
-                    return ms.ToArray();
+                    var buf = new byte[e.Size];
+                    int got = 0;
+                    while (got < buf.Length) { int n = ds.Read(buf, got, buf.Length - got); if (n <= 0) break; got += n; }
+                    if (got < buf.Length) throw new InvalidDataException("zip: entry " + e.Name + " inflates to " + got + " bytes, declared " + e.Size + ": " + Path);
+                    if (ds.Read(new byte[1], 0, 1) > 0) throw new InvalidDataException("zip: entry " + e.Name + " inflates to more than the declared " + e.Size + " bytes: " + Path);
+                    return buf;
                 }
             }
         }

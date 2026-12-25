@@ -19,7 +19,11 @@
 //    ContentCatalog.TextureCheck.cs) and writes a patched bundle once to Cache/texguard/bundles with its line in the index
 //    Cache/texguard/repaired.tsv (NoteRepaired registers it at once); Tools/texguard_repair.py wrote the same layout from
 //    the list before and stays as a cross-check. ContentCatalog opens an indexed bundle from its copy (IBundleCache.GetOrLoad
-//    -> RepairedPath), and loads from it are reported like layer 1 with the repair action as the reason.
+//    -> RepairedPath), and loads from it are reported like layer 1 with the repair action as the reason. Each index line
+//    carries the stamp of the zipmod or abdata file the bundle came from: a copy whose stamp differs from the source's
+//    current one (SourceStampOf, an updated mod or abdata file) is not served, so the catalog checks the bundle again, patches
+//    it and the line is replaced; a line without the stamp (written before it was stored) is ignored. A zipmod line whose zip
+//    file is gone or changed is dropped when the index is read, and copies no line names are deleted then.
 // v0.3 trial 2: a second kind of texture Unity 6 cannot upload safely — a block-compressed one (DXT1 / DXT5 / BC4-BC7) whose
 // width or height is not a multiple of four (it falls back to RGBA32 and the upload of its streamed data crashed the player).
 // This guard does not see it (no assertion, the load "succeeds"); the catalog's texture check pads it before the open, and
@@ -66,9 +70,9 @@ namespace HS2Next.Chara
 
         public static readonly List<string> Diagnostics = new List<string>();
 
-        /// <summary>Called on the main thread right before and right after every catalog asset load (also with the guard off):
+        /// <summary>Called on the main thread right before every catalog asset load (also with the guard off):
         /// the catalog's crash quarantine marks the first load of a zipmod bundle as in flight.</summary>
-        public static Action<AssetBundle> BeforeLoad, AfterLoad;
+        public static Action<AssetBundle> BeforeLoad;
 
         /// <summary>Asked before every catalog asset load (bundle, asset name, the bundle's cache key): true refuses the load
         /// (it returns null); the catalog's check refuses the assets that need a truncated mesh.</summary>
@@ -135,9 +139,7 @@ namespace HS2Next.Chara
             if (!Enabled)
             {
                 BeforeLoad?.Invoke(bundle);
-                T plain;
-                try { plain = bundle.LoadAsset<T>(asset); }
-                finally { AfterLoad?.Invoke(bundle); }
+                T plain = bundle.LoadAsset<T>(asset);
                 MaterialCopies.Capture(plain);
                 return plain;
             }
@@ -145,9 +147,7 @@ namespace HS2Next.Chara
             int before = Volatile.Read(ref asserts), sizeBefore;
             lock (sizeErrors) sizeBefore = sizeErrors.Count;
             BeforeLoad?.Invoke(bundle);
-            T o;
-            try { o = bundle.LoadAsset<T>(asset); }
-            finally { AfterLoad?.Invoke(bundle); }
+            T o = bundle.LoadAsset<T>(asset);
             MaterialCopies.Capture(o);   // the loaded keywords, before the checks below read the materials' properties
             string key = source + "/" + asset;
             List<string> sized;
@@ -356,11 +356,20 @@ namespace HS2Next.Chara
         public static string ListFile => Path.Combine(CacheDir, "bad_textures.tsv");
         static string IndexFile => Path.Combine(CacheDir, "repaired.tsv");
 
-        // Repair index: bundle cache key -> repaired copy; source label -> texture name -> action ("mips 0->1", "grey 4x4").
-        static Dictionary<string, string> repaired;
+        // Repair index: bundle cache key -> (repaired copy, its source's stamp); source label -> texture name -> action
+        // ("mips 0->1", "grey 4x4").
+        static Dictionary<string, (string Path, string Stamp)> repaired;
         static readonly Dictionary<string, Dictionary<string, string>> repairedBySource = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
         static Dictionary<string, Dictionary<string, string>> RepairedSources { get { LoadIndex(); return repairedBySource; } }
         static readonly HashSet<string> recorded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The current stamp ("size:ticks", <see cref="HS2Next.Content.TextureRepairCache.StampOf"/>) of the zipmod or abdata
+        /// file a bundle cache key comes from; the catalog sets it (<see cref="HS2Next.Content.ContentCatalog.FromSettings"/>).
+        /// <see cref="RepairedPath"/> does not serve a copy whose index line carries another stamp. Null: copies are served
+        /// without comparing.
+        /// </summary>
+        public static Func<string, string> SourceStampOf;
 
         // (source, texture) and (source, asset) pairs of the list file, re-read when the file changed (checked at most every 2 s)
         static HashSet<string> listed;
@@ -425,7 +434,7 @@ namespace HS2Next.Chara
                 string id = b.Source + "\t" + b.Texture;
                 if (!recorded.Add(id)) return;
                 Directory.CreateDirectory(CacheDir);
-                if (File.Exists(ListFile) && File.ReadLines(ListFile).Any(l => l.StartsWith(b.Source + "\t") && l.Split('\t').ElementAtOrDefault(2) == b.Texture)) return;
+                if (File.Exists(ListFile) && File.ReadLines(ListFile).Any(l => l.StartsWith(b.Source + "\t", StringComparison.OrdinalIgnoreCase) && string.Equals(l.Split('\t').ElementAtOrDefault(2), b.Texture, StringComparison.OrdinalIgnoreCase))) return;
                 File.AppendAllText(ListFile, line + "\n", new UTF8Encoding(false));
             }
             catch (Exception e) { Note("could not record: " + e.Message); }
@@ -434,46 +443,108 @@ namespace HS2Next.Chara
         static void LoadIndex()
         {
             if (repaired != null) return;
-            repaired = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            repaired = new Dictionary<string, (string Path, string Stamp)>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                if (!File.Exists(IndexFile)) return;
-                foreach (var l in File.ReadAllLines(IndexFile, Encoding.UTF8))
-                {
-                    // cache key, repaired file (relative to CacheDir), source label, textures ("name=action" joined by '|')
-                    var f = l.TrimStart('\uFEFF').Split('\t');
-                    if (f.Length < 4 || l.StartsWith("#")) continue;
-                    var p = Path.Combine(CacheDir, f[1]);
-                    if (!File.Exists(p)) continue;
-                    repaired[f[0]] = p;
-                    if (!repairedBySource.TryGetValue(f[2], out var d)) repairedBySource[f[2]] = d = new Dictionary<string, string>(StringComparer.Ordinal);
-                    foreach (var t in f[3].Split('|'))
+                var referenced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                int old = 0, stale = 0;
+                if (File.Exists(IndexFile))
+                    foreach (var l in File.ReadAllLines(IndexFile, Encoding.UTF8))
                     {
-                        int eq = t.LastIndexOf('=');
-                        if (eq > 0) d[t.Substring(0, eq)] = t.Substring(eq + 1);
+                        // cache key, repaired file (relative to CacheDir), source label, textures ("name=action" joined by '|'),
+                        // source stamp; a line without the stamp (written before it was stored) is not used: the bundle is
+                        // checked again and Store replaces the line
+                        var f = l.TrimStart('\uFEFF').Split('\t');
+                        if (f.Length < 4 || l.StartsWith("#", StringComparison.Ordinal)) continue;
+                        if (f.Length < 5) { old++; continue; }
+                        var p = Path.Combine(CacheDir, f[1]);
+                        if (!File.Exists(p)) continue;
+                        // a zipmod key's line whose zip file is gone or changed (renamed, removed, replaced) is not used, so its
+                        // copy is deleted below once no line names it; abdata keys are compared at their open (RepairedPath)
+                        int bang = HS2Next.Content.CrashQuarantine.ZipSplit(f[0]);
+                        if (bang > 0 && !string.Equals(HS2Next.Content.TextureRepairCache.StampOf(f[0].Substring(0, bang)), f[4], StringComparison.Ordinal)) { stale++; continue; }
+                        repaired[f[0]] = (p, f[4]);
+                        referenced.Add(Path.GetFullPath(p));
+                        if (!repairedBySource.TryGetValue(f[2], out var d)) repairedBySource[f[2]] = d = new Dictionary<string, string>(StringComparer.Ordinal);
+                        foreach (var t in f[3].Split('|'))
+                        {
+                            int eq = t.LastIndexOf('=');
+                            if (eq > 0) d[t.Substring(0, eq)] = t.Substring(eq + 1);
+                        }
                     }
-                }
+                if (old > 0) Note($"repair index: {old} lines without a source stamp ignored (their bundles are checked again at their next open)");
+                if (stale > 0) Note($"repair index: {stale} lines of a zipmod that is gone or changed ignored (their bundles are checked again at their next open)");
+                PruneCopies(referenced);
             }
             catch (Exception e) { Note("repair index unreadable: " + e.Message); }
         }
 
-        /// <summary>The repaired copy for a bundle cache key ("&lt;zip path&gt;!&lt;bundle path&gt;" or an abdata path), or null.</summary>
+        // The copies of the bundles folder no index line names are deleted; a copy written in the last hour is kept (a writer
+        // may not have indexed it yet), and one another process holds open stays until a later start.
+        static void PruneCopies(HashSet<string> referenced)
+        {
+            string dir = Path.Combine(CacheDir, "bundles");
+            if (!Directory.Exists(dir)) return;
+            var keepAfter = DateTime.UtcNow.AddHours(-1);
+            int deleted = 0;
+            foreach (var file in Directory.GetFiles(dir, "*.unity3d"))
+            {
+                if (!file.EndsWith(".unity3d", StringComparison.OrdinalIgnoreCase) || referenced.Contains(Path.GetFullPath(file))) continue;
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) > keepAfter) continue;
+                    File.Delete(file);
+                    deleted++;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            if (deleted > 0) Note($"repair index: {deleted} copies no line names deleted");
+        }
+
+        /// <summary>
+        /// The repaired copy for a bundle cache key ("&lt;zip path&gt;!&lt;bundle path&gt;" or an abdata path), or null. A copy whose
+        /// index line carries another source stamp than <see cref="SourceStampOf"/> gives now (the zipmod or abdata file was
+        /// replaced) is dropped from the index in memory and null returned: the catalog opens the source, checks it again and
+        /// a new copy replaces the line.
+        /// </summary>
         public static string RepairedPath(string cacheKey)
         {
             if (!Enabled || !UseRepairedBundles || cacheKey == null) return null;
             LoadIndex();
-            return repaired.TryGetValue(cacheKey, out var r) ? r : null;
+            if (!repaired.TryGetValue(cacheKey, out var r)) return null;
+            var stampOf = SourceStampOf;
+            if (stampOf != null && !string.Equals(stampOf(cacheKey) ?? "", r.Stamp ?? "", StringComparison.Ordinal))
+            {
+                repaired.Remove(cacheKey);
+                Note($"{cacheKey}: the repaired copy was made from another version of the source, not used");
+                return null;
+            }
+            return r.Path;
+        }
+
+        /// <summary>The bundle cache keys that have a repaired copy the catalog would open (<see cref="RepairedPath"/>; a
+        /// snapshot for a worker thread; empty while repaired copies are not used). Main thread.</summary>
+        public static HashSet<string> RepairedKeys()
+        {
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!Enabled || !UseRepairedBundles) return keys;
+            LoadIndex();
+            foreach (var k in repaired.Keys.ToList())
+                if (RepairedPath(k) != null) keys.Add(k);
+            return keys;
         }
 
         /// <summary>
         /// Registers a bundle the catalog's texture check patched (main thread): its repaired copy (null when it is held in
         /// memory only) and the textures it repaired ("name=action|..."), so the next open of the key takes the copy and loads
-        /// from the source are reported as loads from a repaired copy.
+        /// from the source are reported as loads from a repaired copy. <paramref name="sourceStamp"/>: the stamp of the source
+        /// file the copy was made from (as the index line stores it).
         /// </summary>
-        public static void NoteRepaired(string cacheKey, string path, string source, string actions)
+        public static void NoteRepaired(string cacheKey, string path, string source, string actions, string sourceStamp)
         {
             LoadIndex();
-            if (cacheKey != null && path != null) repaired[cacheKey] = path;
+            if (cacheKey != null && path != null) repaired[cacheKey] = (path, sourceStamp ?? "");
             if (source == null || string.IsNullOrEmpty(actions)) return;
             if (!repairedBySource.TryGetValue(source, out var d)) repairedBySource[source] = d = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var t in actions.Split('|'))

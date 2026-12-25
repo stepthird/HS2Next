@@ -260,7 +260,9 @@ namespace Stp3.Samples.Shapes
             smr.bones = bones;
             smr.rootBone = bones[0];
             smr.sharedMaterial = NewMaterial(new Color(0.75f, 0.45f, 0.85f));
-            // bounds in the root bone's space, wide enough for a bent ring
+            // bounds in the root bone's space, wide enough for moderate bends: a ring opened far by item FK can reach past this
+            // box and be culled while partly visible. The box also serves as the item's cloth-collider box and
+            // accessory-axis box, so it is not sized for the chain's full reach.
             float e = 4f * (ring + tube);
             smr.localBounds = new Bounds(new Vector3(-ring, 0, 0), new Vector3(e, e, e));
             return go;

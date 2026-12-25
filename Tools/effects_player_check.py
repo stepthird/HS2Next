@@ -22,10 +22,11 @@ The player runs windowed (minimised) by default: in a -batchmode player (--batch
 shows no effect (no frame of its own: URP's probe atlas never takes its cubemap); the probe case is then reported only.
   python -I Tools/effects_player_check.py [--exe Builds/App/HS2Next.exe | --url http://127.0.0.1:17322/] [--out Spike/out/player/effects]
          [--port 17398] [--ref Spike/out/effects/effects_editor_stats.json] [--timeout-min 15]
+The player it starts runs with HS2NEXT_PRIVATE_OFF=1; --timeout-min bounds the wait for ready only.
 Report <out>/effects_player_report.txt ("SUMMARY: N PASS, M FAIL"), stats <out>/effects_stats.json; exit 0 pass, 1 fail, 2 setup error.
 Content: map 10 only (no characters); the captures are map images.
 """
-import argparse, json, os, re, shutil, subprocess, sys, time
+import argparse, json, os, re, shutil, socket, subprocess, sys, time
 
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -82,6 +83,12 @@ def diff(a, b):
     return s / n, ad / n
 
 
+def port_busy(port):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", default=os.path.join(REPO, "Builds", "App", "HS2Next.exe"))
@@ -89,7 +96,8 @@ def main():
     ap.add_argument("--out", default=os.path.join(REPO, "Spike", "out", "player", "effects"))
     ap.add_argument("--port", type=int, default=17398)
     ap.add_argument("--ref")
-    ap.add_argument("--timeout-min", type=float, default=15)
+    ap.add_argument("--timeout-min", type=float, default=15,
+                    help="minutes to wait for the player's ping.appReady (the rest of the run is bound by each request's timeout)")
     ap.add_argument("--batchmode", action="store_true", help="start the player with -batchmode (the camera probe then shows no effect: see the docstring)")
     a = ap.parse_args()
     a.exe = os.path.abspath(a.exe)
@@ -119,6 +127,8 @@ def main():
     if not a.url:
         if not os.path.isfile(a.exe):
             lines.append("setup: no player " + a.exe); return finish(2)
+        if port_busy(a.port):
+            lines.append("setup: port %d is already in use" % a.port); return finish(2)
         lines.append("player built %s" % time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(a.exe))))
         settings = os.path.join(REPO, "Config", "settings.local.json")
         ud, bo, logf = os.path.join(a.out, "userdata"), os.path.join(a.out, "bridge_out"), os.path.join(a.out, "player.log")
@@ -134,7 +144,7 @@ def main():
             si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             si.wShowWindow = 7   # SW_SHOWMINNOACTIVE: minimised, not activated
         proc = subprocess.Popen(args, cwd=os.path.dirname(a.exe), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                creationflags=CREATE_NO_WINDOW, startupinfo=si)
+                                creationflags=CREATE_NO_WINDOW, startupinfo=si, env=dict(os.environ, HS2NEXT_PRIVATE_OFF="1"))
         lines.append("player mode: " + ("-batchmode" if a.batchmode else "windowed (minimised)"))
         url = "http://127.0.0.1:%d/" % a.port
     else:
@@ -251,6 +261,9 @@ def main():
             br.call({"cmd": "app.quit"}, check=False)
             try: proc.wait(60)
             except Exception: proc.kill()
+    except Exception as e:
+        add(False, "the check ran to its end", "%s: %s" % (type(e).__name__, e))
+        return finish(1)
     finally:
         if proc is not None and proc.poll() is None:
             proc.kill()

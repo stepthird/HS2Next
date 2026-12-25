@@ -204,7 +204,7 @@ namespace HS2Next.Scenes.Runtime
         public const int GridSide = 5;
         public const float GridReach = 2f, GridAbove = 6f, GridBelow = 20f;
         // the floor of mode feet lies this far under the body's lowest collider
-        const float FeetMargin = 0.1f;
+        internal const float FeetMargin = 0.1f;
 
         /// <summary>What the floor asks about the map. A test's door: a stand-in map for a world with none.</summary>
         public static Func<SceneRuntime, IMapQuery> QueryOf = rt => MapSurface.Of(rt);

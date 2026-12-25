@@ -9,7 +9,8 @@
 //     entry, Esc reverts; component sliders on two characters with different vectors (each keeps its other components);
 //     SideSelector: {side} rows re-targeted, link toggle, copy buttons; ↺ = the reference value ("Reset value");
 //     ListBrowser.Reload keeps the search (3.5 item browser); segmented buttons 20 px; bind / scroll timings of a 3,192-row
-//     skin list and the head list with thumbnails loading (UF3, WARN above 20 ms); MakerLists.Warm in the Editor (UF4).
+//     skin list and the head list with thumbnails loading (UF3, WARN above 20 ms); MakerLists.Warm in the Editor (UF4);
+//     7.4a: favourites (UiPanelsTest_PartFavorites.cs: PF0 on the schema, PF1-PF16 and PK1-PK8 on the eyebrow list).
 // Characters: the SFW targets of Tools/targets.json; thumbnails are drawn by the grid and counted, never viewed.
 // Run alone: & Tools\unity_batch.ps1 -Method UiPanelsTest.Run -NoQuit -MethodArgs @('-only','MF')
 using System;
@@ -88,7 +89,8 @@ public static partial class UiPanelsTest
             double first = sw.Elapsed.TotalMilliseconds;
             c.Info($"UF4 (Editor): MakerLists.Warm(211, 111) {warm:0.00} ms, first Rows(211, head) after it {first:0.000} ms ({n0} rows)");
             if (warm > 10) c.Warning($"MakerLists.Warm {warm:0.0} ms above the 10 ms target");
-            c.Check(first <= 2 || fresh.IsWarm(211), "first Rows of a skin list after Warm ≤ 2 ms (" + first.ToString("0.000") + " ms)");
+            if (first > 2) c.Warning($"first Rows(211, head) after Warm {first:0.000} ms above the 2 ms target");
+            c.Check(fresh.IsWarm(211) && fresh.IsWarm(111), "UF4 Warm(211, 111) builds the caches of 211 and 111");
         }
 
         // ---------------------------------------------------------------- sub-pages
@@ -225,6 +227,11 @@ public static partial class UiPanelsTest
             yield return MfUndoTo(c, n);
         }
 
+        // ---------------------------------------------------------------- favourites (7.4a): the schema's lists, the eyebrow list
+        PfGate(c);
+        yield return PfCheck(c, brow, "face", head);
+        yield return PfKeep(c, brow, "face");
+
         // ---------------------------------------------------------------- asynchronous pre-open of a cold mod head bundle
         tab.Reveal("face", "head");
         yield return PlayModeHarness.WaitFrames(2);
@@ -245,6 +252,26 @@ public static partial class UiPanelsTest
             break;
         }
         if (!tried) c.Warning("no cold mod head bundle among the last 8 mod heads (all open already): the asynchronous path was not exercised");
+        // a pending pick is dropped when its list leaves the panel; the list shown again applies nothing
+        bool detachTried = false;
+        foreach (var cand in lists.Rows(210, 1).Where(r => !r.IsVanilla && r.ZipPath != null).Reverse().Skip(8).Take(8).ToList())
+        {
+            int a0 = head.AsyncPicks, nh = UndoCount(c);
+            head.Pick(cand.Key.ToString());
+            if (head.PendingRef == null) { yield return MfUndoTo(c, n); continue; }
+            detachTried = true;
+            var parent = head.parent;
+            int at = parent.IndexOf(head);
+            head.RemoveFromHierarchy();
+            yield return PlayModeHarness.WaitFrames(1);
+            c.Check(head.PendingRef == null, "a detach of the list drops the pending pick of the cold head " + cand.Key);
+            parent.Insert(at, head);
+            yield return PlayModeHarness.WaitFrames(5);
+            c.Check(head.AsyncPicks == a0 && UndoCount(c) == nh, "the re-attached list applies nothing (async picks " + (head.AsyncPicks - a0) + ", entries " + (UndoCount(c) - nh) + ")");
+            yield return MfUndoTo(c, n);
+            break;
+        }
+        if (!detachTried) c.Warning("no cold mod head left for the detach check");
 
         // ---------------------------------------------------------------- PushGrid: face preset
         var preset = MfQ<PushGrid>(tab, "push-facePreset");
@@ -505,14 +532,13 @@ public static partial class UiPanelsTest
     {
         var grid = pl.Grid;
         int rows = Math.Max(1, (pl.Items.Count + Math.Max(1, grid.Columns) - 1) / Math.Max(1, grid.Columns));
+        grid.RecordBindMs = true;
         int binds0 = grid.BindMs.Count;
         var frames = new List<double>();
-        var sw = Stopwatch.StartNew();
         int step = Math.Max(1, MakerThumbList.ExpandedRows);
         for (int r = 0; r < rows; r += step)
         {
             grid.List.ScrollToItem(Math.Min(r, rows - 1));
-            sw.Restart();
             yield return null;
             frames.Add(Time.unscaledDeltaTime * 1000.0);
             if (frames.Count > 600) break;
@@ -520,6 +546,7 @@ public static partial class UiPanelsTest
         // let the thumbnails finish for a moment (frames while loading)
         for (int i = 0; i < 30; i++) { yield return null; frames.Add(Time.unscaledDeltaTime * 1000.0); }
         var binds = grid.BindMs.Skip(binds0).ToList();
+        grid.RecordBindMs = false;
         double perCell = binds.Count > 0 ? binds.Average() / Math.Max(1, grid.Columns) : double.NaN;
         c.Info($"UF3 {what}: {frames.Count} frames, frame median {Median(frames):0.0} ms, p95 {Pct(frames, 0.95):0.0}, max {frames.DefaultIfEmpty(0).Max():0.0}; row binds {binds.Count}, median {Median(binds):0.000} ms per grid row ({grid.Columns} cells, {perCell:0.000} ms per cell), p95 {Pct(binds, 0.95):0.000}");
         if (Pct(frames, 0.95) > 20) c.Warning($"UF3 {what}: p95 frame {Pct(frames, 0.95):0.0} ms above 20 ms (Editor batch play frame times include the harness)");

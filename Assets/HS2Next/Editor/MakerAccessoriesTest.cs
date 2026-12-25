@@ -18,7 +18,8 @@
 //          as stored, a set the prefab lacks ignored
 //     XT6  the slot table: entries with gaps realize at their preferred slots, an importSlot change moves the object (acc.list),
 //          a MoreAccessories slot ≥ 20 loads; AddAccessory / CopyAccessory / MoveAccessoryToSlot land in the named slot and
-//          AccessoryIdOfSlot follows the table
+//          AccessoryIdOfSlot follows the table; RemoveAccessory of an accessory of the build (in place): the build input's
+//          slot table is the edit input's and a material target of the removed id is refused
 //     XT7  (CharaStateTest S11) the visibility fold
 //     XT8  item / type consequences realized through the ops: noShake off → the chains; non-hair → hair-type takes the back
 //          hair's colours, hair → hair keeps them; a type change → row 0, the row's parent, identity sets
@@ -424,7 +425,7 @@ public static class MakerAccessoriesTest
             // a non-hair slot and a slot >= 20 with a hair-type accessory
             int other = Table(ctx).FreeSlot();
             Put(live, other, 359, Backpack);
-            var extra = Put(live, 20, 351, HairBun);
+            Put(live, 20, 351, HairBun);
             bool extraLoaded = ObjOf(ctx, 20);
             Check("XT2 slot 20 (MoreAccessories) holds 351#40", extraLoaded, AccessoryReport.SlotOf(ctx, 20)?.ToString());
             string otherBefore = string.Join("\n", FaceDigest.AccessoryRenderersOf(ctx, other).SelectMany(r => r.sharedMaterials).Select(m => { var sb = new StringBuilder(); FaceDigest.MaterialText(sb, m); return sb.ToString(); }));
@@ -618,10 +619,11 @@ public static class MakerAccessoriesTest
             SetA(live, e, "parent", () => e.Parent = "");
             var rd = AccessoryReport.SlotOf(ctx, s, false, false);
             Check("XT4 «初期親» (parent \"\"): the row's Parent column", rd.AnchorName == row["Parent"] && rd.Facts.ParentColumn == row["Parent"], rd.AnchorName + " / " + row["Parent"]);
-            int logBefore = ctx.Log.Count;
             SetA(live, e, "parent", () => e.Parent = "N_xt_unknown");
             var ru = AccessoryReport.SlotOf(ctx, s, false, false);
-            bool logged = ctx.Log.Skip(logBefore).Any(l => l.Contains("anchor N_xt_unknown not found"));
+            // the key is set only here, so any line naming it is this edit's (an edit flush may drop older log lines, which
+            // moves the indices of the lines before it)
+            bool logged = ctx.Log.Any(l => l.Contains("anchor N_xt_unknown not found"));
             Check("XT4 an unknown stored key: kept in the document, no anchor (report \"none\"), logged", e.Parent == "N_xt_unknown" && ru.AnchorName == "none" && logged, ru.AnchorName + " logged " + logged);
             FreshOk("XT4 unknown key", h, live);
             SetA(live, e, "parent", () => e.Parent = "");
@@ -717,7 +719,7 @@ public static class MakerAccessoriesTest
                   fr.Units.Contains(UnitMap.AccList) && ObjOf(ctx, target) && !ObjOf(ctx, from) && AccessoryReport.SlotOfAccessory(ctx, moved.Id) == target,
                   string.Join(",", fr.Units));
             FreshOk("XT6 moved", h, live);
-            var ex = Put(live, 25, 355, V + "0");
+            Put(live, 25, 355, V + "0");
             var rx = AccessoryReport.SlotOf(ctx, 25);
             Check("XT6 slot 25 (MoreAccessories on): loaded, extra", rx.Loaded && rx.Extra && !rx.NotLoaded && ObjOf(ctx, 25).name == "ca_slot25", rx.ToString());
             FreshOk("XT6 slot 25", h, live);
@@ -1092,6 +1094,7 @@ public static class MakerAccessoriesTest
     {
         using (var n = NodeOf(h, FemaleCard))
         {
+            var builtSlots = SlotsOf(n)?.IdBySlot.OrderBy(kv => kv.Key).ToList() ?? new List<KeyValuePair<int, string>>();
             int s = SlotsOf(n).LowestFree();
             var e = AddAt(n, 352, StarEar, s);
             Check("XT6 AddAccessory with a slot: the entry in that slot (preferred slot = it), its object ca_slotNN there, AccessoryIdOfSlot = it",
@@ -1108,6 +1111,26 @@ public static class MakerAccessoriesTest
             n.Apply();
             Check($"XT6 MoveAccessoryToSlot {s + 1:00} → {u + 1:00}: the slot table, the object and AccessoryIdOfSlot follow",
                   rm.Ok && StudioOps.AccessorySlotOf(TN(n), e.Id) == u && NodeObj(n, u) && !NodeObj(n, s) && StudioOps.AccessoryIdOfSlot(TN(n), u) == e.Id, rm.Message);
+            // an accessory of the build removed in place: the readers of the build input's slot table (CharaContext.Input) see
+            // the current table, so a target naming the removed id is refused instead of landing on its former slot
+            if (Check("XT6 BR-Chan has an accessory from the build", builtSlots.Count > 0))
+            {
+                string gone = builtSlots[0].Value;
+                int goneSlot = builtSlots[0].Key;
+                var before = n.Real?.Context;
+                var rr = n.Ops.RemoveAccessory(n.Id, gone, User);
+                n.Apply();
+                var after = n.Real?.Context;
+                bool inPlace = after != null && ReferenceEquals(before, after);
+                Check($"XT6 RemoveAccessory of build slot {goneSlot + 1:00} (in place): the build input's slot table is the edit input's, without the removed id",
+                      rr.Ok && inPlace && ReferenceEquals(after.Input?.Slots, after.Edit?.Input?.Slots) && ReferenceEquals(after.Input?.AccessoryIds, after.Edit?.Input?.Slots?.IdBySlot)
+                      && !after.Input.Slots.SlotById.ContainsKey(gone),
+                      $"{rr.Message}; in place {inPlace}; build input slot of the removed id {(after?.Input?.Slots != null && after.Input.Slots.SlotById.TryGetValue(gone, out int bs) ? bs.ToString(CultureInfo.InvariantCulture) : "none")}");
+                var read = n.Ops.MaterialStatusRead(MaterialEditTarget.Accessory(n.Id, gone), out var rf);
+                Check($"XT6 the material target of the removed accessory (build slot {goneSlot + 1:00}): bad_args on target, no status read of another slot",
+                      read == null && rf != null && rf.Code == CommandCodes.BadArgs && rf.Arg == "target",
+                      read != null ? "resolved to a slot" : rf?.Code + " " + rf?.Arg + " " + rf?.Message);
+            }
             NodeFresh("XT6 ops", h, n);
         }
         h.ReleaseBundles();
@@ -1309,8 +1332,8 @@ public static class MakerAccessoriesTest
                         Check("R2 a 64² RT of the head region with 351#40 rendered twice: equal hashes", a != null && a == b, $"{Short(a, 16)} / {Short(b, 16)}");
                         Set(live, "chara.hair.shaderType", () => ctx.Chara.Hair.ShaderType = 0);
                         string ad = null;
-                        VsFresh(h, live, out _, (x, y) => ad = AccDiff(x.Context, y.Context));
-                        Check("R3 back to draw type 0 after the draws: the accessory digest = a fresh build's", ad == null, ad ?? "");
+                        var d = VsFresh(h, live, out string err, (x, y) => ad = AccDiff(x.Context, y.Context));
+                        Check("R3 back to draw type 0 after the draws: the accessory digest = a fresh build's", d != null && ad == null, d == null ? "fresh build failed: " + err : ad ?? "");
                     }
                 }
         }
@@ -1391,135 +1414,137 @@ public static class MakerAccessoriesTest
             {
                 defaults = new PartDefaults(h.Catalog);
                 var live = bb.B;
-                if (!live.Ok) return;
-                var ctx = live.Context;
-                var hair = ctx.Chara.Hair;
-                var fenceRt = new RenderTexture(4, 4, 0, RenderTextureFormat.ARGB32) { name = "MakerAccessoriesTest fence" };
-                fenceRt.Create();
-                try
+                if (live.Ok)
                 {
-                    int s = Table(ctx).FreeSlot();
-                    // XU1 item swap: cold (first load of each row) and warm (alternating two loaded rows)
-                    var e = Put(live, s, 352, StarEar);
-                    var cold = new List<double>();
-                    foreach (var r in h.Catalog.EntriesOf(352).Where(x => x.IsVanilla).Skip(1).Take(6))
+                    var ctx = live.Context;
+                    var hair = ctx.Chara.Hair;
+                    var fenceRt = new RenderTexture(4, 4, 0, RenderTextureFormat.ARGB32) { name = "MakerAccessoriesTest fence" };
+                    fenceRt.Create();
+                    try
                     {
-                        Fence(fenceRt);
-                        var t = Stopwatch.StartNew();
-                        SetItem(live, e, 352, r.Key.ToString());
-                        Fence(fenceRt);
-                        cold.Add(t.Elapsed.TotalMilliseconds);
+                        int s = Table(ctx).FreeSlot();
+                        // XU1 item swap: cold (first load of each row) and warm (alternating two loaded rows)
+                        var e = Put(live, s, 352, StarEar);
+                        var cold = new List<double>();
+                        foreach (var r in h.Catalog.EntriesOf(352).Where(x => x.IsVanilla).Skip(1).Take(6))
+                        {
+                            Fence(fenceRt);
+                            var t = Stopwatch.StartNew();
+                            SetItem(live, e, 352, r.Key.ToString());
+                            Fence(fenceRt);
+                            cold.Add(t.Elapsed.TotalMilliseconds);
+                        }
+                        string a = StarEar, b = NextRow(h.Catalog, 352, StarEar, x => x.IsVanilla);
+                        SetItem(live, e, 352, a); SetItem(live, e, 352, b);
+                        var warm = new List<double>();
+                        for (int i = 0; i < reps; i++)
+                        {
+                            Fence(fenceRt);
+                            var t = Stopwatch.StartNew();
+                            SetItem(live, e, 352, i % 2 == 0 ? a : b);
+                            Fence(fenceRt);
+                            warm.Add(t.Elapsed.TotalMilliseconds);
+                        }
+                        Target("XU1 accessory item swap, warm (352 rows)", Median(warm), 30);
+                        Target("XU1 accessory item swap, cold (first load of a 352 row)", Median(cold), 100);
+                        // type change (warm): 352#0 <-> 355#0 (row 0 of each, the moves and parent reset as the op)
+                        var types = new List<double>();
+                        SetItem(live, e, 355, V + "0"); SetItem(live, e, 352, StarEar);
+                        for (int i = 0; i < reps; i++)
+                        {
+                            bool to355 = i % 2 == 0;
+                            Fence(fenceRt);
+                            var t = Stopwatch.StartNew();
+                            e.Parent = ""; e.Moves[0] = new AccessoryMove(); e.Moves[1] = new AccessoryMove();
+                            SetItem(live, e, to355 ? 355 : 352, V + "0");
+                            Fence(fenceRt);
+                            types.Add(t.Elapsed.TotalMilliseconds);
+                        }
+                        Target("XU1 type change, warm (352#0 <-> 355#0)", Median(types), 30);
+                        // parent change (a reload)
+                        SetItem(live, e, 352, StarEar);
+                        var parents = new List<double>();
+                        for (int i = 0; i < reps; i++)
+                        {
+                            string key = i % 2 == 0 ? "N_Earring_R" : "N_Earring_L";
+                            Fence(fenceRt);
+                            parents.Add(FlushMs(live, () => e.Parent = key, AP(e.Id, "parent")));
+                            Fence(fenceRt);
+                        }
+                        Target("XU1 parent change, warm (a part reload; above it the re-anchor branch, XQ7)", Median(parents), 30);
+                        // XU2 colour drag frame (a 3-area item, preview flushes) and a transform step
+                        int s2 = Table(ctx).FreeSlot();
+                        var e2 = Put(live, s2, 359, Backpack);
+                        var drag = new List<double>();
+                        for (int i = 0; i < reps; i++)
+                        {
+                            float v = 0.2f + 0.6f * (i % 10) / 10f;
+                            drag.Add(FlushMs(live, () => e2.Colors[0].Color = new Color4(v, 0.3f, 0.4f, 1f), AP(e2.Id, "colors[0].color"), FlushMode.Preview));
+                        }
+                        live.Context.Editor.Flush();
+                        Target("XU2 accessory colour drag frame (359#0, preview flush)", Median(drag), 0.3);
+                        var step = new List<double>();
+                        for (int i = 0; i < reps; i++)
+                        {
+                            float v = 0.1f * (i % 20);
+                            step.Add(FlushMs(live, () => e2.Moves[0].Position = new Vec3(v, 0, 0), AP(e2.Id, "moves[0].position")));
+                        }
+                        Target("XU2 transform step (moves[0].position, flush)", Median(step), 0.5);
+                        // XU3 the draw-type switch with 4 hair-type slots and the 4 hair parts (first without the hair-type slots: the
+                        // hair parts and the other accessories alone)
+                        var sh0 = new List<double>();
+                        for (int i = 0; i < reps; i++) sh0.Add(FlushMs(live, () => hair.ShaderType = i % 2 == 0 ? 1 : 0, "chara.hair.shaderType"));
+                        if (hair.ShaderType != 0) FlushMs(live, () => hair.ShaderType = 0, "chara.hair.shaderType");
+                        Info($"XU3 reference: the switch without hair-type accessories (hair parts + {AccessoryReport.SlotNumbers(ctx).Count} other accessories), flush CPU {F(Median(sh0))} ms");
+                        var hs = new List<int>();
+                        for (int k = 0; k < 4; k++) { int f = Table(ctx).FreeSlot(); Put(live, f, 351, k % 2 == 0 ? HairBun : HairBun2); hs.Add(f); }
+                        var sh = new List<double>(); var shCpu = new List<double>(); var shReports = new List<FlushReport>();
+                        for (int i = 0; i < reps; i++)
+                        {
+                            int st = i % 2 == 0 ? 1 : 0;
+                            Fence(fenceRt);
+                            var t = Stopwatch.StartNew();
+                            shCpu.Add(FlushMs(live, () => hair.ShaderType = st, "chara.hair.shaderType", FlushMode.Normal, shReports));
+                            Fence(fenceRt);
+                            sh.Add(t.Elapsed.TotalMilliseconds);
+                        }
+                        Info($"XU3 with the 4 hair-type accessories: flush CPU {F(Median(shCpu))} ms; units of the last flush: {string.Join(",", shReports.Last().Units)}");
+                        if (hair.ShaderType != 0) FlushMs(live, () => hair.ShaderType = 0, "chara.hair.shaderType");
+                        Info($"XU3 accessory slots re-shaded per switch: {string.Join(",", shReports.Select(r => r.AccessoryHairShaded.Count).Distinct())} (hair-type slots {string.Join(",", hs)})");
+                        Target("XU3 hair.shaderType switch with 4 hair-type accessories and the 4 hair parts (flush + the URP mapping)", Median(sh), 5);
+                        // XU5 the import fold per card (the targets + 20 sampled cards imported to documents): FoldAccessories on the worn
+                        // coordinate; and the add path's card check (CardStateImport.HiddenAtCardLoad: the plugin data decoded, imported
+                        // only when it can hide something)
+                        var fold = new List<double>(); var addCheck = new List<double>();
+                        int cards = 0, hiddenCards = 0;
+                        foreach (var file in MakerCoreTest.SampleCards())
+                        {
+                            byte[] bytes;
+                            try { bytes = File.ReadAllBytes(file); } catch (Exception) { continue; }
+                            if (HS2Next.Import.Hs2Importer.Detect(bytes) != HS2Next.Import.Hs2SourceKind.Chara) continue;
+                            string sha;
+                            using (var shaAlg = System.Security.Cryptography.SHA256.Create()) sha = BitConverter.ToString(shaAlg.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+                            var src = new CardAppearanceSource { FullPath = file, Sha256 = sha, ReadBytes = () => bytes, Name = System.IO.Path.GetFileNameWithoutExtension(file) };
+                            CharaContainer cc;
+                            try { cc = h.Importer.Import(src, new FindingList()); } catch (Exception) { continue; }
+                            if (cc?.Coord == null) continue;
+                            cards++;
+                            var st = new CharaNodeState();
+                            foreach (var ce in cc.Coord.Accessories) if (ce?.Id != null) st.State.Accessories[ce.Id] = true;
+                            fold.Add(CpuMs(() => HS2Next.Import.CardStateImport.FoldAccessories(cc.Coord, new int[8], null, st), 50));
+                            var card = HS2Next.Data.Card.Load(bytes, file);
+                            IReadOnlyCollection<string> hid = null;
+                            addCheck.Add(CpuMs(() => hid = HS2Next.Import.CardStateImport.HiddenAtCardLoad(card, src), 3));
+                            if (hid != null) hiddenCards++;
+                        }
+                        Info($"XU5 {cards} cards; the add path's card check (decode + pre-check): median {F(Median(addCheck))} ms, max {F(addCheck.Count > 0 ? addCheck.Max() : double.NaN)} ms; cards with a hide at a Studio load {hiddenCards}");
+                        Target("XU5 the import fold per card (FoldAccessories on the worn coordinate, median over the cards)", Median(fold), 0.1);
                     }
-                    string a = StarEar, b = NextRow(h.Catalog, 352, StarEar, x => x.IsVanilla);
-                    SetItem(live, e, 352, a); SetItem(live, e, 352, b);
-                    var warm = new List<double>();
-                    for (int i = 0; i < reps; i++)
+                    finally
                     {
-                        Fence(fenceRt);
-                        var t = Stopwatch.StartNew();
-                        SetItem(live, e, 352, i % 2 == 0 ? a : b);
-                        Fence(fenceRt);
-                        warm.Add(t.Elapsed.TotalMilliseconds);
+                        fenceRt.Release(); Object.DestroyImmediate(fenceRt);
+                        ReleaseFence();
                     }
-                    Target("XU1 accessory item swap, warm (352 rows)", Median(warm), 30);
-                    Target("XU1 accessory item swap, cold (first load of a 352 row)", Median(cold), 100);
-                    // type change (warm): 352#0 <-> 355#0 (row 0 of each, the moves and parent reset as the op)
-                    var types = new List<double>();
-                    SetItem(live, e, 355, V + "0"); SetItem(live, e, 352, StarEar);
-                    for (int i = 0; i < reps; i++)
-                    {
-                        bool to355 = i % 2 == 0;
-                        Fence(fenceRt);
-                        var t = Stopwatch.StartNew();
-                        e.Parent = ""; e.Moves[0] = new AccessoryMove(); e.Moves[1] = new AccessoryMove();
-                        SetItem(live, e, to355 ? 355 : 352, V + "0");
-                        Fence(fenceRt);
-                        types.Add(t.Elapsed.TotalMilliseconds);
-                    }
-                    Target("XU1 type change, warm (352#0 <-> 355#0)", Median(types), 30);
-                    // parent change (a reload)
-                    SetItem(live, e, 352, StarEar);
-                    var parents = new List<double>();
-                    for (int i = 0; i < reps; i++)
-                    {
-                        string key = i % 2 == 0 ? "N_Earring_R" : "N_Earring_L";
-                        Fence(fenceRt);
-                        parents.Add(FlushMs(live, () => e.Parent = key, AP(e.Id, "parent")));
-                        Fence(fenceRt);
-                    }
-                    Target("XU1 parent change, warm (a part reload; above it the re-anchor branch, XQ7)", Median(parents), 30);
-                    // XU2 colour drag frame (a 3-area item, preview flushes) and a transform step
-                    int s2 = Table(ctx).FreeSlot();
-                    var e2 = Put(live, s2, 359, Backpack);
-                    var drag = new List<double>();
-                    for (int i = 0; i < reps; i++)
-                    {
-                        float v = 0.2f + 0.6f * (i % 10) / 10f;
-                        drag.Add(FlushMs(live, () => e2.Colors[0].Color = new Color4(v, 0.3f, 0.4f, 1f), AP(e2.Id, "colors[0].color"), FlushMode.Preview));
-                    }
-                    live.Context.Editor.Flush();
-                    Target("XU2 accessory colour drag frame (359#0, preview flush)", Median(drag), 0.3);
-                    var step = new List<double>();
-                    for (int i = 0; i < reps; i++)
-                    {
-                        float v = 0.1f * (i % 20);
-                        step.Add(FlushMs(live, () => e2.Moves[0].Position = new Vec3(v, 0, 0), AP(e2.Id, "moves[0].position")));
-                    }
-                    Target("XU2 transform step (moves[0].position, flush)", Median(step), 0.5);
-                    // XU3 the draw-type switch with 4 hair-type slots and the 4 hair parts (first without the hair-type slots: the
-                    // hair parts and the other accessories alone)
-                    var sh0 = new List<double>();
-                    for (int i = 0; i < reps; i++) sh0.Add(FlushMs(live, () => hair.ShaderType = i % 2 == 0 ? 1 : 0, "chara.hair.shaderType"));
-                    if (hair.ShaderType != 0) FlushMs(live, () => hair.ShaderType = 0, "chara.hair.shaderType");
-                    Info($"XU3 reference: the switch without hair-type accessories (hair parts + {AccessoryReport.SlotNumbers(ctx).Count} other accessories), flush CPU {F(Median(sh0))} ms");
-                    var hs = new List<int>();
-                    for (int k = 0; k < 4; k++) { int f = Table(ctx).FreeSlot(); Put(live, f, 351, k % 2 == 0 ? HairBun : HairBun2); hs.Add(f); }
-                    var sh = new List<double>(); var shCpu = new List<double>(); var shReports = new List<FlushReport>();
-                    for (int i = 0; i < reps; i++)
-                    {
-                        int st = i % 2 == 0 ? 1 : 0;
-                        Fence(fenceRt);
-                        var t = Stopwatch.StartNew();
-                        shCpu.Add(FlushMs(live, () => hair.ShaderType = st, "chara.hair.shaderType", FlushMode.Normal, shReports));
-                        Fence(fenceRt);
-                        sh.Add(t.Elapsed.TotalMilliseconds);
-                    }
-                    Info($"XU3 with the 4 hair-type accessories: flush CPU {F(Median(shCpu))} ms; units of the last flush: {string.Join(",", shReports.Last().Units)}");
-                    if (hair.ShaderType != 0) FlushMs(live, () => hair.ShaderType = 0, "chara.hair.shaderType");
-                    Info($"XU3 accessory slots re-shaded per switch: {string.Join(",", shReports.Select(r => r.AccessoryHairShaded.Count).Distinct())} (hair-type slots {string.Join(",", hs)})");
-                    Target("XU3 hair.shaderType switch with 4 hair-type accessories and the 4 hair parts (flush + the URP mapping)", Median(sh), 5);
-                    // XU5 the import fold per card (the targets + 20 sampled cards imported to documents): FoldAccessories on the worn
-                    // coordinate; and the add path's card check (CardStateImport.HiddenAtCardLoad: the plugin data decoded, imported
-                    // only when it can hide something)
-                    var fold = new List<double>(); var addCheck = new List<double>();
-                    int cards = 0, hiddenCards = 0;
-                    foreach (var file in MakerCoreTest.SampleCards())
-                    {
-                        byte[] bytes;
-                        try { bytes = File.ReadAllBytes(file); } catch (Exception) { continue; }
-                        if (HS2Next.Import.Hs2Importer.Detect(bytes) != HS2Next.Import.Hs2SourceKind.Chara) continue;
-                        string sha;
-                        using (var shaAlg = System.Security.Cryptography.SHA256.Create()) sha = BitConverter.ToString(shaAlg.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
-                        var src = new CardAppearanceSource { FullPath = file, Sha256 = sha, ReadBytes = () => bytes, Name = System.IO.Path.GetFileNameWithoutExtension(file) };
-                        CharaContainer cc;
-                        try { cc = h.Importer.Import(src, new FindingList()); } catch (Exception) { continue; }
-                        if (cc?.Coord == null) continue;
-                        cards++;
-                        var st = new CharaNodeState();
-                        foreach (var ce in cc.Coord.Accessories) if (ce?.Id != null) st.State.Accessories[ce.Id] = true;
-                        fold.Add(CpuMs(() => HS2Next.Import.CardStateImport.FoldAccessories(cc.Coord, new int[8], null, st), 50));
-                        var card = HS2Next.Data.Card.Load(bytes, file);
-                        IReadOnlyCollection<string> hid = null;
-                        addCheck.Add(CpuMs(() => hid = HS2Next.Import.CardStateImport.HiddenAtCardLoad(card, src), 3));
-                        if (hid != null) hiddenCards++;
-                    }
-                    Info($"XU5 {cards} cards; the add path's card check (decode + pre-check): median {F(Median(addCheck))} ms, max {F(addCheck.Count > 0 ? addCheck.Max() : double.NaN)} ms; cards with a hide at a Studio load {hiddenCards}");
-                    Target("XU5 the import fold per card (FoldAccessories on the worn coordinate, median over the cards)", Median(fold), 0.1);
-                }
-                finally
-                {
-                    fenceRt.Release(); Object.DestroyImmediate(fenceRt);
-                    ReleaseFence();
                 }
             }
         }
@@ -1598,6 +1623,7 @@ public static class MakerAccessoriesTest
         foreach (var kv in cls.Lines) Info($"class {kv.Key}: {kv.Value} lines on {cls.PerCard[kv.Key].Count} cards");
         foreach (var kc in cls.PerCard) foreach (var oc in kc.Value) Info($"{kc.Key} card: {oc.Key} ({oc.Value} lines)");
         foreach (var o in Flag("-other") ? others : others.Take(40)) Info("other: " + o);
+        Check("S1 explain: every card has a baseline, at least one card compared", missing == 0 && equal + differ > 0, $"{equal + differ} compared, {missing} without a baseline");
         Check("S1 explain: every differing line is classified (acc.hairType, acc.alpha4, acc.visibility, acc.skinned, part.bodyMaterial, part.bodyCut, part.heels, motion.stages, face.headBundle, part.additionalBones); 0 other", failed == 0 && !cls.Lines.ContainsKey("other"),
               $"other {(cls.Lines.TryGetValue("other", out var on) ? on : 0)} lines");
         Finish("maker_accessories_s1explain_report.txt", "MakerAccessoriesTest.RunS1Explain", sw);

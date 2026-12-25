@@ -2,13 +2,16 @@
 // holds manifest.json (any letter case) is a candidate; a subfolder without one is only reported. The folder name must
 // equal the manifest's guid ignoring case. Refusals are decided per candidate first (manifest, folder name, disabled
 // list, Api and app versions, listed files, assembly names the host already has, command prefixes of the host's
-// groups), then between candidates (duplicate GUIDs refuse both; a command prefix claimed by several plugins stays
-// with the first in GUID order; missing, refused or too old dependencies refuse the dependent, repeatedly; dependency
-// cycles refuse every member). The order is Kahn's topological order over the dependencies plus the loadAfter /
+// groups), then between candidates (duplicate GUIDs refuse both; missing, refused or too old dependencies refuse the
+// dependent, repeatedly; dependency cycles refuse every member; a command prefix claimed by several plugins stays with
+// the first in GUID order among those that load: the claims are made again after each round of these refusals, and a
+// dependent of a candidate that loses its prefix is refused). The order is Kahn's topological order over the
+// dependencies plus the loadAfter /
 // loadBefore hints whose both ends load (a hint that would make a cycle is dropped and reported), ties broken by GUID
 // (ordinal, ignoring case). Nothing in the folder is created, changed or deleted. A candidate on the disabled list skips
 // the per-candidate checks after the folder name; enabling it at run time runs them then (Revalidate), with the
-// prefixes of the plugins loaded at that moment in place of the other candidates'.
+// prefixes of the plugins loaded at that moment in place of the other candidates'; every other enable re-checks only
+// the prefixes against the plugins loaded at that moment (LoadedPrefixClash).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -136,7 +139,7 @@ namespace HS2Next.App.Plugins
             return null;
         }
 
-        /// <summary>The per-candidate checks and the checks between candidates except the order.</summary>
+        /// <summary>The per-candidate checks and the checks between candidates except the order; dependency cycles are refused here.</summary>
         public static void Validate(List<PluginCandidate> list, PluginScanOptions o)
         {
             var hostAsm = new HashSet<string>(o.HostAssemblies ?? Array.Empty<string>(), Ci);
@@ -153,7 +156,6 @@ namespace HS2Next.App.Plugins
                 if (!string.Equals(c.FolderName, m.Guid, StringComparison.OrdinalIgnoreCase))
                 {
                     c.Refuse(PluginCodes.FolderMismatch, "the folder \"" + c.FolderName + "\" is not named after the GUID " + m.Guid);
-                    continue;
                 }
             }
             // duplicate GUIDs (both refused), before the other checks so that a duplicate never loads
@@ -175,19 +177,48 @@ namespace HS2Next.App.Plugins
                 string code = CheckOne(c, o, app, hostAsm, groups, out string reason);
                 if (code != null) c.Refuse(code, reason);
             }
-            // prefixes between plugins: the first claimant in GUID order keeps a prefix (overlapping prefixes count as one)
+            // prefixes between plugins: the first claimant in GUID order among the candidates that load keeps a prefix
+            // (overlapping prefixes count as one); the claims are made again after each round of dependency and cycle refusals
+            while (true)
+            {
+                var blocked = PrefixClaims(list);
+                if (RefuseDependencies(list, null)) continue;      // missing, disabled, refused, too old
+                if (RefuseCycles(list)) continue;                  // cycle members and their dependents
+                if (RefuseDependencies(list, blocked)) continue;   // a dependency that loses its prefix
+                foreach (var kv in blocked) kv.Key.Refuse(PluginCodes.PrefixTaken, kv.Value);
+                break;
+            }
+        }
+
+        /// <summary>
+        /// The pending candidates that would lose a command prefix to an earlier claimant in GUID order (overlapping prefixes
+        /// count as one), each with its refusal reason. Tentative: nothing is refused here.
+        /// </summary>
+        static Dictionary<PluginCandidate, string> PrefixClaims(List<PluginCandidate> list)
+        {
+            var blocked = new Dictionary<PluginCandidate, string>();
             var claimed = new List<KeyValuePair<string, string>>();
             foreach (var c in list.Where(x => x.IsPending).OrderBy(x => x.Guid, Ci))
             {
                 string taken = ClaimedPrefix(c.Manifest, claimed, out string by);
                 if (taken != null)
                 {
-                    c.Refuse(PluginCodes.PrefixTaken, "the command prefix " + taken + " is claimed by " + by);
+                    blocked[c] = "the command prefix " + taken + " is claimed by " + by;
                     continue;
                 }
                 foreach (var p in c.Manifest.CommandPrefixes) claimed.Add(new KeyValuePair<string, string>(p, c.Guid));
             }
-            // dependencies, until nothing changes
+            return blocked;
+        }
+
+        /// <summary>
+        /// Refuses the pending candidates whose dependencies are missing, disabled, refused or too old, until nothing changes;
+        /// with <paramref name="blocked"/>, also those depending on a candidate that loses its command prefix. True when it
+        /// refused anything.
+        /// </summary>
+        static bool RefuseDependencies(List<PluginCandidate> list, Dictionary<PluginCandidate, string> blocked)
+        {
+            bool any = false;
             bool changed = true;
             while (changed)
             {
@@ -199,21 +230,61 @@ namespace HS2Next.App.Plugins
                     foreach (var d in c.Manifest.Dependencies)
                     {
                         string why = null;
-                        if (string.Equals(d.Guid, c.Guid, StringComparison.OrdinalIgnoreCase)) continue;   // a self-dependency is a cycle of one (below)
+                        if (string.Equals(d.Guid, c.Guid, StringComparison.OrdinalIgnoreCase)) continue;   // a self-dependency is a cycle of one (RefuseCycles)
                         if (!byGuid.TryGetValue(d.Guid, out var t)) why = "the dependency " + d.Guid + " is not installed";
                         else if (t.State == PluginStates.Disabled) why = "the dependency " + d.Guid + " is disabled";
                         else if (!t.IsPending) why = "the dependency " + d.Guid + " is " + t.State + (t.Code != null ? " (" + t.Code + ")" : "");
+                        else if (blocked != null && blocked.TryGetValue(t, out string lost)) why = "the dependency " + d.Guid + " loses its command prefix (" + lost + ")";
                         else if (d.MinVersion != null && SemVer.TryParse(d.MinVersion, out var need) && SemVer.TryParse(t.Manifest.Version, out var have) && have.CompareTo(need) < 0)
                             why = "the dependency " + d.Guid + " is " + t.Manifest.Version + ", older than " + d.MinVersion;
                         if (why != null)
                         {
                             c.Refuse(PluginCodes.Dependency, why);
                             changed = true;
+                            any = true;
                             break;
                         }
                     }
                 }
             }
+            return any;
+        }
+
+        /// <summary>
+        /// Refuses the members of dependency cycles among the pending candidates (plugin.dependencyCycle) and the candidates
+        /// that depend on refused ones (plugin.dependency), until no cycle is left. True when it refused anything.
+        /// </summary>
+        static bool RefuseCycles(List<PluginCandidate> list)
+        {
+            bool any = false;
+            while (true)
+            {
+                var pending = list.Where(x => x.IsPending).ToList();
+                var byGuid = pending.ToDictionary(x => x.Manifest.Guid, Ci);
+                var edges = pending.ToDictionary(x => x, x => x.Manifest.Dependencies.Where(d => byGuid.ContainsKey(d.Guid)).Select(d => byGuid[d.Guid]).Distinct().ToList());
+                var cyc = CycleMembers(pending, edges);
+                if (cyc.Count == 0) break;
+                any = true;
+                foreach (var c in cyc)
+                    c.Refuse(PluginCodes.DependencyCycle, "a dependency cycle: " + string.Join(" -> ", CycleText(c, edges, cyc)));
+                // dependents of refused plugins
+                bool changed = true;
+                while (changed)
+                {
+                    changed = false;
+                    foreach (var c in list.Where(x => x.IsPending))
+                    {
+                        var bad = c.Manifest.Dependencies.FirstOrDefault(d => list.Any(t => t.Manifest != null && string.Equals(t.Manifest.Guid, d.Guid, StringComparison.OrdinalIgnoreCase) && !t.IsPending));
+                        if (bad != null)
+                        {
+                            var t = list.First(x => x.Manifest != null && string.Equals(x.Manifest.Guid, bad.Guid, StringComparison.OrdinalIgnoreCase));
+                            c.Refuse(PluginCodes.Dependency, "the dependency " + bad.Guid + " is " + t.State + (t.Code != null ? " (" + t.Code + ")" : ""));
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            return any;
         }
 
         /// <summary>
@@ -293,6 +364,20 @@ namespace HS2Next.App.Plugins
             if (o.AppVersion != null) SemVer.TryParse(o.AppVersion, out app);
             string code = CheckOne(c, o, app, hostAsm, groups, out reason);
             if (code != null) return code;
+            return LoadedPrefixClash(c, loadedPrefixes, out reason);
+        }
+
+        /// <summary>
+        /// The prefix part of <see cref="Revalidate"/> alone, run when a plugin that loaded before is enabled again: a
+        /// command prefix of the candidate that overlaps one of <paramref name="loadedPrefixes"/> (prefix → the GUID of the
+        /// loaded plugin that holds it; the plugin's own GUID is ignored) refuses it with plugin.prefixTaken
+        /// (<paramref name="reason"/> the same text as Revalidate's). Returns null when no prefix overlaps or the candidate
+        /// has no manifest. The candidate itself is not changed.
+        /// </summary>
+        public static string LoadedPrefixClash(PluginCandidate c, IEnumerable<KeyValuePair<string, string>> loadedPrefixes, out string reason)
+        {
+            reason = null;
+            if (c?.Manifest == null) return null;
             var others = (loadedPrefixes ?? Array.Empty<KeyValuePair<string, string>>())
                 .Where(kv => kv.Key != null && !string.Equals(kv.Value, c.Manifest.Guid, StringComparison.OrdinalIgnoreCase)).ToList();
             string taken = ClaimedPrefix(c.Manifest, others, out string by);
@@ -317,38 +402,14 @@ namespace HS2Next.App.Plugins
         }
 
         /// <summary>
-        /// Orders the pending candidates (dependencies first, then the hints, ties by GUID) and refuses the members of
-        /// dependency cycles (plugin.dependencyCycle) and the candidates that depend on them (plugin.dependency).
+        /// Orders the pending candidates (dependencies first, then the hints, ties by GUID); refuses the members of
+        /// dependency cycles left (plugin.dependencyCycle) and the candidates that depend on them (plugin.dependency), when
+        /// called without Validate.
         /// </summary>
         public static List<PluginCandidate> Order(List<PluginCandidate> list, List<string> infos)
         {
             // cycles of the dependency graph first (they refuse their members and everything depending on them)
-            while (true)
-            {
-                var pending = list.Where(x => x.IsPending).ToList();
-                var byGuid = pending.ToDictionary(x => x.Manifest.Guid, Ci);
-                var edges = pending.ToDictionary(x => x, x => x.Manifest.Dependencies.Where(d => byGuid.ContainsKey(d.Guid)).Select(d => byGuid[d.Guid]).Distinct().ToList());
-                var cyc = CycleMembers(pending, edges);
-                if (cyc.Count == 0) break;
-                foreach (var c in cyc)
-                    c.Refuse(PluginCodes.DependencyCycle, "a dependency cycle: " + string.Join(" -> ", CycleText(c, edges, cyc)));
-                // dependents of refused plugins
-                bool changed = true;
-                while (changed)
-                {
-                    changed = false;
-                    foreach (var c in list.Where(x => x.IsPending))
-                    {
-                        var bad = c.Manifest.Dependencies.FirstOrDefault(d => list.Any(t => t.Manifest != null && string.Equals(t.Manifest.Guid, d.Guid, StringComparison.OrdinalIgnoreCase) && !t.IsPending));
-                        if (bad != null)
-                        {
-                            var t = list.First(x => x.Manifest != null && string.Equals(x.Manifest.Guid, bad.Guid, StringComparison.OrdinalIgnoreCase));
-                            c.Refuse(PluginCodes.Dependency, "the dependency " + bad.Guid + " is " + t.State + (t.Code != null ? " (" + t.Code + ")" : ""));
-                            changed = true;
-                        }
-                    }
-                }
-            }
+            RefuseCycles(list);
             var nodes = list.Where(x => x.IsPending).OrderBy(x => x.Manifest.Guid, Ci).ToList();
             var index = nodes.ToDictionary(x => x.Manifest.Guid, Ci);
             // before[x] = the nodes that must load before x
@@ -439,7 +500,7 @@ namespace HS2Next.App.Plugins
                     onStack.Remove(x);
                     comp.Add(x);
                 } while (x != v);
-                if (comp.Count > 1 || edges[v].Contains(v) || v.Manifest.Dependencies.Any(d => string.Equals(d.Guid, v.Manifest.Guid, StringComparison.OrdinalIgnoreCase)))
+                if (comp.Count > 1 || edges[v].Contains(v))
                     result.AddRange(comp);
             }
             foreach (var n in nodes.OrderBy(n => n.Manifest.Guid, Ci))
@@ -455,7 +516,6 @@ namespace HS2Next.App.Plugins
             while (true)
             {
                 var next = edges[cur].Where(members.Contains).OrderBy(x => x.Manifest.Guid, Ci).FirstOrDefault();
-                if (next == null && cur.Manifest.Dependencies.Any(d => string.Equals(d.Guid, cur.Manifest.Guid, StringComparison.OrdinalIgnoreCase))) next = cur;
                 if (next == null) break;
                 path.Add(next.Manifest.Guid);
                 if (!seen.Add(next)) break;

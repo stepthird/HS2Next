@@ -7,7 +7,8 @@
 //     any FAIL, except inside a suite run (-suite on the command line), where the suite runner ends Unity.
 //   RunSuite: -executeMethod MakerTestKit.RunSuite -suite "A.Run,B.RunU,..." runs several static parameterless test
 //     methods in one Unity session (fewer sessions while other users wait for the runner mutex); exit code 1 when any of
-//     them threw, was not found or reported a FAIL through this kit.
+//     them threw, was not found or reported a FAIL (through this kit or a Finish that calls AddSuiteFails: MakerFaceTest,
+//     MakerBodyTest, MakerHairTest).
 //   Timing: Target(what, ms, target[, reason]) = PASS at or below the target, WARN up to 2x (or above with a recorded
 //     reason), FAIL above 2x; GpuMs times a draw between two 1x1 fences (a fence that reads back a region of a large RT
 //     allocates a full-size staging buffer per request and inflates the time). Never run a render row and a timing row in
@@ -42,6 +43,11 @@ public static class MakerTestKit
     static bool inSuite;
     static int suiteFails;
 
+    /// <summary>Adds FAILs to the suite counter (Finish of a test with its own report copy calls it; RunSuite reads it).</summary>
+    public static void AddSuiteFails(int n) { suiteFails += n; }
+    public static void ResetSuiteFails() { suiteFails = 0; }
+    public static int SuiteFails => suiteFails;
+
     /// <summary>The report being written (for sections and free text).</summary>
     public static StringBuilder Rep => rep;
     public static int Passes => passes;
@@ -70,6 +76,28 @@ public static class MakerTestKit
         try { a(); }
         catch (Exception e) { Check(id + ": no exception", false, e.GetType().Name + ": " + e.Message + " " + Short(e.StackTrace, 1200)); }
         if (t != null) rep.AppendLine($"   part time: {t.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)} s (-partTimes)");
+        if (Flag("-rtCensus")) rep.AppendLine("   " + RtCensus() + " (-rtCensus)");
+    }
+
+    /// <summary>The live render targets and cameras of the process after a part (-rtCensus; Phase 7.4a, what a render row
+    /// keeps alive between its parts): RenderTextures (created on the device / all) with the profiler's runtime size of the created
+    /// ones, and the cameras with the targets they hold. Numbers only; an opt-in line that changes no check.</summary>
+    public static string RtCensus()
+    {
+        var rts = Resources.FindObjectsOfTypeAll<RenderTexture>();
+        long bytes = 0, largest = 0;
+        int created = 0;
+        foreach (var rt in rts)
+        {
+            if (!rt || !rt.IsCreated()) continue;
+            created++;
+            long b = UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(rt);
+            bytes += b;
+            largest = Math.Max(largest, b);
+        }
+        var cams = Resources.FindObjectsOfTypeAll<Camera>().Where(c => c && c.gameObject.scene.IsValid()).ToList();
+        return $"rt census: {created} render targets created of {rts.Length} ({bytes / 1048576.0:F1} MB, largest {largest / 1048576.0:F1} MB); " +
+               $"cameras in scenes {cams.Count} ({cams.Count(c => c.targetTexture)} with a target)";
     }
 
     /// <summary>Writes the report; outside a suite run a FAIL ends Unity with exit code 1.</summary>
@@ -84,7 +112,8 @@ public static class MakerTestKit
     }
 
     /// <summary>Runs the static parameterless methods named by -suite "Class.Method,..." in one Unity session, then ends
-    /// Unity: exit code 1 when a method was not found, threw, or reported a FAIL through this kit.</summary>
+    /// Unity: exit code 1 when a method was not found, threw, or reported a FAIL (through this kit or a Finish that calls
+    /// AddSuiteFails: MakerFaceTest, MakerBodyTest, MakerHairTest).</summary>
     public static void RunSuite()
     {
         inSuite = true; suiteFails = 0;

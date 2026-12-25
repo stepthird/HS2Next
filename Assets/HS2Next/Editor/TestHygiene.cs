@@ -64,11 +64,12 @@ public static class TestHygiene
         "HS2Next.Chara.Documents.CharaDocumentInput.LastMilliseconds",
         "HS2Next.Chara.Mosaic.MosaicCamera.LastMilliseconds", "HS2Next.Chara.Mosaic.MosaicCamera.TotalMilliseconds",
         "HS2Next.Chara.Mosaic.MosaicCamera.Calls", "HS2Next.Chara.Mosaic.MosaicCamera.Last",
+        // the wide pass's count of layer candidate gatherings (MR6 and the MV rows read it; MosaicTest MX13 gathers them headless)
+        "HS2Next.MosaicWideFeature.LayerCacheBuilds",
         "HS2Next.MainLight.Current", "HS2Next.MainLight.Reason", "HS2Next.MainLight.CharaLight",
         "HS2Next.Chara.Ext.ExtTextures.Decoded", "HS2Next.Chara.Ext.ExtTextures.CacheHits", "HS2Next.Chara.Ext.ExtTextures.Failed",
         "HS2Next.Chara.Ext.ExtTextures.DecodedBytes", "HS2Next.Chara.Ext.ExtTextures.LiveBytes", "HS2Next.Chara.Ext.ExtTextures.PeakBytes",
-        "HS2Next.Scenes.Runtime.CharaEditFlush.Throttled", "HS2Next.Scenes.Runtime.CharaEditFlush.Flushed",
-        "HS2Next.Scenes.Runtime.CharaEditFlush.PreviewFlushes",
+        "HS2Next.Scenes.Runtime.CharaEditFlush.Throttled",
         "HS2Next.Scenes.Runtime.CardCharaBuilder.ImportCount",
         "HS2Next.UI.Panels.AddModule.ItemBrowser", "HS2Next.UI.Panels.AddModule.AnimeBrowser", "HS2Next.UI.Panels.AddModule.MapBrowser",
         "HS2Next.UI.Panels.AddModule.LightBrowser", "HS2Next.UI.Panels.AddModule.Poses", "HS2Next.UI.Panels.AddModule.Drop",
@@ -79,6 +80,31 @@ public static class TestHygiene
         "HS2Next.Scenes.Runtime.MapSurface.LastIndexMs", "HS2Next.Scenes.Runtime.MapSurface.Waits",
         "HS2Next.Scenes.Cut.CutPieces.PiecesEncoded", "HS2Next.Scenes.Cut.CutPieces.CopiesCompared", "HS2Next.Scenes.Cut.CutPieces.CopiesDiffered",
         "HS2Next.Scenes.Cut.CutPieces.FirstDifferencePiece", "HS2Next.Scenes.Cut.CutPieces.FirstDifferenceCopy", "HS2Next.Scenes.Cut.CutPieces.FirstDifferenceParse",
+        // Phase 7.2: the masks hook's diagnostic counters (DI4R reads them; every mask write of a character with masks counts). OwnedTextures is not
+        // listed: a coverage texture left owned after a member stays a finding.
+        "HS2Next.Scenes.Runtime.ClothMasks.PropertyWrites", "HS2Next.Scenes.Runtime.ClothMasks.TextureSets",
+        // Phase 7.3: the follow watch's tick counter (OW2 reads it; every frame with cloth adds to it) and the last tear's, cut's or hole's numbers
+        // (ClothTearLast: written by every cut, read by UndressTest and the status; not saved)
+        "HS2Next.Scenes.Runtime.ClothPart.WatchTicks",
+        "HS2Next.Scenes.Runtime.ClothTearLast.Closed", "HS2Next.Scenes.Runtime.ClothTearLast.Total", "HS2Next.Scenes.Runtime.ClothTearLast.MeanEdge",
+        "HS2Next.Scenes.Runtime.ClothTearLast.Valued", "HS2Next.Scenes.Runtime.ClothTearLast.Crossed", "HS2Next.Scenes.Runtime.ClothTearLast.Seeds",
+        "HS2Next.Scenes.Runtime.ClothTearLast.Walked", "HS2Next.Scenes.Runtime.ClothTearLast.ChainStart", "HS2Next.Scenes.Runtime.ClothTearLast.ChainIsland",
+        "HS2Next.Scenes.Runtime.ClothTearLast.VotesOut", "HS2Next.Scenes.Runtime.ClothTearLast.VotesIn", "HS2Next.Scenes.Runtime.ClothTearLast.HoleCentre",
+        "HS2Next.Scenes.Runtime.ClothTearLast.HoleAxis", "HS2Next.Scenes.Runtime.ClothTearLast.HoleRadius", "HS2Next.Scenes.Runtime.ClothTearLast.HoleIn",
+        "HS2Next.Scenes.Runtime.ClothTearLast.HoleOut", "HS2Next.Scenes.Runtime.ClothTearLast.Ends", "HS2Next.Scenes.Runtime.ClothTearLast.MidPoint",
+        "HS2Next.Scenes.Runtime.ClothTearLast.MidAxis", "HS2Next.Scenes.Runtime.ClothTearLast.MidIn",
+        // Phase 7.3a: the tear look's counters (the look stream's and the mark's writes, the look copies made, the holes-only follows and their fallbacks;
+        // the masks' look coverages) and the shots' shared-read counters, read by TearLookTest and the player rows; the shots' three settings the app sets
+        // from its options and settings (studio.shotHoles, studio.shotHoleSize in mm, cloth.shotRayMs). The per-row derive split (Row.Derive*) is no static.
+        "HS2Next.Scenes.Runtime.ClothLook.StreamWrites", "HS2Next.Scenes.Runtime.ClothLook.MarkWrites", "HS2Next.Scenes.Runtime.ClothLook.CopiesMade",
+        "HS2Next.Scenes.Runtime.ClothLook.HoleFollows", "HS2Next.Scenes.Runtime.ClothLook.HoleFollowFallbacks",
+        "HS2Next.Scenes.Runtime.ClothMasks.LookCoverages",
+        "HS2Next.Scenes.Runtime.WetTargets.SharedReads", "HS2Next.Scenes.Runtime.WetTargets.MostReadsInFrame",
+        "HS2Next.Scenes.Runtime.ClothShotHoles.Size", "HS2Next.Scenes.Runtime.ClothShotHoles.On", "HS2Next.Scenes.Runtime.ClothShotHoles.RayMs",
+        // the favourites' change counter (raised with every change and every reload of the store of the app run; a member whose
+        // UI context reads favourites from another config folder than the member before reloads the store). The browsers
+        // compare it with the value they took when they attached.
+        "HS2Next.UI.Panels.Favorites.Revision",
     };
 
     /// <summary>The product states put back so far in this batch (the batch summary counts them).</summary>

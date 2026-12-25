@@ -15,7 +15,7 @@
 //   R10 bridge parity: route.* through the bridge and StudioOps give equal scene.doc bytes, labels and entry counts
 //   R11 the global pause holds the child root (bit-equal), scene steps advance τ by n × dt exactly
 //   R12 HS2's recordings (Cache/compare/routes J1 / J2): the runtime's child root within one frame of travel of HS2 at 60 fps,
-//       orient within 2° after the first 10 frames of each leg
+//       orient (the orient xy / y records) within 2° after the first 20 frames of each leg (10 frames: WARN)
 //   R13 costs (R-M5 runtime part): playback per route per frame (11 points with curves), path rebuild, line build
 // Run: -executeMethod RouteTest.Run [-only R1+R3]; report Spike/out/routes/route_report.txt.
 using System;
@@ -46,7 +46,7 @@ public static partial class RouteTest
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perTest = new Dictionary<string, (int, int)>();
     static readonly List<string> measurements = new List<string>();
-    static string[] only;
+    static TestOnly only;
     static RuntimeServices services;
     static readonly ExecuteOptions User = new ExecuteOptions { Source = CommandSource.User };
     const ulong Seed = 0x70a7e5eedUL;
@@ -87,7 +87,7 @@ public static partial class RouteTest
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perTest.Clear(); measurements.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
         var sw = Stopwatch.StartNew();
         var head = new StringBuilder();
@@ -110,6 +110,7 @@ public static partial class RouteTest
             Guard("R13", "costs (R-M5)", R13);
         }
         catch (Exception e) { current = "run"; Check("run (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key.Length).ThenBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -322,7 +323,7 @@ public static partial class RouteTest
         foreach (var f in Directory.GetFiles(RecordDir, "J*.json").OrderBy(x => x, StringComparer.Ordinal))
         {
             JObject d;
-            try { d = JObject.Parse(File.ReadAllText(f)); } catch (Exception) { continue; }
+            try { d = JObject.Parse(File.ReadAllText(f)); } catch (Exception ex) { Warn($"{Path.GetFileName(f)}: unreadable record ({ex.Message}); not counted"); continue; }
             var b = d["before"] as JObject;
             var line = b?["line"] as JObject;
             if (line == null || line["points"] == null || b["points"] == null) continue;
@@ -346,6 +347,9 @@ public static partial class RouteTest
     }
 
     static Vector3 Vec(JToken t) => t is JArray a && a.Count >= 3 ? new Vector3((float)a[0], (float)a[1], (float)a[2]) : Vector3.zero;
+
+    // exact, component-wise (Vector3 == accepts differences up to about 1e-5)
+    static bool SameBits(Vector3 a, Vector3 b) => a.x == b.x && a.y == b.y && a.z == b.z;
 
     /// <summary>The route of a record's `before` state (route-local points, start rotation, connections, links, aids).</summary>
     static RouteNodeState FromRecord(JObject b)
@@ -673,19 +677,19 @@ public static partial class RouteTest
     static void R10()
     {
         // one bridge per process: the bridge side runs alone first, then a second host with the same id seed runs the ops
-        var steps = new List<(string name, Func<string, string, object> req, Func<AppCore, string, OpResult> op, string label)>
+        var steps = new List<(string name, Func<string, object> req, Func<AppCore, string, OpResult> op, string label)>
         {
-            ("route.addPoint", (r, p) => new { cmd = "route.addPoint", key = r }, (b, r) => b.Ops.AddRoutePoint(r, null, null, Bx), "Add route point"),
-            ("route.addPoint pos", (r, p) => new { cmd = "route.addPoint", key = r, pos = new[] { 4, 0, 4 } }, (b, r) => b.Ops.AddRoutePoint(r, null, new Vector3(4, 0, 4), Bx), "Add route point"),
-            ("route.set", (r, p) => new { cmd = "route.set", key = r, loop = false, orient = "y", color = new[] { 0, 1, 0 } },
+            ("route.addPoint", r => new { cmd = "route.addPoint", key = r }, (b, r) => b.Ops.AddRoutePoint(r, null, null, Bx), "Add route point"),
+            ("route.addPoint pos", r => new { cmd = "route.addPoint", key = r, pos = new[] { 4, 0, 4 } }, (b, r) => b.Ops.AddRoutePoint(r, null, new Vector3(4, 0, 4), Bx), "Add route point"),
+            ("route.set", r => new { cmd = "route.set", key = r, loop = false, orient = "y", color = new[] { 0, 1, 0 } },
                 (b, r) => b.Ops.SetRoute(new[] { r }, new List<(string, object)> { ("loop", false), ("orient", "y"), ("color", new Color4(0, 1, 0, 1)) }, Bx), "Route"),
-            ("route.setPoint speed / ease / curve", (r, p) => new { cmd = "route.setPoint", key = r, point = 1, speed = 3.5, ease = "easeInQuart", connection = "curve" },
+            ("route.setPoint speed / ease / curve", r => new { cmd = "route.setPoint", key = r, point = 1, speed = 3.5, ease = "easeInQuart", connection = "curve" },
                 (b, r) => b.Ops.SetRoutePoints(r, new[] { Pid(b, r, 1) }, new List<(string, object)> { ("speed", 3.5f), ("ease", "easeInQuart"), ("connection", "curve") }, Bx), "Route point"),
-            ("route.setPoint pos", (r, p) => new { cmd = "route.setPoint", key = r, point = 2, pos = new[] { 5, 1, 5 } }, (b, r) => b.Ops.SetRoutePointPose(r, Pid(b, r, 2), new Vector3(5, 1, 5), null, Bx), "Route point"),
-            ("route.setPoint start rot", (r, p) => new { cmd = "route.setPoint", key = r, point = 0, rot = new[] { 0, 30, 0 } }, (b, r) => b.Ops.SetRoutePointPose(r, Pid(b, r, 0), null, new Vector3(0, 30, 0), Bx), "Route point"),
-            ("route.setPoint aid", (r, p) => new { cmd = "route.setPoint", key = r, point = 1, aid = new { pos = new[] { 1, 1, 1 } } }, (b, r) => b.Ops.SetRouteAid(r, Pid(b, r, 1), Vector3.one, Bx), "Route point"),
-            ("route.setPoint resetAid", (r, p) => new { cmd = "route.setPoint", key = r, point = 1, resetAid = true }, (b, r) => b.Ops.ResetRouteAid(r, new[] { Pid(b, r, 1) }, Bx), "Route point"),
-            ("route.deletePoint", (r, p) => new { cmd = "route.deletePoint", key = r, point = 2 }, (b, r) => b.Ops.DeleteRoutePoints(r, new[] { Pid(b, r, 2) }, Bx), "Delete route point"),
+            ("route.setPoint pos", r => new { cmd = "route.setPoint", key = r, point = 2, pos = new[] { 5, 1, 5 } }, (b, r) => b.Ops.SetRoutePointPose(r, Pid(b, r, 2), new Vector3(5, 1, 5), null, Bx), "Route point"),
+            ("route.setPoint start rot", r => new { cmd = "route.setPoint", key = r, point = 0, rot = new[] { 0, 30, 0 } }, (b, r) => b.Ops.SetRoutePointPose(r, Pid(b, r, 0), null, new Vector3(0, 30, 0), Bx), "Route point"),
+            ("route.setPoint aid", r => new { cmd = "route.setPoint", key = r, point = 1, aid = new { pos = new[] { 1, 1, 1 } } }, (b, r) => b.Ops.SetRouteAid(r, Pid(b, r, 1), Vector3.one, Bx), "Route point"),
+            ("route.setPoint resetAid", r => new { cmd = "route.setPoint", key = r, point = 1, resetAid = true }, (b, r) => b.Ops.ResetRouteAid(r, new[] { Pid(b, r, 1) }, Bx), "Route point"),
+            ("route.deletePoint", r => new { cmd = "route.deletePoint", key = r, point = 2 }, (b, r) => b.Ops.DeleteRoutePoints(r, new[] { Pid(b, r, 2) }, Bx), "Delete route point"),
         };
         var side = new List<(string doc, string top, int undos, bool ok)>();
         string ra, startDoc;
@@ -698,7 +702,7 @@ public static partial class RouteTest
             startDoc = Doc(a);
             foreach (var (name, req, _, _) in steps)
             {
-                var r = Call(a, req(ra, null));
+                var r = Call(a, req(ra));
                 a.Runtime.ApplyNow();
                 side.Add((Doc(a), Top(a), Undos(a), r.Value<bool?>("ok") == true));
             }
@@ -779,7 +783,7 @@ public static partial class RouteTest
             var w0 = app.Runtime.HolderOf(it).position;
             Ticks(app, 30);
             Check("paused: 30 Ticks leave τ, the child root (bit-equal) and the rider unchanged",
-                real.Time == t0 && real.ChildRoot.localPosition == p0 && RotationCompare.Deg(real.ChildRoot.localRotation, q0) == 0 && app.Runtime.HolderOf(it).position == w0);
+                real.Time == t0 && SameBits(real.ChildRoot.localPosition, p0) && RotationCompare.Deg(real.ChildRoot.localRotation, q0) == 0 && SameBits(app.Runtime.HolderOf(it).position, w0));
             app.Runtime.Step(30, Dt);
             double expect = t0;
             for (int i = 0; i < 30; i++) expect += Dt;
@@ -794,8 +798,8 @@ public static partial class RouteTest
                 b.Ops.PlayRoutes(new[] { id2 }, false, User);
                 Ticks(b, 50);
                 var r2 = b.Ops.RouteReal(id2);
-                Check("pause → step 30 → resume = 50 frames (child root bit-equal)", r2.Time == real.Time && r2.ChildRoot.localPosition == real.ChildRoot.localPosition && RotationCompare.Deg(r2.ChildRoot.localRotation, real.ChildRoot.localRotation) == 0,
-                    $"τ {r2.Time:R} / {real.Time:R}");
+                Check("pause → step 30 → resume = 50 frames (child root bit-equal)", r2.Time == real.Time && SameBits(r2.ChildRoot.localPosition, real.ChildRoot.localPosition) && RotationCompare.Deg(r2.ChildRoot.localRotation, real.ChildRoot.localRotation) == 0,
+                    $"τ {r2.Time:R} / {real.Time:R}; child root ({r2.ChildRoot.localPosition.x:R}, {r2.ChildRoot.localPosition.y:R}, {r2.ChildRoot.localPosition.z:R}) / ({real.ChildRoot.localPosition.x:R}, {real.ChildRoot.localPosition.y:R}, {real.ChildRoot.localPosition.z:R})");
             }
             finally { b.Dispose(); }
         }
@@ -808,7 +812,7 @@ public static partial class RouteTest
     {
         if (!Directory.Exists(RecordDir)) { Warn("no HS2 records in " + RecordDir); return; }
         var names = new[] { "J1a_line3", "J1b_line3_loop", "J1c_pingpong", "J1c2_pingpong_eases", "J1d_curve_default_aid", "J1e_chain3", "J1e2_chain_loop", "J1f_easeOutBounce", "J1g_speed30", "J1i_transformed", "J1j_start_rot", "J2_orient_xy", "J2_orient_y", "J2_orient_xy_curve" };
-        int files = 0, posOk = 0, rotOk = 0;
+        int files = 0, posOk = 0, rotOk = 0, rotFiles = 0;
         foreach (var name in names)
         {
             var f = Path.Combine(RecordDir, name + ".json");
@@ -868,14 +872,16 @@ public static partial class RouteTest
                 bool pOk = worstPos <= travel + 1e-4, rOk = worstRot20 <= 2.0;
                 if (worstRot > 2.0) Warn($"{name}: orient {worstRot:F2}° from HS2 10 frames after a corner (R4's continuous timeline: HS2's lost remainders give it extra filter steps), {worstRot20:F2}° after 20 frames");
                 if (pOk) posOk++;
-                if (rOk) rotOk++;
+                // orient-none records compare no rotation: they count for the position check only
+                if (st.Orient != "none") { rotFiles++; if (rOk) rotOk++; }
                 Info($"{name}: worst position {worstPos:F5} (one frame of travel {travel:F5}), worst orient {worstRot:F3}° after 10 frames of a leg, {worstRot20:F3}° after 20");
             }
             finally { app.Dispose(); }
         }
         if (files == 0) { Warn("no HS2 J1 / J2 records"); return; }
         Check($"the runtime's child root within one frame of travel of HS2 at 60 fps ({posOk} / {files} records)", posOk == files);
-        Check($"orient within 2° of HS2 after the first 20 frames of a leg ({rotOk} / {files} records; 10 frames: see the warnings)", rotOk == files);
+        if (rotFiles == 0) Warn("no HS2 orient xy / y records (J2)");
+        else Check($"orient within 2° of HS2 after the first 20 frames of a leg ({rotOk} / {rotFiles} orient xy / y records; 10 frames: see the warnings)", rotOk == rotFiles);
     }
 
     // ================================================================ R13

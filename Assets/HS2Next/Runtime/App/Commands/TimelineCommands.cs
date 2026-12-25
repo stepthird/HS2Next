@@ -53,9 +53,6 @@ namespace HS2Next.App.Commands
         /// <summary>The help group of these commands.</summary>
         public const string GroupName = "timeline";
 
-        /// <summary>The duration of a Timeline that a command creates without being given one (seconds).</summary>
-        public const float DefaultDuration = 10f;
-
         const string TrackType = "a track id (string) or index (integer)";
         const string NoTimeline = "the scene has no Timeline";
 
@@ -548,7 +545,11 @@ namespace HS2Next.App.Commands
                 {
                     var e = arr[k];
                     if (e.Type == JTokenType.String) ids.Add((string)e);
-                    else if (e.Type == JTokenType.Integer) ids.Add(TrackIdAt(doc, e.Value<int>(), "tracks[" + k + "]"));
+                    else if (e.Type == JTokenType.Integer)
+                    {
+                        if (!(((JValue)e).Value is long v) || v < int.MinValue || v > int.MaxValue) throw CommandKit.BadArgs("tracks[" + k + "]", TrackType);
+                        ids.Add(TrackIdAt(doc, (int)v, "tracks[" + k + "]"));
+                    }
                     else throw CommandKit.BadArgs("tracks[" + k + "]", TrackType);
                 }
             }

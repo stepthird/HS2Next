@@ -17,8 +17,8 @@
 //              loose main texture (thumbnails excluded) → Spike/out/maker/loose_cards.txt (card, sex, in the S1 sample,
 //              slot path, reference, category, texture pairs); the input of T's S1 re-take.
 // Args: -census <refs.tsv> (default <project>/Cache/survey/loose_png/refs.tsv), -limit N (C2 references), -c2Stride k (C2 loads
-// every k-th reference, spread over the census; default 1 = all), -sample N (C4 / C6 /
-// C8 sizes, default 200 / 200 / 60). Run: -executeMethod LooseTextureTest.Run | LooseTextureTest.RunCards (-nographics is fine).
+// every k-th reference, spread over the census; default 1 = all), -sample N (C4 / C6
+// sizes, default 200), -thumbs N (C8 thumbnails, default 60). Run: -executeMethod LooseTextureTest.Run | LooseTextureTest.RunCards (-nographics is fine).
 // Reports: Spike/out/maker/loose_texture_report.txt, loose_cards_report.txt; first line "SUMMARY: N PASS, M FAIL".
 using System;
 using System.Collections;
@@ -144,8 +144,9 @@ public static class LooseTextureTest
             cat = CardResolveTest.BuildDb(head);
             Info(head.ToString().Trim());
             var refs = ReadCensus(census);
-            // the census reads the scan cache without the zipmod loader's set (Phase 4.4): references of rows whose zipmod the
-            // catalog does not load are counted apart
+            // the census follows the zipmod loader's set (loose_png_census.py uses maker_clothes_census.select_zipmods); with
+            // ContentCatalog.SideloaderZipmodSet off the catalog loads other files: references of rows whose zipmod the catalog
+            // does not load are counted apart (a safety net)
             var notLoaded = refs.Where(r => { var k = ContentId.Parse(r.Key); return !k.IsVanilla && !cat.ZipmodsByGuid.ContainsKey(k.SourceGuid); }).ToList();
             refs = refs.Except(notLoaded).ToList();
             Info($"census references of zipmods the catalog does not load (the zipmod set {(ContentCatalog.SideloaderZipmodSet ? "on" : "off")}), left out: {notLoaded.Count}{(notLoaded.Count > 0 ? " (" + string.Join(", ", notLoaded.Take(6).Select(r => r.Id)) + ")" : "")}");
@@ -416,8 +417,11 @@ public static class LooseTextureTest
         }
         var mo = miss != null ? cat.OpenBundleAsync(miss, miss["MainAB"]) : null;
         Check("C7: OpenBundleAsync of a loose-only bundle path: done, no bundle, Loose", looseOk == loose && loose > 0, $"{looseOk} of {loose} rows");
-        Check("C7: OpenBundleAsync of a loose row whose bundle exists: the bundle, not Loose", existOk == exist, $"{existOk} of {exist} rows");
-        Check("C7: a missing bundle without loose PNGs: no bundle, not Loose", miss == null || (mo.IsDone && !mo.Bundle && !mo.Loose), miss == null ? "no such row" : $"{miss.Category} {miss.Key}");
+        // an empty population depends on the installation, not on the code: reported as not exercised, neither PASS nor FAIL
+        if (exist == 0) Info("C7: OpenBundleAsync of a loose row whose bundle exists: not exercised (no such row in this installation)");
+        else Check("C7: OpenBundleAsync of a loose row whose bundle exists: the bundle, not Loose", existOk == exist, $"{existOk} of {exist} rows");
+        if (miss == null) Info("C7: a missing bundle without loose PNGs: not exercised (no such row in this installation)");
+        else Check("C7: a missing bundle without loose PNGs: no bundle, not Loose", mo.IsDone && !mo.Bundle && !mo.Loose, $"{miss.Category} {miss.Key}");
         cat.UnloadAll();
     }
 

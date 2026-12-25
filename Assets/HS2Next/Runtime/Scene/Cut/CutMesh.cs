@@ -61,16 +61,6 @@ namespace HS2Next.Scenes.Cut
         public int BindPoseCount => BindPoses == null ? 0 : BindPoses.Length / 16;
         public bool HasWeights => BoneWeights != null && BoneIndices != null;
 
-        public int TriangleCount
-        {
-            get
-            {
-                int n = 0;
-                foreach (var s in SubMeshes) if (s.Topology == CutTopology.Triangles) n += s.Indices.Length / 3;
-                return n;
-            }
-        }
-
         public CutVec Position(int i) => new CutVec(Positions[3 * i], Positions[3 * i + 1], Positions[3 * i + 2]);
     }
 
@@ -119,7 +109,6 @@ namespace HS2Next.Scenes.Cut
 
         public int Count => Pos.Count / 3;
         public CutVec PosedAt(int i) => new CutVec(Posed[3 * i], Posed[3 * i + 1], Posed[3 * i + 2]);
-        public bool Added(int i) => i >= Source.VertexCount;
 
         // scratch of one interpolated vertex (position and weights), for the posed value at a trial t
         readonly float[] sPos = new float[3];
@@ -278,15 +267,13 @@ namespace HS2Next.Scenes.Cut
     public sealed class CutPoser
     {
         readonly CutXf node;
-        readonly CutXf[] bones;   // bone's root-space matrix × its bind pose; null entries for bones not found
+        readonly CutXf[] bones;   // bone's root-space matrix × its bind pose; a bone not found takes the node matrix (CutProcedure.PoserOf)
 
         /// <summary>An unskinned mesh hung on a node with this root-space matrix.</summary>
         public CutPoser(CutXf nodeMatrix) { node = nodeMatrix; }
 
         /// <summary>A skinned mesh: one matrix per bind pose (the bone's root-space matrix × bind pose).</summary>
         public CutPoser(CutXf[] boneMatrices) { bones = boneMatrices; node = CutXf.Identity; }
-
-        public bool Skinned => bones != null;
 
         public CutVec Pose(List<float> pos, List<ushort> bi, List<float> bw, int i)
         {

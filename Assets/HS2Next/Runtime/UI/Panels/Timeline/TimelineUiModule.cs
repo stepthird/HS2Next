@@ -6,7 +6,7 @@
 // of a recording started from the UI (with «Open folder»).
 // The bottom region stays collapsed until the user opens the panel: the panel is registered at start only when layout.json
 // already lists it (the user opened it before), otherwise by the first timeline.panel; a «Reset layout» that would open the
-// bottom region for the panel alone leaves it collapsed.
+// bottom region for the panels that appear only when asked for (LazyPanel.AskedFor) alone leaves it collapsed.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -30,11 +30,8 @@ namespace HS2Next.UI.Panels
 
         static readonly ConditionalWeakTable<UiContext, TimelineUiService> services = new ConditionalWeakTable<UiContext, TimelineUiService>();
 
-        /// <summary>Makes the service of a UI context (replaced when the scene's Timeline playback offers its own).</summary>
-        public static Func<UiContext, TimelineUiService> Factory = c => new TimelinePlaybackService(c);
-
         /// <summary>The Timeline service of <paramref name="ctx"/>.</summary>
-        public static TimelineUiService ServiceOf(UiContext ctx) => services.GetValue(ctx, c => Factory(c));
+        public static TimelineUiService ServiceOf(UiContext ctx) => services.GetValue(ctx, c => new TimelinePlaybackService(c));
 
         static UiContext readyCtx;
         static bool recorderHooked;
@@ -91,7 +88,7 @@ namespace HS2Next.UI.Panels
 
         static void Toast(UiContext ctx, TimelineResult r)
         {
-            if (!r.Ok) ctx.Toasts?.Show(L10n.Format("msg.opFailed", r.Code, r.Message), ToastKind.Error);
+            if (!r.Ok) ctx.Toasts?.Show(UiContext.FailureText(r.Code, r.Message), ToastKind.Error, Toasts.DefaultSeconds, r.Code ?? "error", null);
         }
 
         // ------------------------------------------------------------ the panel and its region
@@ -132,8 +129,9 @@ namespace HS2Next.UI.Panels
         {
             var sh = ctx.Shell;
             if (sh == null) return false;
+            bool shown = ctx.Registry.Panels.TryGet(PanelId, out _) && PanelShown(ctx);   // before the registration: a region left open with nothing in it shows the panel at once
             EnsurePanel(ctx);
-            if (PanelShown(ctx))
+            if (shown)
             {
                 sh.SetCollapsed(sh.Regions[sh.RegionOf(PanelId)], true, true);
                 return false;
@@ -143,16 +141,16 @@ namespace HS2Next.UI.Panels
 
         static object lastLayout;
 
-        /// <summary>A layout replaced as a whole («Reset layout»): the bottom region does not open for the Timeline panel alone.</summary>
+        /// <summary>A layout replaced as a whole («Reset layout»): the bottom region does not open for the panels that appear only when asked for.</summary>
         static void OnLayout(UiContext ctx)
         {
             var sh = ctx.Shell;
             if (sh?.Layout == null || ReferenceEquals(sh.Layout, lastLayout)) return;
             bool first = lastLayout == null;
             lastLayout = sh.Layout;
-            if (first) return;
-            if (!sh.Regions.TryGetValue(LayoutRegions.Bottom, out var bottom)) return;
-            if (bottom.Panels.Count == 1 && bottom.Panels[0] == PanelId && !bottom.Collapsed) sh.SetCollapsed(bottom, true, true);
+            if (first || !sh.Regions.TryGetValue(LayoutRegions.Bottom, out var bottom) || bottom.Collapsed || !bottom.Panels.Contains(PanelId)) return;
+            foreach (var p in bottom.Panels) if (!LazyPanel.AskedFor.Contains(p)) return;
+            sh.SetCollapsed(bottom, true, true);
         }
 
         // ------------------------------------------------------------ toolbar toggle, status item
@@ -183,6 +181,8 @@ namespace HS2Next.UI.Panels
             var b = new Button { name = "toast-open-folder" };
             Loc.Bind(b, "capture.openFolder");
             b.AddToClassList("hs-tl__toastbtn");
+            var tlSheet = Resources.Load<StyleSheet>(TimelinePanel.StyleResource);   // the button sits in the toast stack, outside the panel's sheet
+            if (tlSheet != null) b.styleSheets.Add(tlSheet);
             b.RegisterCallback<PointerDownEvent>(e =>
             {
                 e.StopPropagation();

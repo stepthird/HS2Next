@@ -65,7 +65,7 @@ namespace HS2Next.Scenes.Runtime.Tests
         static readonly Dictionary<string, (int pass, int fail, int warn)> perTest = new Dictionary<string, (int, int, int)>();
         static string current = "setup";
         static readonly List<string> exceptions = new List<string>();
-        static string[] only;
+        static TestOnly only;
 
         static bool Check(string name, bool ok, string detail = "")
         {
@@ -246,7 +246,7 @@ namespace HS2Next.Scenes.Runtime.Tests
         public static void Run()
         {
             rep = new StringBuilder(); passes = fails = warns = 0; perTest.Clear(); exceptions.Clear();
-            only = OnlyArgs();
+            only = TestOnly.Of(OnlyArgs());
             Directory.CreateDirectory(OutDir);
             Application.logMessageReceived += OnLog;
             var sw = Stopwatch.StartNew();
@@ -273,6 +273,7 @@ namespace HS2Next.Scenes.Runtime.Tests
             finally
             {
                 Application.logMessageReceived -= OnLog;
+                if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
                 var sum = new StringBuilder();
                 sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
                 foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal))

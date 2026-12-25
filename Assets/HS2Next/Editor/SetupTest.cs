@@ -10,16 +10,21 @@
 //   FR5b  Skip setup (the question answered): setup.json skipped, the boot continues, the Studio starts without HS2 content
 //         (0 items), the banner shows; app.paths names the session's folders
 //   SG4   app.settings set writes a key keeping the comment and the unknown member in their order, refuses a wrong type and an
-//         unknown key without writing, reports restart and the source per key
+//         unknown key without writing, reports restart and the source per key; a malformed file answers with failure
 //   FR5c  a new app with -setup (the launch override's "setup": true) reopens the guide on the page it was left; the HS2 folder
 //         typed (validation ok with the zipmod count), the project's warm cache chosen, Build the index writes exactly hs2Root and
 //         cacheDir, the progress page turns into the ready page at studioDb, Finish closes the guide, the Studio is ready with
-//         content and without the banner, setup.json completed
+//         content and without the banner, the closed setup host's run-time fonts and atlas are destroyed while the Studio's
+//         stay, setup.json completed
 //   FR5d  a third app with -setup and the valid settings file: the HS2 page shows and checks the folder without a keystroke and
 //         its Next is enabled; the re-run reaches the ready page and leaves the settings file as it was
 //   SG1   File ▸ Options' settings sections: a Content toggle and an Advanced number written through their controls land in the
 //         settings file with the comment, the unknown members and their order kept; the changed rows say "applies after restart"
-//         and Restart now shows; a key the command line sets is locked; File ▸ Setup guide is in the File menu
+//         and Restart now shows; each write refreshes the rows with one read of the file; a key the command line sets is locked;
+//         the Kinematics toggle "FK and IK exclusive" is written into the file and applied at once (IkOptions.Exclusive), without
+//         the restart mark;
+//         the Folders buttons (HS2 Change…, UserData Change…, cache Change…, mods Add, Copy from an earlier folder) show their
+//         picker inline inside Options, and closing Options opens nothing queued; File ▸ Setup guide is in the File menu
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -155,6 +160,13 @@ public static class SetupTest
             var v = c.J["values"]?["maps.maxMirrors"];
             c.Check((int?)v?["value"] == 6 && (string)v?["source"] == "file" && (bool?)v?["restart"] == true && (string)c.J["values"]?["bridge.port"]?["source"] == "default",
                 "app.settings: value, source and restart per key", AcceptanceCtx.Short(c.J["values"]?["maps.maxMirrors"]?.ToString(Formatting.None)));
+            // a malformed settings file: the parse message comes back as failure (restored byte for byte before FR5c)
+            var good = File.ReadAllBytes(settingsFile);
+            File.WriteAllText(settingsFile, "{ not json", new UTF8Encoding(false));
+            yield return c.Call(new { cmd = "app.settings" });
+            c.Check(c.Last.Ok && !string.IsNullOrEmpty((string)c.J["failure"]) && (string)c.J["values"]?["maps.maxMirrors"]?["source"] == "default",
+                "a malformed settings file: app.settings answers with failure (the parse message), no value from the file", AcceptanceCtx.Short(c.Last.ToString()));
+            File.WriteAllBytes(settingsFile, good);
 
             // ---------------- FR5c: -setup reopens the guide; the guide walked to the end
             c.Id = "FR5c";
@@ -175,6 +187,11 @@ public static class SetupTest
             yield return PlayModeHarness.WaitUntil(() => HS2Next.UI.Setup.SetupHost.Current != null && HS2Next.UI.Setup.SetupHost.Current.IsReady, 120, ok);
             c.Check(ok[0], "-setup reopens the guide although it was skipped");
             if (!ok[0]) yield break;
+            // the setup host's own run-time fonts: destroyed once the guide closes (checked after Finish)
+            var setupFonts = HS2Next.UI.Setup.SetupHost.Current.Fonts;
+            var setupAtlas = setupFonts != null && setupFonts.JpRegular ? setupFonts.JpRegular.atlasTextures?.FirstOrDefault() : null;
+            bool setupFontsOwned = setupFonts != null && setupFonts.Loaded
+                && setupFonts.JpRegular != Resources.Load<UnityEngine.TextCore.Text.FontAsset>(HS2Next.UI.UiFonts.ResourceDir + HS2Next.UI.UiFonts.AssetNames[0]);
             yield return c.Call(new { cmd = "ui.state" });
             c.Check((string)c.J["page"] == "files", "the guide resumes on the page it was left (files)", (string)c.J["page"]);
             yield return c.Call(new { cmd = "ui.action", action = "setup.next" });
@@ -223,6 +240,13 @@ public static class SetupTest
             c.Check(ok[0], "Finish closes the guide; the Studio is ready", AppCore.Current?.Error);
             c.Check(AppCore.Current?.Db != null && AppCore.Current.Db.Items.Count > 0 && AppCore.Current.Paths.Hs2Root != null, "the Studio has HS2 content", AppCore.Current?.Db?.Items.Count + " items");
             yield return c.Frames(5);
+            if (setupFontsOwned)
+            {
+                var studioFonts = HS2Next.UI.UiHost.Current?.Context?.Fonts;
+                c.Check(!setupFonts.JpRegular && !setupAtlas && studioFonts != null && studioFonts.JpRegular, "the closed setup host's run-time fonts and atlas are destroyed; the Studio's stay",
+                    $"setup JpRegular alive {(bool)setupFonts.JpRegular}, its atlas alive {(bool)setupAtlas}, Studio JpRegular alive {studioFonts != null && studioFonts.JpRegular}");
+            }
+            else c.Info("the setup host's fonts are not run-time copies (no bundled source font); the dispose check is skipped");
             yield return c.Call(new { cmd = "ui.state" });
             c.Check((string)c.J["mode"] == null && c.J["layout"] != null, "ui.state now answers for the Studio UI");
             yield return c.Call(new { cmd = "ui.query", name = "setup.banner" });
@@ -247,9 +271,12 @@ public static class SetupTest
                 var acc = op.SettingsControls.TryGetValue("studio.accessoryItems", out var a1) ? a1 as UnityEngine.UIElements.Toggle : null;
                 var mirrors = op.SettingsControls.TryGetValue("maps.maxMirrors", out var a2) ? a2 as UnityEngine.UIElements.IntegerField : null;
                 c.Check(acc != null && mirrors != null && acc.value && mirrors.value == 6, "the rows show the file's values and the defaults (accessory items true, mirrors 6)", acc?.value + " " + mirrors?.value);
+                int reads0 = op.SettingsSections.FileReads;
                 if (acc != null) acc.value = false;
                 if (mirrors != null) mirrors.value = 3;
                 yield return c.Frames(3);
+                int reads = op.SettingsSections.FileReads - reads0;
+                c.Check(reads == 2, "each write refreshes the rows with one read of the settings file", reads + " reads for 2 writes");
                 var after = JObject.Parse(File.ReadAllText(settingsFile));
                 var names2 = after.Properties().Select(pp => pp.Name).ToList();
                 c.Check(names2.Take(names1.Count).SequenceEqual(names1) && names2.Last() == "studio" && (string)after["_comment"] == "kept by the settings writer" && (bool?)after["bridge"]?["tokn"] == true
@@ -263,9 +290,66 @@ public static class SetupTest
                 c.Check(port != null && !port.enabledSelf, "a key the command line sets is locked (bridge.port)");
                 var token = op.SettingsControls.TryGetValue("bridge.token", out var a4) ? a4 : null;
                 c.Check(token != null && token.enabledSelf, "the other rows are editable (bridge.token)");
+                // the Kinematics section shows the settings file's kinematics keys and applies a change at once
+                var excl = op.SettingsControls.TryGetValue("kinematics.exclusive", out var a5) ? a5 as UnityEngine.UIElements.Toggle : null;
+                bool exclBefore = HS2Next.Motion.Ik.IkOptions.Exclusive;
+                c.Check(excl != null && !excl.value && !exclBefore, "the Kinematics section has the toggle kinematics.exclusive (off)", excl == null ? (a5 == null ? "absent" : "not a toggle") : excl.value + " " + exclBefore);
+                if (excl != null && !excl.value)
+                {
+                    excl.value = true;
+                    yield return c.Frames(2);
+                    var kOn = JObject.Parse(File.ReadAllText(settingsFile));
+                    yield return c.Call(new { cmd = "ui.query", name = "setting-restart-kinematics.exclusive" });
+                    int kMarks = (int?)c.J["count"] ?? -1;
+                    string kMark = (string)c.J["elements"]?[0]?["text"] ?? "";
+                    c.Check(HS2Next.Motion.Ik.IkOptions.Exclusive && (bool?)kOn["kinematics"]?["exclusive"] == true && kMarks == 1 && !kMark.Contains("applies after restart"),
+                        "FK and IK exclusive on: written into the settings file and applied at once (IkOptions.Exclusive), no restart mark",
+                        HS2Next.Motion.Ik.IkOptions.Exclusive + " " + kOn["kinematics"]?.ToString(Formatting.None) + " mark '" + kMark + "'");
+                    excl.value = false;
+                    yield return c.Frames(2);
+                    var kOff = JObject.Parse(File.ReadAllText(settingsFile));
+                    c.Check(!HS2Next.Motion.Ik.IkOptions.Exclusive && (bool?)kOff["kinematics"]?["exclusive"] == false, "FK and IK exclusive off again: written and applied",
+                        HS2Next.Motion.Ik.IkOptions.Exclusive + " " + kOff["kinematics"]?.ToString(Formatting.None));
+                }
+                HS2Next.Motion.Ik.IkOptions.Exclusive = exclBefore;
                 yield return c.Call(new { cmd = "ui.state" });
                 c.Check((string)c.J["modal"] == "options", "the options dialog is open", (string)c.J["modal"]);
-                HS2Next.UI.UiHost.Current?.Context?.Dialogs?.CloseCurrent();
+                // the Folders buttons show their picker (the HS2 box) inline inside Options, not as a dialog queued behind it
+                Func<string, UnityEngine.UIElements.VisualElement> find = n => UnityEngine.UIElements.UQueryExtensions.Q(op, n);
+                var sv = find("options-scroll") as UnityEngine.UIElements.ScrollView;
+                var presses = new[]
+                {
+                    ("setting-change-hs2Root", "settings-hs2-cancel"), ("setting-change-userData", "folderpicker.cancel"),
+                    ("setting-change-cacheDir", "folderpicker.cancel"), ("setting-mods-add", "folderpicker.cancel"), ("settings-migrate", "folderpicker.cancel"),
+                };
+                foreach (var (button, cancel) in presses)
+                {
+                    var be = find(button);
+                    if (be != null && sv != null) sv.ScrollTo(be);
+                    yield return c.Frames(3);
+                    yield return c.Call(new JObject { ["cmd"] = "ui.input", ["events"] = new JArray(new JObject { ["type"] = "pointer", ["target"] = button }), ["frames"] = 2 });
+                    bool pressed = c.Last.Ok;
+                    yield return c.Frames(2);
+                    yield return c.Call(new { cmd = "ui.query", name = "settings-inline" });
+                    int shown = (int?)c.J["count"] ?? -1;
+                    yield return c.Call(new { cmd = "ui.state" });
+                    string modal = (string)c.J["modal"];
+                    var ce = find(cancel);
+                    if (ce != null && sv != null) sv.ScrollTo(ce);
+                    yield return c.Frames(3);
+                    yield return c.Call(new JObject { ["cmd"] = "ui.input", ["events"] = new JArray(new JObject { ["type"] = "pointer", ["target"] = cancel }), ["frames"] = 2 });
+                    bool cancelled = c.Last.Ok;
+                    yield return c.Frames(2);
+                    yield return c.Call(new { cmd = "ui.query", name = "settings-inline" });
+                    int left = (int?)c.J["count"] ?? -1;
+                    c.Check(pressed && shown == 1 && modal == "options" && cancelled && left == 0, button + " shows its picker inside Options (Cancel removes it)",
+                        $"pressed {pressed}, inline {shown}, modal {modal}, cancel {cancelled}, inline after {left}");
+                }
+                var dialogs = HS2Next.UI.UiHost.Current?.Context?.Dialogs;
+                dialogs?.CloseCurrent();
+                yield return c.Frames(2);
+                c.Check(dialogs != null && !dialogs.IsModalOpen, "closing Options opens no queued picker", dialogs?.Current?.Spec?.Id);
+                for (int i = 0; i < 10 && dialogs != null && dialogs.IsModalOpen; i++) dialogs.CloseCurrent();
             }
             HS2Next.UI.Panels.OptionsSettingsSections.ArgsOverride = null;
             var fileMenu = HS2Next.UI.UiHost.Current?.Context?.Registry?.Actions;

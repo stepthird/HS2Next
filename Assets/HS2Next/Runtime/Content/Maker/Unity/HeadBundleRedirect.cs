@@ -32,6 +32,9 @@ namespace HS2Next.Content.Maker
             return r.HasValue && r.Value.slot == head.Key.Id ? r.Value.path : null;
         }
 
+        /// <summary>Forgets the parsed elements (ContentCatalog.UnloadAll; the next catalog's zipmods are read again).</summary>
+        public static void Clear() => cache.Clear();
+
         /// <summary>(slot, path) of one element's outer XML, or null when it redirects nothing.</summary>
         public static (int slot, string path)? Read(string outerXml)
         {
@@ -44,8 +47,5 @@ namespace HS2Next.Content.Maker
             var path = e.GetAttribute("Path");
             return string.IsNullOrEmpty(path) ? ((int, string)?)null : (slot, path.Replace('\\', '/'));
         }
-
-        /// <summary>Forgets the parsed elements (a rescan replaces the zipmods).</summary>
-        public static void Clear() => cache.Clear();
     }
 }

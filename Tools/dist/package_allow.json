@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "The leak check's allow-list for the staged distribution package (Tools/package_dist.ps1 passes it with --allow; paths are relative to the staged folder). Generic hits only, never private tokens.",
+  "about": "The leak check's allow-list for the staged distribution package (Tools/package_dist.ps1 passes it with --allow; paths are relative to the staged folder). Generic hits only, never private tokens. The Burst library HS2Next_Data/Plugins/x86_64/lib_burst_generated.dll is shipped and needs no entry (a binary file: Tools/dist/binary_scan.py bounds it); the Burst symbols folder *_BackUpThisFolder_ButDontShipItWithYourGame (its texts hold local paths) never gets an entry: it is not shipped, and Tools/dist/package_manifest.json fails a package that holds it.",
   "allow": [
     {
       "path": "settings.example.json",

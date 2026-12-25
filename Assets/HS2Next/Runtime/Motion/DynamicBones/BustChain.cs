@@ -118,9 +118,10 @@ namespace HS2Next.Motion.DynamicBones
             }
         }
 
-        /// <summary>Re-derives everything from the component's fields (as Awake). The caller re-applies card values.</summary>
+        /// <summary>Re-derives everything from the component's fields (as Awake), with the 60 Hz time accumulator cleared. The caller re-applies card values.</summary>
         public void Build()
         {
+            acc = 0f;
             var c = Source;
             var bones = c && c.Bones != null ? c.Bones : new List<Transform>();
             n = bones.Count + 1;
@@ -350,6 +351,14 @@ namespace HS2Next.Motion.DynamicBones
             Vector3 tip = last ? last.TransformPoint(endOffset) : Vector3.zero;
             x[n - 1] = p[n - 1] = tip;
             held = false;
+        }
+
+        /// <summary>Drops all history: reference pose, particles at the bones, 60 Hz time accumulator cleared (as DynamicBoneChain.ResetAll).</summary>
+        public void ResetAll()
+        {
+            InitTransforms();
+            ResetParticlesPosition();
+            acc = 0f;
         }
 
         /// <summary>Enable / disable with OnEnable (reset particles) / OnDisable (InitTransforms) semantics.</summary>

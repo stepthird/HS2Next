@@ -113,7 +113,7 @@ namespace HS2Next.UI.Viewport
 
         // ---------------- mouse
 
-        public void BeginDrag(int buttons, EventModifiers mods)
+        public void BeginDrag()
         {
             if (!Enabled) return;
             Dragging = true;
@@ -274,7 +274,7 @@ namespace HS2Next.UI.Viewport
             if (hit.NodeId != null) Frame(new[] { hit.NodeId });
         }
 
-        public void Update(float dt)
+        public void Update()
         {
             Flush();
             ShowDriven();

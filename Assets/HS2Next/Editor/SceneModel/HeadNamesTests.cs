@@ -19,7 +19,17 @@ namespace HS2Next.Scenes.Tests
                 "vanilla: head bones, attach points, head renderers and materials are head names");
             t.Check(!new[] { "cf_J_Spine01", "cf_J_Neck", "cf_J_Hips", "o_body_cf", "o_mnpa", "cf_m_skin_body_00", "cf_m_skin_head_00_create", "neck_adjust" }.Any(v.Contains),
                 "vanilla: body bones, body renderers, body materials and the _create names are not");
-            t.Check(ReferenceEquals(HeadNames.Vanilla.Of(0, "x#1"), v) && ReferenceEquals(HeadNames.Current, MakerServices.HeadNames ?? HeadNames.Vanilla), "vanilla: one set for every head; Current = the registered names, else vanilla");
+            t.Check(ReferenceEquals(HeadNames.Vanilla.Of(0, "x#1"), v), "vanilla: one set for every head");
+            var prevNames = MakerServices.HeadNames;
+            try
+            {
+                MakerServices.HeadNames = null;
+                t.Check(ReferenceEquals(HeadNames.Current, HeadNames.Vanilla), "Current without registered names = vanilla");
+                var reg = new HeadNames(new[] { "x" });
+                MakerServices.HeadNames = reg;
+                t.Check(ReferenceEquals(HeadNames.Current, reg), "Current = the registered names");
+            }
+            finally { MakerServices.HeadNames = prevNames; }
             t.Equal("cf_m_skin_head_01", HeadNames.StripCreate("cf_m_skin_head_01_create"), "StripCreate removes the suffix");
             t.Check(new HeadNames(new[] { "a_create", "b" }).Of(1, null).SequenceEqual(new[] { "a", "b" }), "a name set strips _create");
 

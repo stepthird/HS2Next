@@ -80,7 +80,7 @@ python Tools/hs2n_bridge.py '[{"cmd": "scene.new"}, {"cmd": "map.load", "no": 10
 | `bad_args` | an argument is missing, of the wrong type or out of range (`detail.arg`, `detail.expected`) |
 | `not_found` | a named thing (node, file, list row, help entry) does not exist |
 | `wrong_kind` | the target exists but is of another kind (an item key given to a character command) |
-| `not_ready` | the app is not ready for this command yet (`detail.extra.ready`: the stages) |
+| `not_ready` | the app is not ready for this command yet (`detail.ready`: the stages) |
 | `busy` | the bridge cannot take the request now (queue full, a re-entrant call) |
 | `timeout` | the request did not complete within its timeout |
 | `io_denied` | a file path points outside the allowed folders, or would overwrite a file without `overwrite` |

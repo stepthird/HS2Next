@@ -25,6 +25,9 @@ namespace HS2Next.UI.Panels
     {
         /// <summary>The tab shown last (kept across characters while the panel lives).</summary>
         public static string LastTab = "anime";
+        /// <summary>The sub-selection address whose tab Highlight opened last: an inspector rebuilt while the same address
+        /// stays keeps the tab the user switched to and only re-marks the row.</summary>
+        static string tabOpenedFor;
 
         readonly UiContext ctx;
         readonly string primary;
@@ -64,6 +67,8 @@ namespace HS2Next.UI.Panels
                 if (id == "character") AddCharacterInfo(c);
                 if (id == MaterialEditView.TabId) c.Add(new MaterialEditView(ctx, new CharaMaterialTarget(ctx, primary), MaterialEditView.Place.Character));   // Phase 6.4: reads nothing until shown
                 if (id == "kinematics") c.Add(new ConstraintSection(ctx, primary));   // Phase 6.5: reads nothing until opened
+                if (id == "state") c.Add(new DrapeSection(ctx, primary));   // Phase 7.2: reads nothing until opened
+                if (id == "state") c.Add(new ChainsSection(ctx, primary));   // Phase 7.4: reads nothing until opened
                 if (id == "state") c.Add(new BakeSection(ctx, primary));   // Phase 6.8: reads nothing until opened
                 if (id == "state") c.Add(new RagdollSection(ctx, primary));   // Phase 6.7: reads nothing until opened
                 if (id == "state") c.Add(new WetSection(ctx, primary));   // Phase 6.6: reads nothing until opened
@@ -72,7 +77,7 @@ namespace HS2Next.UI.Panels
             CharaCostumeTab.AddTo(ctx, primary, strip, tabButtons, tabBodies, ShowTab);   // Phase 4.4 package W: the Costume tab (outfit card load)
             CharaEditTab.AddTo(ctx, primary, strip, tabButtons, tabBodies, ShowTab);   // Phase 4.0 package C: the Edit tab
             ShowTab(tabBodies.ContainsKey(LastTab) ? LastTab : "anime");
-            Highlight(ctx.SubSelection);
+            Highlight(ctx.SubSelection, ctx.SubSelection != null && string.Equals(ctx.SubSelection, tabOpenedFor, StringComparison.Ordinal));
         }
 
         public void ShowTab(string id)
@@ -84,17 +89,31 @@ namespace HS2Next.UI.Panels
             foreach (var kv in tabButtons) kv.Value.EnableInClassList("hs-inspector__tab--active", kv.Key == id);
         }
 
-        /// <summary>Opens FK / IK and marks the row of a sub-object address of this character (null clears).</summary>
-        public void Highlight(string address)
+        /// <summary>The sub-selection changed: the next Highlight (event or rebuild) opens the tab of the new address.</summary>
+        internal static void SubSelectionMoved() => tabOpenedFor = null;
+
+        /// <summary>
+        /// Opens FK / IK (Look / Advanced pose) and marks the row of a sub-object address of this character (null clears); a
+        /// rebuild for the same sub-selection keeps the user's tab.
+        /// </summary>
+        public void Highlight(string address) => Highlight(address, false);
+
+        void Highlight(string address, bool keepTab)
         {
             foreach (var r in subRows.Values) r.RemoveFromClassList(InspectorUi.RowSelected);
             if (!StudioOps.TryParseSub(address, out var id, out var kind, out var nm) || id != primary) return;
             if (kind == "hair") return;   // Phase 4.3 package W: hair bundle handles keep the Edit tab
             if (kind == StudioOps.AccessorySubKind) return;   // Phase 4.5 package W: accessory set handles keep the Edit tab
-            if (kind == StudioOps.BoneSubKind) { if (CurrentTab != AdvancedPoseTab.TabId) ShowTab(AdvancedPoseTab.TabId); return; }   // Phase 6.3 package U: the tab brings the row into sight
-            string key = kind == "look" ? "look" : kind + "/" + nm;
-            if (kind == "look") { ShowTab("look"); return; }
-            ShowTab("kinematics");
+            if (kind == StudioOps.BoneSubKind)   // Phase 6.3 package U: the tab brings the row into sight
+            {
+                if (!keepTab && CurrentTab != AdvancedPoseTab.TabId) ShowTab(AdvancedPoseTab.TabId);
+                tabOpenedFor = address;
+                return;
+            }
+            if (kind == "look") { if (!keepTab) ShowTab("look"); tabOpenedFor = address; return; }
+            string key = kind + "/" + nm;
+            if (!keepTab) ShowTab("kinematics");
+            tabOpenedFor = address;
             if (subRows.TryGetValue(key, out var row))
             {
                 row.AddToClassList(InspectorUi.RowSelected);
@@ -406,8 +425,15 @@ namespace HS2Next.UI.Panels
             var r = ctx.Runtime?.FindChara(id);
             sb.Append(r?.State.ToString()).Append('|').Append(StudioOps.SexOf(n)).Append('|');
             sb.Append(st.Fk.Enabled).Append(st.Ik.Enabled).Append('|');
-            // the IK-owned bones (the FK rows' mark) are known one solve after IK turns on
-            if (st.Fk.Enabled && st.Ik.Enabled && r != null && r.State == RealizationState.Built) sb.Append(IkDriver.Of(r)?.Owned.Count ?? 0).Append('|');
+            // the IK-owned bones (the FK rows' mark) are known one solve after IK turns on; the count and an order-independent
+            // sum of their ids, so another set of the same size also rebuilds
+            if (st.Fk.Enabled && st.Ik.Enabled && r != null && r.State == RealizationState.Built)
+            {
+                var ow = IkDriver.Of(r)?.Owned;
+                int idSum = 0;
+                if (ow != null) foreach (var t in ow) if (t) unchecked { idSum += t.GetEntityId().GetHashCode(); }
+                sb.Append(ow?.Count ?? 0).Append(',').Append(idSum).Append('|');
+            }
             var g = st.Fk.Groups;
             sb.Append(g.Hair).Append(g.Neck).Append(g.Breast).Append(g.Body).Append(g.RightHand).Append(g.LeftHand).Append(g.Skirt).Append('|');
             sb.Append(n.Appearance?.Card?.FullPath).Append(n.Appearance?.Stored != null);

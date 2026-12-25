@@ -138,7 +138,8 @@ namespace HS2Next.App
             return h.ToString("x16");
         }
 
-        /// <summary>bones.dump B2 against B1 by path: local position within 1e-4, local rotation within 0.01°.</summary>
+        /// <summary>bones.dump B2 against B1 by path: local position within 1e-4, local rotation within 0.01°; a bone of either
+        /// dump without a partner counts as unmatched.</summary>
         static void Ik1CompareBones(AcceptanceCtx c, JObject b1, JObject b2, string what, bool info = false)
         {
             var m1 = new Dictionary<string, JToken>();
@@ -146,10 +147,12 @@ namespace HS2Next.App
             int n = 0, missing = 0;
             double maxP = 0, maxA = 0;
             string worstP = null, worstA = null;
+            var matched = new HashSet<string>();
             foreach (var b in b2?["bones"] as JArray ?? new JArray())
             {
                 string p = (string)b["path"] ?? (string)b["name"];
                 if (!m1.TryGetValue(p, out var a)) { missing++; continue; }
+                matched.Add(p);
                 n++;
                 var pa = a["lp"] as JArray; var pb = b["lp"] as JArray;
                 var qa = a["lq"] as JArray; var qb = b["lq"] as JArray;
@@ -164,6 +167,8 @@ namespace HS2Next.App
                 if (dp > maxP) { maxP = dp; worstP = p; }
                 if (ang > maxA) { maxA = ang; worstA = p; }
             }
+            // B1 bones that no B2 entry matched (lost in B2) are unmatched as well
+            missing += m1.Keys.Count(k => !matched.Contains(k));
             string detail = $"{n} bones, {missing} unmatched, max {maxP:G3} ({worstP}) / {maxA:G3}° ({worstA})";
             if (info) c.Info("IK1: " + what + ": " + detail);
             else c.Check(n > 100 && missing == 0 && maxP <= 1e-4 && maxA <= 0.01, what, detail);

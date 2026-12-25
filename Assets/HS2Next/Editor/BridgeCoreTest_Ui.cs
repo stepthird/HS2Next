@@ -99,7 +99,11 @@ public static partial class BridgeCoreTest
                 && d1["masks"]?["body"] != null && d1["masks"]?["bra"] != null && d1["masks"]?["panst"] != null,
             "clothesDump shape: states, supported, flags, kinds [8], masks {body, bra, innerTB, innerB, panst}", Ctx.Short(d1.ToString()));
         if (k0 != null && (bool)k0["present"] && want[0] == 1)
-            c.Check(k0["topHalf"]?.Type != JTokenType.Boolean || (bool)k0["topHalf"] == true, "top half: the top's half object active (numbers only)", Ctx.Short(k0.ToString()));
+        {
+            if (k0["topHalf"]?.Type == JTokenType.Boolean) c.Check((bool)k0["topHalf"], "top half: the top's half object active (numbers only)", Ctx.Short(k0.ToString()));
+            else c.Warn("top half: clothesDump reports no topHalf boolean for the top: not checked");
+        }
+        else c.Warn("top half: BR-Chan's top is absent or the computed state is not half: not checked");
         var all = c.Ok(new { cmd = "chara.clothes", key = chara, all = 2 }, "chara.clothes all 2 (off)");
         var d2 = c.Ok(new { cmd = "chara.clothesDump", key = chara }, "chara.clothesDump after all off");
         bool offOk = true;
@@ -113,6 +117,7 @@ public static partial class BridgeCoreTest
         var bodyA = d2["masks"]?["body"]?["_alpha_a"];
         if (bodyA != null && bodyA.Type != JTokenType.Null && rules.IsStateKind(0))
             c.Check(Math.Abs((double)bodyA) < 1e-6 && Math.Abs((double)d2["masks"]["body"]["_alpha_b"]) < 1e-6, "top off: body _alpha_a = _alpha_b = 0", Ctx.Short(d2["masks"].ToString()));
+        else c.Warn("top off: the dump has no body _alpha_a or kind 0 is not a state kind: body alpha not checked");
         c.Ok(new { cmd = "undo" }, "undo all off");
         c.Ok(new { cmd = "undo" }, "undo top half");
         c.Check(W1DocSha(c) == sha0, "undo restores scene.doc");
@@ -144,7 +149,7 @@ public static partial class BridgeCoreTest
         c.Fails(new { cmd = "chara.accessories", key = chara, show = new Dictionary<string, object> { [first] = 1 } }, "bad_args", "show with a non-bool → bad_args");
         var real = c.App.Runtime.FindChara(chara);
         var slot = real?.Context?.Accessories?.FirstOrDefault(s => s != null && s.Object && !s.IsEmpty && real.AccessoryIdOf(s) == first);
-        if (slot != null) c.Check(slot.Object.activeSelf, "the shown accessory's object is active");
+        c.Check(slot != null && slot.Object.activeSelf, "the shown accessory's object is active", slot == null ? "no built slot for " + first : "");
         c.Ok(new { cmd = "undo" }, "undo show");
         c.Ok(new { cmd = "undo" }, "undo all false");
     }
@@ -161,7 +166,8 @@ public static partial class BridgeCoreTest
         c.Check(st.State.Wet == 0.5f && st.State.Gloss == 0.25f && st.State.Liquid[1] == 2 && st.Face.Tears == 0.5f && st.State.Son.Length == 1.5f, "the model holds the values (no clamping)");
         var real = c.App.Runtime.FindChara(chara);
         var body = real?.Assembler?.LiveBodyDraw();
-        if (body && body.HasProperty("_ExGloss")) c.Check(Math.Abs(body.GetFloat("_ExGloss") - 0.5f) < 1e-6, "body _ExGloss = wet", "" + body.GetFloat("_ExGloss"));
+        c.Check(body && body.HasProperty("_ExGloss") && Math.Abs(body.GetFloat("_ExGloss") - 0.5f) < 1e-6, "body _ExGloss = wet",
+            !body ? "no live body material" : !body.HasProperty("_ExGloss") ? "no _ExGloss on " + body.shader.name : "" + body.GetFloat("_ExGloss"));
         var again = c.Ok(new { cmd = "chara.state", key = chara, set = new Dictionary<string, object> { ["wet"] = 0.5 } }, "chara.state wet again");
         c.Check((again["noop"] as JArray)?.Select(x => (string)x).SequenceEqual(new[] { "wet" }) == true && W1UndoCount(c) == n0 + 1, "same value: noop, no entry", Ctx.Short(again.ToString()));
         c.Fails(new { cmd = "chara.state", key = chara, set = new { hat = 1 } }, "bad_args", "chara.state unknown member → bad_args");

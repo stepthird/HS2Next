@@ -40,7 +40,8 @@ Run:
      HS2NEXT_NO_PLUGINS removed from its environment (and HS2NEXT_PRIVATE_OFF=1). Ready = ping.appReady and
      <out>\\userdata\\Bridge\\endpoint.json naming the started PID.
   4. PA1, PA2, PK1, PK2, PK3, PA3-PA8, KD9, WY3, RY8, then app.quit (PA9). Past --timeout-min the script kills only the PID it started.
-  5. Removes exactly the files it staged (and the folders it created, when empty).
+  5. Removes exactly the files it staged (and the folders it created, when empty). Files that were there before keep the
+     staged content.
 
 Checks (one report line each):
   SETUP  ready time, versions, the staged files
@@ -79,7 +80,8 @@ Checks (one report line each):
          Tools\\targets.json; without it the step is a WARN
   PA9    app.quit: the plugin's "unloaded" log line in player.log (one more after KD9's disable), exit code 0
   LOG    exceptions in player.log (WARN only)
-  CLEAN  the staged files removed
+  CLEAN  the staged files removed; files that were in <exe dir>\\Plugins\\<guid>\\ before are overwritten by the staging
+         and not restored (WARN naming them)
 
 Outputs:
   <out>\\plugin_player_check_report.txt  first and last line "SUMMARY: N PASS, M FAIL", second line "WARN: K (ids)", then one
@@ -107,6 +109,11 @@ import time
 import traceback
 import zipfile
 from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)  # python -I does not add the script's folder
+from player_checks import port_listeners  # noqa: E402  (the listener table and netstat: netstat's state column can be wrong)
 
 GUID = "stp3.sample.sequencer"
 VERSION = "0.1.0"
@@ -326,24 +333,11 @@ def free_gb():
     return None
 
 
-def port_listeners(port):
-    p = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, timeout=60, creationflags=CREATE_NO_WINDOW)
-    pids = set()
-    for line in p.stdout.decode("oem", "replace").splitlines():
-        t = line.split()
-        if len(t) >= 5 and t[0] == "TCP" and t[3] == "LISTENING" and t[1].rpartition(":")[2] == str(port):
-            try:
-                pids.add(int(t[-1]))
-            except ValueError:
-                pass
-    return pids
-
-
 def game_processes():
     """(process name prefixes of the game gate, warning or None) from Tools\\session_gate.json (a local file naming the
     machine owner's processes; never shipped). Missing or unreadable: no game gate, with a warning."""
     try:
-        with open(GATE_FILE, encoding="utf-8") as f:
+        with open(GATE_FILE, encoding="utf-8-sig") as f:
             names = [str(x).lower() for x in json.load(f).get("processes") or [] if str(x).strip()]
         return names, (None if names else "session_gate.json names no process: no game gate")
     except (OSError, ValueError, TypeError, AttributeError) as e:
@@ -439,6 +433,7 @@ class Ctx:
         self.staged = []
         self.created_dirs = []
         self.dirs_before = set()
+        self.overwritten = []
         self.only = set(x.strip().upper() for x in a.only.split(",")) if a.only else None
         self.deadline = None
         self.guids = [GUID] + ([] if a.no_kit else [g for g, _, _ in KIT + [TOOL_PROBE, STAGE_PROBE]])
@@ -587,16 +582,20 @@ def build_and_stage(C):
         os.remove(report)
     code, out = ps_file(tool, ["-Stage", C.plugins_dir, "-Only", ",".join(C.guids), "-Report", report])
     C.info["stage"] = out.strip()[-2000:]
-    if code != 0:
-        raise SetupError("plugins.ps1 -Stage failed (exit %s): %s" % (code, out.strip()[-400:]))
+    # The report is read before the exit code is checked, so a stage that stopped part way still has its copies removed.
     staged = []
     if os.path.isfile(report):
         with open(report, encoding="utf-8-sig") as f:
             staged = [l.strip() for l in f if l.strip()]
-    # Only files this run created are removed afterwards; files that were there before are left as they are.
+    # Only files this run created are removed afterwards; files that were there before are overwritten by the staging
+    # (their earlier content is not kept) and not removed.
     C.staged = [x for x in staged if os.path.abspath(x) not in before]
+    C.overwritten = sorted(os.path.abspath(x) for x in staged if os.path.abspath(x) in before)
     C.info["staged"] = staged
     C.info["preexisting"] = sorted(before)
+    C.info["overwritten"] = C.overwritten
+    if code != 0:
+        raise SetupError("plugins.ps1 -Stage failed (exit %s): %s" % (code, out.strip()[-400:]))
     for target in C.targets:
         if not os.path.isfile(os.path.join(target, "manifest.json")):
             raise SetupError("nothing staged at %s" % target)
@@ -637,8 +636,12 @@ def unstage(C):
                 os.rmdir(d)
         except OSError:
             pass
-    C.R.add("CLEAN", "PASS" if not failed else "WARN", "removed %d staged file(s)%s" % (len(removed), ("; left: " + "; ".join(failed)) if failed else ""),
-            removed=removed, failed=failed)
+    overwritten = getattr(C, "overwritten", [])
+    C.R.add("CLEAN", "PASS" if not failed and not overwritten else "WARN",
+            "removed %d staged file(s)%s%s" % (len(removed), ("; left: " + "; ".join(failed)) if failed else "",
+                                               ("; overwritten by the staging and not restored: %d file(s) (%s)"
+                                                % (len(overwritten), "; ".join(overwritten[:10]))) if overwritten else ""),
+            removed=removed, failed=failed, overwritten=overwritten)
 
 
 def start_player(C):
@@ -786,13 +789,6 @@ def status(C):
     return C.call({"cmd": "seq.status"})
 
 
-def plugin_entry(pl):
-    for p in pl.get("plugins") or []:
-        if str(p.get("guid", "")).lower() == GUID:
-            return p
-    return None
-
-
 def node_doc(reply):
     node = reply.get("node")
     return json.loads(node) if isinstance(node, str) else node
@@ -832,7 +828,7 @@ def pa1(C):
     allowed = set(C.info.get("testSet") or want)
     others = [p for p in plugins if str(p.get("guid", "")).lower() not in allowed]
     pl = C.call({"cmd": "plugin.list"})
-    e = plugin_entry(pl) or {}
+    e = entry_of(pl, GUID) or {}
     want_dir = os.path.normcase(os.path.abspath(os.path.join(C.plugins_dir, GUID))) if C.plugins_dir else None
     got_dir = os.path.normcase(os.path.abspath(e.get("dir"))) if e.get("dir") else None
     ok = (not bad and not others and (want_dir is None or got_dir == want_dir) and pl.get("source") in (None, "settings"))
@@ -857,7 +853,7 @@ def pa2(C):
 
 def pa3(C):
     pl = C.call({"cmd": "plugin.list"})
-    e = plugin_entry(pl) or {}
+    e = entry_of(pl, GUID) or {}
     events = e.get("events")
     load_fixture(C)
     s1 = status(C)
@@ -961,13 +957,13 @@ def pa6(C):
 def diag_of(pl):
     d = pl.get("diagnostics")
     if d is None:
-        e = plugin_entry(pl) or {}
+        e = entry_of(pl, GUID) or {}
         d = e.get("diagnostics")
     return d or {}
 
 
 def owned_counts(pl):
-    e = plugin_entry(pl) or {}
+    e = entry_of(pl, GUID) or {}
     return {"commands": len(e.get("commands") or []), "extNamespaces": len(e.get("extNamespaces") or []), "events": e.get("events"),
             "hooks": len(e.get("hooks") or []), "supplies": e.get("supplies"), "state": e.get("state")}
 
@@ -1091,14 +1087,14 @@ def pa7(C):
             if num(last, k) is None or num(last, k) > num(base, k) + 2:
                 fails.append("%s %s -> %s" % (k, num(base, k), num(last, k)))
         # gameObjects: a leak grows - no measured cycle above the reference (cycle 0's count; cycle 1's when cycle 0 itself
-        # dipped through an UnloadUnusedAssets), the last cycle not above it. A cycle below it is the catalog's rate-limited
-        # UnloadUnusedAssets freeing the unreferenced prefab asset between that cycle's scene.new and its sample (the next
+        # dipped through an UnloadUnusedAssets started by its sample), the last cycle not above it. A cycle below it is the
+        # catalog's rate-limited UnloadUnusedAssets freeing the unreferenced prefab asset between that cycle's scene.new and its sample (the next
         # load brings it back): info when a call started in that cycle or the one before, else a FAIL.
         go = [num(r, "gameObjects") for r in measured]
         uua = [r.get("uuaStarted") for r in rows]
         k0 = a.warmup
         ref = go[0]
-        if len(go) > 1 and go[1] > go[0] and isinstance(uua[k0 + 1], int) and isinstance(uua[k0], int) and uua[k0 + 1] > uua[k0]:
+        if len(go) > 1 and go[1] > go[0] and k0 >= 1 and isinstance(uua[k0], int) and isinstance(uua[k0 - 1], int) and uua[k0] > uua[k0 - 1]:
             ref = go[1]
         above = [r["cycle"] for r, g in zip(measured, go) if g > ref]
         if above or go[-1] > ref:
@@ -1149,7 +1145,7 @@ def pa8(C):
     C.info["measure"] = r
     done = r.get("state") == "done"
     pm = {k: r.get(k) or {} for k in ("pm1", "pm1b", "pm2", "pm3", "pm4", "pm5")}
-    ok = (done and all(pm[k].get("n", 1) for k in ("pm1", "pm2", "pm3", "pm4")) and pm["pm4"].get("lost") == 0
+    ok = (done and all(pm[k].get("n", 0) for k in ("pm1", "pm2", "pm3", "pm4")) and pm["pm4"].get("lost") == 0
           and pm["pm5"].get("withMs") is not None and r.get("uiOn") is False)
     view = done and ((pm["pm1"].get("medianUs") or 0) > 100 or (pm["pm3"].get("medianMs") or 0) > 1.0)
     C.R.add("PA8", "PASS" if ok else "FAIL",

@@ -6,10 +6,12 @@
 //   app.setup     op state (default) | set {hs2Root, modsFolders, cacheDir} (checked as the guide does; nothing written) | migrate
 //                 {source} | finish (writes the settings; while the guide runs, it ends the guide's choices and the index starts) |
 //                 skip; the reply holds the guide's page, the HS2 folder's verdict with its zipmod count, the suggestions, the
-//                 mods folders, the cache and its free space, the copy offer (a deferred reply: the suggestions take up to 3 s)
+//                 mods folders, the cache and its free space, the copy offer (a deferred reply: the suggestions take up to 3 s;
+//                 migrate copies on a worker and replies when the copy ends, timeout 600 s)
 //   app.settings  op get (default) | set {values: {key: value}}: the keys of the settings file with value, source (file, arg,
 //                 default) and restart; unknown keys of the file with the nearest known key; set checks every value with the
-//                 settings stage's rules first and writes the file keeping its other members (nothing is applied before a restart)
+//                 settings stage's rules first and writes the file keeping its other members (a key with restart false - the
+//                 kinematics keys - is applied at once; the others apply after a restart)
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -43,10 +45,10 @@ namespace HS2Next.App.Commands
                 .Return("tokenAcl", ArgTypes.String, "none | inherited | ownerOnly: the token file's access list")
                 .WithGate(ReadyGate.None).WithFlags(CommandFlags.ReadOnly), Paths);
             CommandKit.Register(r, app, CommandKit.Spec("app.setup", "The first-run guide: its state, the HS2 folder's check and suggestions, and its steps (set, migrate, finish, skip) for automation.", "app")
-                .Arg("op", ArgTypes.Enum("state", "set", "migrate", "finish", "skip"), "state (default): read; set: check and keep hs2Root / modsFolders / cacheDir (nothing written); migrate: copy an earlier UserData folder; finish: write the settings (while the guide runs, the index starts); skip: skip the guide", false, "state")
+                .Arg("op", ArgTypes.Enum("state", "set", "migrate", "finish", "skip"), "state (default): read; set: check and keep hs2Root / modsFolders / cacheDir (nothing written); migrate: copy an earlier UserData folder (on a worker; the reply comes when the copy ends); finish: write the settings (while the guide runs, the index starts); skip: skip the guide", false, "state")
                 .Arg("hs2Root", ArgTypes.Path, "set: the HS2 folder (an abdata folder or the exe stands for its folder)")
                 .Arg("modsFolders", ArgTypes.ArrayOf(ArgTypes.Path), "set: the extra mods folders (each must be readable)")
-                .Arg("cacheDir", ArgTypes.Path, "set: the cache folder (\"\" = the default)")
+                .Arg("cacheDir", ArgTypes.Path, "set: the cache folder (\"\" = the default; a relative path is relative to the data root)")
                 .Arg("source", ArgTypes.Path, "migrate: the earlier UserData folder (default: the one offered)")
                 .Arg("suggestions", ArgTypes.Bool, "state: gather the suggestions (up to 3 s)", false, true)
                 .Return("needed", ArgTypes.Bool, "the setup stage needed the guide in this start")
@@ -57,7 +59,7 @@ namespace HS2Next.App.Commands
                 .Return("cache", ArgTypes.Object, "{path, default, freeGB}")
                 .Return("migration", ArgTypes.Object, "{offered, source, files, bytes} or the copy's result {copied, same, conflicts, refused, bytes}", false)
                 .Return("written", ArgTypes.ArrayOf(ArgTypes.String), "finish: the keys written", false)
-                .WithGate(ReadyGate.None).WithFlags(CommandFlags.Mutates | CommandFlags.WritesFiles | CommandFlags.Defers).WithTimeout(60), Setup);
+                .WithGate(ReadyGate.None).WithFlags(CommandFlags.Mutates | CommandFlags.WritesFiles | CommandFlags.Defers).WithTimeout(600), Setup);
             CommandKit.Register(r, app, CommandKit.Spec("app.settings", "The settings file's keys: value, source (file, arg, default) and whether a restart applies them; unknown keys with the nearest known key; set writes keys keeping the file's other members.", "app")
                 .Arg("op", ArgTypes.Enum("get", "set"), "get (default) or set", false, "get")
                 .Arg("values", ArgTypes.Object, "set: {key: value} (null removes a key); every value is checked first")
@@ -142,22 +144,28 @@ namespace HS2Next.App.Commands
             var draft = DraftOf(app);
             var guide = app.SetupScreen?.Guide;
             var extra = new BridgeReply();
+            Func<AppCore, string, Action<int, int>, MigrationResultInfo> migrateRun = null;
+            string migrateSource = null;
             switch (op)
             {
                 case "state": break;
                 case "set":
                 {
+                    // every argument is checked into locals first: a refused request leaves the draft as it was
+                    string newHs2 = null, newCache = null;
+                    List<string> newMods = null;
+                    bool setCache = false;
                     string hs2 = c.Args.Has("hs2Root") ? c.Args.Get<string>("hs2Root") : null;
                     if (hs2 != null)
                     {
                         var v = Hs2InstallCheck.Check(hs2);
                         if (!v.Usable) throw CommandKit.BadArgs("hs2Root", "an HS2 folder", v.Message + (v.DidYouMean != null ? " (did you mean " + v.DidYouMean + "?)" : ""));
-                        draft.Hs2Root = v.Path;
+                        newHs2 = v.Path;
                     }
                     if (c.Args.Has("modsFolders"))
                     {
                         JArray a;
-                        try { a = JArray.Parse(c.Args.RawJson("modsFolders") ?? "[]"); }
+                        try { a = (JArray)CommandKit.ParseRaw(c.Args.RawJson("modsFolders") ?? "[]"); }
                         catch (Exception) { throw CommandKit.BadArgs("modsFolders", ArgTypes.ArrayOf(ArgTypes.Path)); }
                         var l = new List<string>();
                         foreach (var t in a)
@@ -166,13 +174,31 @@ namespace HS2Next.App.Commands
                             if (n == null || !Hs2InstallCheck.Readable(n)) throw CommandKit.BadArgs("modsFolders", ArgTypes.ArrayOf(ArgTypes.Path), "this folder cannot be read: " + t);
                             if (!l.Any(x => SetupGuide.SameFolder(x, n))) l.Add(n);
                         }
-                        draft.Mods = l;
+                        newMods = l;
                     }
                     if (c.Args.Has("cacheDir"))
                     {
                         string cd = c.Args.Get<string>("cacheDir");
-                        draft.CacheDir = string.IsNullOrWhiteSpace(cd) ? app.Paths.Roots?.DefaultCacheDir : Path.GetFullPath(cd.Trim().Trim('"'));
+                        setCache = true;
+                        // a relative path is relative to the data root, as in the settings file
+                        string t = cd?.Trim().Trim('"');
+                        if (string.IsNullOrWhiteSpace(t)) newCache = app.Paths.Roots?.DefaultCacheDir;
+                        else
+                        {
+                            try
+                            {
+                                var roots = app.Paths.Roots;
+                                newCache = roots != null ? roots.CacheDirOf(t) : Path.GetFullPath(t);
+                            }
+                            catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException || e is System.Security.SecurityException)
+                            {
+                                throw CommandKit.BadArgs("cacheDir", ArgTypes.Path, "not a valid folder path: " + e.Message);
+                            }
+                        }
                     }
+                    if (newHs2 != null) draft.Hs2Root = newHs2;
+                    if (newMods != null) draft.Mods = newMods;
+                    if (setCache) draft.CacheDir = newCache;
                     guide?.Prefill(draft.Hs2Root, draft.Mods, draft.CacheDir);
                     break;
                 }
@@ -222,30 +248,71 @@ namespace HS2Next.App.Commands
                 {
                     var run = AppCore.SetupMigrate;
                     if (run == null) throw CommandKit.Unsupported("this build has no copy of an earlier UserData folder");
-                    string source = c.Args.Get<string>("source", null) ?? Offer(app)?.Source;
-                    if (string.IsNullOrEmpty(source)) throw CommandKit.BadArgs("source", ArgTypes.Path, "no earlier UserData folder is offered; name one with source");
-                    var res = run(app, source, null);
-                    if (res.Error != null) throw new BridgeException(new BridgeError(BridgeCodes.Internal, res.Error));
-                    extra["migration"] = new BridgeReply().With("source", source).With("copied", res.Copied).With("same", res.Same).With("conflicts", res.Conflicts).With("refused", res.Refused).With("bytes", res.Bytes);
+                    string given = c.Args.Get<string>("source", null);
+                    if (given != null && given.Length == 0) throw CommandKit.BadArgs("source", ArgTypes.Path, "no earlier UserData folder is offered; name one with source");
+                    // the offered source and the copy itself run on the worker below
+                    migrateRun = run;
+                    migrateSource = given;
                     break;
                 }
                 default: throw CommandKit.BadArgs("op", ArgTypes.Enum("state", "set", "migrate", "finish", "skip"));
             }
-            // the slow parts (the suggestions, the zipmod counts, free space) on a worker; the reply when they are done
+            // the slow parts (the copy of migrate, the suggestions, the zipmod counts, free space, the copy offer) on a worker; the
+            // reply when they are done (the copy comes first, so the cache's free space is the one after it)
             bool wantSuggestions = c.Args.Get("suggestions", true);
             string hs2Path = draft.Hs2Root, cachePath = draft.CacheDir;
             var mods = draft.Mods.ToList();
-            var work = Task.Run(() => Gather(hs2Path, mods, cachePath, wantSuggestions));
+            var work = Task.Run(() =>
+            {
+                BridgeReply mig = null;
+                if (migrateRun != null)
+                {
+                    string src = migrateSource ?? Offer(app)?.Source;
+                    if (string.IsNullOrEmpty(src)) throw CommandKit.BadArgs("source", ArgTypes.Path, "no earlier UserData folder is offered; name one with source");
+                    var res = migrateRun(app, src, null);
+                    if (res.Error != null) throw new BridgeException(new BridgeError(BridgeCodes.Internal, res.Error));
+                    mig = new BridgeReply().With("source", src).With("copied", res.Copied).With("same", res.Same).With("conflicts", res.Conflicts).With("refused", res.Refused).With("bytes", res.Bytes);
+                }
+                var g = Gather(hs2Path, mods, cachePath, wantSuggestions);
+                if (mig != null) g["migration"] = mig;
+                else
+                {
+                    var offer = Offer(app);
+                    if (offer != null) g["migration"] = new BridgeReply().With("offered", true).With("source", offer.Source).With("files", offer.Files).With("bytes", offer.Bytes);
+                }
+                return g;
+            });
             // an edit-mode test host pumps its frames by hand, far faster than the worker: it waits for the result instead
-            if (app.IsTestHost) { work.Wait(TimeSpan.FromSeconds(30)); return Reply(work.Result); }
+            if (app.IsTestHost)
+            {
+                int waitSec = migrateRun != null ? 600 : 30;
+                try
+                {
+                    if (!work.Wait(TimeSpan.FromSeconds(waitSec))) throw new BridgeException(new BridgeError(BridgeCodes.Timeout, "the setup checks took longer than " + waitSec + " s"));
+                }
+                catch (AggregateException a)
+                {
+                    var ex = a.GetBaseException();
+                    if (ex is BridgeException be) throw be;
+                    throw new BridgeException(new BridgeError(BridgeCodes.Internal, ex.Message));
+                }
+                return Reply(work.Result);
+            }
             var d = c.Ctx.Defer();
             var frames = c.Frames;
             void Poll()
             {
                 if (d.IsCompleted || d.IsAbandoned) return;
                 if (!work.IsCompleted) { frames.AtUpdate(1, Poll); return; }
-                if (work.IsFaulted) { d.Fail(new BridgeError(BridgeCodes.Internal, work.Exception?.GetBaseException().Message)); return; }
-                d.Complete(Reply(work.Result));
+                if (work.IsFaulted)
+                {
+                    var ex = work.Exception?.GetBaseException();
+                    if (ex is BridgeException be) d.Fail(be.Error);
+                    else d.Fail(new BridgeError(BridgeCodes.Internal, ex?.Message));
+                    return;
+                }
+                try { d.Complete(Reply(work.Result)); }
+                catch (Exception e) { d.Fail(e); }
             }
             BridgeReply Reply(BridgeReply r)
             {
@@ -256,11 +323,6 @@ namespace HS2Next.App.Commands
                 r["outcome"] = app.SetupScreen != null ? app.SetupScreen.Outcome.ToString().ToLowerInvariant() : app.SetupSkipped ? "skipped" : null;
                 r["settingsFile"] = app.Paths?.SettingsFile;
                 r["cache"] = ((BridgeReply)r["cache"]).With("default", app.Paths?.Roots?.DefaultCacheDir);
-                if (!r.ContainsKey("migration") && !extra.ContainsKey("migration"))
-                {
-                    var offer = Offer(app);
-                    if (offer != null) r["migration"] = new BridgeReply().With("offered", true).With("source", offer.Source).With("files", offer.Files).With("bytes", offer.Bytes);
-                }
                 foreach (var kv in extra) r[kv.Key] = kv.Value;
                 return r;
             }
@@ -304,7 +366,7 @@ namespace HS2Next.App.Commands
             if (op == "set")
             {
                 JObject values;
-                try { values = JObject.Parse(c.Args.RawJson("values") ?? "{}"); }
+                try { values = (JObject)CommandKit.ParseRaw(c.Args.RawJson("values") ?? "{}"); }
                 catch (Exception) { throw CommandKit.BadArgs("values", ArgTypes.Object); }
                 if (!values.HasValues) throw CommandKit.BadArgs("values", ArgTypes.Object, "set needs values {key: value}");
                 var checkedValues = new List<KeyValuePair<string, JToken>>();
@@ -322,12 +384,16 @@ namespace HS2Next.App.Commands
                 }
                 try { reply["written"] = SettingsFile.Write(file, checkedValues); }
                 catch (Exception e) { throw new BridgeException(new BridgeError(BridgeCodes.Internal, "the settings file could not be written: " + e.Message)); }
+                // the keys that do not wait for a restart (the kinematics block) take the written value now
+                foreach (var kv in checkedValues)
+                    if (SettingsSchema.TryGet(kv.Key, out var kd) && !kd.Restart) KinematicsSettings.ApplySetting(kv.Key, kv.Value, app.Settings);
                 Debug.Log("[app] app.settings set: " + string.Join(", ", (List<string>)reply["written"]) + " in " + file);
             }
             else if (op != "get") throw CommandKit.BadArgs("op", ArgTypes.Enum("get", "set"));
             JObject o;
             try { o = SettingsFile.Read(file); }
-            catch (FormatException e) { reply["error"] = e.Message; o = new JObject(); }
+            // failure: optional reply member ("error" would clash with the envelope); declared in the help with the next Api minor version
+            catch (FormatException e) { reply["failure"] = e.Message; o = new JObject(); }
             var args = Environment.GetCommandLineArgs();
             var all = new Dictionary<string, object>();
             foreach (var def in SettingsSchema.All)

@@ -71,10 +71,6 @@ namespace HS2Next
         HS2SunShaftsPass pass;
 
         public Shader Shader { get => shader; set => shader = value; }
-        /// <summary>The pass (tests read its last parameters).</summary>
-        public HS2SunShaftsPass Pass => pass;
-        /// <summary>The -noSunShafts switch.</summary>
-        public static bool SwitchedOff => CommandLineOff;
 
         public override void Create()
         {

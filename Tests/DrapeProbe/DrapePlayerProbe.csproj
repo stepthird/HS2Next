@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The test plugin of the row DrapeCheck.player (CC0-1.0). It reads the app's own classes, the cloth kernel and the Studio UI, so it is built by
+       Tools/drape_player_check.py against the Managed folder of the player under test (PlayerManaged), not by Tools/plugins.ps1. Its assembly and guid
+       differ from the other test plugins, so it loads beside them. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>Stp3.Test.DrapePlayerProbe</AssemblyName>
+    <RootNamespace>Stp3.Test.DrapePlayerProbe</RootNamespace>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <NoWarn>$(NoWarn);CS1701;CS1702;NU1701</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="HS2Next.Api"><HintPath>$(PlayerManaged)\HS2Next.Api.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="HS2Next.Api.Unity"><HintPath>$(PlayerManaged)\HS2Next.Api.Unity.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="HS2Next.Bridge"><HintPath>$(PlayerManaged)\HS2Next.Bridge.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="HS2Next.Cloth"><HintPath>$(PlayerManaged)\HS2Next.Cloth.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Assembly-CSharp"><HintPath>$(PlayerManaged)\Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.Burst"><HintPath>$(PlayerManaged)\Unity.Burst.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.Collections"><HintPath>$(PlayerManaged)\Unity.Collections.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.MathematicsModule"><HintPath>$(PlayerManaged)\UnityEngine.MathematicsModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(PlayerManaged)\UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.UIElementsModule"><HintPath>$(PlayerManaged)\UnityEngine.UIElementsModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.TextRenderingModule"><HintPath>$(PlayerManaged)\UnityEngine.TextRenderingModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.RenderPipelines.Universal.Runtime"><HintPath>$(PlayerManaged)\Unity.RenderPipelines.Universal.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(PlayerManaged)\Unity.RenderPipelines.Core.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(PlayerManaged)\UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

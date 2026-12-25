@@ -44,9 +44,6 @@ namespace HS2Next.Scenes.Bake
 
         static byte[] Ascii(string s) => Encoding.ASCII.GetBytes(s);
 
-        /// <summary>The four magic bytes of <paramref name="kind"/>.</summary>
-        public static byte[] Magic(BakeBlobKind kind) => (byte[])magics[(int)kind].Clone();
-
         /// <summary>The kind a blob's magic says, or null when it has none of the three.</summary>
         public static BakeBlobKind? KindOf(byte[] blob)
         {
@@ -102,6 +99,8 @@ namespace HS2Next.Scenes.Bake
             ulong length = 0;
             for (int i = 0; i < 8; i++) length |= (ulong)blob[8 + i] << (8 * i);
             if (length > (ulong)MaxBodyBytes) throw new BakeFormatException("a body of " + length + " bytes is over the limit of " + MaxBodyBytes);
+            // Deflate expands at most about 1032:1, so a longer declared body cannot be in the blob (refused before a reader allocates it).
+            if (length > 1032UL * (ulong)(blob.Length - HeaderSize) + 64) throw new BakeFormatException("a body of " + length + " bytes cannot inflate from " + (blob.Length - HeaderSize) + " bytes");
             return (long)length;
         }
 
@@ -418,8 +417,7 @@ namespace HS2Next.Scenes.Bake
                         ushort bone = BoneIndices[i];
                         b[6 * j] = (byte)bone;
                         b[6 * j + 1] = (byte)(bone >> 8);
-                        var w = BitConverter.GetBytes(BoneWeights[i]);
-                        Buffer.BlockCopy(w, 0, b, 6 * j + 2, 4);
+                        Buffer.BlockCopy(BoneWeights, 4 * i, b, 6 * j + 2, 4);
                     }
                     s.Write(b, 0, 24);
                 }
@@ -902,6 +900,7 @@ namespace HS2Next.Scenes.Bake
         public bool Skinned;
         /// <summary>Index into <c>meshes</c>, -1 none.</summary>
         public int Mesh = -1;
+        /// <summary>Per slot, an index into <c>materials</c>; -1 for an empty slot.</summary>
         public int[] Materials = Array.Empty<int>();
         /// <summary>The skinned renderer's bones, indices into <c>nodes</c>.</summary>
         public int[] Bones = Array.Empty<int>();
@@ -924,6 +923,8 @@ namespace HS2Next.Scenes.Bake
         public bool Member;
         /// <summary>none, fill or section.</summary>
         public string Inside = BakeKinds.InsideNone;
+        /// <summary>(7.3a) The tear look the renderer carried; null (absent) when none, so a bake without one keeps its bytes.</summary>
+        public BakeMainLook Look;
 
         internal override void ReadMembers(DocReader r)
         {
@@ -944,6 +945,9 @@ namespace HS2Next.Scenes.Bake
             Part = r.Str("part", Part);
             Member = r.Bool("member", Member);
             Inside = r.EnumStr("inside", Inside, BakeKinds.Insides);
+            var look = r.ObjN("look");
+            if (look != null) { Look = new BakeMainLook(); Look.ReadFrom(look); }
+            else Look = null;
         }
 
         internal override void WriteMembers(CanonicalJsonWriter w)
@@ -965,7 +969,36 @@ namespace HS2Next.Scenes.Bake
             ReqStr(w, "part", Part);
             w.Bool("member", Member);
             ReqStr(w, "inside", Inside);
+            if (Look != null) Look.WriteTo(w, "look");
         }
+    }
+
+    /// <summary>
+    /// (7.3a) `renderers[].look`: the tear look a baked renderer carried: `values`, the 12 floats of its mark (_HS2TearFray,
+    /// _HS2TearRag, _HS2TearMisc), and `holes`, its small holes as [x, y, z, r] (rest space). The realization sets the mark from it; a reader without it keeps the
+    /// member as unknown and shows the item without the look.
+    /// </summary>
+    public sealed class BakeMainLook : DocObject
+    {
+        public float[] Values = new float[12];
+        public List<float[]> Holes = new List<float[]>();
+
+        internal override void ReadMembers(DocReader r)
+        {
+            Values = r.F32Array("values", Values, 12);
+            Holes = r.Array("holes", v => v.AsF32Array(4));
+        }
+
+        internal override void WriteMembers(CanonicalJsonWriter w)
+        {
+            F32s(w, "values", Values, 12);
+            w.Name("holes");
+            w.StartArray();
+            foreach (var h in Holes) w.F32Array(h);
+            w.EndArray();
+        }
+
+        public BakeMainLook Clone() => new BakeMainLook { Values = (float[])Values.Clone(), Holes = Holes.ConvertAll(h => (float[])h.Clone()), Unknown = Unknown?.Clone() };
     }
 
     /// <summary>`insides`: whether hollow parts get inside copies, and a piece's section colour and own-material switch.</summary>
@@ -1100,7 +1133,7 @@ namespace HS2Next.Scenes.Bake
                 if (r == null) return at + " is null";
                 if (r.Node < 0 || r.Node >= nodes) return at + ".node " + r.Node + " of " + nodes;
                 if (r.Mesh < -1 || r.Mesh >= Meshes.Count) return at + ".mesh " + r.Mesh + " of " + Meshes.Count;
-                foreach (int m in r.Materials ?? Array.Empty<int>()) if (m < 0 || m >= Materials.Count) return at + ".materials names " + m + " of " + Materials.Count;
+                foreach (int m in r.Materials ?? Array.Empty<int>()) if (m < -1 || m >= Materials.Count) return at + ".materials names " + m + " of " + Materials.Count;
                 foreach (int b in r.Bones ?? Array.Empty<int>()) if (b < 0 || b >= nodes) return at + ".bones names " + b + " of " + nodes;
                 if (r.Root < -1 || r.Root >= nodes) return at + ".root " + r.Root + " of " + nodes;
                 if (r.Anchor < -1 || r.Anchor >= nodes) return at + ".anchor " + r.Anchor + " of " + nodes;

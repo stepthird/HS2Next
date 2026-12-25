@@ -8,7 +8,10 @@ whose texel bytes are a counting pattern (no image of any content), plus a .resS
 bundles are reader fixtures, not loadable by Unity; tc_mesh adds three Mesh objects of a small synthetic mesh layout (name,
 sub-meshes, index buffer, vertex data, bounds): a whole one, one cut inside its vertex data and one whose last field (the
 bounds) is missing whole, and an AssetBundle object whose container entries reach them through their preload ranges: the
-entries that need the cut mesh are refused, the other mesh is completed with zeros by the patch. tc_longname's node table has
+entries that need the cut mesh are refused, the other mesh is completed with zeros by the patch. tc_meshfail adds to tc_mesh's
+objects a second serialized file whose format (99) the reader does not support: the read fails after the cut mesh was found,
+and the entries that need it are still refused (verdict unreadable); tc_meshfail_nobundle has no AssetBundle object to name
+them, so the bundle is refused whole (malformed). tc_longname's node table has
 four bytes after the serialized file's name (as some mod bundles have): the next record is read past them, and the patched
 copy keeps the table as the file holds it. tc_streamname's node table names other files than the ones its textures stream
 from (tc_streamdir: only the serialized file's): the patch gives the nodes those names; tc_overlap's table also puts the
@@ -24,7 +27,6 @@ Requires the lz4 package (UnityPy's dependency) for the LZ4 / LZ4HC fixtures; LZ
 """
 import argparse
 import hashlib
-import io
 import lzma
 import os
 import struct
@@ -277,9 +279,10 @@ def bundle_object(preload, container):
     return bytes(b)
 
 
-def make_mesh(name, kind=3):
+def make_mesh(name, kind=3, fail=None):
     """tc_mesh: one texture, a whole mesh (path id 2), a cut one (3) and one without its last field (5); container entries
-    reach them by preload ranges."""
+    reach them by preload ranges. fail='after': a second serialized node follows whose format field says 99 (not readable);
+    fail='nobundle': the same without the AssetBundle object."""
     cab = 'CAB-' + hashlib.md5(name.encode()).hexdigest()
     tex = T('mesh_tex', 16, 16, 4, 5)
     tt = dict(tex); tt['image'] = pattern(tex['data'], 0)
@@ -288,8 +291,14 @@ def make_mesh(name, kind=3):
     preload = [(0, 1), (0, 2), (0, 1), (0, 3), (0, 5)]
     container = [('assets/fx/fine.prefab', 0, 2, (0, 10)), ('assets/fx/broken.prefab', 2, 2, (0, 11)),
                  ('assets/fx/cut.asset', 3, 0, (0, 3)), ('assets/fx/mesh_tex.png', 0, 1, (0, 1)), ('assets/fx/tailless.prefab', 4, 1, (0, 12))]
-    objs.append((4, bundle_object(preload, container), 2))
-    return bundle([(cab, 4, serialized_file(objs))], kind)
+    if fail != 'nobundle':
+        objs.append((4, bundle_object(preload, container), 2))
+    nodes = [(cab, 4, serialized_file(objs))]
+    if fail in ('after', 'nobundle'):
+        second = bytearray(serialized_file([(1, texture_object(tt), 0)]))
+        struct.pack_into('>I', second, 8, 99)   # the format field: 99 is not supported (a read error that is not structural)
+        nodes.append((cab + '-2', 4, bytes(second)))
+    return bundle(nodes, kind)
 
 
 SER_SIZE = {}
@@ -341,7 +350,6 @@ def reference(textures):
         cls = t.get('classes', [])
         if not cls:
             continue
-        tt['m_IsReadable'] = t.get('readable', False)
         d = tr.plan(tt, cls)
         acts.append(f"{t['name']}={d[0]}")
         grey |= d[0].endswith('4x4')
@@ -414,6 +422,13 @@ def main():
         f.write(b)
     lines.append('\t'.join(['tc_mesh.unity3d', 'LZ4HC', 'patch', '1', 'tailless=mesh tail +24', 'assets/fx/broken.prefab|assets/fx/cut.asset']))
     print(f'tc_mesh: {len(b)} bytes, LZ4HC, patch tailless=mesh tail +24, refused assets/fx/broken.prefab|assets/fx/cut.asset')
+    for name, fail, verdict, refused in (('tc_meshfail', 'after', 'unreadable', 'assets/fx/broken.prefab|assets/fx/cut.asset'),
+                                         ('tc_meshfail_nobundle', 'nobundle', 'malformed', '')):
+        b = make_mesh(name, fail=fail)
+        with open(os.path.join(a.out, name + '.unity3d'), 'wb') as f:
+            f.write(b)
+        lines.append('\t'.join([name + '.unity3d', 'LZ4HC', verdict, '1', '', refused]))
+        print(f'{name}: {len(b)} bytes, LZ4HC, {verdict}, refused {refused or "(none)"}')
     with open(os.path.join(a.out, 'expect.tsv'), 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(lines) + '\n')
     return 0

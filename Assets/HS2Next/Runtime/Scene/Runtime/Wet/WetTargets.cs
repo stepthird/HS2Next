@@ -10,6 +10,9 @@
 // An address is a renderer's text as the file holds it: <part>/<name>[#n], n the occurrence of that name in the part, depth first in child
 // order, hidden renderers included, so the same part has the same text whatever is shown. A walk never enters another node's holder, nor
 // another part that hangs under its part.
+// The shared read (Phase 7.3a, 10.4): while a shot shares reads (ClothShotHoles), one skinned read of a renderer
+// serves the stain's ray and every garment ray of that frame; a read outside a shot is taken fresh as before. A hit names the drawn triangle
+// and the point's barycentric coordinates on it.
 using System;
 using System.Collections.Generic;
 using HS2Next.Chara;
@@ -65,7 +68,7 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>The kinds that have a skin factor (<c>look.skin</c>).</summary>
         public bool SkinFactor => Kind == WetKinds.Skin || Kind == WetKinds.Face;
         /// <summary>The largest side of this target's composite.</summary>
-        public int CompositeCap => SkinFactor ? 4096 : 2048;
+        public int CompositeCap => SkinFactor ? WetCompose.SkinCap : WetCompose.ClothesCap;
         /// <summary>The slot's material now, or null.</summary>
         public Material Material
         {
@@ -91,6 +94,28 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>The bone the nearest vertex of the hit triangle follows most, and the point in its space.</summary>
         public Transform Bone;
         public Vector3 BoneLocal;
+        /// <summary>(7.3a) The hit triangle: its index in the drawn mesh's triangles (every submesh in order).</summary>
+        public int Triangle;
+        /// <summary>(7.3a) The point's barycentric coordinates on the triangle's three corners, in order.</summary>
+        public Vector3 Bary;
+        /// <summary>(7.3a) The mesh the renderer drew when it was read.</summary>
+        public Mesh Mesh;
+    }
+
+    /// <summary>(7.3a) One skinned read of a renderer: its posed vertices (the renderer's scale in them), its triangles, and the frame that takes them to world space.</summary>
+    public sealed class WetSurfaceRead
+    {
+        public Renderer Renderer;
+        /// <summary>The mesh the renderer drew at the read.</summary>
+        public Mesh Mesh;
+        public Vector3[] Vertices;
+        public int[] Triangles;
+        public Matrix4x4 ToWorld;
+        /// <summary>The read gave vertices and triangles.</summary>
+        public bool Ok;
+        /// <summary>The reads of this renderer taken in its frame while shared (1 as meant).</summary>
+        public int ReadsInFrame;
+        internal int Key, Frame;
     }
 
     public static class WetTargets
@@ -417,25 +442,40 @@ namespace HS2Next.Scenes.Runtime
             int[] tris;
             Matrix4x4 toWorld;
             var s = r as SkinnedMeshRenderer;
-            try
+            Mesh drawn = null;
+            var read = sharing > 0 ? SharedRead(r, baked) : null;   // 7.3a: a shot's frame reads each renderer once
+            if (read != null)
             {
-                if (s)
-                {
-                    s.BakeMesh(baked, true);
-                    v = baked.vertices;
-                    tris = baked.triangles;
-                    toWorld = Matrix4x4.TRS(s.transform.position, s.transform.rotation, Vector3.one);   // the scale is in the baked vertices
-                }
-                else
-                {
-                    var m = MeshOf(r);
-                    if (!m || !m.isReadable) return false;
-                    v = m.vertices;
-                    tris = m.triangles;
-                    toWorld = r.transform.localToWorldMatrix;
-                }
+                if (!read.Ok) return false;
+                v = read.Vertices;
+                tris = read.Triangles;
+                toWorld = read.ToWorld;
+                drawn = read.Mesh;
             }
-            catch (Exception) { return false; }
+            else
+            {
+                try
+                {
+                    if (s)
+                    {
+                        drawn = s.sharedMesh;
+                        s.BakeMesh(baked, true);
+                        v = baked.vertices;
+                        tris = baked.triangles;
+                        toWorld = Matrix4x4.TRS(s.transform.position, s.transform.rotation, Vector3.one);   // the scale is in the baked vertices
+                    }
+                    else
+                    {
+                        var m = MeshOf(r);
+                        if (!m || !m.isReadable) return false;
+                        drawn = m;
+                        v = m.vertices;
+                        tris = m.triangles;
+                        toWorld = r.transform.localToWorldMatrix;
+                    }
+                }
+                catch (Exception) { return false; }
+            }
             var local = new Ray(toWorld.inverse.MultiplyPoint3x4(ray.origin), toWorld.inverse.MultiplyVector(ray.direction).normalized);
             float unit = toWorld.MultiplyVector(local.direction).magnitude;
             int found = -1;
@@ -456,6 +496,9 @@ namespace HS2Next.Scenes.Runtime
             hit.Distance = best;
             hit.Renderer = r;
             NearestBone(r, s, v, tris, found, p, ref hit);
+            hit.Triangle = found / 3;
+            hit.Bary = BaryOf(local, v[tris[found]], v[tris[found + 1]], v[tris[found + 2]]);
+            hit.Mesh = drawn;
             return true;
         }
 
@@ -475,6 +518,184 @@ namespace HS2Next.Scenes.Runtime
             if (w < 0 || u + w > 1) return false;
             distance = Vector3.Dot(e2, q) * inv;
             return distance > 0;
+        }
+
+        // ------------------------------------------------------------ the shared read and the segment (7.3a)
+
+        static readonly Dictionary<Renderer, WetSurfaceRead> shared = new Dictionary<Renderer, WetSurfaceRead>();
+        static readonly Dictionary<Renderer, int> readsInFrame = new Dictionary<Renderer, int>();
+        static int sharing, shareKey = int.MinValue, shareFrame;
+        static Mesh shareBake;
+
+        /// <summary>Reads taken while shared (since the process started), and the most reads of one renderer in one frame seen (1 as meant).</summary>
+        public static long SharedReads { get; private set; }
+        public static int MostReadsInFrame { get; private set; }
+
+        /// <summary>
+        /// (7.3a) From here until <see cref="Unshare"/> a renderer is read once for frame <paramref name="key"/> (with Unity's frame count): the stain's ray and every
+        /// garment ray of the frame take the same read. Calls nest.
+        /// </summary>
+        public static void Share(int key)
+        {
+            int frame = Time.frameCount;
+            if (key != shareKey || frame != shareFrame)
+            {
+                shared.Clear();
+                readsInFrame.Clear();
+                shareKey = key;
+                shareFrame = frame;
+            }
+            sharing++;
+        }
+
+        public static void Unshare() { if (sharing > 0) sharing--; }
+
+        /// <summary>The shared reads go, and the mesh they were baked into (a scene cleared, the shots' part disposed).</summary>
+        public static void ClearShared()
+        {
+            shared.Clear();
+            readsInFrame.Clear();
+            shareKey = int.MinValue;
+            if (shareBake) Object.DestroyImmediate(shareBake);
+            shareBake = null;
+        }
+
+        /// <summary>The count of the most reads of one renderer in one frame starts again (tests).</summary>
+        public static void ResetReadCounts() => MostReadsInFrame = 0;
+
+        /// <summary>The shared read of a renderer in this frame, taken now when there is none (taken fresh, not kept, while nothing shares).</summary>
+        public static WetSurfaceRead ReadOf(Renderer r) => sharing > 0 ? SharedRead(r, null) : TakeRead(r, null);
+
+        static WetSurfaceRead SharedRead(Renderer r, Mesh baked)
+        {
+            if (shared.TryGetValue(r, out var read) && read.Key == shareKey && read.Frame == shareFrame) return read;
+            read = TakeRead(r, baked);
+            read.Key = shareKey;
+            read.Frame = shareFrame;
+            readsInFrame.TryGetValue(r, out int n);
+            readsInFrame[r] = read.ReadsInFrame = n + 1;
+            if (read.ReadsInFrame > MostReadsInFrame) MostReadsInFrame = read.ReadsInFrame;
+            SharedReads++;
+            shared[r] = read;
+            return read;
+        }
+
+        // the read of Against: a skinned renderer baked with its scale, else a readable mesh in the renderer's frame
+        static WetSurfaceRead TakeRead(Renderer r, Mesh baked)
+        {
+            var read = new WetSurfaceRead { Renderer = r };
+            var s = r as SkinnedMeshRenderer;
+            try
+            {
+                if (s)
+                {
+                    if (!baked)
+                    {
+                        if (!shareBake) shareBake = new Mesh { name = "wet ray (shared)", hideFlags = HideFlags.HideAndDontSave };
+                        baked = shareBake;
+                    }
+                    read.Mesh = s.sharedMesh;
+                    s.BakeMesh(baked, true);
+                    read.Vertices = baked.vertices;
+                    read.Triangles = baked.triangles;
+                    read.ToWorld = Matrix4x4.TRS(s.transform.position, s.transform.rotation, Vector3.one);   // the scale is in the baked vertices
+                    read.Ok = read.Vertices.Length > 0 && read.Triangles.Length > 0;
+                }
+                else if (r)
+                {
+                    var m = MeshOf(r);
+                    if (m && m.isReadable)
+                    {
+                        read.Mesh = m;
+                        read.Vertices = m.vertices;
+                        read.Triangles = m.triangles;
+                        read.ToWorld = r.transform.localToWorldMatrix;
+                        read.Ok = true;
+                    }
+                }
+            }
+            catch (Exception) { read.Ok = false; }
+            return read;
+        }
+
+        /// <summary>
+        /// (7.3a) Every crossing of the segment from <paramref name="from"/> along <paramref name="dir"/> (unit) for <paramref name="length"/> with a renderer's posed
+        /// triangles, both faces, nearest first, added to <paramref name="into"/>; crossings closer than <paramref name="merge"/> along the segment count once (an edge
+        /// shared by two triangles, the back half of a double-sided copy). <paramref name="read"/> is the read used (shared while a shot shares); false when it gave nothing.
+        /// </summary>
+        public static bool Crossings(Renderer r, Vector3 from, Vector3 dir, float length, float merge, List<WetSurfaceHit> into, out WetSurfaceRead read)
+        {
+            read = r ? ReadOf(r) : null;
+            if (read == null || !read.Ok) return false;
+            var v = read.Vertices;
+            var tris = read.Triangles;
+            var toWorld = read.ToWorld;
+            var inv = toWorld.inverse;
+            var local = new Ray(inv.MultiplyPoint3x4(from), inv.MultiplyVector(dir).normalized);
+            float unit = toWorld.MultiplyVector(local.direction).magnitude;
+            if (!(unit > 0f)) return true;
+            float reach = length / unit;
+            int start = into.Count;
+            for (int i = 0; i + 2 < tris.Length; i += 3)
+            {
+                Vector3 a = v[tris[i]], b = v[tris[i + 1]], c = v[tris[i + 2]];
+                if (!TriangleBary(local, a, b, c, out float d, out float u, out float w) || d > reach) continue;
+                var p = local.GetPoint(d);
+                into.Add(new WetSurfaceHit
+                {
+                    Point = toWorld.MultiplyPoint3x4(p),
+                    Normal = toWorld.MultiplyVector(Vector3.Cross(b - a, c - a)).normalized,
+                    Distance = d * unit,
+                    Renderer = r,
+                    Triangle = i / 3,
+                    Bary = new Vector3(1f - u - w, u, w),
+                    Mesh = read.Mesh,
+                });
+            }
+            if (into.Count - start > 1)
+            {
+                into.Sort(start, into.Count - start, ByDistance.Instance);
+                int k = start + 1;
+                for (int j = start + 1; j < into.Count; j++)
+                    if (into[j].Distance - into[k - 1].Distance >= merge) into[k++] = into[j];
+                into.RemoveRange(k, into.Count - k);
+            }
+            return true;
+        }
+
+        sealed class ByDistance : IComparer<WetSurfaceHit>
+        {
+            public static readonly ByDistance Instance = new ByDistance();
+            public int Compare(WetSurfaceHit a, WetSurfaceHit b)
+            {
+                int x = a.Distance.CompareTo(b.Distance);
+                return x != 0 ? x : a.Triangle.CompareTo(b.Triangle);
+            }
+        }
+
+        // Möller-Trumbore with the barycentric coordinates of the hit (u on b, w on c), both faces
+        static bool TriangleBary(Ray ray, Vector3 a, Vector3 b, Vector3 c, out float distance, out float u, out float w)
+        {
+            distance = u = w = 0;
+            Vector3 e1 = b - a, e2 = c - a, p = Vector3.Cross(ray.direction, e2);
+            float det = Vector3.Dot(e1, p);
+            if (det > -1e-9f && det < 1e-9f) return false;
+            float inv = 1f / det;
+            var s = ray.origin - a;
+            u = Vector3.Dot(s, p) * inv;
+            if (u < 0 || u > 1) return false;
+            var q = Vector3.Cross(s, e1);
+            w = Vector3.Dot(ray.direction, q) * inv;
+            if (w < 0 || u + w > 1) return false;
+            distance = Vector3.Dot(e2, q) * inv;
+            return distance > 0;
+        }
+
+        // the barycentric coordinates of the ray's crossing of a triangle's plane (the hit of Against, found already)
+        static Vector3 BaryOf(Ray ray, Vector3 a, Vector3 b, Vector3 c)
+        {
+            TriangleBary(ray, a, b, c, out _, out float u, out float w);
+            return new Vector3(1f - u - w, u, w);
         }
 
         // the heaviest bone of the triangle's nearest vertex; a mesh that keeps its weights from us takes the nearest of its bones

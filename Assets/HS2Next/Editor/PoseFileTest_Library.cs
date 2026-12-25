@@ -49,7 +49,7 @@ namespace HS2Next.Import.Pose.Tests
                 t.Equal(2, scan.IgnoredFiles, "other files ignored");
                 t.Equal(7, visits, "visitor called for every .dat/.png");
                 t.Equal(4, withPose, "visitor gets the parsed pose");
-                t.Check(scan.Entries.Select(e => e.RelativePath).SequenceEqual(new[] { "a/plain.png", "a/y.PNG", "b/x.dat", "c/trunc.DAT", "c/z.dat", "d1/d2/d3/deep.dat", "top.dat" }.Where(p => p != "x").OrderBy(p => p, StringComparer.Ordinal)),
+                t.Check(scan.Entries.Select(e => e.RelativePath).SequenceEqual(new[] { "a/plain.png", "a/y.PNG", "b/x.dat", "c/trunc.DAT", "c/z.dat", "d1/d2/d3/deep.dat", "top.dat" }.OrderBy(p => p, StringComparer.Ordinal)),
                     "entries ordered by relative path with '/' separators: " + string.Join(", ", scan.Entries.Select(e => e.RelativePath)));
                 var y = scan.Entries.First(e => e.RelativePath == "a/y.PNG");
                 t.Check(y.Kind == PoseContainerKind.Png && y.Status == PoseScanStatus.Pose && y.Sex == 0 && y.Name == "male pose" && y.Version == 101 && !y.HasTrailer, "PNG pose entry (male listed: no sex filter)");

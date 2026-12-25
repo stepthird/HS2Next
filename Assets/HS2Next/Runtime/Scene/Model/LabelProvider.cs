@@ -1,6 +1,6 @@
 // Default tree labels of nodes without a stored name. The Unity layer
 // injects a provider that knows the list row names of items and lights; the headless default uses what the
-// model has: a character's profile or card name, a node's own name, else "<kind> <first 8 hex of the id>".
+// model has: a character's profile or card name, else "<kind> <first 8 hex of the id>".
 namespace HS2Next.Scenes
 {
     public interface ILabelProvider
@@ -23,7 +23,6 @@ namespace HS2Next.Scenes
                 if (string.IsNullOrEmpty(n)) n = a?.Card?.Name;
                 if (!string.IsNullOrEmpty(n)) return n;
             }
-            else if (!string.IsNullOrEmpty(node.Doc?.Name)) return node.Doc.Name;
             return Fallback(node);
         }
 

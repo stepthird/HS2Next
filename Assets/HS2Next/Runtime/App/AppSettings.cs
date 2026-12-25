@@ -43,14 +43,13 @@ namespace HS2Next.App
         public string OutputDir;
         /// <summary><c>app.quit</c> is allowed.</summary>
         public bool AllowQuit;
-
-        public BridgeSettings Clone() => (BridgeSettings)MemberwiseClone();
     }
 
     /// <summary>
     /// The `kinematics` block (K3, K4, K9): FK / IK options read by the scene runtime through
-    /// <see cref="HS2Next.Motion.Ik.IkOptions"/>. Applied process-wide when the settings load; <c>app.options kinematics</c> changes
-    /// the statics at run time (never saved).
+    /// <see cref="HS2Next.Motion.Ik.IkOptions"/>. Applied process-wide when the settings load; a key written by File ▸ Options ▸
+    /// Kinematics or app.settings set is applied at once (<see cref="ApplySetting"/>); <c>app.options kinematics</c> changes the
+    /// statics at run time (never saved).
     /// </summary>
     public sealed class KinematicsSettings
     {
@@ -120,6 +119,38 @@ namespace HS2Next.App
             MissingTargetsFirstFrame = n.MissingTargetsFirstFrame;
         }
 
+        /// <summary>
+        /// Applies one settings-file key <c>kinematics.&lt;member&gt;</c> just written (null = the member was removed: its default)
+        /// to the IkOptions statics and to the block of <paramref name="settings"/> when given; the other statics keep their values.
+        /// False for a key outside the block. Throws FormatException as <see cref="Apply"/> (the value was checked before the write).
+        /// </summary>
+        public static bool ApplySetting(string key, JToken value, AppSettings settings)
+        {
+            const string prefix = "kinematics.";
+            if (key == null || !key.StartsWith(prefix, StringComparison.Ordinal)) return false;
+            string member = key.Substring(prefix.Length);
+            var o = new JObject { [member] = value != null && value.Type != JTokenType.Null ? value : DefaultOf(member) };
+            var k = FromRuntime();
+            k.Apply(o, "kinematics", strict: true);
+            settings?.Kinematics?.Apply(o, "kinematics", strict: true);
+            k.ApplyToRuntime();
+            return true;
+        }
+
+        /// <summary>The default of a member (that of a new instance); null for an unknown member.</summary>
+        static JToken DefaultOf(string member)
+        {
+            var d = new KinematicsSettings();
+            switch (member)
+            {
+                case "exclusive": return d.Exclusive;
+                case "rotationLimits": return d.RotationLimits;
+                case "limitMinInterior": return d.LimitMinInterior;
+                case "missingTargetsFirstFrame": return d.MissingTargetsFirstFrame;
+            }
+            return null;
+        }
+
         static bool Bool(JToken t, string what)
         {
             if (t.Type == JTokenType.Boolean) return (bool)t;
@@ -145,13 +176,6 @@ namespace HS2Next.App
         public JObject Block;
         /// <summary>Effective: the app starts the UI (computed when the settings finish loading).</summary>
         public bool Run;
-
-        public UiSettings Clone()
-        {
-            var c = (UiSettings)MemberwiseClone();
-            c.Block = (JObject)Block?.DeepClone();
-            return c;
-        }
     }
 
     public sealed class AppSettings
@@ -177,7 +201,7 @@ namespace HS2Next.App
         /// has the focus; false pauses an unfocused windowed app (batch-mode players run regardless).</summary>
         public bool RunInBackground = true;
         public BridgeSettings Bridge = new BridgeSettings();
-        /// <summary>-noApp was given (no automatic start).</summary>
+        /// <summary>-noApp was given (no automatic start; AppBootstrap.AutoStart acts on the flag before it reads the settings).</summary>
         public bool NoApp;
         /// <summary>`mapAudioLink` (content member, default false): the abdata junction for the map clips' relative resource
         /// paths (M9); off by default because the map clips stay silent and a user's app folder
@@ -195,6 +219,34 @@ namespace HS2Next.App
         /// <summary>`studio.accessoryItems` (default true): the character accessories are offered as Studio items (item group
         /// 647158); false = the group is absent.</summary>
         public bool StudioAccessoryItems = true;
+        /// <summary>`cloth.settleFrameMs` (default 25, 5–200): how long the main thread may spend on a settle of cloth in one frame, in milliseconds.</summary>
+        public int ClothSettleFrameMs = HS2Next.Scenes.Cloth.ClothValues.SettleFrameMsDefault;
+        /// <summary>`cloth.toolFrameMs` (default 8, 2–50): how long the main thread may spend a frame on the solve of a garment the drape tools drag or brush, in milliseconds.</summary>
+        public int ClothToolFrameMs = ClothToolFrameMsDefault;
+        /// <summary>`cloth.toolRelaxSteps` (default 120, 0–1,200): the most steps of the rest after a drag, smooth or restore is released.</summary>
+        public int ClothToolRelaxSteps = ClothToolRelaxStepsDefault;
+        /// <summary>`cloth.coverReach` (default 0.15, 0.02–1 units): the distance under which a garment covers the skin for the body masks made from coverage.</summary>
+        public float ClothCoverReach = ClothCoverReachDefault;
+        /// <summary>The defaults and limits of the drape tools' settings.</summary>
+        public const int ClothToolFrameMsDefault = 8, ClothToolFrameMsMin = 2, ClothToolFrameMsMax = 50;
+        public const int ClothToolRelaxStepsDefault = 120, ClothToolRelaxStepsMin = 0, ClothToolRelaxStepsMax = 1200;
+        public const float ClothCoverReachDefault = 0.15f, ClothCoverReachMin = 0.02f, ClothCoverReachMax = 1f;
+        /// <summary>`cloth.takeoffSteps` (default 1,200, 60–4,800): the most steps a take-off's slide off the body may take, all its openings together.</summary>
+        public int ClothTakeoffSteps = ClothTakeoffStepsDefault;
+        /// <summary>`cloth.followQuietMs` (default 500, 100–5,000): how long a grab's target must stand still before the cloth that follows it rests, in milliseconds.</summary>
+        public int ClothFollowQuietMs = ClothFollowQuietMsDefault;
+        /// <summary>The defaults and limits of undressing's and grabbing's settings (Phase 7.3).</summary>
+        public const int ClothTakeoffStepsDefault = 1200, ClothTakeoffStepsMin = 60, ClothTakeoffStepsMax = 4800;
+        public const int ClothFollowQuietMsDefault = 500, ClothFollowQuietMsMin = 100, ClothFollowQuietMsMax = 5000;
+        /// <summary>`cloth.lookRefreshMs` (default 250, 50–2,000): the shortest time between two refreshes of the body's masks under a character's shot holes, in
+        /// milliseconds (Phase 7.3a; the holes of the shots in between are taken together).</summary>
+        public int ClothLookRefreshMs = ClothLookRefreshMsDefault;
+        /// <summary>`cloth.shotRayMs` (default 1.0, 0.2–10): the time a frame may spend finding the garments a shot passes through, in milliseconds; the rest
+        /// waits for the next frame (Phase 7.3a).</summary>
+        public float ClothShotRayMs = ClothShotRayMsDefault;
+        /// <summary>The defaults and limits of the tear look's settings (Phase 7.3a).</summary>
+        public const int ClothLookRefreshMsDefault = 250, ClothLookRefreshMsMin = 50, ClothLookRefreshMsMax = 2000;
+        public const float ClothShotRayMsDefault = 1f, ClothShotRayMsMin = 0.2f, ClothShotRayMsMax = 10f;
         /// <summary>`plugins.enabled` (default true): plugins load from the plugin folder.</summary>
         public bool PluginsEnabled = true;
         /// <summary>`plugins.dir` (default "" = the Plugins folder next to the app; relative to the app folder).</summary>
@@ -229,8 +281,7 @@ namespace HS2Next.App
             s.SettingsSource = given != null ? "arg" : "default";
             s.SettingsFile = File.Exists(file) ? s.SettingsPath : null;
             s.Content = ContentSettings.LoadDefault(args);
-            if (Arg(args, "-cacheDir") != null) s.CacheDirSource = "arg";
-            else if (!string.IsNullOrEmpty(s.Content.cacheDir)) s.CacheDirSource = "file";
+            s.ResetCacheDirSource(args);
             if (s.SettingsFile != null)
             {
                 string text = File.ReadAllText(s.SettingsFile);
@@ -246,7 +297,7 @@ namespace HS2Next.App
         /// <summary>
         /// The settings without the content settings, for a host whose settings could not be read (the bridge still
         /// comes up and reports the failed stage): defaults, then the command line and the launch override where they
-        /// parse. Never throws.
+        /// parse. Never throws: a UserData or bridge output folder that is not a valid path falls back to the default folders.
         /// </summary>
         public static AppSettings Defaults(string[] args = null, string launchJson = null)
         {
@@ -262,7 +313,13 @@ namespace HS2Next.App
             catch (Exception) { }
             try { s.ApplyArgs(args ?? Environment.GetCommandLineArgs()); } catch (Exception) { }
             try { if (!string.IsNullOrEmpty(launchJson)) s.ApplyJson(launchJson, "launch override"); } catch (Exception) { }
-            s.Finish();
+            try { s.Finish(); }
+            catch (Exception)
+            {
+                s.UserData = null;
+                s.Bridge.OutputDir = null;
+                s.Finish();
+            }
             return s;
         }
 
@@ -274,7 +331,7 @@ namespace HS2Next.App
         {
             if (string.IsNullOrEmpty(launchJson) || !Application.isEditor) return;
             JObject o;
-            try { o = JObject.Parse(launchJson); }
+            try { o = HS2Next.App.Setup.SettingsFile.ParseObject(launchJson); }
             catch (Exception) { return; }   // ApplyJson reports a launch override that does not parse
             if (!o.TryGetValue("dataRoot", out var v) || v.Type == JTokenType.Null) return;
             string root = Str(v, "launch override: dataRoot");
@@ -283,22 +340,7 @@ namespace HS2Next.App
             ContentSettings.SetRoots(new HS2Next.App.Setup.AppRoots(HS2Next.App.Setup.DataRootMode.Override, Path.GetFullPath(root), cur.ExeDir, cur.PersistentDataPath));
         }
 
-        /// <summary>A copy (the content settings are shared).</summary>
-        public AppSettings Clone()
-        {
-            var c = (AppSettings)MemberwiseClone();
-            c.Bridge = Bridge.Clone();
-            c.Kinematics = Kinematics.Clone();
-            c.Ui = Ui.Clone();
-            c.PluginsDisabled = new List<string>(PluginsDisabled);
-            return c;
-        }
-
         // ------------------------------------------------------------ members
-
-        /// <summary>The members of the settings file this class reads ("block.member" inside an object; SettingsKeys.App;
-        /// Config/settings.example.json names each with its comment line).</summary>
-        public static IReadOnlyList<string> KnownKeys => SettingsKeys.App;
 
         static readonly HashSet<string> unknownLogged = new HashSet<string>(StringComparer.Ordinal);
 
@@ -311,7 +353,7 @@ namespace HS2Next.App
             try
             {
                 var members = new List<KeyValuePair<string, bool>>();
-                foreach (var p in JObject.Parse(json).Properties())
+                foreach (var p in HS2Next.App.Setup.SettingsFile.ParseObject(json).Properties())
                 {
                     members.Add(new KeyValuePair<string, bool>(p.Name, p.Value is JObject));
                     if (p.Value is JObject b && SettingsKeys.Blocks.Contains(p.Name))
@@ -328,7 +370,7 @@ namespace HS2Next.App
         public void ApplyJson(string json, string what)
         {
             JObject o;
-            try { o = JObject.Parse(json); }
+            try { o = HS2Next.App.Setup.SettingsFile.ParseObject(json); }
             catch (Exception e) { throw new FormatException(what + ": not a JSON object (" + e.Message + ")"); }
             string source = what == "launch override" ? "launch" : "file";
             if (o.TryGetValue("userData", out var ud))
@@ -342,6 +384,16 @@ namespace HS2Next.App
             if (maps != null && maps.TryGetValue("audioLinkEditor", out var ale)) MapAudioLinkEditor = Bool(ale, what + ": maps.audioLinkEditor");
             var studio = Obj(o, "studio", what);
             if (studio != null && studio.TryGetValue("accessoryItems", out var sai)) StudioAccessoryItems = Bool(sai, what + ": studio.accessoryItems");
+            var cloth = Obj(o, "cloth", what);
+            if (cloth != null && cloth.TryGetValue("settleFrameMs", out var csf))
+                ClothSettleFrameMs = Int(csf, what + ": cloth.settleFrameMs", HS2Next.Scenes.Cloth.ClothValues.SettleFrameMsMin, HS2Next.Scenes.Cloth.ClothValues.SettleFrameMsMax);
+            if (cloth != null && cloth.TryGetValue("toolFrameMs", out var ctf)) ClothToolFrameMs = Int(ctf, what + ": cloth.toolFrameMs", ClothToolFrameMsMin, ClothToolFrameMsMax);
+            if (cloth != null && cloth.TryGetValue("toolRelaxSteps", out var ctr)) ClothToolRelaxSteps = Int(ctr, what + ": cloth.toolRelaxSteps", ClothToolRelaxStepsMin, ClothToolRelaxStepsMax);
+            if (cloth != null && cloth.TryGetValue("coverReach", out var ccr)) ClothCoverReach = Float(ccr, what + ": cloth.coverReach", ClothCoverReachMin, ClothCoverReachMax);
+            if (cloth != null && cloth.TryGetValue("takeoffSteps", out var cts)) ClothTakeoffSteps = Int(cts, what + ": cloth.takeoffSteps", ClothTakeoffStepsMin, ClothTakeoffStepsMax);
+            if (cloth != null && cloth.TryGetValue("followQuietMs", out var cfq)) ClothFollowQuietMs = Int(cfq, what + ": cloth.followQuietMs", ClothFollowQuietMsMin, ClothFollowQuietMsMax);
+            if (cloth != null && cloth.TryGetValue("lookRefreshMs", out var clr)) ClothLookRefreshMs = Int(clr, what + ": cloth.lookRefreshMs", ClothLookRefreshMsMin, ClothLookRefreshMsMax);
+            if (cloth != null && cloth.TryGetValue("shotRayMs", out var csr)) ClothShotRayMs = Float(csr, what + ": cloth.shotRayMs", ClothShotRayMsMin, ClothShotRayMsMax);
             var render = Obj(o, "render", what);
             if (render != null) RenderOptions.Apply(render, what + ": render");   // validates all first (Phase 3.3)
             var kin = Obj(o, "kinematics", what);
@@ -429,6 +481,14 @@ namespace HS2Next.App
             return (int)v;
         }
 
+        static float Float(JToken t, string what, float min, float max)
+        {
+            if (t.Type != JTokenType.Integer && t.Type != JTokenType.Float) throw new FormatException(what + " must be a number");
+            double v = (double)t;
+            if (!(v >= min && v <= max)) throw new FormatException(what + " must be in " + min.ToString(System.Globalization.CultureInfo.InvariantCulture) + "–" + max.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return (float)v;
+        }
+
         static string Str(JToken t, string what)
         {
             if (t.Type == JTokenType.Null) return null;
@@ -500,6 +560,14 @@ namespace HS2Next.App
             HS2Next.Scenes.Runtime.MapOptions.AudioLink = MapAudioLink;
             HS2Next.Scenes.Runtime.MapOptions.MaxMirrors = MaxMirrors;
             HS2Next.Scenes.Runtime.MapOptions.AudioLinkEditor = MapAudioLinkEditor;
+            HS2Next.Scenes.Runtime.ClothPart.SettleFrameMs = HS2Next.Scenes.Cloth.ClothValues.SettleFrameMs(ClothSettleFrameMs);
+            HS2Next.Scenes.Runtime.ClothPart.ToolFrameMs = ClothToolFrameMs;
+            HS2Next.Scenes.Runtime.ClothPart.ToolRelaxSteps = ClothToolRelaxSteps;
+            HS2Next.Scenes.Runtime.ClothPart.CoverReach = ClothCoverReach;
+            HS2Next.Scenes.Runtime.ClothPart.TakeOffSteps = ClothTakeoffSteps;
+            HS2Next.Scenes.Runtime.ClothPart.FollowQuietMs = ClothFollowQuietMs;
+            HS2Next.Scenes.Runtime.ClothLook.RefreshMs = ClothLookRefreshMs;
+            HS2Next.Scenes.Runtime.ClothShotHoles.RayMs = ClothShotRayMs;
             Kinematics.ApplyToRuntime();
             // Phase 3.5: tests and headless runs keep working without the UI unless they ask for it
             bool headless = headlessDefault || Application.isBatchMode;
@@ -516,6 +584,14 @@ namespace HS2Next.App
             UserData = Path.GetFullPath(dir);
             UserDataSource = "fallback";
             if (derived) Bridge.OutputDir = Path.Combine(UserData, "Bridge");
+        }
+
+        /// <summary>Where the cache folder comes from after the content settings were (re)read: "arg" (-cacheDir), "file"
+        /// (cacheDir in the settings file) or "default".</summary>
+        public void ResetCacheDirSource(string[] args)
+        {
+            CacheDirSource = Arg(args ?? Environment.GetCommandLineArgs(), "-cacheDir") != null ? "arg"
+                : !string.IsNullOrEmpty(Content?.cacheDir) ? "file" : "default";
         }
 
         /// <summary>The settings stage's fallback: the cache becomes <paramref name="dir"/> (absolute).</summary>

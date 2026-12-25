@@ -118,8 +118,8 @@ namespace HS2Next.UI.Panels
             {
                 ScriptPlayer.Capture(ctx.App, null, true, CommandSource.User);
             }
-            catch (BridgeException e) { ctx.Toasts?.Show(L10n.Format("msg.opFailed", e.Code ?? "error", e.Error?.Message ?? e.Message), ToastKind.Error); }
-            catch (Exception e) { ctx.Toasts?.Show(L10n.Format("msg.opFailed", "error", e.Message), ToastKind.Error); }
+            catch (BridgeException e) { ctx.Toasts?.Show(UiContext.FailureText(e.Code, e.Error?.Message ?? e.Message), ToastKind.Error, Toasts.DefaultSeconds, e.Code ?? "error", null); }
+            catch (Exception e) { ctx.Toasts?.Show(UiContext.FailureText("error", e.Message), ToastKind.Error, Toasts.DefaultSeconds, "error", null); }
             dirty = true;
             ScriptsPanel.Current?.MarkDirty();
         }

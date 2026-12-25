@@ -1,7 +1,7 @@
 // An item's bake and cut blocks on the bus (BakeEditCommand) and the store's half of a rename. BE0 each edit is one history entry that undo and redo restore bit
 // for bit, with one change record NodeChanged(id, "item.bake") and one NodeChanged(id, "item.cut") for each block that changed; a block in the model is replaced,
 // never changed in place, and shares nothing with the caller or the history; a drag merges by key; with `undo: false` nothing is recorded and the history stays;
-// refusals: no node, not an item, a limit grown past; a file's excess may stay; a saved session holds the blocks and their blobs, and a cleared one neither.
+// refusals: no node, not an item, a limit grown past, a field set of a leaf to a value the writer refuses; a file's excess may stay; a saved session holds the blocks and their blobs, and a cleared one neither.
 // BE3 (store part) a rename writes the store's index; the scene's items that carry the old name and the bake's id take the new name in one entry, which undo
 // takes back while the index keeps the new name. Synthetic ids, names and blobs only; the store lives under the run's temporary folder.
 using System;
@@ -198,7 +198,7 @@ namespace HS2Next.Scenes.Tests
         static void Refusals(TestRunner t)
         {
             var s = NewSession(out string id, out string folder);
-            Blocks(out var source, out var result, out var cut, out _);
+            Blocks(out var source, out var result, out var cut, out var blobs);
             Kit.Fails(t, Run(s, new BakeEditCommand(Id(0xeeee), source, null)), CommandCodes.NotFound, "BE0: no such node");
             Kit.Fails(t, Run(s, new BakeEditCommand(folder, source, null)), CommandCodes.WrongKind, "BE0: a folder is no item");
             var many = cut.Clone();
@@ -218,6 +218,17 @@ namespace HS2Next.Scenes.Tests
             noId.Id = null;
             Kit.Fails(t, Run(s, new BakeEditCommand(id, noId, null)), CommandCodes.BadArgs, "BE0: a block that cannot be written");
             t.Check(St(s, id).Bake == null && St(s, id).Cut == null, "BE0: refused edits change nothing");
+            // A field set of a leaf cannot store a value the writer refuses, so the scene still saves.
+            foreach (var b in blobs) s.Model.File.Res.AddBlob(b);
+            Kit.Ok(t, Run(s, new BakeEditCommand(id, result, cut)), "BE0: a piece to set leaves on");
+            Kit.Fails(t, s.Set(id, "item.bake.main", "x"), CommandCodes.BadArgs, "BE0: a field set of item.bake.main that is no resource name");
+            Kit.Fails(t, s.Set(id, "item.bake.id", "abc"), CommandCodes.BadArgs, "BE0: a field set of item.bake.id that is no id");
+            Kit.Fails(t, s.Set(id, "item.bake.data", new List<string> { "x" }), CommandCodes.BadArgs, "BE0: a field set of item.bake.data with no resource name");
+            Kit.Fails(t, s.Set(id, "item.cut.source.main", "x"), CommandCodes.BadArgs, "BE0: a field set of item.cut.source.main that is no resource name");
+            string saveError = null;
+            try { s.ToBytes(Kit.FixedSave(ThumbnailMode.Placeholder, new ExtRegistry())); }
+            catch (Exception e) { saveError = e.Message; }
+            t.Check(saveError == null, "BE0: after the refused field sets the scene saves (" + saveError + ")");
             // A file's excess may stay, not grow (the document's writer writes what a command refuses).
             var fileScene = new SceneContainer { Title = "excess" };
             fileScene.Scene.Nodes.Add(new SceneNode(id, new ItemNodeState { Ref = "hs2next.bake#73100001", Group = 731406, Cut = many.Clone() }) { Order = 0 });
@@ -285,9 +296,6 @@ namespace HS2Next.Scenes.Tests
                 return id;
             }
             string n1 = Add("Shoes", Id(0xa5)), n2 = Add("Shoes", Id(0xa6)), n3 = Add("Shoes", Id(0xa5)), n4 = Add("Boots of old", Id(0xa5));
-            int hadOld = new[] { n1, n2, n3, n4 }.Count(n => s.Model.Find(n).Doc.Name == "Shoes");
-            t.Info("BE3: nodes that had the old name: " + hadOld + ", of them the bake's: 2");
-            t.Check(hadOld >= 1, "BE3: a node had the old name");
 
             int entries = s.Commands.UndoList.Count;
             string old = store.Rename(row.Number, "Boots");

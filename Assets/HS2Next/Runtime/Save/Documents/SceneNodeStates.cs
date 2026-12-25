@@ -52,15 +52,18 @@ namespace HS2Next.Save
         public CharaState State = new CharaState();
         /// <summary>(R)</summary>
         public CharaVoiceState Voice = new CharaVoiceState();
-        /// <summary>Scene-only bone corrections, jiggle values and blend weights; never null, empty by default. The last member of
-        /// the section, written only when not empty (format revision 4).</summary>
+        /// <summary>Scene-only bone corrections, jiggle values and blend weights; never null, empty by default. After <see cref="Voice"/>,
+        /// written only when not empty (format revision 4).</summary>
         public CharaAdvancedPose AdvancedPose = new CharaAdvancedPose();
         /// <summary>Stains, their maps and the puddles on the floor; never null, empty by default. After <see cref="AdvancedPose"/>, written
         /// only when not empty (format revision 5).</summary>
         public CharaWet Wet = new CharaWet();
-        /// <summary>The character as a physics body: settings, pins, ties, holds and the last settled pose; never null, empty by default. The
-        /// last member of the section, written only when not empty (format revision 5).</summary>
+        /// <summary>The character as a physics body: settings, pins, ties, holds and the last settled pose; never null, empty by default. After
+        /// <see cref="Wet"/>, written only when not empty (format revision 5).</summary>
         public CharaRagdoll Ragdoll = new CharaRagdoll();
+        /// <summary>The worn parts that are cloth (definitions, drapes, values, grabs, broken seams) and the parts whose chains the cloth foundation runs; never
+        /// null, empty by default. The last member of the section, written only when not empty (format revision 6).</summary>
+        public CharaCloth Cloth = new CharaCloth();
 
         internal override void ReadMembers(DocReader r)
         {
@@ -76,6 +79,7 @@ namespace HS2Next.Save
             AdvancedPose.ReadFrom(r.Obj(CharaAdvancedPose.MemberName));
             Wet.ReadFrom(r.Obj(CharaWet.MemberName));
             Ragdoll.ReadFrom(r.Obj(CharaRagdoll.MemberName));
+            Cloth.ReadFrom(r.Obj(CharaCloth.MemberName));
         }
 
         internal override void WriteMembers(CanonicalJsonWriter w)
@@ -94,6 +98,8 @@ namespace HS2Next.Save
             // likewise an optional member of revision 5
             if (!Wet.IsEmpty) Wet.WriteTo(w, CharaWet.MemberName);
             if (!Ragdoll.IsEmpty) Ragdoll.WriteTo(w, CharaRagdoll.MemberName);
+            // likewise an optional member of revision 6
+            if (!Cloth.IsEmpty) Cloth.WriteTo(w, CharaCloth.MemberName);
         }
     }
 
@@ -116,7 +122,6 @@ namespace HS2Next.Save
         internal override void ReadMembers(DocReader r)
         {
             if (r.Has("ref")) Ref = ReadNew<AnimeRef>(r.ObjN("ref"));
-            else r.Consume("ref");
             Speed = r.F32("speed", Speed);
             Pattern = r.F32("pattern", Pattern);
             Time = r.F32("time", Time);
@@ -372,7 +377,10 @@ namespace HS2Next.Save
         internal override void ReadMembers(DocReader r)
         {
             for (int i = 0; i < Count; i++)
-                Targets[i] = r.Has(Names[i]) ? ReadNew<IkTarget>(r.ObjReq(Names[i])) : null;
+            {
+                var tr = r.Optional<DocReader>(Names[i], null, v => v.AsObj());
+                Targets[i] = tr != null ? ReadNew<IkTarget>(tr) : null;
+            }
         }
 
         internal override void WriteMembers(CanonicalJsonWriter w)
@@ -828,6 +836,21 @@ namespace HS2Next.Save
             {
                 Points.Add(new RoutePoint { Id = StartPointId(NodeId) });
                 r.Report(FindingSeverity.Info, "scene.routeEmpty", "points", "route without points: a start point at the origin was added");
+            }
+            // A later duplicate gets an id derived from the duplicated id and its list index, as an accessory's, so reading the same
+            // file twice gives the same document; an id already in the list is never produced.
+            var taken = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var p in Points) taken.Add(p.Id);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < Points.Count; i++)
+            {
+                var p = Points[i];
+                if (seen.Add(p.Id)) continue;
+                string old = p.Id;
+                p.Id = CoordDocument.DuplicateId(old, i, taken);
+                taken.Add(p.Id);
+                seen.Add(p.Id);
+                r.Report(FindingSeverity.Warning, "scene.duplicateRoutePointId", "points[" + i + "].id", "duplicate route point id " + old + " replaced by " + p.Id);
             }
         }
 

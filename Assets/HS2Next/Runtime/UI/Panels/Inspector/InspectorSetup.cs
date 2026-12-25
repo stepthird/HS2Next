@@ -1,8 +1,8 @@
 // Package I's hooks into A's widget factory: the gate evaluator (SchemaGates
 // from the runtime), the per-item default resolver ("@name" -> ItemFeatures.Default), the choices of Ref / Node rows
 // (LUTs, cubemaps, skies, BGM, maps, pattern items, scene nodes), the write routes of every inspector path to its StudioOps
-// method (InspectorWrites.Route; replaces the factory's generic prefixes where the inspector needs gates, component merges or
-// another op) and the button handlers of the schema's Action strings. Installed once by InspectorModule.Register.
+// method (InspectorWrites.Route: the factory's only write routes, with the gates, component merges and op choice the
+// inspector needs) and the button handlers of the schema's Action strings. Installed once by InspectorModule.Register.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -32,11 +32,11 @@ namespace HS2Next.UI.Panels
             FieldWidgets.RefProvider = RefChoices;
 
             FieldWriter route = InspectorWrites.AsFieldWriter;
-            // the factory's own prefixes too (the longest prefix wins, so "chara.state" would otherwise beat "chara")
+            // every prefix a schema row writes (the factory has no routes of its own)
             foreach (var p in new[] { "name", "transform", "transform.pos", "transform.rot", "transform.scale", "chara", "chara.state",
                          "chara.face.tears", "chara.face.cheek", "item", "light", "camera", "camera.fov", "route" })   // route: Phase 3.6 (InspectorWrites.WriteRoute; G found the rows unrouted)
                 FieldWriters.Register(p, route);
-            foreach (var p in new[] { "map", "map.pos", "map.rot", "map.option", "map.light", "effects", "charaLight", "sound" })
+            foreach (var p in new[] { "map", "map.pos", "map.rot", "map.options", "map.lights", "effects", "charaLight", "sound" })
                 FieldWriters.Register(p, route, true);
 
             foreach (var name in new[]
@@ -58,7 +58,6 @@ namespace HS2Next.UI.Panels
             ButtonActions.Register("ui.anime.copy", (ctx, targets, arg) => CopyAnime(ctx, targets));
             ButtonActions.Register("ui.materials.open", (ctx, targets, arg) => MaterialEditView.Open(ctx, arg));   // Phase 6.4: the Edit tab's buttons
             ButtonActions.Register("ops.SavePose", (ctx, targets, arg) => InspectorFlows.SavePose(ctx, targets));
-            ButtonActions.Register("ops.LoadPose", (ctx, targets, arg) => InspectorFlows.BrowsePoses(ctx, targets));
             ButtonActions.Register("ui.pose.browse", (ctx, targets, arg) => InspectorFlows.BrowsePoses(ctx, targets));
             ButtonActions.Register("ui.chara.change", (ctx, targets, arg) => InspectorFlows.ChangeCharacter(ctx, targets));
             ButtonActions.Register("ui.chara.save", (ctx, targets, arg) => InspectorFlows.SaveCharacter(ctx, targets));

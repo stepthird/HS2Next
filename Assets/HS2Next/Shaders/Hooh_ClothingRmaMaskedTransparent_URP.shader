@@ -6,6 +6,10 @@ Shader "HS2Next/Compatible/hooh/Clothing/RMA/MaskedTransparent"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         _Cutoff ("Mask Clip Value", Float) = 0.5
         _BaseColor ("BaseColor (Not Adjustable in Game)", Color) = (0.7075,0.7075,0.7075,1)
         _MainTex ("MainTex", 2D) = "white" {}
@@ -53,6 +57,8 @@ Shader "HS2Next/Compatible/hooh/Clothing/RMA/MaskedTransparent"
             #define HS2_RMA_CLOTHING
             #define HS2_RMA_BLEND
             #define HS2_RMA_MASKED
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHoohRma.hlsl"
             ENDHLSL
         }
@@ -69,6 +75,8 @@ Shader "HS2Next/Compatible/hooh/Clothing/RMA/MaskedTransparent"
             #define HS2_RMA_CLOTHING
             #define HS2_RMA_BLEND
             #define HS2_RMA_MASKED
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHoohRma.hlsl"
             ENDHLSL
         }

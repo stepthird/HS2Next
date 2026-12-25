@@ -1,9 +1,5 @@
 // The ragdoll in the Studio UI: the panel "ragdoll" (default region bottom), the action ragdoll.panel (View menu, unbound), which opens the panel's region with the panel shown, or collapses it
-// when it is the shown panel, and the option studio.blood. As the Constraints panel and Wet and stains, the panel is registered at start only when layout.json already lists it, otherwise by the
-// first ragdoll.panel, so that the bottom region stays collapsed until the user opens it; a «Reset layout» that would open the region for the panels registered this way leaves it collapsed.
-using System;
-using System.IO;
-using System.Text;
+// when it is the shown panel, and the options studio.blood, studio.shotHoles and studio.shotHoleSize (7.3a: the runtime's shot holes). The panel appears only when asked for (LazyPanel).
 using HS2Next.Scenes.Runtime;
 using HS2Next.UI.Core;
 using UnityEngine;
@@ -19,39 +15,33 @@ namespace HS2Next.UI.Panels
 
         public int Order => 48;
 
-        static UiContext readyCtx;
-        static object lastLayout;
+        static readonly LazyPanel lazy = new LazyPanel(PanelId, TitleKey, c => new RagdollPanel(c));
         static StyleSheet sheet;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetStatics()
         {
-            readyCtx = null;
-            lastLayout = null;
+            lazy.Reset();
         }
 
         public void Register(UiContext ctx)
         {
-            var a = ctx.Registry.Actions;
-            if (ActionManifest.Contains(ActionIds.RagdollPanel))
-            {
-                var d = a.Register(ActionIds.RagdollPanel, call => TogglePanel(ctx), () => ctx.Shell != null);
-                d.IsChecked = () => PanelShown(ctx);
-            }
-            if (LayoutListsPanel(ctx)) EnsurePanel(ctx);
-            ctx.ViewStateChanged += what => { if (what == "layout") OnLayout(ctx); };
-            readyCtx = ctx;
-            UiHost.Ready -= OnReady;
-            UiHost.Ready += OnReady;
+            lazy.Register(ctx, ActionIds.RagdollPanel);
             if (ctx.Options == null) return;
             RagdollFx.ShowBlood = ctx.Options.Bool(OptionDefs.StudioBlood);
             ctx.Options.Changed += k => { if (k == OptionDefs.StudioBlood) RagdollFx.ShowBlood = ctx.Options.Bool(k); };
+            // Phase 7.3a: shots make holes in clothes (studio.shotHoles) of studio.shotHoleSize millimetres (1 mm = 0.01 units)
+            ShotHoles(ctx);
+            ctx.Options.Changed += k => { if (k == OptionDefs.StudioShotHoles || k == OptionDefs.StudioShotHoleSize) ShotHoles(ctx); };
         }
 
-        static void OnReady(UiHost h)
+        /// <summary>The shot holes' two options into the runtime (Phase 7.3a): on or off, and the radius in units from the option's millimetres.</summary>
+        static void ShotHoles(UiContext ctx)
         {
-            UiHost.Ready -= OnReady;
-            lastLayout = (h?.Context ?? readyCtx)?.Shell?.Layout;
+            ClothShotHoles.On = ctx.Options.Bool(OptionDefs.StudioShotHoles);
+            // mm / 100f, not mm * 0.01f: 5 mm must give exactly the static's default 0.05f (5 x 0.01f is one ulp under it, so a shot hole's radius
+            // differed by an ulp between a session with this module and one without)
+            ClothShotHoles.Size = ctx.Options.Float(OptionDefs.StudioShotHoleSize) / 100f;
         }
 
         /// <summary>The style sheet of the panel and the section, on <paramref name="el"/>.</summary>
@@ -61,70 +51,16 @@ namespace HS2Next.UI.Panels
             if (sheet != null && !el.styleSheets.Contains(sheet)) el.styleSheets.Add(sheet);
         }
 
-        /// <summary>True when layout.json lists the panel (in a region or hidden): the user had it before.</summary>
-        static bool LayoutListsPanel(UiContext ctx)
-        {
-            try
-            {
-                string file = Path.Combine(ctx.Options.ConfigDir, LayoutDocument.FileName);
-                if (!File.Exists(file)) return false;
-                var d = LayoutDocument.Parse(File.ReadAllText(file, Encoding.UTF8));
-                return d != null && (d.RegionOf(PanelId) != null || d.Hidden.Contains(PanelId));
-            }
-            catch (Exception) { return false; }
-        }
-
         /// <summary>Registers the panel (default region bottom) when it is not registered yet.</summary>
-        public static void EnsurePanel(UiContext ctx)
-        {
-            if (ctx.Registry.Panels.TryGet(PanelId, out _)) return;
-            ctx.Registry.Panels.Register(PanelId, TitleKey, LayoutRegions.Bottom, c => new RagdollPanel(c), ActionScope.Global);
-        }
+        public static void EnsurePanel(UiContext ctx) => lazy.Ensure(ctx);
 
         /// <summary>The panel is the shown tab of an open region.</summary>
-        public static bool PanelShown(UiContext ctx)
-        {
-            var sh = ctx.Shell;
-            string r = sh?.RegionOf(PanelId);
-            if (r == null) return false;
-            var reg = sh.Regions[r];
-            return !reg.Collapsed && reg.Active == PanelId;
-        }
+        public static bool PanelShown(UiContext ctx) => lazy.Shown(ctx);
 
         /// <summary>ragdoll.panel: shows the panel, or collapses the region when the panel is its shown tab. True when the panel is shown afterwards.</summary>
-        public static bool TogglePanel(UiContext ctx)
-        {
-            var sh = ctx.Shell;
-            if (sh == null) return false;
-            bool shown = ctx.Registry.Panels.TryGet(PanelId, out _) && PanelShown(ctx);   // before the registration: a region left open with nothing in it shows the panel at once
-            EnsurePanel(ctx);
-            if (shown)
-            {
-                sh.SetCollapsed(sh.Regions[sh.RegionOf(PanelId)], true, true);
-                return false;
-            }
-            return sh.ShowPanel(PanelId);
-        }
+        public static bool TogglePanel(UiContext ctx) => lazy.Toggle(ctx);
 
         /// <summary>Shows the panel and returns it (null without a shell).</summary>
-        public static RagdollPanel Show(UiContext ctx)
-        {
-            var sh = ctx.Shell;
-            if (sh == null) return null;
-            EnsurePanel(ctx);
-            return sh.ShowPanel(PanelId) ? sh.PanelRoot(PanelId)?.Q<RagdollPanel>() : null;
-        }
-
-        // a layout replaced as a whole («Reset layout»): the bottom region does not open for the panels that appear only when asked for
-        static void OnLayout(UiContext ctx)
-        {
-            var sh = ctx.Shell;
-            if (sh?.Layout == null || ReferenceEquals(sh.Layout, lastLayout)) return;
-            bool first = lastLayout == null;
-            lastLayout = sh.Layout;
-            if (first || !sh.Regions.TryGetValue(LayoutRegions.Bottom, out var bottom) || bottom.Collapsed || !bottom.Panels.Contains(PanelId)) return;
-            foreach (var p in bottom.Panels) if (p != PanelId && p != WetUiModule.PanelId && p != ConstraintsUiModule.PanelId && p != TimelineUiModule.PanelId) return;
-            sh.SetCollapsed(bottom, true, true);
-        }
+        public static RagdollPanel Show(UiContext ctx) => lazy.Show(ctx)?.Q<RagdollPanel>();
     }
 }

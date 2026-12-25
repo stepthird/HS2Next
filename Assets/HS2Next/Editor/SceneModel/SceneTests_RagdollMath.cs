@@ -12,7 +12,6 @@ namespace HS2Next.Scenes.Tests
 
         public static void Run(TestRunner t)
         {
-            t.Group = "RagdollMath";
             const double down = 0.15;
             var rows = new[]
             {

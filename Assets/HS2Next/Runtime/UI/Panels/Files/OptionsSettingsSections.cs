@@ -1,12 +1,16 @@
-// The Options panel's sections of the settings file (Folders, Content, Automation, Advanced): one row per key of the key table
-// (SettingsSchema), each written into the settings file the app reads (Config/settings.local.json under the data root, or the
-// file -settings names) with every other member - comments, unknown keys, their order - kept; a value is checked with the
-// settings stage's rules first. Every key applies at the next start: a changed row says so and the section foot offers
-// Restart now (a player restarts with the same arguments; an Editor play session says how). A value given on the command line
-// is shown locked. Folders also shows the data root and its mode (Open folder), the HS2 folder (Change… opens the guide's HS2
-// folder box in a dialog), the mods folders, UserData (Change… with "copy my files there"), the cache (its size on disk, Open,
-// Change…), the fallback banner while a folder fell back to the per-user folder, and "Copy files from an earlier HS2Next
-// folder…". Automation lists the plugins with a toggle each (plugins.disabled) and the token file's place with Copy path.
+// The Options panel's sections of the settings file (Folders, Content, Automation, Kinematics, Advanced): one row per key of the
+// key table (SettingsSchema), each written into the settings file the app reads (Config/settings.local.json under the data root,
+// or the file -settings names) with every other member - comments, unknown keys, their order - kept; a value is checked with the
+// settings stage's rules first. Every key applies at the next start, except the Kinematics keys (the IkOptions statics, applied
+// at once) and the plugin toggles: a changed row of a restart key says so and the section foot offers Restart now (a player
+// restarts with the same arguments; an Editor play session says how). A value given on the command line is shown locked.
+// Folders also shows the data root and its mode (Open folder), the HS2 folder (Change… shows the guide's HS2
+// folder box with OK / Cancel), the mods folders, UserData (Change… with "copy my files there"), the cache (its size on disk,
+// Open, Change…), the fallback banner while a folder fell back to the per-user folder, and "Copy files from an earlier HS2Next
+// folder…". The pickers, the HS2 box and the UserData question open inline in the Folders section, one at a time, below the
+// row of their button: a second modal dialog would wait behind the Options dialog. The rows read the settings file once per
+// Refresh and once per section build. Automation lists the plugins with a toggle each (plugins.disabled) and the token
+// file's place with Copy path.
 // Advanced ends with the about part: the build (kind, version, commit), the notice on the compatible shaders (HS2Next's own
 // replacements of mod and asset-pack shaders, written from measurements, not the original authors' work; the shader families
 // with the number of their HS2Next/Compatible/ shaders from ShaderMap.CompatibleFamilies), the notice on the plugin data it
@@ -30,20 +34,28 @@ namespace HS2Next.UI.Panels
 {
     public sealed class OptionsSettingsSections
     {
-        /// <summary>The settings sections, after the options sections of the panel.</summary>
+        /// <summary>The settings sections (OptionsPanel.Sections places them among the options sections).</summary>
         public static readonly string[] Sections = SettingsSchema.Sections;
 
         readonly UiContext ctx;
         readonly OptionsPanel panel;
-        readonly List<Action> refreshers = new List<Action>();
+        readonly List<Action<JObject>> refreshers = new List<Action<JObject>>();
         readonly List<Button> restartButtons = new List<Button>();
         readonly HashSet<string> changed = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>The settings file read at the start of a section build (the rows' first values), else null.</summary>
+        JObject building;
+        /// <summary>The inline box shown in the Folders section (a picker, the HS2 box, the UserData question), or null.</summary>
+        VisualElement inlineBox;
+        const string InlineName = "settings-inline";
+
+        /// <summary>Reads of the settings file (tests).</summary>
+        public int FileReads { get; private set; }
 
         /// <summary>The command line the rows read their locks from (tests may set it; null = the process's).</summary>
         public static string[] ArgsOverride;
         static string[] CommandLineArgs() => ArgsOverride ?? Environment.GetCommandLineArgs();
 
-        /// <summary>The keys written in this session (they apply at the next start).</summary>
+        /// <summary>The keys that apply at the next start written in this session.</summary>
         public static readonly HashSet<string> ChangedThisSession = new HashSet<string>(StringComparer.Ordinal);
 
         AppCore App => ctx.App;
@@ -60,6 +72,7 @@ namespace HS2Next.UI.Panels
 
         JObject ReadFile()
         {
+            FileReads++;
             try { return SettingsFile.Read(File); }
             catch (Exception e)
             {
@@ -93,7 +106,11 @@ namespace HS2Next.UI.Panels
             try
             {
                 var w = SettingsFile.Write(File, new[] { new KeyValuePair<string, JToken>(key, v) });
-                if (w.Count > 0)
+                // a key that does not wait for a restart (the Kinematics keys) is applied now, also when the file held the value
+                // already (an app.options kinematics change of the session then gives way to the file's value)
+                if (!d.Restart && KinematicsSettings.ApplySetting(key, v, App?.Settings))
+                    Debug.Log("[ui] settings: " + key + (w.Count > 0 ? " written to " + File + " and" : "") + " applied");
+                else if (w.Count > 0 && d.Restart)
                 {
                     changed.Add(key);
                     ChangedThisSession.Add(key);
@@ -111,7 +128,8 @@ namespace HS2Next.UI.Panels
 
         public void Refresh()
         {
-            foreach (var r in refreshers) UiContext.Guard(r);
+            var file = ReadFile();
+            foreach (var r in refreshers) UiContext.Guard(r, file);
             foreach (var b in restartButtons) b.style.display = changed.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
@@ -124,27 +142,32 @@ namespace HS2Next.UI.Panels
             var title = Loc.Label("option.section." + s);
             title.AddToClassList("hs-options__section-title");
             box.Add(title);
-            var note = Loc.Label("settings.sectionNote");
+            // a section whose every key applies at once (Kinematics) says so and has no Restart now
+            bool restartKeys = SettingsSchema.InSection(s).Any(d => d.Restart);
+            var note = Loc.Label(restartKeys ? "settings.sectionNote" : "settings.sectionNoteAtOnce");
             note.AddToClassList("hs-hint");
             box.Add(note);
-            var file = ReadFile();
-            switch (s)
+            building = ReadFile();
+            try
             {
-                case "folders": BuildFolders(box, file); break;
-                case "automation":
-                    foreach (var d in SettingsSchema.InSection(s).Where(x => x.Key != "plugins.disabled")) box.Add(Row(d));
-                    BuildPlugins(box);
-                    break;
-                default:
-                    foreach (var d in SettingsSchema.InSection(s)) box.Add(Row(d));
-                    if (s == "advanced") BuildAbout(box);
-                    break;
+                switch (s)
+                {
+                    case "folders": BuildFolders(box); break;
+                    case "automation":
+                        foreach (var d in SettingsSchema.InSection(s).Where(x => x.Key != "plugins.disabled")) box.Add(Row(d));
+                        BuildPlugins(box);
+                        break;
+                    default:
+                        foreach (var d in SettingsSchema.InSection(s)) box.Add(Row(d));
+                        if (s == "advanced") BuildAbout(box);
+                        break;
+                }
             }
+            finally { building = null; }
+            if (!restartKeys) return box;
             var restart = Loc.Button("settings.restartNow", RestartNow);
             restart.name = "settings-restart-" + s;
             restart.AddToClassList("hs-setup__default");
-            var hint = Loc.Label("settings.restartPending");
-            hint.AddToClassList("hs-hint");
             var foot = PanelKit.Row("hs-options__buttons", restart);
             box.Add(foot);
             restartButtons.Add(restart);
@@ -167,7 +190,8 @@ namespace HS2Next.UI.Panels
             });
         }
 
-        /// <summary>One row: label, the control for the key's kind, the restart mark; locked when the command line sets it.</summary>
+        /// <summary>One row: label, the control for the key's kind, the restart mark (empty for a key applied at once); locked when
+        /// the command line sets it.</summary>
         VisualElement Row(SettingDef d)
         {
             var row = new VisualElement { name = "setting-" + d.Key };
@@ -180,7 +204,7 @@ namespace HS2Next.UI.Panels
                 {
                     var t = new Toggle { name = "setting-control-" + d.Key };
                     Loc.Bind(t, d.LabelKey, (e, x) => ((Toggle)e).label = x);
-                    t.RegisterValueChangedCallback(e => Write(d.Key, e.newValue));
+                    t.RegisterValueChangedCallback(e => { if (!Write(d.Key, e.newValue)) Refresh(); });
                     show = v => t.SetValueWithoutNotify(v?.Type == JTokenType.Boolean && (bool)v);
                     control = t;
                     break;
@@ -209,7 +233,7 @@ namespace HS2Next.UI.Panels
                     Loc.Bind(f, d.LabelKey, (e, x) => ((DropdownField)e).label = x);
                     f.formatListItemCallback = c => L10n.Get("settings.token." + c);
                     f.formatSelectedValueCallback = f.formatListItemCallback;
-                    f.RegisterValueChangedCallback(e => Write(d.Key, e.newValue == "required"));
+                    f.RegisterValueChangedCallback(e => { if (!Write(d.Key, e.newValue == "required")) Refresh(); });
                     show = v => f.SetValueWithoutNotify(v != null && ((v.Type == JTokenType.Boolean && (bool)v) || (v.Type == JTokenType.String && ((string)v).Length > 0)) ? "required" : "off");
                     control = f;
                     break;
@@ -218,7 +242,7 @@ namespace HS2Next.UI.Panels
                 {
                     var f = new DropdownField { name = "setting-control-" + d.Key, choices = d.Choices.ToList() };
                     Loc.Bind(f, d.LabelKey, (e, x) => ((DropdownField)e).label = x);
-                    f.RegisterValueChangedCallback(e => Write(d.Key, e.newValue));
+                    f.RegisterValueChangedCallback(e => { if (!Write(d.Key, e.newValue)) Refresh(); });
                     show = v => f.SetValueWithoutNotify((string)v ?? (string)d.Default);
                     control = f;
                     break;
@@ -239,22 +263,22 @@ namespace HS2Next.UI.Panels
             mark.AddToClassList("hs-hint");
             row.Add(mark);
             panel.SettingsControls[d.Key] = control;
-            refreshers.Add(() =>
+            refreshers.Add(file =>
             {
-                var v = ValueOf(d, ReadFile(), out string source);
+                var v = ValueOf(d, file, out string source);
                 show(v);
                 bool locked = source == "arg";
                 control.SetEnabled(!locked);
-                mark.text = locked ? L10n.Get("settings.locked") : changed.Contains(d.Key) ? L10n.Get("settings.afterRestart") : L10n.Get("settings.restartMark");
-                row.tooltip = L10n.Get("settings.afterRestartTip") + (locked ? "\n" + L10n.Get("options.lockedByCommandLine") : "") + "\n" + d.Key;
+                mark.text = locked ? L10n.Get("settings.locked") : !d.Restart ? "" : changed.Contains(d.Key) ? L10n.Get("settings.afterRestart") : L10n.Get("settings.restartMark");
+                row.tooltip = L10n.Get(d.Restart ? "settings.afterRestartTip" : "settings.atOnceTip") + (locked ? "\n" + L10n.Get("options.lockedByCommandLine") : "") + "\n" + d.Key;
             });
-            refreshers[refreshers.Count - 1]();
+            refreshers[refreshers.Count - 1](building ?? ReadFile());
             return row;
         }
 
         // ---------------------------------------------------------------- Folders
 
-        void BuildFolders(VisualElement box, JObject file)
+        void BuildFolders(VisualElement box)
         {
             var p = App?.Paths;
             var roots = p?.Roots;
@@ -272,48 +296,58 @@ namespace HS2Next.UI.Panels
             fileLine.AddToClassList("hs-hint");
             box.Add(fileLine);
 
-            // the HS2 folder: the guide's box in a dialog
+            // the HS2 folder: the guide's box inline below the row, with OK / Cancel
             SettingsSchema.TryGet("hs2Root", out var hs2Def);
-            box.Add(FolderRow(hs2Def, () =>
+            box.Add(FolderRow(hs2Def, row =>
             {
-                Hs2FolderBox fb = null;
-                var spec = new DialogSpec { Id = "settings-hs2", Title = L10n.Get("setup.title.hs2") };
-                fb = new Hs2FolderBox(() => ctx.Dialogs, (string)SettingsFile.Get(ReadFile(), "hs2Root") ?? p?.Hs2Root);
-                spec.Content = fb;
-                spec.BoxClass = "hs-setup-picker-box";
-                spec.Buttons.Add(DialogButton.Of("ok", "common.ok", isDefault: true));
-                spec.Buttons.Add(DialogButton.Cancel());
-                spec.CanClose = id => id != "ok" || (fb.Verdict != null && fb.Verdict.Usable);
-                ctx.Dialogs.Show(spec, id => { if (id == "ok" && fb.Verdict != null && fb.Verdict.Usable) Write("hs2Root", fb.Verdict.Path); });
+                var fb = new Hs2FolderBox(() => ctx.Dialogs, (string)SettingsFile.Get(ReadFile(), "hs2Root") ?? p?.Hs2Root);
+                var ok = Named(Loc.Button("common.ok", () =>
+                {
+                    if (fb.Verdict == null || !fb.Verdict.Usable) return;
+                    CloseInline();
+                    Write("hs2Root", fb.Verdict.Path);
+                }), "settings-hs2-ok");
+                var cancel = Named(Loc.Button("common.cancel", CloseInline), "settings-hs2-cancel");
+                void Enable() => ok.SetEnabled(fb.Verdict != null && fb.Verdict.Usable);
+                fb.Changed += Enable;
+                Enable();
+                var content = new VisualElement();
+                content.Add(fb);
+                content.Add(SetupRow(ok, cancel));
+                ShowInline(row, "setup.title.hs2", content);
             }, null));
 
             // mods folders
             SettingsSchema.TryGet("modsFolders", out var modsDef);
             box.Add(ModsRows(modsDef));
 
-            // UserData: Change… with "copy my files there"
+            // UserData: Change… with "copy my files there" (the picker, then the question)
             SettingsSchema.TryGet("userData", out var udDef);
-            box.Add(FolderRow(udDef, () => FolderPicker.Open(ctx.Dialogs, "settings.userData.pickTitle", p?.UserData, picked =>
+            box.Add(FolderRow(udDef, row => PickInline(row, "settings.userData.pickTitle", p?.UserData, picked =>
             {
-                if (picked == null) return;
                 var copy = new Toggle { name = "settings-userData-copy", value = true };
                 Loc.Bind(copy, "settings.userData.copy", (e, x) => ((Toggle)e).label = x);
-                var spec = new DialogSpec { Id = "settings-userData", Title = L10n.Get("settings.userData.title"), Message = L10n.Format("settings.userData.message", picked), Content = copy };
-                spec.Buttons.Add(DialogButton.Ok());
-                spec.Buttons.Add(DialogButton.Cancel());
-                ctx.Dialogs.Show(spec, id =>
+                var message = new Label(L10n.Format("settings.userData.message", picked)) { name = "settings-userData-message" };
+                message.AddToClassList("hs-setup-text");
+                var ok = Named(Loc.Button("common.ok", () =>
                 {
-                    if (id != "ok") return;
+                    CloseInline();
                     if (copy.value && p?.UserData != null) RunCopy(p.UserData, picked, () => Write("userData", picked));
                     else Write("userData", picked);
-                });
+                }), "settings-userData-ok");
+                var cancel = Named(Loc.Button("common.cancel", CloseInline), "settings-userData-cancel");
+                var content = new VisualElement();
+                content.Add(message);
+                content.Add(copy);
+                content.Add(SetupRow(ok, cancel));
+                ShowInline(row, "settings.userData.title", content);
             }), () => SetupGuide.OpenFolder(p?.UserData)));
 
             // the cache: its size, Open, Change…
             SettingsSchema.TryGet("cacheDir", out var cacheDef);
             var size = new Label { name = "settings-cache-size" };
             size.AddToClassList("hs-hint");
-            box.Add(FolderRow(cacheDef, () => FolderPicker.Open(ctx.Dialogs, "setup.cache.pickTitle", p?.CacheDir, picked => { if (picked != null) Write("cacheDir", picked); }),
+            box.Add(FolderRow(cacheDef, row => PickInline(row, "setup.cache.pickTitle", p?.CacheDir, picked => Write("cacheDir", picked)),
                 () => SetupGuide.OpenFolder(p?.CacheDir)));
             box.Add(size);
             string cacheDir = p?.CacheDir;
@@ -326,22 +360,68 @@ namespace HS2Next.UI.Panels
             }).Until(() => measure.IsCompleted && size.text != L10n.Get("settings.cache.measuring")).Every(200);
 
             // the copy from an earlier folder
-            var copyBtn = Loc.Button("settings.migrate.button", () => FolderPicker.Open(ctx.Dialogs, "settings.migrate.pickTitle", roots?.ExeDir, picked =>
+            VisualElement copyRow = null;
+            var copyBtn = Loc.Button("settings.migrate.button", () => PickInline(copyRow, "settings.migrate.pickTitle", roots?.ExeDir, picked =>
             {
-                if (picked == null || p?.UserData == null) return;
+                if (p?.UserData == null) return;
                 RunCopy(UserDataMigration.NormaliseSource(picked), p.UserData, null);
             }));
             copyBtn.name = "settings-migrate";
-            box.Add(PanelKit.Row("hs-options__buttons", copyBtn));
+            copyRow = PanelKit.Row("hs-options__buttons", copyBtn);
+            box.Add(copyRow);
         }
 
         static T Named<T>(T e, string n) where T : VisualElement { e.name = n; return e; }
 
-        /// <summary>A folder key's row: its text field (typed paths written as given), Change… and, when given, Open.</summary>
-        VisualElement FolderRow(SettingDef d, Action change, Action open)
+        static VisualElement SetupRow(params VisualElement[] items)
+        {
+            var row = new VisualElement();
+            row.AddToClassList("hs-setup-row");
+            foreach (var e in items) row.Add(e);
+            return row;
+        }
+
+        /// <summary>Shows <paramref name="content"/> under a title in a box inline below <paramref name="after"/>, in place of the
+        /// inline box shown before (one at a time).</summary>
+        void ShowInline(VisualElement after, string titleKey, VisualElement content)
+        {
+            CloseInline();
+            var parent = after?.parent;
+            if (parent == null) return;
+            var box = new VisualElement { name = InlineName };
+            box.AddToClassList("hs-setup-box");
+            var title = Loc.Label(titleKey);
+            title.AddToClassList("hs-setup-subtitle");
+            box.Add(title);
+            box.Add(content);
+            parent.Insert(parent.IndexOf(after) + 1, box);
+            inlineBox = box;
+        }
+
+        void CloseInline()
+        {
+            inlineBox?.RemoveFromHierarchy();
+            inlineBox = null;
+        }
+
+        /// <summary>The folder picker inline below <paramref name="after"/>; <paramref name="picked"/> runs with the folder chosen
+        /// (Cancel only removes the picker).</summary>
+        void PickInline(VisualElement after, string titleKey, string start, Action<string> picked)
+        {
+            VisualElement shown = null;
+            ShowInline(after, titleKey, FolderPicker.Inline(start, r =>
+            {
+                if (inlineBox == shown) CloseInline();
+                if (r != null) picked(r);
+            }));
+            shown = inlineBox;
+        }
+
+        /// <summary>A folder key's row: its text field (typed paths written as given), Change… (given the row) and, when given, Open.</summary>
+        VisualElement FolderRow(SettingDef d, Action<VisualElement> change, Action open)
         {
             var row = (VisualElement)Row(d);
-            var c = Named(Loc.Button("setup.cache.changeButton", change), "setting-change-" + d.Key);
+            var c = Named(Loc.Button("setup.cache.changeButton", () => change(row)), "setting-change-" + d.Key);
             row.Insert(row.childCount - 1, c);
             if (open != null) row.Insert(row.childCount - 1, Named(Loc.Button("setup.files.open", open), "setting-open-" + d.Key));
             if (SettingsSchema.FromCommandLine(d, CommandLineArgs())) c.SetEnabled(false);
@@ -359,17 +439,18 @@ namespace HS2Next.UI.Panels
             var mark = new Label { name = "setting-restart-" + d.Key };
             mark.AddToClassList("hs-hint");
             bool locked = SettingsSchema.FromCommandLine(d, CommandLineArgs());
-            List<string> Current() => (SettingsFile.Get(ReadFile(), d.Key) as JArray)?.Select(t => (string)t).Where(x => !string.IsNullOrEmpty(x)).ToList() ?? new List<string>();
-            void Fill()
+            List<string> Current(JObject file) => (SettingsFile.Get(file, d.Key) as JArray)?.Select(t => (string)t).Where(x => !string.IsNullOrEmpty(x)).ToList() ?? new List<string>();
+            void Fill(JObject file)
             {
                 list.Clear();
-                var cur = Current();
+                var cur = Current(file);
                 for (int i = 0; i < cur.Count; i++)
                 {
                     int k = i;
                     var l = new Label(cur[i]) { name = "setting-mods-item-" + i };
                     l.AddToClassList("hs-grow");
-                    var rm = new Button(() => { var c2 = Current(); if (k < c2.Count) { c2.RemoveAt(k); Write(d.Key, new JArray(c2)); } }) { name = "setting-mods-remove-" + i, text = L10n.Get("setup.mods.remove") };
+                    // the file is read again right before a write
+                    var rm = new Button(() => { var c2 = Current(ReadFile()); if (k < c2.Count) { c2.RemoveAt(k); Write(d.Key, new JArray(c2)); } }) { name = "setting-mods-remove-" + i, text = L10n.Get("setup.mods.remove") };
                     rm.SetEnabled(!locked);
                     list.Add(PanelKit.Row("hs-options__row", l, rm));
                 }
@@ -377,17 +458,18 @@ namespace HS2Next.UI.Panels
                 mark.text = locked ? L10n.Get("settings.locked") : changed.Contains(d.Key) ? L10n.Get("settings.afterRestart") : L10n.Get("settings.restartMark");
             }
             refreshers.Add(Fill);
-            Fill();
-            var add = Named(Loc.Button("setup.mods.addButton", () => FolderPicker.Open(ctx.Dialogs, "setup.mods.pickTitle", null, picked =>
+            Fill(building ?? ReadFile());
+            VisualElement addRow = null;
+            var add = Named(Loc.Button("setup.mods.addButton", () => PickInline(addRow, "setup.mods.pickTitle", null, picked =>
             {
-                if (picked == null) return;
-                var c2 = Current();
+                var c2 = Current(ReadFile());
                 if (c2.Any(x => SetupGuide.SameFolder(x, picked))) return;
                 c2.Add(picked);
                 Write(d.Key, new JArray(c2));
             })), "setting-mods-add");
             add.SetEnabled(!locked);
-            box.Add(PanelKit.Row("hs-options__buttons", add, mark));
+            addRow = PanelKit.Row("hs-options__buttons", add, mark);
+            box.Add(addRow);
             return box;
         }
 
@@ -402,20 +484,24 @@ namespace HS2Next.UI.Panels
                 try
                 {
                     var r = UserDataMigration.Run(source, dest, settings, null);
-                    return L10n.Format("setup.migrate.done", r.Copied, (r.Bytes / 1048576.0).ToString("0.0"), r.Conflicts.Count) + (r.Refused.Count > 0 ? " " + L10n.Format("setup.migrate.refused", r.Refused.Count) : "");
+                    return L10n.Format("setup.migrate.done", r.Copied, (r.Bytes / 1048576.0).ToString("0.0"), r.Conflicts.Count) + (r.Refused.Count > 0 ? " " + L10n.Format("setup.migrate.refused", r.Refused.Count) : "")
+                        + (r.Failed.Count > 0 ? " " + L10n.Format("setup.migrate.notCopied", r.Failed.Count) : "");
                 }
                 catch (MigrationException e) { return "!" + L10n.Format("setup.migrate.failed", e.Message); }
                 catch (Exception e) { return "!" + L10n.Format("setup.migrate.failed", e.GetType().Name + ": " + e.Message); }
             });
-            panel.schedule.Execute(() =>
+            // polled on the host's frame, not on the panel's scheduler: the Options dialog may be closed (the panel detached)
+            // before the copy ends, and the result must still be shown and `then` run exactly once
+            void Poll()
             {
-                if (!task.IsCompleted) return;
+                if (!task.IsCompleted) { UiDefer.Frames(10, Poll); return; }
                 string msg = task.Result;
                 bool failed = msg.StartsWith("!", StringComparison.Ordinal);
                 ctx.Toasts?.Show(failed ? msg.Substring(1) : msg, failed ? ToastKind.Error : ToastKind.Success, 10f);
                 Debug.Log("[ui] settings: copy from " + source + " to " + dest + ": " + (failed ? msg.Substring(1) : msg));
                 if (!failed) then?.Invoke();
-            }).Until(() => task.IsCompleted).Every(200);
+            }
+            UiDefer.Frames(10, Poll);
         }
 
         static long FolderBytes(string dir)
@@ -552,7 +638,6 @@ namespace HS2Next.UI.Panels
 
         void BuildAbout(VisualElement box)
         {
-            var b = BuildInfo.Current;
             var l = new Label(AboutText()) { name = "settings-build" };
             l.AddToClassList("hs-hint");
             box.Add(l);

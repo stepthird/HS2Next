@@ -774,10 +774,11 @@ public static class ThumbGuardTest
         rep.Info($"namesakes, a namesake open that lacks the asset: {lacking.Line}");
         foreach (var s in baseline.Samples.Concat(y.Samples).Concat(together.Samples).Concat(lacking.Samples)) rep.Info("namesakes: " + s);
         rep.Check(y.Pairs > 0, $"namesakes: pairs of one build name and one asset name with different content were found by hash ({y.Pairs}); a zero here means the check below proves nothing");
-        rep.Check(baseline.Different == 0, $"namesakes: alone, an asynchronous load reads what a synchronous one reads ({baseline.Equal} of {baseline.Requests})");
+        rep.Check(baseline.Different == 0 && baseline.Requests > 0, $"namesakes: alone, an asynchronous load reads what a synchronous one reads ({baseline.Equal} of {baseline.Requests})");
         rep.Check(y.Different == 0 && y.Requests > 0, $"namesakes: both open or one just closed, a load reads the bundle it was called on ({y.Equal} of {y.Requests} equal, {y.Different} different)");
         rep.Check(together.Different == 0 && together.Requests > 0, $"namesakes: with several in flight at once, each load reads the bundle it was called on ({together.Equal} of {together.Requests} equal, {together.Different} different, {together.Pairs} groups)");
-        rep.Check(lacking.Different == 0, $"namesakes: with a namesake open that lacks the asset, a load reads the bundle it was called on ({lacking.Equal} of {lacking.Requests} equal, {lacking.Different} different, {lacking.Pairs} pairs)");
+        if (lacking.Requests == 0) rep.Info($"namesakes: with a namesake open that lacks the asset: not measured (0 requests, {lacking.Pairs} pairs; the search found no such namesake)");
+        else rep.Check(lacking.Different == 0, $"namesakes: with a namesake open that lacks the asset, a load reads the bundle it was called on ({lacking.Equal} of {lacking.Requests} equal, {lacking.Different} different, {lacking.Pairs} pairs)");
     }
 
     /// <summary>Pairs a row run measures (a hand run takes -fb1Pairs 0: every copy of every name).</summary>

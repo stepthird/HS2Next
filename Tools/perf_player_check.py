@@ -159,7 +159,12 @@ class Checks:
             if len(rows) < 3:
                 continue
             base = self.current(key, path)
-            picks = [rows[S.rng.randrange(len(rows))][0] for _ in range(2)]
+            picks = [rows[S.rng.randrange(len(rows))][0]]
+            # the hovered pick differs from the first: a repeated row would be warm
+            second = rows[S.rng.randrange(len(rows))][0]
+            while second == picks[0] and len({r[0] for r in rows}) > 1:
+                second = rows[S.rng.randrange(len(rows))][0]
+            picks.append(second)
             for j, ref in enumerate(picks):
                 hs = spec if j == 1 else None
                 tag = "Hover" if hs else ""
@@ -491,10 +496,13 @@ class Checks:
                         per.append(tot)
                     if len(per) == 1:
                         for r in d.get("rows") or []:
-                            sizes.append((per[0], "%s#%s" % (r.get("guid"), r.get("no"))))
+                            if r.get("guid") is not None and r.get("no") is not None:
+                                sizes.append((per[0], "%s#%s" % (r["guid"], r["no"])))
         sizes.sort(key=lambda x: -x[0])
+        seen = set()
         for b, ref in sizes:
-            if ref not in [x[1] for x in refs] and (S.loadable_maps is None or ref in S.loadable_maps):
+            if ref not in seen and (S.loadable_maps is None or ref in S.loadable_maps):
+                seen.add(ref)
                 refs.append((b, ref))
             if len(refs) >= self.a.maps:
                 break
@@ -692,8 +700,8 @@ def main(argv):
             S.preflight()
         except M.SetupError as e:
             C.add("SETUP", "FAIL", "refused: %s" % e)
-            C.write(2, [])
-            return 2
+            exit_code = 2   # the finally writes the report once
+            return exit_code
         dev0 = M.device_events()
         watch = threading.Thread(target=S.watcher, name="watcher", daemon=True)
         watch.start()

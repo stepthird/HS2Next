@@ -36,6 +36,9 @@ namespace HS2Next.App.Setup
         public Dictionary<string, int> Skipped = new Dictionary<string, int>(StringComparer.Ordinal);
         /// <summary>Links (junctions, symbolic links) found and not entered, relative to the source.</summary>
         public List<string> Refused = new List<string>();
+        /// <summary>Folders whose listing failed (no permission, a path too long, an I/O error), relative to the source ("." = the source
+        /// itself); their files are not copied.</summary>
+        public List<string> Unreadable = new List<string>();
         /// <summary>The old settings file next to the source (&lt;source&gt;/../Config/settings.local.json) when it exists.</summary>
         public string SettingsFile;
         /// <summary>The bytes of <see cref="Files"/>.</summary>
@@ -56,7 +59,8 @@ namespace HS2Next.App.Setup
         [JsonProperty("skipped")] public Dictionary<string, int> Skipped = new Dictionary<string, int>(StringComparer.Ordinal);
         /// <summary>The bytes copied by this run.</summary>
         [JsonProperty("bytes")] public long Bytes;
-        /// <summary>Files that could not be read or written ("rel: reason"); the run goes on without them.</summary>
+        /// <summary>Files that could not be read or written ("rel: reason") and folders that could not be listed ("rel: not readable");
+        /// the run goes on without them.</summary>
         [JsonProperty("failed")] public List<string> Failed = new List<string>();
         /// <summary>The old settings file: "copied", "kept" (the new root has its own), or "none".</summary>
         [JsonProperty("settings")] public string Settings = "none";
@@ -154,11 +158,11 @@ namespace HS2Next.App.Setup
         /// <summary>What a copy from <paramref name="source"/> (a UserData folder) would take; nothing is written.</summary>
         public static MigrationPlan Plan(string source)
         {
-            source = Path.GetFullPath(source).TrimEnd('\\', '/');
+            source = FullNoSep(source);
             if (!Directory.Exists(source)) throw new MigrationException("the folder " + source + " does not exist");
             var plan = new MigrationPlan { Source = source };
             if (IsLink(new DirectoryInfo(source))) throw new MigrationException("the folder " + source + " is a link; pick the folder it points to");
-            foreach (var it in Walk(source, plan.Refused, null))
+            foreach (var it in Walk(source, plan.Refused, plan.Unreadable))
             {
                 string kind = KindOf(it.Rel);
                 if (kind.StartsWith("-", StringComparison.Ordinal))
@@ -185,7 +189,7 @@ namespace HS2Next.App.Setup
             Func<string, long> freeBytes = null, DateTime? now = null)
         {
             var plan = Plan(source);
-            string dest = Path.GetFullPath(destUserData).TrimEnd('\\', '/');
+            string dest = FullNoSep(destUserData);
             if (AppRoots.IsUnder(dest, plan.Source) || AppRoots.IsUnder(plan.Source, dest))
                 throw new MigrationException("the folders " + plan.Source + " and " + dest + " overlap; pick another folder");
             // the space the copy still needs (files already at the destination are compared, not copied)
@@ -204,6 +208,7 @@ namespace HS2Next.App.Setup
                 Refused = plan.Refused,
                 Skipped = plan.Skipped,
             };
+            foreach (var u in plan.Unreadable) run.Failed.Add(u + ": not readable");
             int done = 0;
             foreach (var f in plan.Files)
             {
@@ -236,7 +241,7 @@ namespace HS2Next.App.Setup
                 {
                     try
                     {
-                        WriteAtomic(destSettingsFile, RewriteSettings(File.ReadAllText(plan.SettingsFile), Path.GetDirectoryName(Path.GetDirectoryName(plan.SettingsFile)), plan.Source));
+                        SettingsFile.WriteAtomic(destSettingsFile, RewriteSettings(File.ReadAllText(plan.SettingsFile), Path.GetDirectoryName(Path.GetDirectoryName(plan.SettingsFile)), plan.Source));
                         run.Settings = "copied";
                     }
                     catch (Exception e) when (e is JsonException || AppFolders.IsFolderError(e))
@@ -247,7 +252,7 @@ namespace HS2Next.App.Setup
             }
             var report = ReadReport(dest);
             ((JArray)report["runs"]).Add(JObject.FromObject(run));
-            WriteAtomic(Path.Combine(dest, ReportFile), report.ToString(Formatting.Indented) + "\n");
+            SettingsFile.WriteAtomic(Path.Combine(dest, ReportFile), report.ToString(Formatting.Indented) + "\n");
             return run;
         }
 
@@ -322,10 +327,12 @@ namespace HS2Next.App.Setup
             public long Bytes;
         }
 
-        // files under root by hand: a link (reparse point) is listed in refused and never entered or read
+        // files under root by hand: a link (reparse point) is listed in refused and never entered or read; a folder that cannot be
+        // listed is listed in unreadable (relative to root, "." for root itself) and skipped
         static IEnumerable<Entry> Walk(string root, List<string> refused, List<string> unreadable)
         {
-            root = Path.GetFullPath(root).TrimEnd('\\', '/');
+            root = FullNoSep(root);
+            int skip = root.EndsWith("\\", StringComparison.Ordinal) || root.EndsWith("/", StringComparison.Ordinal) ? root.Length : root.Length + 1;
             var stack = new Stack<DirectoryInfo>();
             stack.Push(new DirectoryInfo(root));
             while (stack.Count > 0)
@@ -333,10 +340,10 @@ namespace HS2Next.App.Setup
                 var d = stack.Pop();
                 FileSystemInfo[] entries;
                 try { entries = d.GetFileSystemInfos(); }
-                catch (Exception e) when (AppFolders.IsFolderError(e)) { unreadable?.Add(d.FullName); continue; }
+                catch (Exception e) when (AppFolders.IsFolderError(e)) { unreadable?.Add(d.FullName.Length > skip ? d.FullName.Substring(skip) : "."); continue; }
                 foreach (var e in entries.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
                 {
-                    string rel = e.FullName.Substring(root.Length + 1);
+                    string rel = e.FullName.Substring(skip);
                     if (IsLink(e)) { refused?.Add(rel); continue; }
                     if (e is DirectoryInfo sub) stack.Push(sub);
                     else if (e is FileInfo fi) yield return new Entry { Rel = rel, Bytes = fi.Length };
@@ -393,13 +400,13 @@ namespace HS2Next.App.Setup
 
         static string Mb(long bytes) => (bytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture) + " MB";
 
-        static void WriteAtomic(string path, string text)
+        // absolute, without a trailing separator (the root of a drive keeps its own: "D:" alone names the current folder on D:)
+        static string FullNoSep(string p)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            string tmp = path + ".tmp" + System.Diagnostics.Process.GetCurrentProcess().Id;
-            File.WriteAllText(tmp, text, new System.Text.UTF8Encoding(false));
-            if (File.Exists(path)) File.Replace(tmp, path, null);
-            else File.Move(tmp, path);
+            string f = Path.GetFullPath(p);
+            string t = f.TrimEnd('\\', '/');
+            if (t.Length == 0) return f;
+            return t[t.Length - 1] == ':' ? t + Path.DirectorySeparatorChar : t;
         }
     }
 }

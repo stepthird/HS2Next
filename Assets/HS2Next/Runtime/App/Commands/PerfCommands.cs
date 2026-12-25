@@ -58,17 +58,19 @@ namespace HS2Next.App.Commands
             var cat = c.Services?.Catalog;
             r["unloadUnused"] = new BridgeReply().With("calls", cat?.UnloadUnusedCalls ?? 0).With("started", cat?.UnloadUnusedStarted ?? 0)
                 .With("medianMs", Round(cat?.UnloadUnusedMedianMs ?? 0)).With("maxMs", Round(cat?.UnloadUnusedMaxMs ?? 0));
+            GameObject[] allGos = objects ? Resources.FindObjectsOfTypeAll<GameObject>() : null;
+            Material[] allMats = objects ? Resources.FindObjectsOfTypeAll<Material>() : null;
             if (objects)
-                r["objects"] = new BridgeReply().With("gameObjects", Resources.FindObjectsOfTypeAll<GameObject>().Length)
-                    .With("materials", Resources.FindObjectsOfTypeAll<Material>().Length).With("meshes", Resources.FindObjectsOfTypeAll<Mesh>().Length)
+                r["objects"] = new BridgeReply().With("gameObjects", allGos.Length)
+                    .With("materials", allMats.Length).With("meshes", Resources.FindObjectsOfTypeAll<Mesh>().Length)
                     .With("textures", Resources.FindObjectsOfTypeAll<Texture>().Length).With("renderTextures", Resources.FindObjectsOfTypeAll<RenderTexture>().Length);
             if (objects && census)
             {
                 var gos = new SortedDictionary<string, int>(StringComparer.Ordinal);
-                foreach (var g in Resources.FindObjectsOfTypeAll<GameObject>())
+                foreach (var g in allGos)
                     if (g) { string n = (string.IsNullOrEmpty(g.name) ? "(unnamed)" : g.name) + (g.scene.IsValid() ? "" : " [asset]"); gos.TryGetValue(n, out int k); gos[n] = k + 1; }
                 var mats = new SortedDictionary<string, int>(StringComparer.Ordinal);
-                foreach (var m in Resources.FindObjectsOfTypeAll<Material>())
+                foreach (var m in allMats)
                     if (m) { string n = string.IsNullOrEmpty(m.name) ? "(unnamed)" : m.name; mats.TryGetValue(n, out int k); mats[n] = k + 1; }
                 var cg = new BridgeReply(); foreach (var kv in gos) cg[kv.Key] = kv.Value;
                 var cm = new BridgeReply(); foreach (var kv in mats) cm[kv.Key] = kv.Value;

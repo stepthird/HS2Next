@@ -33,8 +33,8 @@ Classes of a hit:
   game       a drive path naming the game's install folder (HoneySelect) in a built or data file; a private token inside
              such a path is counted with it                                              -> failure
   path       any other drive path in a built or data file                                -> failure
-  profile    a user-profile folder path (the Windows or macOS users folder, or a Unix home folder) outside a drive path,
-             in a built or data file                                                     -> failure
+  profile    a user-profile folder path (the Windows or macOS users folder, or a Unix home folder) outside a drive path
+             (also outside a drive path dropped as noise), in a built or data file       -> failure
   email      an e-mail address in a built or data file                                   -> failure
   token      a private token in any file read (outside a game path)                      -> failure
 Exit 0 when nothing failed, 1 otherwise, 2 when the folder is not a player folder or the setup is missing.
@@ -66,7 +66,8 @@ TEXT_EXT = (".txt", ".md", ".json")
 
 # Hits per vendor file (drive paths, profile paths and addresses, distinct strings per file) of the Unity 6000.6.5f1 player
 # and its runtime, measured with --print-vendor on the app build; the bound of a file is this count + 10 % (rounded up).
-# Re-measure after a Unity upgrade or a new runtime component.
+# Re-measure after a Unity upgrade or a new runtime component. The Burst library (native code the Burst compiler generates
+# at the player build) holds one address-shaped symbol name (a method name with an "@" in it; no path, no address).
 VENDOR_BASELINE = {
     "D3D12/D3D12Core.dll": 6,
     "HS2Next.exe": 1,
@@ -81,6 +82,7 @@ VENDOR_BASELINE = {
     "HS2Next_Data/Managed/UnityEngine.UnityWebRequestWWWModule.dll": 1,
     "HS2Next_Data/Managed/UnityEngine.dll": 1,
     "HS2Next_Data/Managed/mscorlib.dll": 2,
+    "HS2Next_Data/Plugins/x86_64/lib_burst_generated.dll": 1,
     "MonoBleedingEdge/EmbedRuntime/MonoPosixHelper.dll": 1,
     "MonoBleedingEdge/EmbedRuntime/mono-2.0-bdwgc.dll": 187,
     "MonoBleedingEdge/etc/mono/2.0/DefaultWsdlHelpGenerator.aspx": 1,
@@ -138,14 +140,16 @@ def scan_file(full, kind, tokens, whole):
             continue
         seen.add(s)
         spans = []
+        noise = []   # drive paths dropped as short noise (files read whole): a profile folder inside one is noise too
         for m in DRIVE.finditer(s):
             if whole and len(m.group(0).rstrip()) < RUN_WHOLE:
+                noise.append((m.start(), m.end()))
                 continue
             c = "vendor" if kind == "vendor" else classify_path(m.group(0))
             counts[c] += 1
             spans.append((m.start(), m.end(), c))
         for m in PROFILE.finditer(s):
-            if not any(a <= m.start() < b for a, b, _ in spans):
+            if not any(a <= m.start() < b for a, b, _ in spans) and not any(a <= m.start() < b for a, b in noise):
                 counts["vendor" if kind == "vendor" else "profile"] += 1
         for m in EMAIL.finditer(s):
             if whole and len(m.group(0)) < RUN_WHOLE:

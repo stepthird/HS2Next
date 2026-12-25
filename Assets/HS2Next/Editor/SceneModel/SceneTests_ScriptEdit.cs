@@ -285,7 +285,6 @@ namespace HS2Next.Scenes.Tests
             var man = JObject.Parse(Encoding.UTF8.GetString(ContainerReader.Read(bytes).Get("manifest.json").Data));
             var sj = JObject.Parse(Encoding.UTF8.GetString(ContainerReader.Read(bytes).Get("scene.json").Data));
             t.Check((int)man["formatVersion"] == 5 && string.Join(",", sj.Properties().Select(p => p.Name)) == "nodes,scene,timeline,scripts", "JE1 file: revision 5, scripts after the Timeline");
-            var f = new FindingList();
             var s2 = Kit.Session(2);
             var l = s2.Load(bytes);
             t.Check(l.Ok && Scripts(s2) == Scripts(s) && Timeline(s2) == Timeline(s) && !s2.Commands.IsDirty && s2.Commands.UndoList.Count == 0,
@@ -361,7 +360,7 @@ namespace HS2Next.Scenes.Tests
             var ctx = Build();
             var conv = ScriptFormat.Parse(Encoding.UTF8.GetBytes(BuildFormFile()), fb, ctx);
             t.Info("JF9: present: " + buildForm + " build-form tracks and timed commands converted (" + conv.Timeline.Tracks.Count + " tracks, " + conv.Timeline.Events.Count + " events)");
-            t.Check(buildForm >= 1 && buildForm == 9, "JF9: present: at least one build-form track converted (" + buildForm + " elements without id)");
+            t.Check(buildForm == 9, "JF9: present: at least one build-form track converted (" + buildForm + " elements without id)");
             t.Check(fb.Count == 0 && ctx.Warnings.Count == 0 && conv.Problem() == null, "JF9: converted with no finding and no warning (" + fb + "; " + string.Join("; ", ctx.Warnings) + ")");
             var e1 = ScriptFormat.ToFileBytes(conv);
             var e2 = ScriptFormat.ToFileBytes(ScriptFormat.Parse(e1, null, Build()));

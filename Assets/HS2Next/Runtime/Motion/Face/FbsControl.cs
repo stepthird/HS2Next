@@ -109,8 +109,6 @@ namespace HS2Next.Motion.Face
 
         /// <summary>The single pattern of the current mix, or −1 for a multi-pattern mix.</summary>
         public int CurrentPattern => nowN == 1 ? nowP[0] : -1;
-        /// <summary>The single pattern of the previous mix (faded out during a cross-fade), or −1.</summary>
-        public int PreviousPattern => backN == 1 ? backP[0] : -1;
         public bool IsFading => fadeProgress < 1f;
         public float FadeProgress => fadeProgress;
 
@@ -175,6 +173,7 @@ namespace HS2Next.Motion.Face
             if (n < 0) n = 0; else if (n > 100) n = 100;
             float b = AdvanceFade(dt);
             LastValue = value; LastN = n; LastBlend = b;
+            if (PatternCount == 0) return;   // no pattern table: nothing to write (the targets' position tables are empty)
             int cn = 100 - n;
             for (int ti = 0; ti < targets.Length; ti++)
             {

@@ -111,7 +111,7 @@ namespace HS2Next.Content
                 ? new Vector3(x, y, z) : def;
         }
 
-        /// <summary>Forgets the parsed tables (a rescan replaces the zipmods).</summary>
+        /// <summary>Forgets the parsed tables (ContentCatalog.UnloadAll; the next catalog's zipmods are read again).</summary>
         public static void Clear() => cache.Clear();
     }
 }

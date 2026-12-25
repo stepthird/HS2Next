@@ -103,24 +103,21 @@ public static class CompareTest
     static readonly List<string> summary = new List<string>();
     static int passes, fails;
     static StudioDb db;
-    static string[] sources = { "document" };
     static HashSet<string> onlyCases;
-    static readonly Dictionary<string, string> boneMetrics = new Dictionary<string, string>();
 
     public static void Run()
     {
-        rep = new StringBuilder(); table.Clear(); summary.Clear(); passes = fails = 0; boneMetrics.Clear(); poseMetrics.Clear();
+        rep = new StringBuilder(); table.Clear(); summary.Clear(); passes = fails = 0;
         Directory.CreateDirectory(OutDir);
         bool render = TestArgs.Get().Contains("-render");
         string only = Arg("-card", null);
         string source = Arg("-source", "document");
-        sources = new[] { "document" };
         var cs0 = Arg("-cases", null);
         onlyCases = cs0 == null ? null : new HashSet<string>(cs0.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0));
         var head = new StringBuilder();
         var gd = CardResolveTest.BuildDb(head);
         db = gd.LoadStudioLists();
-        rep.AppendLine($"HS2 comparison (Editor/CompareTest.cs), {DateTime.Now:yyyy-MM-dd HH:mm}, Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}, render {(render ? "on" : "off")}, source {string.Join(" + ", sources)}");
+        rep.AppendLine($"HS2 comparison (Editor/CompareTest.cs), {DateTime.Now:yyyy-MM-dd HH:mm}, Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}, render {(render ? "on" : "off")}, source document");
         rep.AppendLine("data: Cache/compare (Tools/hs2_compare.py); " + head.ToString().Trim());
         int? seed = FaceSetup.Seed;
         var oldCam = LookTargets.DefaultCamera;
@@ -201,16 +198,9 @@ public static class CompareTest
             string f = Path.Combine(dir, c + ".json");
             if (!File.Exists(f)) { rep.AppendLine($"-- {c}: no data"); continue; }
             var data = (Dictionary<string, object>)Json.Parse(File.ReadAllText(f));
-            foreach (var src in sources)
-                Guard($"{cardName} {c}{Tag(src)}", () => RunCase(gd, path, dir, cardName, sex, c, data, render && src == sources[0], src));
-            if (sources.Length > 1)
-            {
-                boneMetrics.TryGetValue($"{cardName}|{c}|card", out var mc);
-                boneMetrics.TryGetValue($"{cardName}|{c}|document", out var md);
-                Check($"{cardName} {c}: metrics equal for the card and the document build (max / mean per group)", mc != null && mc == md, mc == md ? "" : $"card {mc} / document {md}");
-            }
+            Guard($"{cardName} {c}{DocTag}", () => RunCase(gd, path, dir, cardName, sex, c, data, render));
         }
-        RunPoseCases(gd, dir, card, sex, sources.Length > 1 ? "both" : sources[0]);
+        RunPoseCases(gd, dir, card, sex);
         if (onlyCases == null || onlyCases.Contains("rest_identity")) Guard($"{cardName} rest_identity", () => RunRestIdentity(gd, dir, path, cardName, sex));
     }
 
@@ -271,16 +261,17 @@ public static class CompareTest
         }
     }
 
-    static string Tag(string src) => sources.Length > 1 ? " (" + src + ")" : (src == "document" ? " (document)" : "");
+    // every case builds through the documents; the label the check names carry
+    const string DocTag = " (document)";
 
     sealed class Built
     {
-        public GameObject Root; public CharaContext Ctx; public CharaAssembler Asm; public CharaMotion M;
+        public GameObject Root; public CharaContext Ctx; public CharaMotion M;
         public CharaAnimation A; public CharaLook Look; public CharaExpression Expr; public BustStage Bust;
         public Transform BodyRoot, HeadRoot;
     }
 
-    static Built Build(ContentCatalog gd, string path, bool plugins, string source = "document")
+    static Built Build(ContentCatalog gd, string path, bool plugins)
     {
         var asm = new CharaAssembler(gd);
         asm.ExtOptions.Abmx = plugins;       // Studio "rest": ABMX modifiers removed, plugin controllers off
@@ -289,7 +280,7 @@ public static class CompareTest
         if (!rt.Ok) throw new Exception("document round trip: " + rt.Error);
         GameObject root = asm.Build(rt.Input);
         var ctx = asm.Context;
-        var b = new Built { Root = root, Ctx = ctx, Asm = asm, M = ctx.Motion, A = CharaAnimation.Of(root), Look = CharaLook.Of(root), Expr = CharaExpression.Of(root) };
+        var b = new Built { Root = root, Ctx = ctx, M = ctx.Motion, A = CharaAnimation.Of(root), Look = CharaLook.Of(root), Expr = CharaExpression.Of(root) };
         b.M.AutoStep = false;
         b.BodyRoot = CharaAssembler.Find(ctx.Anim.transform, "cf_J_Root");
         b.HeadRoot = ctx.HeadBone ? ctx.HeadBone.transform : null;
@@ -334,12 +325,13 @@ public static class CompareTest
 
     sealed class Rec { public string Name, Path; public Vector3 P, S; public Quaternion Q; public Transform T; }
 
-    static void RunCase(ContentCatalog gd, string path, string dir, string cardName, string sex, string cs, Dictionary<string, object> data, bool render, string source = "document")
+    static void RunCase(ContentCatalog gd, string path, string dir, string cardName, string sex, string cs, Dictionary<string, object> data, bool render)
     {
         var sw = D(data, "switches");
         bool plugins = sw != null && B(sw, "plugins");
-        rep.AppendLine($"-- {cs}{Tag(source)}: plugins {(plugins ? "on" : "off")}, physics off, look {(sw != null && B(sw, "look") ? "on" : "off")}");
-        var b = Build(gd, path, plugins, source);
+        rep.AppendLine($"-- {cs}{DocTag}: plugins {(plugins ? "on" : "off")}, physics off, look {(sw != null && B(sw, "look") ? "on" : "off")}");
+        var b = Build(gd, path, plugins);
+        Transform camObj = null;
         try
         {
             // the HS2 dump and the matching HS2Next transforms
@@ -371,7 +363,6 @@ public static class CompareTest
             if (eyeNote.Length > 0) rep.AppendLine("   " + eyeNote);
             if (expr != null) expr.Blink = false;
             string lookNote = "";
-            Transform camObj = null;
             if (cs == "look")
             {
                 var lk = D(data, "look");
@@ -411,14 +402,17 @@ public static class CompareTest
             if (st != null && D(st, "anime") is Dictionary<string, object> sa && sa.ContainsKey("normalizedTime"))
                 rep.AppendLine($"   HS2: anime '{S(sa, "name")}' normalized time {N(sa, "normalizedTime"):F4}, root {Fmt(V3(st["worldPos"]))} rot {Fmt(V3(st["rot"]))}");
 
-            boneMetrics[$"{cardName}|{cs}|{source}"] = CompareBones(cardName, cs + Tag(source), sex, recs, cs);
-            if (data.ContainsKey("face")) CompareFace(b, cardName, cs + Tag(source), D(data, "face"));
-            if (cs == "look") CompareLook(b, cardName + Tag(source), D(data, "face"));
+            CompareBones(cardName, cs + DocTag, sex, recs, cs);
+            if (data.ContainsKey("face")) CompareFace(b, cardName, cs + DocTag, D(data, "face"));
+            if (cs == "look") CompareLook(b, cardName + DocTag, D(data, "face"));
             if (render && data.ContainsKey("visual")) Guard($"{cardName} {cs} render", () => Render(b, dir, cardName, cs, D(data, "visual")));
+        }
+        finally
+        {
             if (camObj) Object.DestroyImmediate(camObj.gameObject);
             LookTargets.DefaultCamera = null;
+            Object.DestroyImmediate(b.Root);
         }
-        finally { Object.DestroyImmediate(b.Root); }
     }
 
     // The game's EyeLookCalc type states as recorded (EyeLookAdjuster rewrites them in the reference install) copied into
@@ -487,15 +481,14 @@ public static class CompareTest
         return null;
     }
 
-    /// <summary>Compares and reports; returns the metrics (max / mean per group, float bits) for the -source both check.</summary>
-    static string CompareBones(string cardName, string label, string sex, List<Rec> recs, string cs)
+    /// <summary>Compares the bones and reports.</summary>
+    static void CompareBones(string cardName, string label, string sex, List<Rec> recs, string cs)
     {
         float tolP = 1e-3f, tolA = cs.StartsWith("anime") ? 0.25f : cs == "look" ? 1f : 0.1f, tolS = 1e-3f;
         var matched = recs.Where(r => r.T).ToList();
         var missing = recs.Where(r => !r.T).ToList();
         var all = matched.Select(r => (r, dp: MaxAbs(r.T.localPosition - r.P), da: Angle(r.T.localRotation, r.Q), ds: MaxAbs(r.T.localScale - r.S))).ToList();
         var known = all.Where(x => Skeleton(x.r) && Known(x.r.Name, cs, sex) != null).ToList();
-        var sig = new StringBuilder();
         var rows = all.Except(known).ToList();
         if (known.Count > 0)
         {
@@ -506,12 +499,18 @@ public static class CompareTest
         foreach (var grp in new[] { "skeleton", "parts" })
         {
             var g = rows.Where(x => Skeleton(x.r) == (grp == "skeleton")).ToList();
-            if (g.Count == 0) { rep.AppendLine($"   bones {grp}: none"); continue; }
+            if (g.Count == 0)
+            {
+                rep.AppendLine($"   bones {grp}: none");
+                if (grp == "skeleton")
+                    Fail($"{cardName} {label} bones (skeleton; thresholds pos {tolP}, angle {tolA} deg, scale {tolS})",
+                         $"no skeleton transform matched ({recs.Count} recorded, {missing.Count} not found, {known.Count} known deviations)");
+                continue;
+            }
             float mp = g.Max(x => x.dp), ma = g.Max(x => x.da), ms = g.Max(x => x.ds);
             double ep = g.Average(x => x.dp), ea = g.Average(x => x.da), es = g.Average(x => x.ds);
-            sig.Append(grp).Append(' ').Append(g.Count).Append(' ').Append(string.Join(",", new[] { mp, ma, ms }.Select(v => BitConverter.ToInt32(BitConverter.GetBytes(v), 0).ToString(Inv))))
-               .Append(' ').Append(string.Join(",", new[] { ep, ea, es }.Select(v => v.ToString("R", Inv)))).Append("; ");
-            int over = g.Count(x => x.dp >= tolP || x.da >= tolA || x.ds >= tolS);
+            // A NaN difference counts as over, as in Tools/hs2_compare.py.
+            int over = g.Count(x => !(x.dp < tolP && x.da < tolA && x.ds < tolS));
             string line = $"{g.Count} transforms; position max {mp:G3} mean {ep:G3}; angle max {ma:G3} deg mean {ea:G3}; scale max {ms:G3} mean {es:G3}; over threshold {over}";
             if (grp == "skeleton")
                 Check($"{cardName} {label} bones (skeleton; thresholds pos {tolP}, angle {tolA} deg, scale {tolS})", over == 0,
@@ -524,8 +523,6 @@ public static class CompareTest
         }
         rep.AppendLine($"   HS2 transforms not found on the HS2Next character: {missing.Count}" +
                        (missing.Count > 0 ? " (" + string.Join(", ", missing.Take(15).Select(m => m.Name)) + (missing.Count > 15 ? ", ..." : "") + ")" : ""));
-        sig.Append("missing ").Append(missing.Count);
-        return sig.ToString();
     }
 
     // Quaternion.Angle reports 0 below about 0.1 deg; this keeps small angles.
@@ -536,23 +533,20 @@ public static class CompareTest
         return (float)(2 * Math.Atan2(v, Math.Abs((double)d.w)) * 180 / Math.PI);
     }
 
-    static float MaxAbs(Vector3 d) => Mathf.Max(Mathf.Abs(d.x), Mathf.Max(Mathf.Abs(d.y), Mathf.Abs(d.z)));
+    // NaN when any component is NaN (Mathf.Max would drop it).
+    static float MaxAbs(Vector3 d) => float.IsNaN(d.x) || float.IsNaN(d.y) || float.IsNaN(d.z)
+        ? float.NaN : Mathf.Max(Mathf.Abs(d.x), Mathf.Max(Mathf.Abs(d.y), Mathf.Abs(d.z)));
 
     // ================================================================ pose cases (Phase 2.3)
 
     sealed class PoseMetrics
     {
-        public string Case, Source;
         public int FkCount, OtherCount;
         public float FkMax, HipsPos, OtherPos, OtherAngle, OtherScale;
         public double FkMean, OtherMeanAngle;
-        public string Signature => string.Join("|", FkCount, OtherCount, Bits(FkMax), Bits(HipsPos), Bits(OtherPos), Bits(OtherAngle), Bits(OtherScale), FkMean.ToString("R", Inv), OtherMeanAngle.ToString("R", Inv));
-        static string Bits(float f) => BitConverter.ToInt32(BitConverter.GetBytes(f), 0).ToString(Inv);
     }
 
-    static readonly Dictionary<string, PoseMetrics> poseMetrics = new Dictionary<string, PoseMetrics>();
-
-    static void RunPoseCases(ContentCatalog gd, string dir, string card, string sex, string source)
+    static void RunPoseCases(ContentCatalog gd, string dir, string card, string sex)
     {
         var files = Directory.GetFiles(dir, "pose_*.json").OrderBy(f => int.TryParse(Path.GetFileNameWithoutExtension(f).Substring(5), out var n) ? n : 999).ToList();
         if (files.Count == 0) { rep.AppendLine("-- pose cases: no data (Tools/hs2_compare.py --cases pose)"); return; }
@@ -565,10 +559,7 @@ public static class CompareTest
             if (onlyCases != null && !onlyCases.Contains(cs)) continue;
             string invalid = S(data, "invalid");
             if (invalid.Length > 0) { rep.AppendLine($"-- {cs}: INVALID in the recording ({invalid}); reported, not counted"); summary.Add($"INFO  {cardName} {cs}: invalid recording ({invalid})"); continue; }
-            foreach (var src in source == "both" ? new[] { "card", "document" } : new[] { source })
-                Guard($"{cardName} {cs} ({src})", () => RunPoseCase(gd, path, cardName, sex, cs, data, src));
-            if (source == "both" && poseMetrics.TryGetValue(cs + "|card", out var mc) && poseMetrics.TryGetValue(cs + "|document", out var md))
-                Check($"{cardName} {cs}: metrics equal for card and document builds", mc.Signature == md.Signature, mc.Signature == md.Signature ? "" : $"card {mc.Signature} / document {md.Signature}");
+            Guard($"{cardName} {cs} (document)", () => RunPoseCase(gd, path, cardName, sex, cs, data, "document"));
         }
     }
 
@@ -634,7 +625,7 @@ public static class CompareTest
                 if (b.Partner) fkNames.Add(b.Partner.name);
             }
             if (fkc != null) foreach (var b in fkc.Table.Additional) if (fkc.Stage.IsApplied(b.Group) && b.HasValue) fkNames.Add(b.Bone.name);
-            var m = new PoseMetrics { Case = cs, Source = source };
+            var m = new PoseMetrics();
             var fkRows = recs.Where(x => x.T && fkNames.Contains(x.Name)).Select(x => (x, da: Angle(x.T.localRotation, x.Q))).ToList();
             m.FkCount = fkRows.Count;
             m.FkMax = fkRows.Count > 0 ? fkRows.Max(x => x.da) : 0f;
@@ -666,8 +657,8 @@ public static class CompareTest
             m.OtherCount = rows.Count;
             m.OtherPos = rows.Count > 0 ? rows.Max(x => x.dp) : 0; m.OtherAngle = rows.Count > 0 ? rows.Max(x => x.da) : 0; m.OtherScale = rows.Count > 0 ? rows.Max(x => x.ds) : 0;
             m.OtherMeanAngle = rows.Count > 0 ? rows.Average(x => x.da) : 0;
-            int over = rows.Count(x => x.dp >= 1e-3f || x.da >= 0.25f || x.ds >= 1e-3f);
-            Check($"{cardName} {cs} ({source}) other skeleton transforms (pos 1e-3, angle 0.25°, scale 1e-3)", over == 0,
+            int over = rows.Count(x => !(x.dp < 1e-3f && x.da < 0.25f && x.ds < 1e-3f));   // NaN counts as over
+            Check($"{cardName} {cs} ({source}) other skeleton transforms (pos 1e-3, angle 0.25°, scale 1e-3)", rows.Count > 0 && over == 0,
                   $"{rows.Count} transforms; position max {m.OtherPos:G3}; angle max {m.OtherAngle:G3}° mean {m.OtherMeanAngle:G3}°; scale max {m.OtherScale:G3}; over {over}" +
                   (known.Count > 0 ? $"; known deviations not counted {known.Count} ({string.Join(", ", known.Select(x => x.Name))})" : ""));
             foreach (var x in rows.OrderByDescending(x => Math.Max(x.dp / 1e-3f, Math.Max(x.da / 0.25f, x.ds / 1e-3f))).Take(over > 0 ? 15 : 5))
@@ -736,7 +727,6 @@ public static class CompareTest
             bool animeOk = hsPlayed ? report.AnimeResolved != null : report.AnimeResolved == null;
             Check($"{cardName} {cs} ({source}) report: unresolved keys only of the expected families; anime {(hsPlayed ? "resolved (HS2 played the record)" : "kept (HS2 kept the motion)")}", famOk && animeOk,
                   $"unresolved {string.Join(", ", report.UnresolvedFamilies.Select(kv => kv.Key + " " + kv.Value))}; anime {report.AnimeResolved ?? "kept"}");
-            poseMetrics[cs + "|" + source] = m;
         }
         finally
         {
@@ -822,7 +812,7 @@ public static class CompareTest
                     if (md.ContainsKey(p)) mat.Add($"{rn}[{i}].{p} HS2 {N(md, p):G4} HS2Next {(sm[i].HasProperty(p) ? sm[i].GetFloat(p).ToString("G4", Inv) : "-")}");
             }
         }
-        bool ok = bad.Count == 0 && noRend.Count == 0 && noShape.Count == 0;
+        bool ok = bad.Count == 0 && noRend.Count == 0 && noShape.Count == 0 && (face == null || !face.ContainsKey("renderers") || shapes > 0);
         Check($"{cardName} {cs} blend shapes (exact)", ok, $"{shapes} shapes on {L(face, "renderers").Count} renderers, equal {equal}, different {bad.Count}, renderer missing {noRend.Count}, shape missing {noShape.Count}");
         foreach (var x in bad.OrderByDescending(x => Math.Abs(x.Item2 - x.Item3)).Take(15)) rep.AppendLine($"     {x.Item1,-40} HS2 {x.Item2:G4}  HS2Next {x.Item3:G4}");
         if (noRend.Count > 0) rep.AppendLine("     renderers missing: " + string.Join(", ", noRend));
@@ -841,10 +831,11 @@ public static class CompareTest
         var look = b.Look;
         var eye = D(face, "eyeLook"); var neck = D(face, "neckLook");
         if (look == null || eye == null || neck == null) { Fail($"{cardName} look angles", "no look data"); return; }
-        var lines = new List<string>(); float worst = 0;
+        var lines = new List<string>(); float worst = 0; int eyes = 0;
         var eyeObjs = L(D(eye, "eyeLookScript"), "eyeObjs");
         for (int i = 0; i < 2 && i < eyeObjs.Count; i++)
         {
+            eyes++;
             var e = (Dictionary<string, object>)eyeObjs[i];
             float h = (float)N(e, "angleH"), v = (float)N(e, "angleV");
             var a = look.EyeAngle(i);
@@ -860,7 +851,7 @@ public static class CompareTest
             worst = Mathf.Max(worst, Mathf.Max(Mathf.Abs(Mathf.DeltaAngle(h, a.x)), Mathf.Abs(Mathf.DeltaAngle(v, a.y))));
             lines.Add($"neck bone {i} HS2 ({h:F3}, {v:F3}) HS2Next ({a.x:F3}, {a.y:F3})");
         }
-        Check($"{cardName} look angles (H, V; threshold 1 deg)", worst < 1f, $"worst difference {worst:F3} deg: " + string.Join("; ", lines));
+        Check($"{cardName} look angles (H, V; threshold 1 deg)", eyes == 2 && bones.Count >= 1 && worst < 1f, $"{eyes} eyes, {bones.Count} neck bones; worst difference {worst:F3} deg: " + string.Join("; ", lines));
         var lt = look.Targets?.LookAtTarget;
         if (lt) rep.AppendLine($"   look-at target world: HS2Next {Fmt(lt.position)}");
     }
@@ -893,30 +884,41 @@ public static class CompareTest
             var cap = D(v, "capture");
             int w = I(cap, "width"), h = I(cap, "height");
             var created = new List<GameObject>();
-            string lightNote = SetupLights(D(v, "lights"), created);
-            var camGo = new GameObject("compare_cam"); created.Add(camGo);
-            var c = camGo.AddComponent<Camera>();
-            c.transform.position = V3(cam["position"]); c.transform.rotation = Q4(cam["rotation"]);
-            c.fieldOfView = (float)N(cam, "fov"); c.nearClipPlane = (float)N(cam, "near"); c.farClipPlane = (float)N(cam, "far");
-            c.clearFlags = CameraClearFlags.SolidColor; c.backgroundColor = C4(cam["background"]);
-            var rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { antiAliasing = 1 };
-            c.targetTexture = rt; c.aspect = w / (float)h;
-            StepOnce(b);   // the stages write once more after the material swap
-            c.Render(); c.Render();
-            RenderTexture.active = rt;
-            var tex = new Texture2D(w, h, TextureFormat.RGB24, false);
-            tex.ReadPixels(new Rect(0, 0, w, h), 0, 0); tex.Apply();
-            RenderTexture.active = null; c.targetTexture = null;
-            string prefix = Path.Combine(OutDir, $"{cardName}_{cs}_{view}");
-            File.WriteAllBytes(prefix + "_hs2next.png", tex.EncodeToPNG());
-            var next = tex.GetPixels32();
-            string r1 = SideBySide(Path.Combine(dir, S(v, "pngNoFx")), next, w, h, prefix + ".png", prefix + "_diff.png");
-            string r2 = SideBySide(Path.Combine(dir, S(v, "png")), next, w, h, prefix + "_fx.png", prefix + "_fx_diff.png");
-            table.Add($"{cardName,-18} {cs,-12} {view,-5} {r1,-24} {r2,-24}");
-            rep.AppendLine($"   render {view}: camera {Fmt(c.transform.position)} euler {Fmt(c.transform.eulerAngles)} fov {c.fieldOfView:G4} aspect {c.aspect:G4} (HS2 screen aspect {N(cam, "aspect"):G4}); lights: {lightNote}");
-            rep.AppendLine($"   {Path.GetFileName(prefix)}.png: vs HS2 no effects {r1}; vs HS2 with effects {r2}");
-            Object.DestroyImmediate(rt); Object.DestroyImmediate(tex);
-            foreach (var go in created) Object.DestroyImmediate(go);
+            Camera c = null; RenderTexture rt = null; Texture2D tex = null;
+            // the view's camera, lights and textures go in every case (an exception too), so they cannot light later views
+            try
+            {
+                string lightNote = SetupLights(D(v, "lights"), created);
+                var camGo = new GameObject("compare_cam"); created.Add(camGo);
+                c = camGo.AddComponent<Camera>();
+                c.transform.position = V3(cam["position"]); c.transform.rotation = Q4(cam["rotation"]);
+                c.fieldOfView = (float)N(cam, "fov"); c.nearClipPlane = (float)N(cam, "near"); c.farClipPlane = (float)N(cam, "far");
+                c.clearFlags = CameraClearFlags.SolidColor; c.backgroundColor = C4(cam["background"]);
+                rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { antiAliasing = 1 };
+                c.targetTexture = rt; c.aspect = w / (float)h;
+                StepOnce(b);   // the stages write once more after the material swap
+                c.Render(); c.Render();
+                RenderTexture.active = rt;
+                tex = new Texture2D(w, h, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0, 0, w, h), 0, 0); tex.Apply();
+                RenderTexture.active = null; c.targetTexture = null;
+                string prefix = Path.Combine(OutDir, $"{cardName}_{cs}_{view}");
+                File.WriteAllBytes(prefix + "_hs2next.png", tex.EncodeToPNG());
+                var next = tex.GetPixels32();
+                string r1 = SideBySide(Path.Combine(dir, S(v, "pngNoFx")), next, w, h, prefix + ".png", prefix + "_diff.png");
+                string r2 = SideBySide(Path.Combine(dir, S(v, "png")), next, w, h, prefix + "_fx.png", prefix + "_fx_diff.png");
+                table.Add($"{cardName,-18} {cs,-12} {view,-5} {r1,-24} {r2,-24}");
+                rep.AppendLine($"   render {view}: camera {Fmt(c.transform.position)} euler {Fmt(c.transform.eulerAngles)} fov {c.fieldOfView:G4} aspect {c.aspect:G4} (HS2 screen aspect {N(cam, "aspect"):G4}); lights: {lightNote}");
+                rep.AppendLine($"   {Path.GetFileName(prefix)}.png: vs HS2 no effects {r1}; vs HS2 with effects {r2}");
+            }
+            finally
+            {
+                if (c) c.targetTexture = null;
+                RenderTexture.active = null;
+                if (rt) Object.DestroyImmediate(rt);
+                if (tex) Object.DestroyImmediate(tex);
+                foreach (var go in created) if (go) Object.DestroyImmediate(go);
+            }
         }
         GraphicsSettings.defaultRenderPipeline = null; QualitySettings.renderPipeline = null;
     }
@@ -978,7 +980,7 @@ public static class CompareTest
     {
         if (!File.Exists(hs2File)) return "no HS2 capture";
         var a = new Texture2D(2, 2); a.LoadImage(File.ReadAllBytes(hs2File));
-        if (a.width != w || a.height != h) { Object.DestroyImmediate(a); return $"size {a.width}x{a.height} != {w}x{h}"; }
+        if (a.width != w || a.height != h) { string msg = $"size {a.width}x{a.height} != {w}x{h}"; Object.DestroyImmediate(a); return msg; }
         var pa = a.GetPixels32();
         var sbs = new Color32[w * 2 * h]; var pd = new Color32[w * h];
         var bgA = pa[0]; var bgB = next[0];

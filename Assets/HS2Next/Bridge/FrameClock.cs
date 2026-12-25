@@ -14,13 +14,12 @@ namespace HS2Next.Bridge
     {
         readonly object gate = new object();
         readonly Stopwatch sw = Stopwatch.StartNew();
-        readonly List<(int due, long seq, Action a)> updates = new List<(int, long, Action)>();
-        readonly List<(int due, long seq, Action a)> lates = new List<(int, long, Action)>();
+        readonly List<(int due, Action a)> updates = new List<(int, Action)>();
+        readonly List<(int due, Action a)> lates = new List<(int, Action)>();
         readonly List<Action> endOfPass = new List<Action>();
         readonly Action<Exception, string> report;
-        long seq;
         volatile int frame;
-        int lateDone = int.MinValue;   // frame whose late point has run
+        int lateDone = int.MinValue;   // frame whose late point has started (its due late actions are taken)
 
         internal FrameClock(Action<Exception, string> report) { this.report = report; }
 
@@ -37,7 +36,7 @@ namespace HS2Next.Bridge
             lock (gate)
             {
                 if (afterFrames == 0) endOfPass.Add(action);
-                else updates.Add((frame + afterFrames, seq++, action));
+                else updates.Add((frame + afterFrames, action));
             }
         }
 
@@ -47,9 +46,9 @@ namespace HS2Next.Bridge
             if (afterFrames < 0) throw new ArgumentOutOfRangeException(nameof(afterFrames));
             lock (gate)
             {
-                // between frames (this frame's late point already ran) 0 means the next frame's late point
+                // after this frame's late point started (between frames, or from a late action) 0 means the next frame's late point
                 int baseFrame = lateDone >= frame ? frame + 1 : frame;
-                lates.Add((baseFrame + afterFrames, seq++, action));
+                lates.Add((baseFrame + afterFrames, action));
             }
         }
 
@@ -95,8 +94,8 @@ namespace HS2Next.Bridge
         internal void Late(int f)
         {
             frame = f;
-            RunDue(lates, f);
             lock (gate) lateDone = f;
+            RunDue(lates, f);
             Raise(LateFrame, f, "LateFrame");
         }
 
@@ -111,17 +110,17 @@ namespace HS2Next.Bridge
             }
         }
 
-        void RunDue(List<(int due, long seq, Action a)> list, int f)
+        void RunDue(List<(int due, Action a)> list, int f)
         {
-            List<(int due, long seq, Action a)> run = null;
+            List<(int due, Action a)> run = null;
             lock (gate)
             {
+                // the lists only grow at the end, so a forward scan keeps the scheduling order
                 for (int i = 0; i < list.Count; i++)
-                    if (list[i].due <= f) (run ?? (run = new List<(int, long, Action)>())).Add(list[i]);
+                    if (list[i].due <= f) (run ?? (run = new List<(int, Action)>())).Add(list[i]);
                 if (run == null) return;
                 list.RemoveAll(e => e.due <= f);
             }
-            run.Sort((a, b) => a.seq.CompareTo(b.seq));
             foreach (var e in run) Invoke(e.a, "scheduled action");
         }
 

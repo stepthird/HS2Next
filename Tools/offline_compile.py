@@ -14,9 +14,10 @@ export dry run: what the export ships compiles on its own; the response files st
   - the overlay file (--overlay), one "<scratch file>|<project-relative path>" per line ('#' comments): the scratch file
     is compiled in place of (or in addition to) that project path, so code can be checked before it is copied into Assets.
 The Editor assembly is compiled against the Assembly-CSharp built here, not the one of the last Unity compile. The
-project's own asmdef assemblies (HS2Next.Api, HS2Next.Api.Unity, HS2Next.Bridge) are compiled first from the same base and
-overlay (their response files of the last Unity compile with the sources replaced; a new asmdef Unity has not compiled yet
-takes the response file of a template assembly), and every later assembly references what was built here; --no-asm keeps
+project's own asmdef assemblies (HS2Next.Api, HS2Next.Api.Unity, HS2Next.Bridge, HS2Next.Cloth) are compiled first from the
+same base and overlay (their response files of the last Unity compile with the sources replaced; a new asmdef Unity has not
+compiled yet takes the response file of a template assembly, plus the last Unity build of each package assembly its asmdef
+names that the template lacks), and every later assembly references what was built here; --no-asm keeps
 the last Unity build of them; --asm-only builds only them (no Assembly-CSharp). Other assemblies (the compat stubs,
 packages) are referenced as Unity last built them.
 --doc DIR also writes the XML documentation of the two Api assemblies (DIR/HS2Next.Api.xml, DIR/HS2Next.Api.Unity.xml; a
@@ -57,6 +58,8 @@ PROJECT_ASMS = [
     ("HS2Next.Api", "Assets/HS2Next/Api", None),
     ("HS2Next.Api.Unity", "Assets/HS2Next/ApiUnity", "HS2Next.Bridge"),
     ("HS2Next.Bridge", "Assets/HS2Next/Bridge", None),
+    # the cloth kernel (Phase 7.1): Burst jobs, references Unity.Burst, Unity.Collections, Unity.Mathematics and the engine only
+    ("HS2Next.Cloth", "Assets/HS2Next/Cloth", "HS2Next.Bridge"),
 ]
 # The assemblies whose XML documentation --doc writes (the public plugin Api).
 DOC_ASMS = ("HS2Next.Api", "HS2Next.Api.Unity")
@@ -153,7 +156,7 @@ def main():
     ap.add_argument("--overlay", help='file of "<scratch file>|<project-relative path>" lines')
     ap.add_argument("--runtime-only", action="store_true", help="Assembly-CSharp only")
     ap.add_argument("--player", action="store_true", help="the player build's dag (Assembly-CSharp without UNITY_EDITOR)")
-    ap.add_argument("--no-asm", action="store_true", help="reference HS2Next.Api / .Api.Unity / .Bridge as Unity last built them")
+    ap.add_argument("--no-asm", action="store_true", help="reference HS2Next.Api / .Api.Unity / .Bridge / .Cloth as Unity last built them")
     ap.add_argument("--asm-only", action="store_true", help="build only the project's asmdef assemblies (no Assembly-CSharp)")
     ap.add_argument("--doc", metavar="DIR", help="write the XML documentation of HS2Next.Api / .Api.Unity into DIR; fail on CS1591 / CS1573")
     ap.add_argument("--dag", help="the dag folder name under Library/Bee/artifacts (default: discovered)")
@@ -363,6 +366,13 @@ def main():
             for ref in sorted(wanted - have):
                 if ref in built_asm:
                     lines.append(ref_line(built_asm[ref]))
+                elif from_template and not ref.startswith("HS2Next"):
+                    # a package assembly the asmdef names (Unity.Burst, Unity.Collections) that the template does not
+                    # reference: its build of the last Unity compile; a name without one there is an engine module
+                    # (Unity.Mathematics), which the template's engine references already hold
+                    pkg = os.path.join(dag, ref + ".ref.dll")
+                    if os.path.isfile(pkg) and ref_line(os.path.relpath(pkg, PROJ)) not in lines:
+                        lines.append(ref_line(os.path.relpath(pkg, PROJ)))
             xml = None
             if doc_dir and asm in DOC_ASMS:
                 xml = os.path.join(doc_dir, asm + ".xml")

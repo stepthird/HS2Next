@@ -4,10 +4,11 @@
 // vertex colour by the colour mode (multiply; _COLOROVERLAY_ON overlay; _COLORCOLOR_ON the vertex colour's hue and
 // saturation with the albedo's value; _COLORADDSUBDIFF_ON albedo + vertex colour x _ColorAddSubDiff.x, the difference
 // mode with _ColorAddSubDiff.y), _ALPHATEST_ON clip at _Cutoff, _ALPHAMODULATE_ON
-// lerp(1, rgb, alpha), alpha output only with _ALPHABLEND_ON / _ALPHAPREMULTIPLY_ON / _ALPHAMODULATE_ON (else 1; measured), _EMISSION + _EmissionMap x _EmissionColor, _FADING_ON camera fading (_CameraFadeParams) and soft
+// lerp(1, rgb, alpha) before the emission is added, alpha output only with _ALPHABLEND_ON / _ALPHAPREMULTIPLY_ON (else 1, _ALPHAMODULATE_ON included; measured), _EMISSION + _EmissionMap x _EmissionColor x the fade, _FADING_ON camera fading (_CameraFadeParams) and soft
 // particles (_SoftParticleFadeParams; only when the global _HS2NextSceneDepthValid is 1: the project's renderer has no depth
-// texture before the transparents). Not reproduced (approximation): distortion (EFFECT_BUMP: a grab pass), flip-book frame
-// blending (_REQUIRE_UV2), fog.
+// texture before the transparents); the fades multiply the whole albedo under _ALPHAPREMULTIPLY_ON, else its alpha. Not
+// reproduced (approximation): distortion (EFFECT_BUMP: a grab pass), flip-book frame blending (_REQUIRE_UV2), and the fog
+// target of the modulate mode (the original fogs it toward white, here toward the fog colour like the other modes).
 Shader "HS2Next/Particles/Standard Unlit"
 {
     Properties
@@ -132,9 +133,9 @@ Shader "HS2Next/Particles/Standard Unlit"
                     albedo.a *= vc.a;
                 }
                 else albedo *= vc;
+                half fade = 1;
                 if (_FADING_ON)
                 {
-                    half fade = 1;
                     if (_SoftParticleFadeParams.x > 0 || _SoftParticleFadeParams.y > 0)
                         if (_HS2NextSceneDepthValid > 0)
                         {
@@ -142,15 +143,16 @@ Shader "HS2Next/Particles/Standard Unlit"
                             fade = saturate(_SoftParticleFadeParams.y * ((sceneZ - _SoftParticleFadeParams.x) - i.eyeZ));
                         }
                     fade *= saturate((i.eyeZ - _CameraFadeParams.x) * _CameraFadeParams.y);
-                    albedo.a *= fade;
+                    if (_ALPHAPREMULTIPLY_ON) albedo *= fade; else albedo.a *= fade;
                 }
                 if (_ALPHATEST_ON) clip(albedo.a - _Cutoff + 0.0001);
                 half3 rgb = albedo.rgb;
-                if (_EMISSION) rgb += SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, i.uv).rgb * _EmissionColor.rgb;
                 if (_ALPHAMODULATE_ON) rgb = lerp(half3(1, 1, 1), rgb, albedo.a);
+                if (_EMISSION) rgb += SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, i.uv).rgb * _EmissionColor.rgb * fade;
                 // measured: alpha only with a blend keyword (opaque, cutout and the keyword-less additive mode output 1);
-                // _ALPHAPREMULTIPLY_ON leaves rgb as is (the material's One / OneMinusSrcAlpha factors do the rest)
-                half a = (_ALPHABLEND_ON || _ALPHAPREMULTIPLY_ON || _ALPHAMODULATE_ON) ? albedo.a : 1;
+                // _ALPHAPREMULTIPLY_ON leaves rgb as is (the material's One / OneMinusSrcAlpha factors do the rest);
+                // _ALPHAMODULATE_ON outputs 1 as the published shader (its transparency is already in rgb = lerp(1, rgb, a))
+                half a = (_ALPHABLEND_ON || _ALPHAPREMULTIPLY_ON) ? albedo.a : 1;
                 return half4(HS2ApplyFogEitherCS(rgb, i.pos, _HS2FogModes, _DstBlend == 1.0), a);   // additive materials: toward black
             }
             ENDHLSL

@@ -33,8 +33,6 @@ namespace HS2Next.Scenes.Runtime
         public float Y { get; private set; }
         /// <summary>One of <see cref="WetFloorSources"/>.</summary>
         public string Source { get; private set; } = WetFloorSources.None;
-        /// <summary>Queries of the map so far (tests).</summary>
-        public int Queries { get; private set; }
 
         /// <summary>The height of <paramref name="v"/> for a character whose origin stands at <paramref name="origin"/>.</summary>
         public void Measure(SceneRuntime rt, CharaContext cc, WetFloorValues v, Vector3 origin, WetFrame frame, bool hasFrame)
@@ -49,7 +47,6 @@ namespace HS2Next.Scenes.Runtime
             else if (v.AppliedMode == WetFloorValues.ModeMap && MapHeight(rt, origin, out y))
             {
                 source = WetFloorSources.Map;
-                Queries++;
             }
             else if (Feet(cc, frame, hasFrame, out y)) source = WetFloorSources.Feet;
             else

@@ -176,6 +176,13 @@ public static partial class RagdollTest
             catch (Exception e)
             {
                 Check("the group ran without an exception", false, e.GetType().Name + ": " + e.Message + " " + e.StackTrace);
+                // dispose what is left, innermost first, so the suspended coroutines run their finally blocks
+                while (stack.Count > 0)
+                {
+                    var en = stack.Pop();
+                    try { (en as IDisposable)?.Dispose(); }
+                    catch (Exception de) { UnityEngine.Debug.LogWarning("USafe dispose: " + de.Message); }
+                }
                 yield break;
             }
             if (cur is IEnumerator inner) stack.Push(inner);
@@ -617,7 +624,6 @@ public static partial class RagdollTest
         tool = UTool;
         Check("Present: a ray through the chest hits a part", UHit("chest", out on, out _));
         yield return UIn(UPt(on, "down"));
-        var body = UBodyA;
         UTools.End(tool);
         Check("the end drops what the press holds", tool.Held == null && UWorld.Grabs.Count == 0);
         yield return UIn(UPt(on, "up"));
@@ -1110,9 +1116,16 @@ public static partial class RagdollTest
         // released at once: the write comes at its time, into the same entry
         u0 = UUndos;
         var s1 = UWorld.RoomSize;
-        yield return UDragSlider(w.Slider, 120f);
-        Check("a quick drag: nothing yet", panel.Delayed || UWorld.RoomSize != s1, panel.Delayed + "");
-        yield return PlayModeHarness.WaitRealtime(0.6);
+        yield return UDragSlider(w.Slider, 120f, false);
+        var swq = Stopwatch.StartNew();
+        var tb = w.Slider.Slider.worldBound;
+        URaw(EventType.MouseUp, new Vector2(tb.xMin + tb.width * Mathf.InverseLerp((float)w.Slider.Min, (float)w.Slider.Max, 120f), tb.center.y));
+        var okq = new bool[1];
+        yield return PlayModeHarness.WaitUntil(() => UWorld.RoomSize != s1, 2, okq);
+        double tookq = swq.Elapsed.TotalSeconds;
+        Measure("RY15 a quick drag wrote after " + tookq.ToString("F3") + " s");
+        Check("a quick drag: the room moves about 0.3 s after the last change, not at the release", okq[0] && tookq >= 0.25 && tookq <= 0.6, tookq.ToString("F3"));
+        yield return PFrames(3);
         Check("then the room moves, one entry", UWorld.RoomSize != s1 && !panel.Delayed && UUndos == u0 + 1, UWorld.RoomSize + " " + (UUndos - u0));
         yield return PCall(UApp, new { cmd = "undo" });
         yield return PFrames(3);
@@ -1248,10 +1261,10 @@ public static partial class RagdollTest
         Check("no world: the outline switches are greyed", !UP.Q<Toggle>("ragdoll-colliders").enabledSelf && !UP.Q<Toggle>("ragdoll-room").enabledSelf);
         yield return UClick("ragdoll-make");
         Check("a body again: «Colliders» is live", UP.Q<Toggle>("ragdoll-colliders").enabledSelf);
-        var fkBefore = UBlock.On;
         yield return PFrames(8);
         yield return UClick("ragdoll-bake");
-        Check("«Bake pose to FK»: the body goes, FK on, one entry", ui.Ops.RagdollBodyOf(uA) == null && UTop == OpLabels.RagdollBake, UTop);
+        var fkSt = (CharaNodeState)ui.Model.Find(uA).State;
+        Check("«Bake pose to FK»: the body goes, FK on, IK off, one entry", ui.Ops.RagdollBodyOf(uA) == null && UTop == OpLabels.RagdollBake && fkSt.Fk.Enabled && !fkSt.Ik.Enabled, UTop + " fk " + fkSt.Fk.Enabled + " ik " + fkSt.Ik.Enabled);
         yield return PCall(UApp, new { cmd = "undo" });
         yield return PFrames(3);
         ui.ShowResult(ui.Ops.RagdollReleaseAll(UiContext.User(OpLabels.RagdollRelease)));
@@ -1385,7 +1398,6 @@ public static partial class RagdollTest
         yield return PFrames(4);
         var panel = UP;
         int r0 = panel.Reads;
-        var bodyAt = UBodyA.Part("chest").Rb.position;
         ui.ShowResult(ui.Ops.RagdollKnock(uA));
         yield return PlayModeHarness.WaitRealtime(0.8);
         Measure("RY13 reads in 0.8 s while shown: " + (panel.Reads - r0));
@@ -1395,9 +1407,10 @@ public static partial class RagdollTest
         int reads = panel.Reads;
         var chest = UBodyA.Part("chest");
         var was = chest.Rb.position;
+        UBodyA.Push(chest, new Vector3(0f, 0f, -800f));
         ui.Session.Set(uB, "transform.pos", new Vec3(20, 0, 0), UiContext.User());
         yield return PlayModeHarness.WaitRealtime(0.8);
-        Check("Present: the body moved and the model changed meanwhile", (chest.Rb.position - bodyAt).magnitude > 0.01f, (chest.Rb.position - bodyAt).magnitude.ToString("F3"));
+        Check("Present: the body moved and the model changed meanwhile", (chest.Rb.position - was).magnitude > 0.01f && Mathf.Abs(ui.Model.Find(uB).Doc.Transform.Pos.X - 20f) < 1e-4f, (chest.Rb.position - was).magnitude.ToString("F3"));
         Check("a closed panel reads nothing", !RagdollUiModule.PanelShown(ui) && panel.Reads == reads, (panel.Reads - reads) + " reads");
     }
 

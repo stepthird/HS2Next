@@ -52,7 +52,15 @@ namespace Stp3.Test.ScriptProbe
                 try { job = JObject.Parse(File.ReadAllText(jobPath)); }
                 catch (Exception e) { job = null; WriteResult(jobPath + ".result.json", new JObject { ["ok"] = false, ["error"] = "the job file was not read: " + e.Message }); }
                 if (job != null) context.Events.AppReady += StartJob;
+                else context.Events.AppReady += QuitOnReady;
             }
+        }
+
+        /// <summary>A job file that could not be read: its error result is written, so the player quits once the app is ready.</summary>
+        void QuitOnReady()
+        {
+            ctx.Events.AppReady -= QuitOnReady;
+            Application.Quit(1);
         }
 
         public void Unload()

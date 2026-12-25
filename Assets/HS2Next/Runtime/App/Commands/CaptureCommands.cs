@@ -33,10 +33,15 @@ namespace HS2Next.App.Commands
         /// <summary>At most this many screenshots may be in flight (read back / encoded / written) at once.</summary>
         public const int MaxInFlight = 2;
 
+        /// <summary>The app whose context FileRefContext.Provider gives (the last one that registered these commands), or null.</summary>
+        static AppCore providerApp;
+
         public static void Register(ICommandRegistry r, AppCore app)
         {
-            // the picked-file context of FileRefs (the inspector's image pickers use it through InspectorValues)
-            FileRefContext.Provider = () => new FileRefContext
+            // the picked-file context of FileRefs (the inspector's image pickers use it through InspectorValues); none once
+            // the app is disposed
+            providerApp = app;
+            FileRefContext.Provider = () => app.IsDisposed ? null : new FileRefContext
             {
                 Hs2Root = app.Services?.Hs2Root ?? app.Paths?.Hs2Root,
                 UserData = app.Services?.UserData ?? app.Paths?.UserData,
@@ -72,6 +77,15 @@ namespace HS2Next.App.Commands
                 .Return("images", ArgTypes.Object, "{background, frame}: {state none|loading|loaded|missing|failed, width, height, source, error}")
                 .Return("changed", ArgTypes.ArrayOf(ArgTypes.String), "").Return("noop", ArgTypes.ArrayOf(ArgTypes.String), "")
                 .WithFlags(CommandFlags.Mutates).WithTimeout(120), Images);
+        }
+
+        /// <summary>Clears FileRefContext.Provider when <paramref name="app"/> set it (its Dispose), so a static does not keep the
+        /// disposed app reachable.</summary>
+        internal static void Unregister(AppCore app)
+        {
+            if (app == null || providerApp != app) return;
+            providerApp = null;
+            FileRefContext.Provider = null;
         }
 
         // ------------------------------------------------------------ screenshot
@@ -160,7 +174,7 @@ namespace HS2Next.App.Commands
             string bg = c.Args.Get<string>("background");
             if (bg != null)
             {
-                if (bg == "transparent") throw CommandKit.Unsupported("transparent backgrounds are not in v0.2 (R15)");
+                if (bg == "transparent") throw CommandKit.Unsupported("transparent backgrounds are not supported (R15; reserved)");
                 throw CommandKit.BadArgs("background", "\"transparent\" (reserved)");
             }
             var view = ViewOf(c.App);
@@ -184,13 +198,14 @@ namespace HS2Next.App.Commands
             {
                 if (d.IsCompleted || d.IsAbandoned) return;
                 // the scene's images first (a background picked in the same request batch is still decoding)
-                if (images != null && images.Pending && waited++ < 600) { frames.AtLate(1, Attempt); return; }
+                if (images != null && images.Pending && waited++ < 600) { frames.AtLate(0, Attempt); return; }
+                bool pending = images != null && images.Pending;   // as rendered (the reply comes frames later)
                 try
                 {
                     TakeScreenshot(app, req, name, res =>
                     {
                         if (!res.Ok) { d.Fail(new BridgeError(BridgeCodes.Internal, "capture.failed: " + res.Error)); return; }
-                        d.Complete(Reply(res, sw.Elapsed.TotalMilliseconds, images != null && images.Pending));
+                        d.Complete(Reply(res, sw.Elapsed.TotalMilliseconds, pending));
                     }, CaptureOrigin.Command);
                 }
                 catch (ArgumentException e) { d.Fail(BridgeError.BadArgs("width", "a render within the pixel cap", e.Message)); }
@@ -245,7 +260,7 @@ namespace HS2Next.App.Commands
             if (c.Args.Kind(arg) == ArgKind.Null) return null;
             if (c.Args.Kind(arg) != ArgKind.String) throw CommandKit.BadArgs(arg, "a path string or null");
             string p = c.Args.Get<string>(arg);
-            if (FileRefs.TryFromPicked(p, arg, ctx, out var f, out var why)) return f;
+            if (FileRefs.TryFromPicked(p, ctx, out var f, out var why)) return f;
             if (why != null && why.StartsWith("file not found", StringComparison.Ordinal)) throw CommandKit.NotFound(why, arg);
             throw CommandKit.BadArgs(arg, "a PNG / JPEG path (absolute, relative to UserData, or hs2:<relative>)", why);
         }

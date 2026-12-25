@@ -426,13 +426,14 @@ public static class JointCorrectionTest
         Check("no drift over 10 more evaluations without pose change", drift < 1e-5f, $"max {drift:E1}");
 
         // No allocation and cost.
-        GC.Collect();
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        Action<int> evaluate = k => sti.Step(Frame0);
+        var r = AllocMeter.Measure(2000, evaluate);
+        if (r.Live) Check("Step allocates nothing (2000 evaluations, all rows on)", r.Clean, r.Detail);
+        else Info("Step allocates nothing (2000 evaluations, all rows on): not measured, the meter did not count the control: " + r.Detail);
         var sw = Stopwatch.StartNew();
         for (int k = 0; k < 2000; k++) sti.Step(Frame0);
         sw.Stop();
-        long alloc = GC.GetAllocatedBytesForCurrentThread() - before;
-        Check("Step allocates nothing (2000 evaluations, all rows on)", alloc == 0, $"{alloc} bytes; {sw.Elapsed.TotalMilliseconds * 1000.0 / 2000:F1} µs per evaluation");
+        Info($"Step: {sw.Elapsed.TotalMilliseconds * 1000.0 / 2000:F1} µs per evaluation (2000 evaluations, all rows on)");
         rig.Reset();
     }
 

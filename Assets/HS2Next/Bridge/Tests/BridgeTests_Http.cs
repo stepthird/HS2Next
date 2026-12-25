@@ -265,8 +265,9 @@ namespace HS2Next.Bridge.Tests
                 t.Equal(503, pending?.Status ?? -1, "a request pending at stop -> 503");
                 t.Equal(BridgeCodes.NotReady, Kit.Code(pending?.Json), "503 body: not_ready (shutting down)");
                 t.Check(s.State == BridgeState.Stopped, "State Stopped");
-                s.Stop();
-                t.Check(true, "Stop is idempotent");
+                Exception again = null;
+                try { s.Stop(); } catch (Exception e) { again = e; }
+                t.Check(again == null && s.State == BridgeState.Stopped && s.QueueLength == 0, "Stop is idempotent: a second Stop throws nothing and leaves the server Stopped with nothing queued" + (again == null ? "" : " (" + again.GetType().Name + ": " + again.Message + ")"));
             }
             // restart of one instance
             using (var s = Kit.NewServer())
@@ -277,11 +278,7 @@ namespace HS2Next.Bridge.Tests
                 t.Check(p1 > 0, "port reported");
             }
             // options
-            var oo = new BridgeOptions().ApplyCommandLine(new[] { "-noBridge", "-bridgePort", "18000", "-bridgeToken", "tk", "-other" });
-            t.Check(!oo.Enabled && oo.Port == 18000 && oo.RequireToken && oo.Token == "tk", "ApplyCommandLine -noBridge -bridgePort -bridgeToken value");
-            oo = new BridgeOptions { Enabled = false }.ApplyCommandLine(new[] { "-bridge", "-bridgeToken", "-x", "-bridgePort", "abc" });
-            t.Check(oo.Enabled && oo.RequireToken && oo.Token == null && oo.Port == BridgeProtocol.DefaultPort, "ApplyCommandLine -bridge, -bridgeToken without value, bad port ignored");
-            t.Check(new BridgeOptions().Enabled && new BridgeOptions().Port == 17322 && !new BridgeOptions().RequireToken, "defaults: enabled, 17322, no token");
+            t.Check(new BridgeOptions().Port == 17322 && !new BridgeOptions().RequireToken, "defaults: 17322, no token");
             t.Check(new BridgeOptions().ResolveOutputDir() == null, "no user-data root and no output dir = no output root");
         }
 

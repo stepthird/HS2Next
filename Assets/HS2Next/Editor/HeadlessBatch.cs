@@ -1,8 +1,8 @@
 // HeadlessBatch: the edit-mode headless test rows of the runner, one after the other in one Unity process.
 // Run: -executeMethod HeadlessBatch.Run -plan <file> -out <dir> [-resume <file>] [-rows <id,id,...>] [-recycleMB <n>] [-diag]
 //   plan: one member per line, tab-separated: id, method (Class.Method or Namespace.Class.Method, static, parameterless),
-//     report (relative to the project, or "-"), time limit in minutes, options ("-" or ';'-separated: fresh = the member
-//     builds its own catalog; env=NAME=VALUE = an environment variable for this member only), then the member's arguments.
+//     report (relative to the project, or "-"), time limit in minutes, options ("-" or ';'-separated: env=NAME=VALUE =
+//     an environment variable for this member only), then the member's arguments.
 //     Lines starting with '#' are comments.
 //   out: each member's report is copied to <out>/<id>__<report file name> as soon as the member ends (the runner's naming),
 //     so a later member that writes the same file cannot replace it.
@@ -41,16 +41,6 @@ using HS2Next.Content;
 using UnityEditor;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
-
-/// <summary>Marks a test method's needs when it runs as a member of <see cref="HeadlessBatch"/>.</summary>
-[AttributeUsage(AttributeTargets.Method)]
-public sealed class BatchMemberAttribute : Attribute
-{
-    /// <summary>The member builds its own catalog instead of the batch's warm one.</summary>
-    public bool FreshCatalog;
-    /// <summary>The member never runs inside a batch (the batch records it as "alone"; the runner runs it as its own row).</summary>
-    public bool Alone;
-}
 
 /// <summary>
 /// The end of a test run. Outside a batch: ends Unity with the code (as EditorApplication.Exit). Inside a batch: records
@@ -99,19 +89,12 @@ public static class HeadlessBatch
     {
         public string Id, Method, Report;
         public double TimeoutMin;
-        public bool Fresh;
         public readonly List<(string name, string value)> Env = new List<(string, string)>();
         public readonly List<string> Args = new List<string>();
     }
 
-    /// <summary>True while a batch runs (between members too).</summary>
-    public static bool Running { get; private set; }
     /// <summary>True while a member's method runs.</summary>
     public static bool InMember { get; private set; }
-    /// <summary>The member that runs now, or null.</summary>
-    public static Member Current { get; private set; }
-    /// <summary>The running member builds its own catalog (plan option fresh or <see cref="BatchMemberAttribute.FreshCatalog"/>).</summary>
-    public static bool CurrentFreshCatalog { get; private set; }
 
     static int? exitCode;
     internal static void NoteExit(int code) { if (exitCode == null) exitCode = code; }
@@ -148,8 +131,7 @@ public static class HeadlessBatch
             if (f[4].Trim() != "-")
                 foreach (var o in f[4].Split(';').Select(x => x.Trim()).Where(x => x.Length > 0))
                 {
-                    if (o == "fresh") m.Fresh = true;
-                    else if (o.StartsWith("env="))
+                    if (o.StartsWith("env="))
                     {
                         var kv = o.Substring(4);
                         int eq = kv.IndexOf('=');
@@ -204,7 +186,6 @@ public static class HeadlessBatch
         bool diag = Array.IndexOf(Environment.GetCommandLineArgs(), "-diag") >= 0;
         long recycleMB = long.TryParse(Arg("-recycleMB") ?? "2000", NumberStyles.Integer, CultureInfo.InvariantCulture, out var rmb) ? rmb : 2000;
         var sw = Stopwatch.StartNew();
-        Running = true;
         TestHygiene.Begin();
         Debug.Log($"[HeadlessBatch] {members.Count} members, {members.Count(m => seen.Contains(m.Id))} already in {progressFile}; hygiene baseline: {TestHygiene.BaselineText}");
 
@@ -236,10 +217,9 @@ public static class HeadlessBatch
             {
                 if (seen.Contains(m.Id)) continue;
                 var method = Resolve(m.Method);
-                var attr = method?.GetCustomAttribute<BatchMemberAttribute>();
-                if (method == null || attr?.Alone == true)
+                if (method == null)
                 {
-                    Append($"end\t{m.Id}\t{(method == null ? 1 : 0)}\t0\t-\tok\t{(method == null ? "method not found: " + Clean(m.Method) : "alone (BatchMember.Alone): not run in the batch")}");
+                    Append($"end\t{m.Id}\t1\t0\t-\tok\tmethod not found: {Clean(m.Method)}");
                     continue;
                 }
                 Append($"begin\t{m.Id}\t{DateTime.Now:yyyy-MM-ddTHH:mm:ss}");
@@ -251,8 +231,6 @@ public static class HeadlessBatch
                 if (diag) TestHygiene.DiagMark();
                 long heap0 = GC.GetTotalMemory(false) >> 20, native0 = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() >> 20;
                 TestArgs.Use(m.Method, m.Args);
-                Current = m;
-                CurrentFreshCatalog = m.Fresh || attr?.FreshCatalog == true;
                 exitCode = null;
                 string fault = null;
                 bool swallowed = false;
@@ -286,8 +264,6 @@ public static class HeadlessBatch
                     Interlocked.Exchange(ref memberStartTicks, 0);
                     Volatile.Write(ref memberId, null);
                     TestArgs.Use(null, null);
-                    Current = null;
-                    CurrentFreshCatalog = false;
                     foreach (var (name, value) in envBefore) Environment.SetEnvironmentVariable(name, value);
                 }
                 double seconds = msw.Elapsed.TotalSeconds;
@@ -321,7 +297,6 @@ public static class HeadlessBatch
         finally
         {
             Volatile.Write(ref finished, true);
-            Running = false;
             TestCatalog.Drop();
         }
         Debug.Log($"[HeadlessBatch] listed product states put back: {TestHygiene.StatesReset}");

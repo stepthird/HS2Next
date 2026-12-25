@@ -726,6 +726,7 @@ namespace HS2Next.Save.Tests
                 ("main: a renderer's node past the nodes", x => x["renderers"][1]["node"] = 3),
                 ("main: a bone past the nodes", x => x["renderers"][0]["bones"][1] = 9),
                 ("main: a material past the materials", x => x["renderers"][0]["materials"][0] = 2),
+                ("main: a material index below -1", x => x["renderers"][0]["materials"][0] = -2),
                 ("main: a texture value past the textures", x => x["materials"][0]["props"]["_MainTex"]["t"] = 1),
                 ("main: a parent after its child", x => x["nodes"][1]["parent"] = 2),
                 ("main: a root with a parent", x => x["nodes"][0]["parent"] = 0),
@@ -738,6 +739,19 @@ namespace HS2Next.Save.Tests
                 var copy = (JObject)j.DeepClone();
                 edit(copy);
                 Refused(t, () => BakeMain.FromBlob(BakeBlob.Encode(BakeBlobKind.Main, CanonicalJsonWriter.ToBytes(copy))), what, messages);
+            }
+            // An empty material slot (-1, "none") is legal: it reads and writes back unchanged.
+            var empty = (JObject)j.DeepClone();
+            empty["renderers"][0]["materials"][0] = -1;
+            var emptyBytes = CanonicalJsonWriter.ToBytes(empty);
+            try
+            {
+                var em = BakeMain.FromBlob(BakeBlob.Encode(BakeBlobKind.Main, emptyBytes));
+                t.Check(em.Renderers[0].Materials[0] == -1 && Same(emptyBytes, em.ToJsonBytes()), "BF3: a renderer's empty material slot (-1) reads and writes back");
+            }
+            catch (Exception e)
+            {
+                t.Check(false, "BF3: a renderer's empty material slot (-1) reads and writes back, not " + e.GetType().Name + ": " + e.Message);
             }
             foreach (var m in messages.Take(6)) t.Info("BF3: " + m);
 
@@ -864,6 +878,7 @@ namespace HS2Next.Save.Tests
             var now = FixtureScene(fileA, fileB).ToBytes(FixtureOptions());
             foreach (var e in fx.Entries)
                 t.Check(Same(e.Data, EntryBytes(now, e.Name)), "BF6: the fixture's " + e.Name + " is what this writer writes for it");
+            t.Equal(string.Join(",", fx.Entries.Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal)), string.Join(",", ContainerReader.Read(now).Entries.Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal)), "BF6: this writer writes the fixture's entries and no others");
             t.Check(FormatOf(fixture) == 5 && (int)Entry(fixture, "manifest.json")["minReaderVersion"] == 1, "BF6: the fixture is revision 5, minReaderVersion 1");
             var sj = Entry(fixture, "scene.json");
             t.Equal("ref,group,category,anime,colors,alpha,emission,lightCancel,panel,fk,dynamicBones,options,bake", Names(sj["nodes"][0]["item"]), "BF6: the first item holds a bake");

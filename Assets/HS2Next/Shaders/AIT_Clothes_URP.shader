@@ -7,6 +7,10 @@ Shader "HS2Next/AIT Clothes"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         _Cutoff ("Mask Clip Value", Float) = 0.5
         _BitangentRim ("Bitangent Rim", Range(0, 1)) = 0
         _FresnelSetting ("Fresnel Setting", Vector) = (0.000,1.000,3.000,0.000)
@@ -98,6 +102,8 @@ Shader "HS2Next/AIT Clothes"
             #pragma multi_compile_local _ _DITHERSWITCH_ON
             #pragma multi_compile_local _ _EMISSIONCOLORTEXBASE_ON
             #define HS2_CLOTHES_ITEM
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             ENDHLSL
         }
@@ -114,6 +120,8 @@ Shader "HS2Next/AIT Clothes"
             #pragma multi_compile_local _ _DITHERSWITCH_ON
             #pragma multi_compile_local _ _EMISSIONCOLORTEXBASE_ON
             #define HS2_CLOTHES_ITEM
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             ENDHLSL
         }
@@ -129,6 +137,8 @@ Shader "HS2Next/AIT Clothes"
             #pragma multi_compile_local _ _DITHERSWITCH_ON
             #pragma multi_compile_local _ _EMISSIONCOLORTEXBASE_ON
             #define HS2_CLOTHES_ITEM
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             ENDHLSL
         }
@@ -144,6 +154,8 @@ Shader "HS2Next/AIT Clothes"
             #pragma multi_compile_local _ _DITHERSWITCH_ON
             #pragma multi_compile_local _ _EMISSIONCOLORTEXBASE_ON
             #define HS2_CLOTHES_ITEM
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             #define HS2_PASS_A HS2ClothesAttributes
             #define HS2_PASS_V HS2ClothesVaryings
@@ -166,6 +178,8 @@ Shader "HS2Next/AIT Clothes"
             #pragma multi_compile_local _ _DITHERSWITCH_ON
             #pragma multi_compile_local _ _EMISSIONCOLORTEXBASE_ON
             #define HS2_CLOTHES_ITEM
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             #define HS2_PASS_A HS2ClothesAttributes
             #define HS2_PASS_V HS2ClothesVaryings

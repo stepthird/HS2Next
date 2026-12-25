@@ -54,6 +54,17 @@ namespace HS2Next.App
             c.CheckOk("paused: the character deleted");
         }
 
+        /// <summary>Angle between two rotations in degrees, in double (Quaternion.Angle reads 0 below about 0.16°); robust for
+        /// non-unit float quaternions: 4·atan2(|a − s b|, |a + s b|), s = sign(a·b).</summary>
+        static double QuatAngleDeg(Quaternion a, Quaternion b)
+        {
+            double ax = a.x, ay = a.y, az = a.z, aw = a.w, bx = b.x, by = b.y, bz = b.z, bw = b.w;
+            double s = ax * bx + ay * by + az * bz + aw * bw < 0 ? -1 : 1;
+            double dm = Math.Sqrt((ax - s * bx) * (ax - s * bx) + (ay - s * by) * (ay - s * by) + (az - s * bz) * (az - s * bz) + (aw - s * bw) * (aw - s * bw));
+            double dp = Math.Sqrt((ax + s * bx) * (ax + s * bx) + (ay + s * by) * (ay + s * by) + (az + s * bz) * (az + s * bz) + (aw + s * bw) * (aw + s * bw));
+            return 4 * Math.Atan2(dm, dp) * 180 / Math.PI;
+        }
+
         static Vector3 RtV(JToken t) => t is JArray a && a.Count >= 3 ? new Vector3((float)a[0], (float)a[1], (float)a[2]) : new Vector3(float.NaN, float.NaN, float.NaN);
 
         public static IEnumerator Routes(AcceptanceCtx c)
@@ -123,8 +134,9 @@ namespace HS2Next.App
             var root = real.ChildRoot;
             var h = app.Runtime.HolderOf(item);
             c.Check(h && root && h.parent == root && (h.position - root.TransformPoint(new Vector3(0, 1, 0))).magnitude <= 1e-4 &&
-                    Quaternion.Angle(h.rotation, root.rotation * Quaternion.Euler(0, 30, 0)) <= 0.01f,
-                "the rider's world pose = child root × its local pose (1e-4)", h ? $"{h.position} / {root.TransformPoint(new Vector3(0, 1, 0))}" : "no holder");
+                    QuatAngleDeg(h.rotation, root.rotation * Quaternion.Euler(0, 30, 0)) <= 0.01,
+                "the rider's world pose = child root × its local pose (1e-4)",
+                h ? $"{h.position} / {root.TransformPoint(new Vector3(0, 1, 0))}, angle {QuatAngleDeg(h.rotation, root.rotation * Quaternion.Euler(0, 30, 0)):G3}°" : "no holder");
             // the global pause
             yield return c.Call(new { cmd = "scene.pause", paused = true });
             c.Check(c.Last.Ok && c.J["paused"]?.Value<bool>() == true, "scene.pause true");

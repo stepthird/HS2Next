@@ -159,7 +159,6 @@ namespace HS2Next.UI.Core.Tests
             var pos = Row("moves[0].position");
             t.Check(s.Set(id, pos.Path, new Vec3(150f, -0.05f, 3f)).Status == CommandStatus.Ok && FieldAccessor.Get(s.Model, id, pos.Path) is Vec3 v && v.X == 150f && v.Y == -0.05f,
                 "accessories: a raw set keeps a position outside the UI limits and off the grid (the bridge writes raw)");
-            var male = SlotRows().Select(f => f.Id + " " + f.CategoryFemale + "/" + f.CategoryMale).ToList();
             t.Check(SlotRows().Where(f => f.Kind == FieldKind.PartList).All(f => f.CategoryFemale == Category && f.CategoryMale == Category && f.ListContext == FieldSpec.ListContextAccessory),
                 "accessories: the item list is the accessory's category for both sexes");
         }

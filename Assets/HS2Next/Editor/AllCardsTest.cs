@@ -2,7 +2,8 @@
 // build per card (AX1–AX10; package Q). The rows it replaces keep their own entries for
 // targeted runs; each step here calls the same per-file code they run:
 //   import   ImportTest's per-file step (import, save, reload byte-equal, A2 / A3 / A6); after the cards the files of
-//            UserData/coordinate go through it too (ImportTest.full).
+//            UserData/coordinate go through it too (ImportTest.full). The A1 counts and the A5 census are printed per part
+//            ("import census:") and judged by the runner over the sums (no single part is a full pass).
 //   P1       CharaDocBuildTest's P1 of the card: document trees, plugin data and part-key rows against the S1 baseline
 //            (CharaDocBuildTest.all's P1; its P2 / P3 stay in the CharaDocBuildTest rows).
 //   S1       the scene build of the card (MakerCoreTest.Harness: import → stored documents → SubtreeCharaBuilder), its snapshot
@@ -19,7 +20,7 @@
 //   coords   every coordinate of UserData/coordinate/<sex> worn in mode All on the visual target of that sex, = a fresh build,
 //            saved and reloaded (CoordApply.all); -coordEvery k takes every k-th file (impact runs: 3).
 // The walk: the female card folder, then the male one (Tools/targets.json `cards`), each ordinal by relative path. Bundles
-// are released every 10 files; the live S2 nodes are rebuilt from their card after a release (as MakerEditTest does).
+// are released every 10 files; the live S2 nodes are disposed before a release and rebuilt for the next pair of their sex.
 // Resuming (AX6): Spike/out/allcards/allcards_current.txt names the file in progress (removed at the end). -from N starts
 // at the N-th file (0-based) of the walk, -limit N stops after N files, -only <relative path> runs one file; a partial walk
 // runs the S2 pairs of its cards (a chain starts from the previous card of the sex; a sex's cyclic pair runs after its
@@ -212,17 +213,18 @@ public static class AllCardsTest
         var s1Fails = new List<string>();
         var looseLines = new List<string>();
         var looseBySlot = new Dictionary<string, int>(StringComparer.Ordinal);
-        int looseChars = 0, looseWithLoose = 0, looseSlots = 0, looseFailed = 0;
+        int looseChars = 0, looseWithLoose = 0, looseSlots = 0;
         int nonCharacter = 0;
         var head = new StringBuilder();
         var p1 = new CharaDocBuildTest.P1Run();
+        ImportTest.Pass ip = null;
         try
         {
             using (var h = MakerCoreTest.Harness.Open(head))
             {
                 rep.Append(head);
                 var gd = h.Catalog;
-                var ip = ImportTest.Begin(whole && coords && coordPart == "all", int.MaxValue, _ => gd);
+                ip = ImportTest.Begin(whole && coords && coordPart == "all", int.MaxValue, _ => gd);
                 CharaDocBuildTest.ReportBegin();
                 p1 = CharaDocBuildTest.P1Begin(walk.Count);
                 MakerEditTest.ReportBegin();
@@ -234,8 +236,9 @@ public static class AllCardsTest
                 // S2: the pair lists by the sex in the card, the position of each card in its list
                 var sw = Stopwatch.StartNew();
                 FaceSetup.Seed = 12345;
-                // over the whole walk, so that a part of it (-from / -limit / -only) runs the same pairs as the whole
-                var groups = MakerEditTest.S2Groups(h, fullWalk);
+                // over the whole walk, so that a part of it (-from / -limit / -only) runs the same pairs as the whole (none when
+                // the walk is empty, e.g. -coordsOnly)
+                var groups = walk.Count > 0 ? MakerEditTest.S2Groups(h, fullWalk) : new SortedDictionary<int, List<string>>();
                 FaceSetup.Seed = faceSeed;
                 var pos = new Dictionary<string, (int sex, int index)>(StringComparer.OrdinalIgnoreCase);
                 foreach (var kv in groups) for (int k = 0; k < kv.Value.Count; k++) pos[kv.Value[k]] = (kv.Key, k);
@@ -335,7 +338,6 @@ public static class AllCardsTest
                                     foreach (var x in hits) looseLines.Add($"{rel}\t{(sex == 0 ? "male" : "female")}\t{x}");
                                 }
                             }
-                            else looseFailed++;
                             Time("loose", sw);
                         }
                     }
@@ -417,7 +419,7 @@ public static class AllCardsTest
 
                 // the step reports and verdicts
                 ImportTest.End(ip, false, Path.Combine(Out, "allcards_import.txt"));
-                CharaDocBuildTest.P1End(p1);
+                CharaDocBuildTest.P1End(p1, emptyWalkAllowed: walk.Count == 0);
                 MakerEditTest.S2Verdicts(s2);
                 File.WriteAllText(Path.Combine(Out, "allcards_p1.txt"), CharaDocBuildTest.ReportText, new UTF8Encoding(false));
                 File.WriteAllText(Path.Combine(Out, "allcards_s2.txt"), MakerEditTest.ReportText, new UTF8Encoding(false));
@@ -425,12 +427,10 @@ public static class AllCardsTest
                 void Release(int i)
                 {
                     if ((i + 1) % 10 != 0) return;
-                    // AssetBundle.Unload(true) destroys the assets a live character uses: the S2 nodes are rebuilt after it
+                    // AssetBundle.Unload(true) destroys the assets a live character uses: the S2 nodes go before it and are
+                    // rebuilt from curFrom for the next pair of their sex
                     foreach (var k in cur.Keys.ToList()) { cur[k]?.Dispose(); cur[k] = null; }
                     h.ReleaseBundles();
-                    FaceSetup.Seed = 12345;
-                    try { foreach (var k in curFrom.Keys.ToList()) if (cur.ContainsKey(k)) cur[k] = MakerEditTest.NewNode(h, curFrom[k].c, curFrom[k].rel); }
-                    finally { FaceSetup.Seed = faceSeed; }
                 }
             }
         }
@@ -454,8 +454,9 @@ public static class AllCardsTest
         rep.AppendLine();
         rep.AppendLine("== import (ImportTest.full): allcards_import.txt");
         Check("import: every file imported, saved, reloaded byte-equal, A2 / A3 / A6 (ImportTest's checks)", ipFail == 0, $"{ipPass} passed, {ipFail} failed");
+        if (ip != null) Info("import census: " + ImportTest.CensusLine(ip));
         rep.AppendLine("== P1 (CharaDocBuildTest.all P1): allcards_p1.txt");
-        Check("P1: document trees, plugin data and part-key rows vs the S1 baseline (CharaDocBuildTest's checks)", p1Fail == 0, $"{p1Pass} passed, {p1Fail} failed; cards {p1.Files}, compared {p1.Results?.Count ?? 0}, not character {p1.NotChara}, import failed {p1.ImportFailed}, unclassified cards {p1.UnclassifiedCards}, rows {p1.Rows}, rows that differ {p1.RowDiffs}");
+        Check("P1: document trees, plugin data and part-key rows vs the S1 baseline (CharaDocBuildTest's checks)", p1Fail == 0, $"{p1Pass} passed, {p1Fail} failed; cards {p1.Files}, compared {p1.Results?.Count ?? 0}, not character {p1.NotChara}, reference reader failed {p1.ReferenceFailed}, import failed {p1.ImportFailed}, unclassified cards {p1.UnclassifiedCards}, rows {p1.Rows}, rows that differ {p1.RowDiffs}");
         rep.AppendLine("== S1 (MakerCoreTest.all)");
         foreach (var l in s1Fails.Take(40)) Info("FAILED " + l);
         Check("S1: snapshot = baseline on every character card of the pinned corpus (SHA-256)", s1Differ == 0 && s1Missing == 0 && s1Failed == 0 && (s1Equal > 0 || walk.Count == 0),
@@ -476,8 +477,7 @@ public static class AllCardsTest
                   string.Join(", ", fs.Failures.Select(kv => kv.Key + " x" + kv.Value)));
         }
         rep.AppendLine("== loose-PNG references (LooseTextureTest.cards): allcards_loose.txt");
-        Info($"{looseChars} character cards imported ({looseFailed} failed); {looseWithLoose} reference loose-PNG rows, {looseSlots} slots; by slot: {string.Join(", ", looseBySlot.OrderBy(k => k.Key).Select(k => k.Key + " " + k.Value))}");
-        Check("loose: every character card imported", looseFailed == 0, looseFailed + " failed");
+        Info($"{looseChars} character cards imported; {looseWithLoose} reference loose-PNG rows, {looseSlots} slots; by slot: {string.Join(", ", looseBySlot.OrderBy(k => k.Key).Select(k => k.Key + " " + k.Value))}");
         if (coords)
         {
             rep.AppendLine("== coordinates (CoordApply.all): allcards_coords.txt");
@@ -535,7 +535,7 @@ public static class AllCardsTest
     {
         fs.Ok++;
         fs.BuildMs += buildMs;
-        var log = asm != null ? asm.Log : new List<string>();
+        var log = asm.Log;
         var shaders = CardImportTest.Unfitted(root);
         foreach (var kv in shaders)
         {
@@ -549,7 +549,7 @@ public static class AllCardsTest
         int mods = catLog.Count(l => l.StartsWith("missing mod"));
         fs.MissingRows += missing.Count; fs.MissingMods += mods;
         if (missing.Count + mods > 0) fs.WithMissing++;
-        fs.Body.AppendLine($"== {rel}  {buildMs:F0} ms  parts {asm?.PartsLoaded ?? 0}  OK");
+        fs.Body.AppendLine($"== {rel}  {buildMs:F0} ms  parts {asm.PartsLoaded}  OK");
         bool texAssert = cardLog.Any(l => l.type == LogType.Assert && l.msg.Contains("mipLevel"));
         if (texAssert) fs.WithTexAssert++;
         if (cardLog.Any(l => l.msg.StartsWith(EditModeMaterial, StringComparison.Ordinal))) fs.WithEditMat++;

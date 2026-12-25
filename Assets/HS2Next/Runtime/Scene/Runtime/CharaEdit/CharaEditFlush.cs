@@ -67,17 +67,12 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>Flushes deferred by the C5 throttle (diagnostics).</summary>
         public static int Throttled { get; private set; }
 
-        /// <summary>Flushes run by Run so far (all runtimes; tests).</summary>
-        public static int Flushed { get; private set; }
-
         /// <summary>
         /// Test switch: edit-mode runs have no play-mode drags; with it on, a flush
         /// point inside an open bus transaction flushes in Preview mode as a drag frame in play mode does (the C5 throttle
         /// stays play-mode only). Off by default.
         /// </summary>
         public static bool ForcePreview;
-        /// <summary>Preview flushes run by Run so far (all runtimes; tests).</summary>
-        public static int PreviewFlushes { get; private set; }
 
         /// <summary>The flush mode of <paramref name="rt"/>'s flush point now: Preview during a drag (an open bus transaction,
         /// in play mode or with <see cref="ForcePreview"/>), else Normal.</summary>
@@ -93,9 +88,6 @@ namespace HS2Next.Scenes.Runtime
 
         /// <summary>Queues a character whose editor was marked directly (tests, the bridge): its next flush point flushes it.</summary>
         public static void Request(CharaRealization c) => Queue(c?.Runtime, c);
-
-        /// <summary>True when a character of <paramref name="rt"/> waits for its flush.</summary>
-        public static bool AnyPending(SceneRuntime rt) => rt != null && pending.TryGetValue(rt, out var p) && p.Set.Count > 0;
 
         /// <summary>True when a drag frame of <paramref name="c"/> would wait now: the mode's rule on the editor's
         /// pending body weight, the body recomposited on frame <paramref name="frame"/> − 1, no rebuild requested.</summary>
@@ -133,12 +125,7 @@ namespace HS2Next.Scenes.Runtime
                     continue;
                 }
                 var r = c.FlushEdit(mode);
-                if (r != null)
-                {
-                    Flushed++;
-                    if (r.Mode == HS2Next.Chara.Edit.FlushMode.Preview) PreviewFlushes++;
-                    if (r.Units.Contains(HS2Next.Chara.Edit.UnitMap.SkinBody)) c.LastBodyCompositeFrame = frame;
-                }
+                if (r != null && r.Units.Contains(HS2Next.Chara.Edit.UnitMap.SkinBody)) c.LastBodyCompositeFrame = frame;
                 // a character with deferred work stays queued until a flush point without an open transaction
                 // (commit, cancel, undo, the end of a bridge batch) runs it
                 var ed2 = c.Editor;

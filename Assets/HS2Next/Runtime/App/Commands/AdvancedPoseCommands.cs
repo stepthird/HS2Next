@@ -248,7 +248,7 @@ namespace HS2Next.App.Commands
         internal static JObject JsonArg(CoreContext c, string arg)
         {
             if (c.Args.Kind(arg) != ArgKind.Object) throw CommandKit.BadArgs(arg, ArgTypes.Object);
-            try { return JObject.Parse(c.Args.RawJson(arg)); }
+            try { return (JObject)CommandKit.ParseRaw(c.Args.RawJson(arg)); }
             catch (Exception e) { throw CommandKit.BadArgs(arg, ArgTypes.Object, e.Message); }
         }
 
@@ -718,9 +718,10 @@ namespace HS2Next.App.Commands
             }
             var ops = CommandKit.Ops(c);
             var res = ops.SetBlendWeights(n.Id, address, set, remove, CommandKit.OptBool(c, "keepMissing") ?? false, Options(c, StudioOps.Labels.BlendShapes, MergeKey(c, "blendShapes", n, address)));
-            // the single form has no weights map to name
-            if (!many && res.Arg != null && res.Arg.StartsWith("weights.", StringComparison.Ordinal))
-                res.Arg = res.Code == CommandCodes.BadArgs ? "weight" : "shape";
+            // the single form has no weights map to name: an empty name, a missing shape and the weight-count limit (reached
+            // by adding a shape) name `shape`; a bad value names `weight`
+            if (!many && res.Arg != null && (res.Arg == "weights" || res.Arg.StartsWith("weights.", StringComparison.Ordinal)))
+                res.Arg = res.Arg == "weights" || res.Arg == "weights." || res.Code != CommandCodes.BadArgs ? "shape" : "weight";
             CommandKit.Check(c, res);
             return new BridgeReply().With("renderer", address).With("changed", new List<string>(res.Changed)).With("removed", res.Value as List<string> ?? new List<string>());
         }

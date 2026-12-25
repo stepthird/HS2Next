@@ -49,8 +49,11 @@ namespace HS2Next.Scenes.Runtime
             return w != null ? (float)w[0] : model;
         }
 
-        /// <summary>True while a slot's animation row is shown instead of the model's.</summary>
-        internal bool AnimeRowOverridden => rowShown || Winning(OverrideChannel.AnimeRef) != null;
+        /// <summary>
+        /// True while a slot's animation row is shown instead of the model's: a winning row slot whose row does not resolve is not
+        /// effective, so a model row edit loads at once.
+        /// </summary>
+        internal bool AnimeRowOverridden => rowShown || (Winning(OverrideChannel.AnimeRef) is OverrideSlot w && RowOf(w) != null);
 
         bool Ready => State == RealizationState.Built && Animation;
 
@@ -80,7 +83,7 @@ namespace HS2Next.Scenes.Runtime
             float t = (float)w[0];
             Animation.PinTime(t);
             Step("anime.time", () => Animation.NormalizedTime = t);
-            WantSettle();
+            if (!QuietTickWrite) WantSettle();   // a time driven by a scene step's tick parts: the physics follow with the step's time
         }
 
         /// <summary>The row of a slot (its source, else the last-wins row of the global index, as chara.anime resolves it).</summary>

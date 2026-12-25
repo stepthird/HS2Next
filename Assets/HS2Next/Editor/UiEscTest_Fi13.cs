@@ -149,7 +149,7 @@ public static partial class UiEscTest
         int u0 = Undos;
         yield return Input(Pt(p, "down"), Pt(p, "up"));
         yield return Frames(2);
-        Check("hair, a press that moves nothing: the stored value stays (the correction is not added)", (BaseOf(Move()) - BaseOf(move0)).magnitude <= 1e-4f, BaseOf(move0).ToString("F5") + " -> " + BaseOf(Move()).ToString("F5"));
+        Check("hair, a press that moves nothing: no entry, the stored value unchanged", Undos == u0 && BaseOf(Move()).Equals(BaseOf(move0)), (Undos - u0) + " entries, " + BaseOf(move0).ToString("F5") + " -> " + BaseOf(Move()).ToString("F5"));
         while (Undos > u0) { Ui.Session.Commands.Undo(); Ui.Runtime?.ApplyNow(); }
         yield return Frames(2);
 
@@ -245,12 +245,12 @@ public static partial class UiEscTest
         Info("the set: stored " + Stored("position").ToString("F4") + ", shown " + trf.localPosition.ToString("F4"));
         if (!Check("a move arm can be grabbed", MoveGrab(out var p, out var d, out int axis))) yield break;
 
-        // a press that moves nothing: within the 0.1 grid of the stored tenths
+        // a press that moves nothing: nothing is written
         var pos0 = Stored("position");
         int u0 = Undos;
         yield return Input(Pt(p, "down"), Pt(p, "up"));
         yield return Frames(2);
-        Check("accessory, a press that moves nothing: the stored value stays (the correction is not added)", (Stored("position") - pos0).magnitude <= 0.05f + 1e-3f, pos0.ToString("F3") + " -> " + Stored("position").ToString("F3"));
+        Check("accessory, a press that moves nothing: no entry, the stored value unchanged", Undos == u0 && Stored("position").Equals(pos0), (Undos - u0) + " entries, " + pos0.ToString("F3") + " -> " + Stored("position").ToString("F3"));
         while (Undos > u0) { Ui.Session.Commands.Undo(); Ui.Runtime?.ApplyNow(); }
         yield return Frames(2);
 

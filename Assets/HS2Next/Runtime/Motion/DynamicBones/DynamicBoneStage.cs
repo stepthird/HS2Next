@@ -65,22 +65,10 @@ namespace HS2Next.Motion.DynamicBones
         public void SetHairFk(bool fkActive) => HairFkActive = fkActive;
         public void SetSkirtFk(bool fkActive) => SkirtFkActive = fkActive;
 
-        /// <summary>Accessory slot shake on / off (the card's noShake as Studio would set it).</summary>
-        public void SetAccessoryShake(int slot, bool shake)
-        {
-            foreach (var c in Chains) if (c.Category == DynamicBoneCategory.Accessory && c.Slot == slot) c.NoShake = !shake;
-        }
-
-        /// <summary>Hair bundle shake on / off (card dictBundle[bundle].noShake).</summary>
-        public void SetHairBundleShake(int kind, int bundle, bool shake)
-        {
-            foreach (var c in Chains) if (c.Category == DynamicBoneCategory.Hair && c.Kind == kind && c.Bundle == bundle) c.NoShake = !shake;
-        }
-
         /// <summary>Effective state of a chain: per-chain switch, card noShake, category / FK switches, component active and enabled.</summary>
         public bool WantActive(DynamicBoneChain c)
         {
-            if (!enabled || !c.Enabled || c.NoShake || c.ParticleCount == 0) return false;
+            if (!enabled || !c.Enabled || c.NoShake || c.Foundation || c.ParticleCount == 0) return false;
             if (c.Source == null || !c.Source.enabled || !c.Source.gameObject.activeInHierarchy) return false;
             switch (c.Category)
             {
@@ -118,7 +106,7 @@ namespace HS2Next.Motion.DynamicBones
                 c.SetActive(WantActive(c));
                 if (!c.Active) continue;
                 if (frame.Dt <= 0f) { c.Hold(); continue; }   // no time: hold (Phase 3.6 pause; was SkipUpdate, which creeps)
-                int steps = Options.FrameLocked ? (frame.Dt > 0f ? 1 : 0) : c.Accumulate(frame.Dt);
+                int steps = Options.FrameLocked ? 1 : c.Accumulate(frame.Dt);
                 c.Frame(steps, fixedTick);
             }
         }

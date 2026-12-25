@@ -173,6 +173,8 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>Saves the scene; Value = the SaveResult (not recorded).</summary>
         public OpResult SaveScene(string path, SaveOptions options = null)
         {
+            if (Session.Commands.ActiveTransaction != null)
+                return OpResult.Fail(CommandCodes.Busy, "finish or cancel the current edit before saving");
             var sr = Scene.Save(path, options);
             var r = sr.Ok ? OpResult.Success() : OpResult.BadArgs("path", null, "save failed: " + sr.Error?.Message);
             r.Value = sr;
@@ -206,9 +208,8 @@ namespace HS2Next.Scenes.Runtime
                 if (!byParent.TryGetValue(p, out var l)) byParent[p] = l = new List<SceneNode>();
                 l.Add(d);
             }
-            int Order(SceneNode n) => n.Order;
-            tops.Sort((a, b) => Order(a).CompareTo(Order(b)));
-            foreach (var l in byParent.Values) l.Sort((a, b) => Order(a).CompareTo(Order(b)));
+            tops.Sort((a, b) => a.Order.CompareTo(b.Order));
+            foreach (var l in byParent.Values) l.Sort((a, b) => a.Order.CompareTo(b.Order));
             var imported = new Dictionary<string, string>(StringComparer.Ordinal);
             NodeSpec Spec(SceneNode d)
             {
@@ -237,7 +238,6 @@ namespace HS2Next.Scenes.Runtime
                     for (int i = 0; i < kids.Count; i++)
                     {
                         spec.Children[i] = Spec(kids[i]);
-                        spec.Children[i].Point = kids[i].Parent?.Point;
                         spec.Children[i].Index = i;
                     }
                 }
@@ -255,6 +255,7 @@ namespace HS2Next.Scenes.Runtime
             }
             catch (Exception e) { return OpResult.BadArgs("path", null, "cannot import: " + e.GetType().Name + ": " + e.Message); }
             RemapRagdollFollows(specs, imported);
+            int grabsLeftOut = RemapClothGrabs(specs, imported);
             if (specs.Count == 0)
             {
                 var empty = OpResult.NothingToDo();
@@ -265,12 +266,13 @@ namespace HS2Next.Scenes.Runtime
             var tx = Open(Labels.ImportScene, o, out var fail);
             if (tx == null) return fail;
             OpResult r;
-            int outside, refused;
+            int outside, refused, obstaclesLeftOut, ragdollLeftOut;
+            var scriptWarnings = new List<string>();
             using (tx)
             {
                 var o2 = Labelled(o, Labels.ImportScene);
                 o2.Record = HistoryMode.Record;
-                var res = Session.AddNodes(specs, o2);
+                var res = Session.ImportNodes(specs, o2);
                 if (res.Status == CommandStatus.Error) return OpResult.From(res, "path");
                 r = OpResult.From(res);
                 var carried = Session.CarryConstraints(file.Scene.Constraints, imported, out outside, out refused);
@@ -279,25 +281,34 @@ namespace HS2Next.Scenes.Runtime
                     var edit = tx.Execute(ConstraintEditCommand.ReplaceList(carried, Labels.ImportScene));
                     if (edit.Status == CommandStatus.Error) return OpResult.From(edit, "path");
                 }
-                var world = SceneRagdollWorld.Carried(Model.Ragdoll, file.Scene.Ragdoll, imported, out _);
+                var world = SceneRagdollWorld.Carried(Model.Ragdoll, file.Scene.Ragdoll, imported, out ragdollLeftOut);
                 if (file.Scene.Ragdoll != null && world != null)
                 {
                     var edit = tx.Execute(new RagdollWorldEditCommand(world, Labels.ImportScene));
                     if (edit.Status == CommandStatus.Error) return OpResult.From(edit, "path");
                 }
-                var scripts = ImportedScripts(file.Scene.Scripts, imported, out _);
+                var clothWorld = SceneClothWorld.Carried(Model.Cloth, file.Scene.Cloth, imported, out obstaclesLeftOut);
+                if (file.Scene.Cloth != null && clothWorld != null)
+                {
+                    var edit = tx.Execute(new ClothWorldEditCommand(clothWorld, Labels.ImportScene));
+                    if (edit.Status == CommandStatus.Error) return OpResult.From(edit, "path");
+                }
+                var scripts = ImportedScripts(file.Scene.Scripts, imported, out _, scriptWarnings);
                 if (scripts != null) { var edit = tx.Execute(ScriptEditCommand.ReplaceScripts(scripts, Labels.ImportScene)); if (edit.Status == CommandStatus.Error) return OpResult.From(edit, "path"); }
                 var newIds = new List<string>();
                 foreach (var s in specs) newIds.Add(s.Doc.Id);
                 r.NewIds = newIds;
                 r = Commit(tx, r);
-                if (r.Ok) r.NewIds = newIds;
             }
             if (r.Ok)
             {
                 Session.Selection.Set(r.NewIds);
                 rt.ApplyNow();
                 if (outside + refused > 0) r.Warnings.Add((outside + refused) + " constraints of the file left out: an end is not among the imported nodes, the list is full, or they cannot act");
+                if (grabsLeftOut > 0) r.Warnings.Add(grabsLeftOut + " grabs of the file left out: their target is not among the imported nodes");
+                if (obstaclesLeftOut > 0) r.Warnings.Add(obstaclesLeftOut + " cloth obstacles of the file left out: the scene holds " + ClothLimits.MaxObstacles);
+                if (ragdollLeftOut > 0) r.Warnings.Add(ragdollLeftOut + " ragdoll pushers or obstacles of the file left out: the scene holds " + RagdollLimits.MaxPushers + " pushers and " + RagdollLimits.MaxObstacles + " obstacles");
+                r.Warnings.AddRange(scriptWarnings);
             }
             r.Value = lr.Findings;
             return r;
@@ -311,6 +322,22 @@ namespace HS2Next.Scenes.Runtime
                 if (s.Doc?.State is CharaNodeState c) c.Ragdoll.RemapFollows(map);
                 if (s.Children != null) RemapRagdollFollows(s.Children, map);
             }
+        }
+
+        // the cloth grabs of imported characters follow a target that came along under its new id; the others are dropped (returns how many)
+        static int RemapClothGrabs(IEnumerable<NodeSpec> specs, IReadOnlyDictionary<string, string> map)
+        {
+            int dropped = 0;
+            foreach (var s in specs)
+            {
+                if (s.Doc?.State is CharaNodeState c)
+                {
+                    HS2Next.Scenes.Cloth.ClothEdits.RemapGrabs(c.Cloth, map, true, out int d);
+                    dropped += d;
+                }
+                if (s.Children != null) dropped += RemapClothGrabs(s.Children, map);
+            }
+            return dropped;
         }
     }
 }

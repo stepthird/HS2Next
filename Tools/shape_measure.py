@@ -56,7 +56,7 @@ def f32(v):
 
 def settings():
     p = REPO / "Config" / "settings.local.json"
-    return json.loads(p.read_text(encoding="utf-8"))
+    return json.loads(p.read_text(encoding="utf-8-sig"))
 
 
 def install_label(arg):

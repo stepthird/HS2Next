@@ -26,6 +26,7 @@ namespace HS2Next
         static readonly int BlitTextureId = Shader.PropertyToID("_BlitTexture");
         static readonly int BlitScaleBiasId = Shader.PropertyToID("_BlitScaleBias");
         static readonly int DepthId = Shader.PropertyToID("_CameraDepthTexture");
+        static readonly string[] RadialNames = BuildRadialNames();
 
         readonly Material material;
         readonly MaterialPropertyBlock[] blocks = new MaterialPropertyBlock[6];
@@ -33,9 +34,6 @@ namespace HS2Next
         float maxRadius, blurSize;
         Vector4 threshold, colour;
         bool debug;
-
-        /// <summary>The parameters of the last recorded frame: sun (x, y), maxRadius, blur size.</summary>
-        public Vector4 LastParams => new Vector4(sun.x, sun.y, maxRadius, blurSize);
 
         public HS2SunShaftsPass(Material material)
         {
@@ -90,11 +88,18 @@ namespace HS2Next
             {
                 var s = new Vector4(sun.x, sun.y, maxRadius, SunShaftMath.Step(i, blurSize));
                 bool even = (i & 1) == 0;
-                Draw(renderGraph, "HS2 Shafts Radial " + i, PassRadial, 1 + i, even ? b : a, default, default, even ? a : b, s, size);
+                Draw(renderGraph, RadialNames[i], PassRadial, 1 + i, even ? b : a, default, default, even ? a : b, s, size);
             }
             // four blurs: a -> b -> a -> b -> a
             Draw(renderGraph, debug ? "HS2 Shafts Debug" : "HS2 Shafts Composite", debug ? PassDebug : PassComposite, 5, destination, source, default, a, sunP, size);
             resources.cameraColor = destination;
+        }
+
+        static string[] BuildRadialNames()
+        {
+            var names = new string[SunShaftMath.StepFactors.Length];
+            for (int i = 0; i < names.Length; i++) names[i] = "HS2 Shafts Radial " + i;
+            return names;
         }
 
         static TextureDesc Desc(int w, int h, string name) => new TextureDesc(w, h)

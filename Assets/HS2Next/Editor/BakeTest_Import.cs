@@ -42,11 +42,12 @@ public static partial class BakeTest
     static string OldFixtureDir => Path.Combine(ContentSettings.ProjectRoot, "Tests", "Bake", "old");
     /// <summary>The owner's folder of old bakes (read only).</summary>
     static string OwnerOldFolder => OldBakeImport.DefaultFolder(CardResolveTest.GameRoot);
-    /// <summary>The folder of old bakes is not on this machine (a public checkout): BH1's own files, BH2, BH3, BH4 and BW10 print a SKIP line
-    /// and count no FAIL; the synthetic files keep the reader covered (the lead's ruling for the public checkout).</summary>
+    /// <summary>The folder of old bakes is not on this machine (a public checkout): BH1's own files, BH2, BH3, BH4 and BW10 each print one
+    /// WARN line (SKIP ...), counted in the WARN total, and count no FAIL; the synthetic files keep the reader covered (the lead's ruling
+    /// for the public checkout).</summary>
     static bool OldFolderAbsent => string.IsNullOrEmpty(OwnerOldFolder) || !Directory.Exists(OwnerOldFolder);
     const string OldAbsentText = "the old bakes' folder is absent";
-    static void SkipOld(string s) => rep.AppendLine($"SKIP  [{current}] {s}");
+    static void SkipOld(string s) => Warn("SKIP " + s);
 
     /// <summary>per file: number, nodes, renderers, stored meshes, referenced meshes, stored vertices, stored / source / list textures,
     /// materials, FK names, section renderers, fill (1) or not (0).</summary>

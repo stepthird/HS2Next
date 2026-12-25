@@ -22,11 +22,6 @@ namespace HS2Next
         readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
         Vector4 color, mode, parameters, height;
 
-        /// <summary>The parameters of the last recorded frame: mode (mode, excludeFar, near, far), (density, start, end, 0), (height, height density, 0, 0).</summary>
-        public Vector4 LastMode => mode;
-        public Vector4 LastParams => parameters;
-        public Vector4 LastHeight => height;
-
         public HS2FogPass(Material material)
         {
             this.material = material;

@@ -68,7 +68,7 @@ namespace HS2Next.App
             public U4State S4;
             public UiHost Host => S4.Host;
             public UiContext Ui => S4.Ui;
-            public string F, M;
+            public string F;
             public int U1;
             public string Docs1, DocsEnd;
             public JObject Dig1, DigEnd;
@@ -192,21 +192,21 @@ namespace HS2Next.App
             yield return U8Select(c, s, id, s.SA, ok);
             if (!ok[0]) yield break;
             {
-                yield return U8PickAlpha(c, s, id, s.AA, "colors[3].color", 0, "colour 4");
+                yield return U8PickAlpha(c, s, s.AA, "colors[3].color", 0, "colour 4");
                 yield return U7Get(c, id, new[] { U8Get(s.AA, "colors") }, v1);
                 var col = v1[0]?[U8Get(s.AA, "colors")]?[3]?["color"] as JArray;
                 c.Check(col != null && Math.Abs((double)col[3]) < 1e-6, $"alpha dragged below the strip → stored alpha 0 ({U5T(col)})");
                 yield return U8Acc(c, id, s.SA, a1);
                 var al = U8Mats(a1[0], "alpha");
                 c.Check(al.Count > 0 && al.All(m => (bool?)m["active"] == false), $"alpha 0: the alpha renderers inactive ({string.Join(", ", al.Select(m => m["renderer"] + " " + m["active"]))})");
-                yield return U8PickAlpha(c, s, id, s.AA, "colors[3].color", 0.5, "colour 4");
+                yield return U8PickAlpha(c, s, s.AA, "colors[3].color", 0.5, "colour 4");
                 yield return U7Get(c, id, new[] { U8Get(s.AA, "colors") }, v1);
                 col = v1[0]?[U8Get(s.AA, "colors")]?[3]?["color"] as JArray;
                 c.Check(col != null && Math.Abs((double)col[3] - 0.5) < 0.02, $"the strip's middle → stored alpha 0.5 ({U5T(col)})");
                 yield return U8Acc(c, id, s.SA, a1);
                 al = U8Mats(a1[0], "alpha");
                 c.Check(al.Count > 0 && al.All(m => (bool?)m["active"] == true), $"alpha 0.5: the alpha renderers active ({string.Join(", ", al.Select(m => m["renderer"] + " " + m["active"]))})");
-                yield return U8TypeRow(c, s, id, U8Field(s.AA, "colors[3].gloss"), "30", U8EditAccessory, "«ツヤ» of colour 4");
+                yield return U8TypeRow(c, s, U8Field(s.AA, "colors[3].gloss"), "30", U8EditAccessory, "«ツヤ» of colour 4");
                 yield return U7Get(c, id, new[] { U8Get(s.AA, "colors") }, v1);
                 double g4 = (double?)v1[0]?[U8Get(s.AA, "colors")]?[3]?["gloss"] ?? double.NaN;
                 c.Check(Math.Abs(g4 - 0.3) < 1e-6, $"typed 30 → colors[3].gloss 0.3 ({g4})");
@@ -229,7 +229,7 @@ namespace HS2Next.App
                 int k = area < 0 ? 3 : area;
                 if (area != 0) c.Info($"UI8: «質感» of colour {k + 1} (the first shown area)");
                 double want = (double?)a1[0]?["defaults"]?[k]?["metallic"] ?? double.NaN;
-                yield return U8TypeRow(c, s, id, U8Field(s.AA, "colors[" + k + "].metallic"), "90", U8EditAccessory, $"«質感» of colour {k + 1}");
+                yield return U8TypeRow(c, s, U8Field(s.AA, "colors[" + k + "].metallic"), "90", U8EditAccessory, $"«質感» of colour {k + 1}");
                 var row = U8El(s, U8Field(s.AA, "colors[" + k + "].metallic"));
                 yield return U7Undo(c, n1);
                 int u = n1[0];
@@ -262,14 +262,14 @@ namespace HS2Next.App
             // ---- 5: the parent «額», «初期親»
             c.Id = "UI8.5";
             {
-                yield return U8Pick(c, s, id, "acc-parent-N_Hitai", "«額» (acc-parent-N_Hitai)");
+                yield return U8Pick(c, s, "acc-parent-N_Hitai", "«額» (acc-parent-N_Hitai)");
                 yield return U8WaitAcc(c, id, s.SA, x => (string)x?["anchor"]?["name"] == "N_Hitai", 120, a1);
                 c.Check((string)a1[0]?["anchor"]?["name"] == "N_Hitai", $"anchor.name = N_Hitai ({(string)a1[0]?["anchor"]?["name"]}; stored parent {(string)a1[0]?["parent"]})");
                 yield return c.Call(new { cmd = "chara.edit.info", key = id });
                 double ms = (double?)c.J["lastFlush"]?["ms"] ?? double.NaN;
                 U8Flush(c, c.J, "the parent pick (a reload)");
                 c.Check(!double.IsNaN(ms) && ms <= 30, $"the parent change's flush ≤ 30 ms ({ms:0.00} ms)");
-                yield return U8Pick(c, s, id, "acc-parent-default", "«初期親» (acc-parent-default)");
+                yield return U8Pick(c, s, "acc-parent-default", "«初期親» (acc-parent-default)");
                 yield return U8WaitAcc(c, id, s.SA, x => (string)x?["anchor"]?["name"] == "N_Megane", 120, a1);
                 c.Check((string)a1[0]?["anchor"]?["name"] == "N_Megane", $"«初期親» → N_Megane ({(string)a1[0]?["anchor"]?["name"]}; stored «{(string)a1[0]?["parent"]}»)");
             }
@@ -278,21 +278,21 @@ namespace HS2Next.App
             c.Id = "UI8.6";
             {
                 string pos = "moves[0].position", rot = "moves[0].rotation", scl = "moves[0].scale";
-                yield return U8TypeVec(c, s, id, s.AA, pos, 0, "12.34", true, "position x");
+                yield return U8TypeVec(c, s, s.AA, pos, 0, "12.34", true, "position x");
                 yield return U8Vec(c, id, s.AA, pos, v1);
                 c.Check(U8C(v1[0], 0, 12.3), $"position x typed 12.34 → 12.3 ({U5T(v1[0]?["v"])})");
-                yield return U8TypeVec(c, s, id, s.AA, pos, 0, "400", true, "position x");
+                yield return U8TypeVec(c, s, s.AA, pos, 0, "400", true, "position x");
                 yield return U8Vec(c, id, s.AA, pos, v1);
                 c.Check(U8C(v1[0], 0, 100), $"position x typed 400 → 100 (the limit) ({U5T(v1[0]?["v"])})");
-                yield return U8TypeVec(c, s, id, s.AA, rot, 1, "45", true, "rotation y");
-                yield return U8TypeVec(c, s, id, s.AA, rot, 1, "359.6", true, "rotation y");
+                yield return U8TypeVec(c, s, s.AA, rot, 1, "45", true, "rotation y");
+                yield return U8TypeVec(c, s, s.AA, rot, 1, "359.6", true, "rotation y");
                 yield return U8Vec(c, id, s.AA, rot, v1);
                 c.Check(U8C(v1[0], 1, 0), $"rotation y typed 359.6 → 0 (HS2's field text 360, wrapped; C-W45-1, XH5) ({U5T(v1[0]?["v"])})");
-                yield return U8TypeVec(c, s, id, s.AA, rot, 1, "45", true, "rotation y");
-                yield return U8TypeVec(c, s, id, s.AA, rot, 1, "-30", true, "rotation y");
+                yield return U8TypeVec(c, s, s.AA, rot, 1, "45", true, "rotation y");
+                yield return U8TypeVec(c, s, s.AA, rot, 1, "-30", true, "rotation y");
                 yield return U8Vec(c, id, s.AA, rot, v1);
                 c.Check(U8C(v1[0], 1, 0), $"rotation y typed −30 → 0 (HS2's typed range 0..360) ({U5T(v1[0]?["v"])})");
-                yield return U8TypeVec(c, s, id, s.AA, scl, 0, "0", true, "scale x");
+                yield return U8TypeVec(c, s, s.AA, scl, 0, "0", true, "scale x");
                 yield return U8Vec(c, id, s.AA, scl, v1);
                 c.Check(U8C(v1[0], 0, 0.01), $"scale x typed 0 → 0.01 ({U5T(v1[0]?["v"])})");
                 // the normal rate, then a held «＋» on position y
@@ -406,7 +406,7 @@ namespace HS2Next.App
             yield return U8Select(c, s, id, s.SH, ok);
             if (!ok[0]) yield break;
             {
-                yield return U8TypeRow(c, s, id, U8Field(s.AH, "colors[0].smoothness", true), "80", U8EditAccessory, "«滑らかさ»");
+                yield return U8TypeRow(c, s, U8Field(s.AH, "colors[0].smoothness", true), "80", U8EditAccessory, "«滑らかさ»");
                 yield return U7Get(c, id, new[] { U8Get(s.AH, "colors") }, v1);
                 double sm = (double?)v1[0]?[U8Get(s.AH, "colors")]?[0]?["smoothness"] ?? double.NaN;
                 c.Check(Math.Abs(sm - 0.8) < 1e-6, $"typed 80 → colors[0].smoothness 0.8 ({sm})");
@@ -456,8 +456,9 @@ namespace HS2Next.App
             c.Id = "UI8.12";
             {
                 yield return U8Reply(c, id, all);
-                s.ST = U8Slots(all[0]).Any(x => (int)x["slot"] == 9) ? (all[0]?["freeSlots"] as JArray)?.Select(x => (int)x).FirstOrDefault(x => x >= 9) ?? -1 : 9;
+                s.ST = U8Slots(all[0]).Any(x => (int)x["slot"] == 9) ? ((all[0]?["freeSlots"] as JArray)?.Select(x => (int)x).Where(x => x >= 9) ?? Enumerable.Empty<int>()).DefaultIfEmpty(-1).First() : 9;
                 if (s.ST != 9) c.Info($"UI8: slot «10» is worn; the copy target is {U8NN(s.ST)}");
+                if (s.ST < 0) { c.Check(false, "a free copy target slot (>= «10»)"); yield break; }
                 yield return U8Select(c, s, id, s.SA, ok);
                 if (!ok[0]) yield break;
                 yield return U7Q(c, "acc-copy-mirror", e1);
@@ -491,7 +492,7 @@ namespace HS2Next.App
                     yield return U4Click(c, s.S4, tgl?.Q("unity-checkmark") ?? tgl, "«左右の親を変更» off again");
                     yield return c.Frames(2);
                 }
-                yield return U8TypeVec(c, s, id, s.AA, "moves[0].rotation", 1, "30", true, "rotation y of «" + U8NN(s.SA) + "»");
+                yield return U8TypeVec(c, s, s.AA, "moves[0].rotation", 1, "30", true, "rotation y of «" + U8NN(s.SA) + "»");
                 yield return U8Click(c, s, "acc-target-slot-" + U8NN(s.ST), "the target slot «" + U8NN(s.ST) + "»");
                 yield return c.Frames(2);
                 yield return U7Q(c, "acc-copy-copyMove1LeftRight", e1);
@@ -506,7 +507,8 @@ namespace HS2Next.App
                 c.Check(ry != null && Math.Abs((double)ry - 210) < 1e-4, $"«{U8NN(s.ST)}» rotation y 210 (30 + 180) ({U5T(ry)})");
                 // «複製»
                 yield return U8Reply(c, id, all);
-                int dupSlot = (all[0]?["freeSlots"] as JArray)?.Select(x => (int)x).FirstOrDefault() ?? -1;
+                int dupSlot = ((all[0]?["freeSlots"] as JArray)?.Select(x => (int)x) ?? Enumerable.Empty<int>()).DefaultIfEmpty(-1).First();
+                if (dupSlot < 0) { c.Check(false, "«複製»: a free slot"); yield break; }
                 yield return U7Undo(c, n1);
                 u = n1[0];
                 yield return U8Click(c, s, "acc-copy-duplicate", "«複製»");
@@ -764,7 +766,6 @@ namespace HS2Next.App
             if (!c.Check(c.Last != null && c.Last.Ok && !string.IsNullOrEmpty(id), "ui.action add.male {path} → a new character (HERO107)", AcceptanceCtx.Short(c.Last?.ToString()))) yield break;
             yield return U5WaitBuilt(c, ui, id);
             if (!c.Check(ui.Runtime.FindChara(id)?.State == RealizationState.Built, "the male character is built")) yield break;
-            s.M = id;
             yield return U8Open(c, s, id, ok);
             if (!ok[0]) yield break;
             var all = new JObject[1];
@@ -777,7 +778,8 @@ namespace HS2Next.App
                 yield return U7Q(c, "acc-no-slots", e1);
                 c.Check(U7Vis(e1[0]), "no worn slot: the note (acc-no-slots) and «＋»");
             }
-            int slot = (all[0]?["freeSlots"] as JArray)?.Select(x => (int)x).FirstOrDefault() ?? 0;
+            int slot = ((all[0]?["freeSlots"] as JArray)?.Select(x => (int)x) ?? Enumerable.Empty<int>()).DefaultIfEmpty(-1).First();
+            if (slot < 0) { c.Check(false, "a free slot for «袋頭巾»"); yield break; }
             var na = new string[1];
             yield return U8Add(c, s, id, slot, 351, U8Bag, "«袋頭巾» (351#202)", na);
             string acc = na[0];
@@ -787,7 +789,7 @@ namespace HS2Next.App
             c.Check(U7Vis(e1[0]), "the parent section shows the head-weighted note (acc-parent-head-note)");
             yield return U8Acc(c, id, slot, a1);
             c.Check((bool?)a1[0]?["facts"]?["headWeighted"] == true, $"facts.headWeighted (Parent column {(string)a1[0]?["facts"]?["parentColumn"]})");
-            yield return U8Pick(c, s, id, "acc-parent-N_Head_top", "«帽子» (acc-parent-N_Head_top)");
+            yield return U8Pick(c, s, "acc-parent-N_Head_top", "«帽子» (acc-parent-N_Head_top)");
             yield return U7Get(c, id, new[] { U8Get(acc, "parent") }, v1);
             c.Check((string)v1[0]?[U8Get(acc, "parent")] == "N_Head_top", $"the picked key is stored ({(string)v1[0]?[U8Get(acc, "parent")]})");
             yield return U8WaitAcc(c, id, slot, x => (string)x?["parent"] == "N_Head_top", 120, a1);
@@ -979,7 +981,7 @@ namespace HS2Next.App
         }
 
         /// <summary>A click on a button of the page (parent picker key, «初期親») → one entry "Edit accessory".</summary>
-        static IEnumerator U8Pick(AcceptanceCtx c, U8State s, string id, string name, string what)
+        static IEnumerator U8Pick(AcceptanceCtx c, U8State s, string name, string what)
         {
             var n = new int[1];
             yield return U7Undo(c, n);
@@ -989,7 +991,7 @@ namespace HS2Next.App
         }
 
         /// <summary>Types <paramref name="text"/> into a slider row's number field → one entry <paramref name="label"/>.</summary>
-        static IEnumerator U8TypeRow(AcceptanceCtx c, U8State s, string id, string rowName, string text, string label, string what)
+        static IEnumerator U8TypeRow(AcceptanceCtx c, U8State s, string rowName, string text, string label, string what)
         {
             var row = U8El(s, rowName);
             if (!c.Check(row != null, what + " row (" + rowName + ")")) yield break;
@@ -1002,7 +1004,7 @@ namespace HS2Next.App
 
         /// <summary>Types <paramref name="text"/> into axis <paramref name="axis"/> of a transform row (its "value" field, then
         /// Enter) → one entry "Edit accessory" when <paramref name="entry"/>.</summary>
-        static IEnumerator U8TypeVec(AcceptanceCtx c, U8State s, string id, string acc, string member, int axis, string text, bool entry, string what)
+        static IEnumerator U8TypeVec(AcceptanceCtx c, U8State s, string acc, string member, int axis, string text, bool entry, string what)
         {
             string rn = U8Field(acc, member);
             var row = U8El(s, rn);
@@ -1019,7 +1021,7 @@ namespace HS2Next.App
         /// A colour row's picker: alpha <paramref name="alpha"/> on its alpha strip (0: a drag from the strip's middle to below it,
         /// the value clamps at 0; else a click at the strip's middle), Enter → one entry "Edit accessory".
         /// </summary>
-        static IEnumerator U8PickAlpha(AcceptanceCtx c, U8State s, string id, string acc, string member, double alpha, string what)
+        static IEnumerator U8PickAlpha(AcceptanceCtx c, U8State s, string acc, string member, double alpha, string what)
         {
             var row = U8El(s, U8Field(acc, member));
             if (!c.Check(row != null, what + " row")) yield break;

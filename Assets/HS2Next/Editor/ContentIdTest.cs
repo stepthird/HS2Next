@@ -92,7 +92,7 @@ public static class ContentIdTest
         sb.AppendLine($"migrationInfo entries: {migr.Count}");
         foreach (var m in migr) sb.AppendLine($"     {m} (declared by {m.Zipmod?.Guid})");
         Check("migration entries carry their zipmod and a trimmed old GUID", migr.All(m => m.Zipmod != null && !string.IsNullOrEmpty(m.GuidOld) && m.GuidOld == m.GuidOld.Trim() && !string.IsNullOrEmpty(m.GuidNew)));
-        Check("migration entries in Sideloader load order (GUID)", migr.Select(m => m.Zipmod.Guid).SequenceEqual(migr.Select(m => m.Zipmod.Guid).OrderBy(g => g, HS2Next.Content.Studio.StudioCsv.LoadOrder)));
+        Check("migration entries in Sideloader load order (GUID)", migr.Select(m => m.Zipmod.Guid).SequenceEqual(migr.Select(m => m.Zipmod.Guid).OrderBy(g => g, HS2Next.Content.Studio.StudioCsv.GuidOrder)));
         Check("Migrate entries name a list category", migr.Where(m => m.Kind == MigrationKind.Migrate).All(m => ListCategories.NameOf(m.Category) != null));
         int withName = gd.ZipmodsByGuid.Values.Count(z => z.Name != null);
         sb.AppendLine($"zipmods with a manifest name: {withName} of {gd.ZipmodsByGuid.Count}");

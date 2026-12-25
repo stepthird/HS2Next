@@ -4,12 +4,14 @@
 //   MU1   nothing of the tab stands before it is shown, no refresh while it is closed, the note on two selected
 //   MU2   the walk renderer, material, property on the character, a hair part, a clothes kind, an accessory; the selection survives a rebuild of
 //         the inspector
-//   MU3   one row of each type writes the right item: float, colour, texture offset and tiling, keyword, queue, Enabled; ↺ takes it away
+//   MU3   one row of each type writes the right item: float, colour, texture offset and tiling, keyword, queue, Enabled; ↺ takes it away;
+//         a change deferred by an open edit applies when it closes; an item on a hidden property that appears gets its row, its reset keeps it
 //   MU4   an item of each status: its line, its reason, Remove; a read-only item has none
 //   MU5   the texture row: the pick, the toast, Remove image; no path in the document
 //   MU6   the shader list, its search, a pick, ↺
 //   MU7   the item's section: collapsed, built when opened, a row writes item.materialOverrides, the note over a colour slot
-//   MU8   the map's section: shown with a map, its materials, the mode Renderers, the search of two characters, the cap
+//   MU8   the map's section: shown with a map, its materials, the mode Renderers, the search of two characters, the cap, an open
+//         renderer's materials, Edited only; the hidden property's row of MU3 when the character has none
 //   MU9   the view's text carries no community plugin's name; the literal strings of its source neither
 //   MU10  the three buttons of the Edit tab: tab and target
 //   MU11  the tab header at panel widths 360 and 300 in three languages, through ui.query
@@ -178,7 +180,14 @@ public static partial class MaterialEditTest
 
     static IEnumerator MuUndoAll(int to)
     {
-        while (MuUndos > to) { MuUi.Session.Commands.Undo(); MuUi.Runtime?.ApplyNow(); }
+        // stops when an undo is refused or does not shorten the history (an edit left open), recording that as a FAIL
+        while (MuUndos > to)
+        {
+            int before = MuUndos;
+            var r = MuUi.Session.Commands.Undo();
+            MuUi.Runtime?.ApplyNow();
+            if (!r.Ok || MuUndos >= before) { Check("undo back to the start", false, r.Code + " " + r.Message + ", " + (MuUndos - to) + " entries left"); break; }
+        }
         yield return MuFrames(3);
     }
 
@@ -194,7 +203,7 @@ public static partial class MaterialEditTest
         yield return MuFrames(3);
         var ch = MuInsp.Chara;
         var view = MuTab;
-        Check("the tab's button stands after Advanced pose", MuQ("tab-" + MaterialEditView.TabId) != null && MuQ("tab-advancedPose")?.parent?.IndexOf(MuQ("tab-" + MaterialEditView.TabId)) == MuQ("tab-advancedPose")?.parent?.IndexOf(MuQ("tab-advancedPose")) + 1);
+        Check("the tab's button stands after Advanced pose", MuQ("tab-" + MaterialEditView.TabId) != null && MuQ("tab-advancedPose") != null && MuQ("tab-advancedPose")?.parent?.IndexOf(MuQ("tab-" + MaterialEditView.TabId)) == MuQ("tab-advancedPose")?.parent?.IndexOf(MuQ("tab-advancedPose")) + 1);
         Check("before it is first shown nothing of it stands", view != null && view.panel == null && !view.Built && MuQ("mat-list") == null, view == null ? "no view" : "built " + view.Built);
         yield return PlayModeHarness.WaitRealtime(1.2);
         Check("a tab never shown reads nothing", view.Refreshes == 0, view.Refreshes.ToString());
@@ -387,6 +396,78 @@ public static partial class MaterialEditTest
         yield return MuFrames(2);
         Check("back to the value it had: the item leaves", !MuArray(v).OfType<MeRenderer>().Any() && rend.Renderer.enabled == enabled);
         Check("after all of it the array is as it was", MuText(v) == before, Short(MuText(v)));
+        yield return MuUndoAll(u0);
+
+        // a change the binding brings while an edit of another panel is open: the marks and the Edited-only list follow once it closes
+        v.SelectMaterial(mat);
+        var pf = MuFloat(v);
+        if (Check("a float row for a change made under another edit", pf != null))
+        {
+            int u3 = MuUndos;
+            v.SetEditedOnly(true);
+            yield return MuFrames(2);
+            Check("Edited only lists none of it before", !v.Rows.Any(r => r.Material == mat), v.Rows.Count + " rows");
+            var ed = HS2Next.UI.Binding.UiEdit.Begin(MuUi, "test");
+            double pv = pf.Number.Value;
+            var set = MuUi.Ops.SetMaterial(v.Target.Address, MaterialEditRequest.Float(mat, pf.Property, (float)(pv > 0.5 ? pv - 0.25 : pv + 0.25)), UiContext.User(OpLabels.MaterialEdit));
+            yield return MuFrames(3);
+            bool open = ed.IsOpen;
+            ed.Commit();
+            yield return MuFrames(2);
+            v.Refresh();
+            Check("a change made while another edit was open shows once it closes", open && set.Ok && v.Rows.Any(r => r.Material == mat), "edit open " + open + ", " + set.Code + ", " + v.Rows.Count + " rows");
+            v.SetEditedOnly(false);
+            yield return MuUndoAll(u3);
+        }
+        yield return MuHiddenRow(v, "the character");
+    }
+
+    static bool muHiddenCovered;
+
+    // A Float or Range property of the selected material that the shader hides and an item could name, with no row: its stored name.
+    static string MuHiddenFloat(MaterialEditView v)
+    {
+        var m = v.Selection?.Shown;
+        var sh = m ? m.shader : null;
+        if (!sh) return null;
+        for (int i = 0; i < sh.GetPropertyCount(); i++)
+        {
+            var type = sh.GetPropertyType(i);
+            if (type != UnityEngine.Rendering.ShaderPropertyType.Float && type != UnityEngine.Rendering.ShaderPropertyType.Range) continue;
+            if ((sh.GetPropertyFlags(i) & UnityEngine.Rendering.ShaderPropertyFlags.HideInInspector) == 0) continue;
+            string prop = sh.GetPropertyName(i);
+            if (!prop.StartsWith("_", StringComparison.Ordinal) || TearLookNames.IsProperty(prop) || !MaterialWrites.Declared(m, prop)) continue;
+            string stored = prop.Substring(1);
+            if (v.RowOf(stored) == null) return stored;
+        }
+        return null;
+    }
+
+    // An item on a hidden property that appears while its material is selected (as an undo, the bridge or a load brings one): the rows
+    // gain its row, and its reset keeps the row until another material is selected. A note when no material of the view has such a property.
+    static IEnumerator MuHiddenRow(MaterialEditView v, string where)
+    {
+        string hidden = null;
+        string hmat = MuPick(v, x => (hidden = MuHiddenFloat(x)) != null);
+        if (hmat == null) { Info(where + ": no material with a hidden float property an item could name"); yield break; }
+        muHiddenCovered = true;
+        int u0 = MuUndos;
+        float value = v.Selection.Shown.GetFloat("_" + hidden) + 0.25f;
+        var set = MuUi.Ops.SetMaterial(v.Target.Address, MaterialEditRequest.Float(hmat, hidden, value), UiContext.User(OpLabels.MaterialEdit));
+        MuUi.Runtime?.ApplyNow();
+        yield return MuFrames(3);
+        v.Refresh();
+        Check(where + ": an item on a hidden property that appears gets its row", set.Ok && v.SelectedMaterial == hmat && v.RowOf(hidden) != null, hmat + " " + hidden + ", " + set.Code);
+        var item = MuArray(v).OfType<MeFloat>().FirstOrDefault(i => i.Material == hmat && i.Property == hidden);
+        bool cleared = false;
+        if (item != null && MeKey.TryOf(item, out var key))
+        {
+            cleared = MuUi.Ops.ClearMaterial(v.Target.Address, key, null, UiContext.User(OpLabels.MaterialReset)).Ok;
+            MuUi.Runtime?.ApplyNow();
+            yield return MuFrames(2);
+            v.Refresh();
+        }
+        Check(where + ": its reset keeps the row until another material is selected", cleared && !MuArray(v).OfType<MeFloat>().Any(i => i.Material == hmat && i.Property == hidden) && v.SelectedMaterial == hmat && v.RowOf(hidden) != null, hmat + " " + hidden + ", cleared " + cleared);
         yield return MuUndoAll(u0);
     }
 
@@ -674,6 +755,13 @@ public static partial class MaterialEditTest
             yield return MuUndoAll(u0);
             Check("undo empties the array", MapArray.Count == 0);
         }
+        if (!muHiddenCovered)
+        {
+            yield return MuHiddenRow(v, "the map");
+            if (!muHiddenCovered) Info("an item on a hidden property that appears: not covered on these fixtures");
+            v.SelectMaterial(null);
+            yield return MuFrames(2);
+        }
         yield return MuClick(mode?.Buttons[1], "the mode Renderers");
         Check("Renderers: no row until a search", v.Rows.Count == 0 && v.Q("mat-search-hint").resolvedStyle.display == DisplayStyle.Flex, v.Rows.Count.ToString());
         v.SetQuery("a");
@@ -684,10 +772,35 @@ public static partial class MaterialEditTest
         v.SetQuery(common);
         var ok = new bool[1];
         yield return PlayModeHarness.WaitUntil(() => v.NamesRead >= v.NamesTotal && v.NamesTotal > 0 && v.Rows.Count > 0, 10, ok);
-        Check("two characters: names read, rows listed, at most " + MaterialEditView.ResultCap, ok[0] && v.Rows.Count <= MaterialEditView.ResultCap && v.Rows.All(r => r.IsRenderer), v.NamesRead + " / " + v.NamesTotal + " names, " + v.Rows.Count + " rows for \"" + common + "\" of " + all.Count);
+        int listed = v.Rows.Count(r => r.IsRenderer);
+        Check("two characters: names read, rows listed, at most " + MaterialEditView.ResultCap, ok[0] && listed <= MaterialEditView.ResultCap && v.Rows.All(r => r.IsRenderer), v.NamesRead + " / " + v.NamesTotal + " names, " + v.Rows.Count + " rows for \"" + common + "\" of " + all.Count);
         int matching = all.Count(r => r && MapTarget.PathOf(r).IndexOf(common, StringComparison.OrdinalIgnoreCase) >= 0);
-        Check("more matches than the cap are cut", matching <= MaterialEditView.ResultCap ? !v.Capped : v.Capped && v.Rows.Count == MaterialEditView.ResultCap, matching + " match, capped " + v.Capped);
+        Check("more matches than the cap are cut", matching <= MaterialEditView.ResultCap ? !v.Capped : v.Capped && listed == MaterialEditView.ResultCap, matching + " match, capped " + v.Capped);
         Check("a renderer's path is what a `renderer` item names", v.Rows.Count > 0 && v.Rows[0].Renderer.Key == MapTarget.PathOf(v.Rows[0].Renderer.Renderer));
+        // an open renderer lists its materials below it, as for a character; a click on its line closes it
+        var e0 = v.Rows.Where(r => r.IsRenderer).Select(r => r.Renderer).FirstOrDefault(e => e.Materials.Count > 0 && !e.Member && e.Renderer);
+        if (Check("a listed renderer with materials", e0 != null))
+        {
+            string k0 = e0.Key;
+            v.Reveal(k0);
+            yield return MuFrames(2);
+            int under = v.Rows.Count(r => r.Material != null && r.Depth == 1 && r.Renderer.Key == k0);
+            Check("an open map renderer lists its materials", v.IsOpenFor(e0) && under == e0.Materials.Count && v.Rows.Count(r => r.IsRenderer) == listed, under + " of " + e0.Materials.Count + " materials, " + v.Rows.Count(r => r.IsRenderer) + " / " + listed + " renderers");
+            int at = v.Rows.ToList().FindIndex(r => r.IsRenderer && r.Renderer.Key == k0);
+            if (at >= 0) v.List.ScrollToItem(at);
+            yield return MuFrames(3);
+            yield return MuClick(v.Q("mat-renderer-" + k0), "the open renderer's line");
+            Check("a click closes it: no material line under it", !v.IsOpenFor(e0) && !v.Rows.Any(r => r.Material != null && r.Renderer.Key == k0), v.Rows.Count + " rows");
+            // Edited only: the renderers with an item or an edited material
+            int u0 = MuUndos;
+            var set = v.SetRendererEnabled(e0, !e0.Renderer.enabled);
+            v.SetEditedOnly(true);
+            yield return MuFrames(2);
+            var keys = v.Rows.Where(r => r.IsRenderer).Select(r => r.Renderer.Key).ToList();
+            Check("Edited only in Renderers lists the renderer with an item", set.Ok && keys.Count == 1 && keys[0] == k0, set.Code + ", " + keys.Count + " renderers");
+            v.SetEditedOnly(false);
+            yield return MuUndoAll(u0);
+        }
         v.SetQuery("");
         v.SetRenderersMode(false);
         yield return MuFrames(2);
@@ -1472,7 +1585,7 @@ public static partial class MaterialEditTest
         h.Rt.ApplyNow();
         string Others() => FieldJson.ToText(h.App.Ops.BoneModArray(key).Where(m => m.Bone != bone).ToList());
         string others = Others();
-        var set = h.Ok(new { cmd = "chara.edit.boneMods.set", key, bone, scale = new[] { 1.25f, 1.25f, 1.25f } }, "MJ2 chara.edit.boneMods.set");
+        h.Ok(new { cmd = "chara.edit.boneMods.set", key, bone, scale = new[] { 1.25f, 1.25f, 1.25f } }, "MJ2 chara.edit.boneMods.set");
         HairStep(h, key);
         var t = HairBones.Find(Ctx(h, key), bone);
         Check("MJ2 the modifier reaches the bone in its stage", Mathf.Abs(t.localScale.x - scale0.x * 1.25f) < 1e-3f, t.localScale + " from " + scale0);
@@ -1556,7 +1669,7 @@ public static partial class MaterialEditTest
             }
             foreach (var kv in byBone) Info("MJ5 outside the class: " + kv.Key + " " + kv.Value);
             Info($"MJ5 in the hair class {inClass}, on the body outside it {outside}, on an accessory {elsewhere}, found nowhere {nowhere}");
-            Check("MJ5 every modifier that resolves on its card stands in the hair class", outside == 0, outside + " outside");
+            Check("MJ5 every modifier that resolves on its card stands in the hair class", cards.Count > 0 && inClass > 0 && outside == 0, $"{outside} outside, {inClass} in the class, {cards.Count} cards");
         }
         finally { h.Dispose(); HS2Next.Motion.Face.FaceSetup.Seed = seed; }
         Finish("material_edit_hair_corpus_report.txt", "MaterialEditTest.RunHairCorpus: MJ5", sw, "MATERIAL EDIT TEST");
@@ -1565,7 +1678,6 @@ public static partial class MaterialEditTest
     static void Mj4(McHost h)
     {
         string key = HairCharacter(h, "MJ4");
-        var r = Real(h, key);
         var rows = h.Call(new { cmd = "pose.bones", key, limit = 2000 })["bones"] as JArray;
         var names = HairBones.Names(Ctx(h, key));
         var row = rows?.FirstOrDefault(b => names.Contains((string)b["name"]) && b.Value<bool?>("protected") != true && b.Value<bool?>("physics") != true && b.Value<bool?>("shown") != false);

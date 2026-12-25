@@ -36,6 +36,7 @@ namespace HS2Next.UI.Bridge
                 .With("screen", new[] { UnityEngine.Screen.width, UnityEngine.Screen.height })
                 .With("root", Rect(s.Root.worldBound))
                 .With("firstFrameMs", Math.Round(s.FirstFrameMs, 1))
+                .With("startProblem", s.StartProblem)
                 .With("toasts", s.Toasts == null ? new List<string>() : s.Toasts.History.Skip(Math.Max(0, s.Toasts.History.Count - 5)).ToList());
         }
 
@@ -47,7 +48,12 @@ namespace HS2Next.UI.Bridge
             if (c.Args.Has("args"))
             {
                 var raw = c.Args.RawJson("args");
-                if (!string.IsNullOrEmpty(raw)) args = JToken.Parse(raw) as JObject;
+                if (!string.IsNullOrEmpty(raw))
+                {
+                    var tok = ParseRaw(raw);
+                    args = tok as JObject;
+                    if (args == null && tok.Type != JTokenType.Null) throw CommandKit.BadArgs("args", ArgTypes.Object, "args must be a JSON object");
+                }
             }
             if (id == ActionIds.UiLanguage)
             {

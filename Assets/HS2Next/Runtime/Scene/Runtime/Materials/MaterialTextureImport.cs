@@ -6,8 +6,8 @@
 //   the kind    a PNG or a JPEG by its first bytes; an animated PNG is refused
 //   the header  readable, each side from 1 to MaxSide
 //   the body    it decodes (MaterialTextureImport.Decode)
-// StudioOps.ImportMaterialTexture and the edits of a command's `file` go through here; a decoded image stays held until the edit has
-// applied it, so the apply finds it in the cache and the file decodes once.
+// The file step of StudioOps.SetMaterial (the UI's texture row and a command's `file`) goes through here; a decoded image stays held
+// until the edit has applied it, so the apply finds it in the cache and the file decodes once.
 using System;
 using System.IO;
 using HS2Next.Chara.Ext;

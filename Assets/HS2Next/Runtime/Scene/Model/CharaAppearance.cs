@@ -65,13 +65,40 @@ namespace HS2Next.Scenes
         public string Name { get; set; }
         /// <summary>Ids of the worn coordinate's accessories in slot order (<see cref="AccessoryId"/> of every slot whose
         /// type is 351..363), or null when not yet known.</summary>
-        public IReadOnlyList<string> AccessoryIds { get; set; }
+        public IReadOnlyList<string> AccessoryIds
+        {
+            get
+            {
+                if (accessoryIdsLater != null) { var f = accessoryIdsLater; accessoryIdsLater = null; accessoryIds = f(); }
+                return accessoryIds;
+            }
+            set { accessoryIds = value; accessoryIdsLater = null; }
+        }
+        /// <summary>Computes <see cref="AccessoryIds"/> on its first read, i.e. when a card-backed node is added (set by the
+        /// card source factory); setting <see cref="AccessoryIds"/> drops it.</summary>
+        public Func<IReadOnlyList<string>> AccessoryIdsLater { set { accessoryIdsLater = value; } }
         /// <summary>Ids of <see cref="AccessoryIds"/> a Studio load of the card hides (Additional Accessory Controls' startup pass,
         /// MoreAccessories show="false"; Phase 4.5): adding the card folds them once into the node's state.accessories as false;
         /// null = none.</summary>
-        public IReadOnlyCollection<string> HiddenAccessoryIds { get; set; }
+        public IReadOnlyCollection<string> HiddenAccessoryIds
+        {
+            get
+            {
+                if (hiddenLater != null) { var f = hiddenLater; hiddenLater = null; hiddenAccessoryIds = f(); }
+                return hiddenAccessoryIds;
+            }
+            set { hiddenAccessoryIds = value; hiddenLater = null; }
+        }
+        /// <summary>Computes <see cref="HiddenAccessoryIds"/> on its first read, i.e. when a card-backed node is added (set by
+        /// the card source factory); setting <see cref="HiddenAccessoryIds"/> drops it.</summary>
+        public Func<IReadOnlyCollection<string>> HiddenAccessoryIdsLater { set { hiddenLater = value; } }
         /// <summary>Hands the card bytes to the importer (served from the Unity layer's card cache).</summary>
         public Func<byte[]> ReadBytes { get; set; }
+
+        IReadOnlyList<string> accessoryIds;
+        Func<IReadOnlyList<string>> accessoryIdsLater;
+        IReadOnlyCollection<string> hiddenAccessoryIds;
+        Func<IReadOnlyCollection<string>> hiddenLater;
 
         /// <summary>
         /// The id the importer gives the accessory of card slot <paramref name="slot"/>:
@@ -81,7 +108,8 @@ namespace HS2Next.Scenes
             JsonText.DerivedId((sha256 ?? "") + "/acc/" + slot.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
-    /// <summary>Converts a card into a character file (Phase 2.3 fills <see cref="CharaImport.Importer"/>).</summary>
+    /// <summary>Converts a card into a character file (the implementation is HS2Next.Import.Hs2Importer;
+    /// registered in <see cref="CharaImport.Importer"/> by ImportSetup.Register).</summary>
     public interface ICharaImporter
     {
         /// <summary>Converts the card of <paramref name="source"/> into a character file in memory: subtree, resources,
@@ -89,7 +117,9 @@ namespace HS2Next.Scenes
         CharaContainer Import(CardAppearanceSource source, FindingList findings);
     }
 
-    /// <summary>The importer hook: null until Phase 2.3.</summary>
+    /// <summary>The importer hook: set by ImportSetup.Register (SceneRuntime.CreateDefault, AppCore); null
+    /// when nothing registered (plain-Mono tests), where a Unity runtime falls back to the catalog's importer
+    /// (ImportSetup.ImporterOf).</summary>
     public static class CharaImport
     {
         public static ICharaImporter Importer;

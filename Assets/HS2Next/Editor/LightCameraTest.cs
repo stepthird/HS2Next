@@ -30,7 +30,7 @@ public static partial class LightCameraTest
     static readonly Dictionary<string, (int pass, int fail, int warn)> perTest = new Dictionary<string, (int, int, int)>();
     static string current = "setup";
     static readonly List<string> exceptions = new List<string>();
-    static string[] only;
+    static TestOnly only;
     static readonly List<Object> made = new List<Object>();
     static RuntimeServices services;
 
@@ -91,7 +91,7 @@ public static partial class LightCameraTest
     public static void Run()
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perTest.Clear(); exceptions.Clear();
-        only = OnlyArgs();
+        only = TestOnly.Of(OnlyArgs());
         Directory.CreateDirectory(OutDir);
         Application.logMessageReceived += OnLog;
         var sw = Stopwatch.StartNew();
@@ -111,6 +111,7 @@ public static partial class LightCameraTest
         }
         catch (Exception e) { current = "setup"; Check("(setup exception)", false, e.ToString()); }
         Application.logMessageReceived -= OnLog;
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal))
@@ -395,6 +396,24 @@ public static partial class LightCameraTest
             r.Runtime.Tick(0f);
             Check("the view follows the active node when it moves", (cam.transform.position - new Vector3(6, 12, 20)).magnitude < 1e-4f);
         }
+        using (var rA = NewRig())
+        using (var rB = NewRig())
+        {
+            string k = rB.Session.AddCamera().NewIds[0];
+            rB.Session.SetActiveCamera(k);
+            rB.Session.Set(null, "camera.current", new CameraView { Pivot = new Vec3(0, 10, 0), Rot = new Vec3(15, 180, 0), Distance = 25, Fov = 33 });
+            rB.Runtime.Tick(0f);
+            var bytes = rB.Runtime.Ops.ToBytes(new SaveOptions { Thumbnail = ThumbnailMode.Placeholder });
+            var viewA = rA.Runtime.GetPart<SceneViewCamera>();
+            var camA = viewA.Camera;
+            rA.Session.Set(null, "camera.current", new CameraView { Pivot = new Vec3(0, 10, 0), Rot = new Vec3(15, 180, 0), Distance = 25, Fov = 40 });
+            rA.Runtime.Tick(0f);
+            float before = camA.fieldOfView;
+            var lr = rA.Runtime.Ops.Load(bytes);
+            rA.Runtime.Tick(0f);
+            Check("after a load, an active camera node without fov shows the loaded scene.camera.current.fov (33), not the previous view's (40)",
+                  lr.Ok && Near(before, 40) && viewA.ActiveCameraId != null && Near(camA.fieldOfView, 33), $"before {before}, after {camA.fieldOfView}, {lr.Error?.Message}");
+        }
     }
 
     // ================================================================ LC7
@@ -421,6 +440,10 @@ public static partial class LightCameraTest
                   SceneSound.FileExists(FileRef.FromUser("audio/b.wav"), user, hs2) && SceneSound.FileExists(FileRef.FromHs2("UserData/audio/c.wav"), user, hs2)
                   && !SceneSound.FileExists(FileRef.FromUser("audio/x.wav"), user, hs2) && !SceneSound.FileExists(FileRef.FromUser("../audio/b.wav"), user, hs2)
                   && SceneSound.FileExists(FileRef.FromRes("res/abc.wav"), user, hs2));
+            var ss = new SoundSettings();
+            ss.UserAudio.Play = true;
+            ss.UserAudio.File = FileRef.FromUser("audio/b.wav");
+            Check("LoadWinner: userAudio when its file exists and it plays", SceneSound.LoadWinner(ss, user, hs2) == "userAudio", SceneSound.LoadWinner(ss, user, hs2));
             var db = services.Db;
             Check("BGM rows: row 0 resolves, an unknown ref does not", SceneSound.Bgm(db, "illusion.hs2#0") != null && SceneSound.Bgm(db, "illusion.hs2#9999") == null && SceneSound.Bgm(db, null) == null);
             Info($"BGM rows visible {db.Bgm.VisibleCount} of {db.Bgm.Count}");
@@ -436,6 +459,12 @@ public static partial class LightCameraTest
             r.Runtime.Tick(0f);
             Check("findings sound.bgmMissing and sound.fileMissing (warnings)",
                   r.Runtime.Findings.Any(f => f.Code == "sound.bgmMissing" && f.Severity == FindingSeverity.Warning) && r.Runtime.Findings.Any(f => f.Code == "sound.fileMissing" && f.Severity == FindingSeverity.Warning));
+            r.Session.Set(null, "sound.bgm.ref", "illusion.hs2#9998");
+            r.Runtime.Tick(0f);
+            r.Session.Set(null, "sound.bgm.ref", "illusion.hs2#9999");
+            r.Runtime.Tick(0f);
+            int bgmMissing = r.Runtime.Findings.CountOf("sound.bgmMissing");
+            Check("once per value: a second unknown BGM reports again, the first value not twice", bgmMissing == 2, bgmMissing.ToString());
             r.Session.Set(null, "sound.bgm.play", true);
             r.Session.Set(null, "sound.userAudio.play", true);
             r.Runtime.Tick(0f);
@@ -445,7 +474,7 @@ public static partial class LightCameraTest
             var cf = r.Runtime.Findings.FirstOrDefault(f => f.Code == "sound.channelConflict");
             Check("a loaded scene with both flags: sound.channelConflict (info), both kept, HS2's outcome named (bgm: the file is missing)",
                   cf != null && cf.Severity == FindingSeverity.Info && cf.Message.Contains("bgm") && r.Session.Model.Settings.Sound.Bgm.Play && r.Session.Model.Settings.Sound.UserAudio.Play, cf?.Message);
-            Check("LoadWinner: user audio when its file exists", SceneSound.LoadWinner(r.Session.Model.Settings.Sound, null, null) == "bgm");
+            Check("LoadWinner: bgm when the user audio file is missing", SceneSound.LoadWinner(r.Session.Model.Settings.Sound, null, null) == "bgm");
         }
     }
 

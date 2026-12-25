@@ -84,16 +84,27 @@ namespace HS2Next.Save
         }
 
         /// <summary>Reads a container file. The file is opened read-only, fully materialised and closed before returning.</summary>
-        /// <param name="inflate">Which entries to inflate (null = all); the others are listed with <see cref="RawEntry.Skipped"/>.</param>
+        /// <param name="inflate">Which entries to inflate (null = all); the others are listed with <see cref="RawEntry.Skipped"/>
+        /// and their local headers are not read (a damaged one is reported by a full load).</param>
         public static ContainerReader Read(string path, FindingList findings = null, Func<string, bool> inflate = null, ContainerLimits limits = null)
         {
-            FileStream fs;
-            try { fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16); }
+            using (var fs = Open(path)) return Read(fs, findings, inflate, limits);
+        }
+
+        /// <summary>Reads a container file like the public overload; <paramref name="checkAllLocalHeaders"/> also checks the local
+        /// headers of the entries the filter skips (Probe, the writer's verification).</summary>
+        internal static ContainerReader Read(string path, Func<string, bool> inflate, bool checkAllLocalHeaders)
+        {
+            using (var fs = Open(path)) return Read(fs, null, inflate, null, checkAllLocalHeaders);
+        }
+
+        static FileStream Open(string path)
+        {
+            try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete, 1 << 16); }
             catch (FileNotFoundException e) { throw new SaveFormatException(SaveErrorCode.IoFailure, "file not found", null, null, 0, e); }
             catch (DirectoryNotFoundException e) { throw new SaveFormatException(SaveErrorCode.IoFailure, "folder not found", null, null, 0, e); }
             catch (IOException e) { throw new SaveFormatException(SaveErrorCode.IoFailure, e.Message, null, null, 0, e); }
             catch (UnauthorizedAccessException e) { throw new SaveFormatException(SaveErrorCode.IoFailure, e.Message, null, null, 0, e); }
-            using (fs) return Read(fs, findings, inflate, limits);
         }
 
         public static ContainerReader Read(byte[] bytes, FindingList findings = null, Func<string, bool> inflate = null, ContainerLimits limits = null)
@@ -102,13 +113,16 @@ namespace HS2Next.Save
         }
 
         /// <summary>Reads from a seekable stream (left open; its position is changed).</summary>
-        public static ContainerReader Read(Stream s, FindingList findings = null, Func<string, bool> inflate = null, ContainerLimits limits = null)
+        public static ContainerReader Read(Stream s, FindingList findings = null, Func<string, bool> inflate = null, ContainerLimits limits = null) =>
+            Read(s, findings, inflate, limits, false);
+
+        static ContainerReader Read(Stream s, FindingList findings, Func<string, bool> inflate, ContainerLimits limits, bool checkAllLocalHeaders)
         {
             if (!s.CanSeek) throw new ArgumentException("the container reader needs a seekable stream", nameof(s));
             var r = new ContainerReader(findings, limits);
-            try { r.Load(s, inflate); }
+            try { r.Load(s, inflate, checkAllLocalHeaders); }
             catch (EndOfStreamException e) { throw new SaveFormatException(SaveErrorCode.CorruptContainer, "unexpected end of file", null, null, 0, e); }
-            catch (IOException e) when (!(e is EndOfStreamException)) { throw new SaveFormatException(SaveErrorCode.IoFailure, e.Message, null, null, 0, e); }
+            catch (IOException e) { throw new SaveFormatException(SaveErrorCode.IoFailure, e.Message, null, null, 0, e); }
             return r;
         }
 
@@ -131,7 +145,7 @@ namespace HS2Next.Save
             n == EntryNames.Manifest || n == EntryNames.CharaDoc || n == EntryNames.CoordDoc || n == EntryNames.SceneDoc || n == PoseDocument.EntryName ||
             n == "coord/coord.json" || (n.StartsWith("charas/", StringComparison.Ordinal) && (n.EndsWith("/chara.json", StringComparison.Ordinal) || n.EndsWith("/coord/coord.json", StringComparison.Ordinal)));
 
-        void Load(Stream s, Func<string, bool> inflate)
+        void Load(Stream s, Func<string, bool> inflate, bool checkAllLocalHeaders)
         {
             long fileLen = s.Length;
             if (fileLen < 22) { Fail(s, fileLen, "file too short"); return; }
@@ -159,10 +173,11 @@ namespace HS2Next.Save
                 throw new SaveFormatException(SaveErrorCode.UnsupportedZip, "Zip64 archive");
             if (disk != 0 || cdDisk != 0 || nDisk != nTotal)
                 throw new SaveFormatException(SaveErrorCode.UnsupportedZip, "multi-disk archive");
-            if (q >= 4)
+            if (q >= 20)
             {
                 var loc = new byte[4];
-                if (q >= 20) { ReadExact(s, q - 20, loc, 4); if (U32(loc, 0) == 0x07064B50) throw new SaveFormatException(SaveErrorCode.UnsupportedZip, "Zip64 locator"); }
+                ReadExact(s, q - 20, loc, 4);
+                if (U32(loc, 0) == 0x07064B50) throw new SaveFormatException(SaveErrorCode.UnsupportedZip, "Zip64 locator");
             }
 
             // 3. Absolute or relative offsets.
@@ -199,7 +214,7 @@ namespace HS2Next.Save
                 ushort startDisk = U16(cd, p + 34);
                 uint lho = U32(cd, p + 42);
                 if (p + 46 + nlen + xlen + clen > cd.Length) { CorruptOrCard(s, fileLen, "central directory entry " + i + " truncated"); return; }
-                string name = DecodeName(cd, p + 46, nlen, (flags & 0x800) != 0);
+                string name = DecodeName(cd, p + 46, nlen);
                 p += 46 + nlen + xlen + clen;
 
                 string unsafeWhy = EntryNames.Unsafe(name);
@@ -248,13 +263,16 @@ namespace HS2Next.Save
                 else Findings.Warning("UnknownPrefix", "", firstLocal + " bytes before the archive are not a PNG");
             }
 
-            // Entries: local headers, inflate with the declared size as cap, CRC-32.
+            // Entries: local headers of the entries that are inflated (of all entries for Probe and the writer's
+            // verification), inflate with the declared size as cap, CRC-32.
             var lh = new byte[30];
             foreach (var kv in lhos)
             {
                 var e = kv.Key;
                 long at = kv.Value;
                 if (at < 0 || at + 30 > cdStart) throw new SaveFormatException(SaveErrorCode.CorruptContainer, "local header out of range", e.Name);
+                bool want = inflate == null || inflate(e.Name);
+                if (!want && !checkAllLocalHeaders) { e.Skipped = true; continue; }
                 ReadExact(s, at, lh, 30);
                 if (U32(lh, 0) != 0x04034B50) throw new SaveFormatException(SaveErrorCode.CorruptContainer, "local header signature", e.Name);
                 int nlen = U16(lh, 26), xlen = U16(lh, 28);
@@ -262,9 +280,9 @@ namespace HS2Next.Save
                 if (dataStart + e.CompressedSize > cdStart) throw new SaveFormatException(SaveErrorCode.CorruptContainer, "entry data out of range", e.Name);
                 var nameBytes = new byte[nlen];
                 ReadExact(s, at + 30, nameBytes, nlen);
-                if (DecodeName(nameBytes, 0, nlen, (U16(lh, 6) & 0x800) != 0) != e.Name)
+                if (DecodeName(nameBytes, 0, nlen) != e.Name)
                     throw new SaveFormatException(SaveErrorCode.CorruptContainer, "local and central names differ", e.Name);
-                if (inflate != null && !inflate(e.Name)) { e.Skipped = true; continue; }
+                if (!want) { e.Skipped = true; continue; }
                 e.Data = Inflate(s, dataStart, e, out e.Error);
             }
         }
@@ -273,12 +291,13 @@ namespace HS2Next.Save
         {
             error = null;
             var buf = new byte[e.Size];
+            SubReadStream sub = null;
             try
             {
-                var sub = new SubReadStream(s, dataStart, e.CompressedSize);
+                sub = new SubReadStream(s, dataStart, e.CompressedSize);
                 if (e.Method == 0)
                 {
-                    ReadAll(sub, buf);
+                    if (ReadAll(sub, buf) < buf.Length) { error = "data truncated"; return null; }
                 }
                 else
                 {
@@ -292,7 +311,9 @@ namespace HS2Next.Save
                 }
             }
             catch (InvalidDataException x) { error = "inflate error: " + x.Message; return null; }
-            catch (EndOfStreamException) { error = "data truncated"; return null; }
+            // Mono's DeflateStream reports undecodable data as IOException; a read failure of the file itself
+            // (marked by the window stream) still propagates.
+            catch (IOException x) when (sub != null && !sub.InnerFailed) { error = "inflate error: " + x.Message; return null; }
             uint crc = Crc32.Compute(buf);
             if (crc != e.Crc) { error = "CRC-32 mismatch"; return null; }
             return buf;
@@ -310,7 +331,7 @@ namespace HS2Next.Save
             return got;
         }
 
-        static string DecodeName(byte[] b, int offset, int count, bool utf8Flag)
+        static string DecodeName(byte[] b, int offset, int count)
         {
             // HS2Next names are ASCII; foreign names are taken as UTF-8 (with or without the flag).
             return Encoding.UTF8.GetString(b, offset, count);
@@ -404,7 +425,7 @@ namespace HS2Next.Save
         /// </summary>
         public static SaveErrorCode? Probe(string path)
         {
-            try { Read(path, null, n => false); return null; }
+            try { Read(path, n => false, true); return null; }
             catch (SaveFormatException e) { return e.Code; }
         }
     }

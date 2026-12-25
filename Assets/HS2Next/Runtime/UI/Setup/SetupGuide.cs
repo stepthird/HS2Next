@@ -229,7 +229,11 @@ namespace HS2Next.UI.Setup
         {
             if (Index >= 1 && Index <= 4) SaveState();
             Debug.Log("[setup] quit on page " + Page);
+            // while the boot waits for the outcome (the guide's pages before Continue) it reads the quit itself; after Continue,
+            // on the progress-only page and after a failed start nothing reads it, so the app's callback ends the app
+            bool polled = Outcome == SetupOutcome.None && !ctx.ProgressOnly;
             Outcome = SetupOutcome.Quit;
+            if (!polled) ctx.QuitRequested?.Invoke();
         }
 
         void Finish()
@@ -282,6 +286,8 @@ namespace HS2Next.UI.Setup
 
         int CountedZipmods()
         {
+            // the install's own count unknown (or counted for another folder): the total is unknown
+            if (hs2Count < 0 || !SameFolder(hs2CountFor, hs2Root)) return -1;
             int n = hs2Count;
             lock (modCounts)
                 foreach (var m in mods)
@@ -290,6 +296,7 @@ namespace HS2Next.UI.Setup
         }
 
         int hs2Count = -1;
+        string hs2CountFor;
 
         internal static bool SameFolder(string a, string b)
         {
@@ -325,11 +332,12 @@ namespace HS2Next.UI.Setup
             if (migResult != null)
             {
                 migResult.text = r.Error != null ? L10n.Format("setup.migrate.failed", r.Error)
-                    : L10n.Format("setup.migrate.done", r.Copied, Mb(r.Bytes), r.Conflicts) + (r.Refused > 0 ? " " + L10n.Format("setup.migrate.refused", r.Refused) : "");
+                    : L10n.Format("setup.migrate.done", r.Copied, Mb(r.Bytes), r.Conflicts) + (r.Refused > 0 ? " " + L10n.Format("setup.migrate.refused", r.Refused) : "")
+                      + (r.Failed > 0 ? " " + L10n.Format("setup.migrate.notCopied", r.Failed) : "");
                 migResult.EnableInClassList("hs-setup-status--error", r.Error != null);
                 migResult.EnableInClassList("hs-setup-status--ok", r.Error == null);
             }
-            Debug.Log("[setup] copy from " + offer?.Source + ": " + (r.Error ?? r.Copied + " copied, " + r.Same + " same, " + r.Conflicts + " conflicts, " + r.Refused + " refused"));
+            Debug.Log("[setup] copy from " + offer?.Source + ": " + (r.Error ?? r.Copied + " copied, " + r.Same + " same, " + r.Conflicts + " conflicts, " + r.Refused + " refused, " + r.Failed + " failed"));
             // a copied settings file may name the HS2 folder: the next pages offer it
             if (r.Error == null && string.IsNullOrEmpty(hs2Root))
             {
@@ -445,7 +453,7 @@ namespace HS2Next.UI.Setup
         {
             Text("setup.hs2.text");
             hs2Box = new Hs2FolderBox(() => host.Dialogs, hs2Root);
-            hs2Box.Changed += () => { warningAccepted = false; if (hs2Box.Zipmods >= 0) hs2Count = hs2Box.Zipmods; UpdateNext(); };
+            hs2Box.Changed += () => { warningAccepted = false; hs2Count = hs2Box.Zipmods; hs2CountFor = hs2Box.Verdict?.Path; UpdateNext(); };
             body.Add(hs2Box);
         }
 
@@ -618,6 +626,8 @@ namespace HS2Next.UI.Setup
         internal void ShowFailure(string message)
         {
             if (failure == null) { ShowError(message); return; }
+            // the index page's label is detached once the guide moved on (the ready page): the card's error line says it instead
+            if (failure.panel == null) { ShowError(L10n.Format("setup.index.failed", message)); Display(quit, true); return; }
             failure.text = L10n.Format("setup.index.failed", message);
             failure.style.display = DisplayStyle.Flex;
             Display(quit, true);

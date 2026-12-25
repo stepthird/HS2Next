@@ -175,6 +175,7 @@ namespace HS2Next.Scenes.Runtime
         Transform a, b;
         Vector3 fromPos, toPos;
         Quaternion fromRot, toRot;
+        bool parked;
 
         internal RagdollLivePusher(RagdollWorld world, RagdollPusher doc)
         {
@@ -197,6 +198,34 @@ namespace HS2Next.Scenes.Runtime
         public CapsuleCollider Collider => col;
         /// <summary>False when a bone is gone: the pusher drops out.</summary>
         public bool Alive => a && b;
+        /// <summary>True while its character lies in the graveyard: the capsule is inactive and collides with nothing.</summary>
+        public bool Parked => parked;
+
+        /// <summary>
+        /// Parks the pusher while its character lies in the graveyard, and brings it back seated on its bones when the character is back. True while parked.
+        /// </summary>
+        internal bool SyncBurial()
+        {
+            // a node in the graveyard is gone to the user, though its bones live on: the capsule goes inactive, and an undo brings it back
+            var node = world.Runtime.Find(Doc.Key);
+            bool buried = node != null && node.InGraveyard;
+            if (buried && !parked)
+            {
+                parked = true;
+                go.SetActive(false);
+            }
+            else if (!buried && parked)
+            {
+                parked = false;
+                // bones that are gone leave the capsule inactive: the next Read takes it up again on the bones, or drops the pusher, which the character's next build brings back
+                if ((a && b) || Resolve())
+                {
+                    go.SetActive(true);
+                    Seat();
+                }
+            }
+            return parked;
+        }
 
         bool Resolve()
         {
@@ -228,10 +257,19 @@ namespace HS2Next.Scenes.Runtime
             fromRot = toRot = rot;
         }
 
-        /// <summary>The start of a tick: where the bones stand, as the last frame left them. A bone that is gone is looked for again, on a rebuilt character.</summary>
+        /// <summary>
+        /// The start of a tick: where the bones stand, as the last frame left them. A bone that is gone is looked for again, on a rebuilt character. Nothing moves while parked.
+        /// </summary>
         internal void Read(RagdollWorld w)
         {
+            if (SyncBurial()) return;
             if ((!a || !b) && !Resolve()) { w.Remove(this); return; }
+            if (!go.activeSelf)
+            {
+                // back from the graveyard before its bones were: active again once they are
+                go.SetActive(true);
+                Seat();
+            }
             fromPos = toPos;
             fromRot = toRot;
             Goal(out toPos, out toRot, out float length);
@@ -242,6 +280,7 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>Before a substep: the part <paramref name="t"/> of the way through the frame's move, so the capsule moves at the leg's speed.</summary>
         internal void Move(float t)
         {
+            if (parked) return;
             rb.MovePosition(Vector3.Lerp(fromPos, toPos, t));
             rb.MoveRotation(Quaternion.Slerp(fromRot, toRot, t));
         }

@@ -189,7 +189,19 @@ namespace HS2Next.Scenes.Bake
                         return o;
                     }
                     job.Finish();
-                    o.Row = store.Add(job.Row(old.Name), job.AllBlobs(), old.Number);
+                    // only the store's refusals are store findings (as in StudioOps.Bake); any other failure reaches Run's catch
+                    // (bake.importFailed, the stack logged)
+                    try { o.Row = store.Add(job.Row(old.Name), job.AllBlobs(), old.Number); }
+                    catch (BakeStoreException e)
+                    {
+                        o.Findings.Error(e.Code, old.File, e.Message);
+                        return o;
+                    }
+                    catch (ArgumentException e)
+                    {
+                        o.Findings.Error(BakeFindings.StoreWrite, old.File, e.Message);
+                        return o;
+                    }
                     o.MainSha = job.MainSha;
                     o.Bytes = job.Bytes;
                     o.Renderers = b.Renderers.Count;
@@ -200,16 +212,6 @@ namespace HS2Next.Scenes.Bake
                         if (r.Inside == BakeData.InsideSection) o.Sections++;
                         if (r.Inside == BakeData.InsideFill) o.Fills++;
                     }
-                }
-                catch (BakeStoreException e)
-                {
-                    o.Row = null;
-                    o.Findings.Error(e.Code, old.File, e.Message);
-                }
-                catch (ArgumentException e)
-                {
-                    o.Row = null;
-                    o.Findings.Error(BakeFindings.StoreWrite, old.File, e.Message);
                 }
                 finally
                 {
@@ -230,7 +232,7 @@ namespace HS2Next.Scenes.Bake
             b.Source = new BakeData.SourceInfo { Kind = old.Sex >= 0 ? "chara" : "item", Name = old.CharaName ?? "", Sex = old.Sex >= 0 ? old.Sex : -1 };
             string rootName = old.Nodes.Count > 0 ? old.Nodes[0].Name : "";
             b.Origin = rootName == BakeData.OriginCentre ? BakeData.OriginCentre : rootName == BakeData.OriginCut ? BakeData.OriginCut : BakeData.OriginItem;
-            var sc = old.SectionColour ?? new[] { 0.35f, 0.03f, 0.03f };
+            var sc = old.SectionColour;
             b.Insides = new BakeData.InsidesData { Fill = old.FillInside, Section = new Vector3(sc[0], sc[1], sc[2]), OwnInside = old.OwnInside };
             List<string> parts = old.FillInside ? new List<string>() : null;
             for (int i = 0; i < b.Renderers.Count && i < cap.Live.Count; i++)

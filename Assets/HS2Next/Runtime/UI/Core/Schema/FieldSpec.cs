@@ -99,8 +99,10 @@ namespace HS2Next.UI.Core
         /// buttons, <see cref="SkinColourPresetIds"/>).
         /// </summary>
         public const string ColourPrefix = "colour:";
+        // The four numbers below are MakerEdits' constants of the same names; this folder references no other project code (spec 4.1),
+        // so they are written out here and SchemaTests_CharaEditBody / _CharaEditHair check that they are equal.
         public const int SkinColourCategory = 336, HairColourCategory = 305;
-        /// <summary>The skin swatch grid's cells: vanilla rows 0..6 of 336, by id.</summary>
+        /// <summary>The skin swatch grid's cells: vanilla rows 0..6 of 336, by id (the push's own limit, MakerEdits).</summary>
         public const int SkinColourPresetIds = 7;
         /// <summary>The hair swatch grid's cells: vanilla rows 0..6 of 305, by id (HS2's seven
         /// «カラーサンプル» buttons). A push = StudioOps.ApplyColourPreset(ids, `appearance.chara.hair.&lt;part&gt;.baseColor`, rowRef):
@@ -138,10 +140,12 @@ namespace HS2Next.UI.Core
 
     public sealed class FieldSpec
     {
-        /// <summary>Field path (null for buttons). Templates hold one placeholder in braces, expanded per instance: {slot}
+        /// <summary>Field path (null for buttons). Templates hold placeholders in braces, expanded per instance: {slot}
         /// (accessory slot id), {target} (IK target name), {bone} (FK bone name), {k} (index; Maker face paint 0 / 1, from the
         /// section's <see cref="SchemaSection.Instances"/>), {side} (Maker eye "left" / "right", from the Eyes page's side
-        /// selector).</summary>
+        /// selector), {point} (route point index), {chain} / {bust} (advanced pose),
+        /// {renderer} and {shape} (advanced pose blend shapes). <see cref="Expand"/> and <see cref="Placeholder"/> handle the
+        /// first placeholder only; the blend shape row, with two, is used for its range only.</summary>
         public string Path;
         public FieldKind Kind;
         public FieldTarget Target = FieldTarget.Node;

@@ -54,8 +54,8 @@ namespace HS2Next.Save
             {
                 Build(s);
                 s.Finish(this);
-                s.Writer.Save(path, o.Verify, s.VerifyEntries, o.StreamWrapper);
-                result.Size = new FileInfo(path).Length;
+                result.SavedPath = s.Writer.SaveAtomic(path, o.Verify, s.VerifyEntries, o.StreamWrapper, o.Collision);
+                result.Size = new FileInfo(result.SavedPath).Length;
                 CreatedUtc = s.CreatedUtc;
                 Thumbnail = s.Writer.Thumbnail;
             }
@@ -101,6 +101,7 @@ namespace HS2Next.Save
 
         // ---------- loading (shared entry points) ----------
 
+        /// <summary>Shared body of every Load: never throws; every failure comes back in LoadResult.Error.</summary>
         internal static LoadResult<T> Run<T>(Func<ContainerReader> open, LoadOptions options, string expectedFormat, Func<LoadSession, T> bind) where T : class
         {
             var o = options ?? new LoadOptions();
@@ -124,6 +125,14 @@ namespace HS2Next.Save
             {
                 result.Error = new SaveFormatException(SaveErrorCode.IoFailure, e.Message, null, null, 0, e);
                 result.Value = null;
+            }
+            catch (Exception e)
+            {
+                // Anything else is a file the format code does not guard against (or a bug in it): returned, never
+                // thrown, like Save.
+                result.Error = new SaveFormatException(SaveErrorCode.BadDocument, "unexpected " + e.GetType().Name + ": " + e.Message, null, null, 0, e);
+                result.Value = null;
+                result.Findings.Error("load.unexpectedException", "", e.GetType().FullName + ": " + e.Message);
             }
             return result;
         }
@@ -313,7 +322,7 @@ namespace HS2Next.Save
             var o = new SortedDictionary<string, SortedDictionary<string, byte[]>>(StringComparer.Ordinal);
             string prefix = fileRoot + EntryNames.ExtDir;
             var broken = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var e in Raw.Entries)
+            foreach (var e in ExtCandidates(fileRoot, prefix))
             {
                 if (!e.Name.StartsWith(prefix, StringComparison.Ordinal)) continue;
                 string rest = e.Name.Substring(prefix.Length);
@@ -334,6 +343,31 @@ namespace HS2Next.Save
             }
             foreach (var ns in broken) { o.Remove(ns); dropped?.Add(ns); }
             return o;
+        }
+
+        // The entries under each "<root>ext/" (a root "" or ending in '/'), in container order: built at the first ExtFiles from one
+        // pass over the entries (7.4a), so a scene of n nodes does not test every entry once per node. An entry is listed under
+        // every such prefix it starts with ("ext/" at its start or after a '/').
+        Dictionary<string, List<RawEntry>> extIndex;
+        static readonly List<RawEntry> NoEntries = new List<RawEntry>();
+
+        IEnumerable<RawEntry> ExtCandidates(string fileRoot, string prefix)
+        {
+            if (fileRoot.Length > 0 && fileRoot[fileRoot.Length - 1] != '/') return Raw.Entries;   // not an indexed form: every entry
+            if (extIndex == null)
+            {
+                extIndex = new Dictionary<string, List<RawEntry>>(StringComparer.Ordinal);
+                string dir = EntryNames.ExtDir;
+                foreach (var e in Raw.Entries)
+                    for (int at = e.Name.IndexOf(dir, StringComparison.Ordinal); at >= 0; at = e.Name.IndexOf(dir, at + 1, StringComparison.Ordinal))
+                    {
+                        if (at > 0 && e.Name[at - 1] != '/') continue;
+                        string key = e.Name.Substring(0, at + dir.Length);
+                        if (!extIndex.TryGetValue(key, out var list)) extIndex[key] = list = new List<RawEntry>();
+                        list.Add(e);
+                    }
+            }
+            return extIndex.TryGetValue(prefix, out var hit) ? hit : NoEntries;
         }
 
         /// <summary>
@@ -374,6 +408,7 @@ namespace HS2Next.Save
                 {
                     if (files.TryGetValue(ns, out var kf))
                         data.Kkex = KkexStore.Load(kf, fileRoot + "ext/" + ns + "/", Findings, Options.Lenient);
+                    if (entry != null) data.KkexManifestUnknown = entry.Unknown;
                     continue;
                 }
                 var b = data.GetOrAdd(ns);
@@ -418,8 +453,11 @@ namespace HS2Next.Save
             foreach (var e in Manifest.Ext)
                 if (!matchedExt.Contains(e))
                     Findings.Info("ext.entryWithoutData", EntryNames.Manifest, "manifest ext entry " + e.Ns + " (" + e.Scope + ", \"" + e.Root + "\") has no data; dropped on save");
+            // Case variants sort next to each other under GuidOrder (OrdinalIgnoreCase, then Ordinal).
+            var nsOrder = new List<string>(namespacesSeen);
+            nsOrder.Sort(GuidOrder.Instance);
             string prev = null;
-            foreach (var ns in namespacesSeen)
+            foreach (var ns in nsOrder)
             {
                 if (prev != null && string.Equals(prev, ns, StringComparison.OrdinalIgnoreCase))
                     Findings.Warning("ext.namespaceCase", "", "ext namespaces differ only in case: " + prev + ", " + ns);
@@ -467,6 +505,7 @@ namespace HS2Next.Save
         readonly HashSet<string> named = new HashSet<string>(StringComparer.Ordinal);
         readonly HashSet<string> reachable = new HashSet<string>(StringComparer.Ordinal);
         readonly Dictionary<string, ManifestExtEntry> extEntries = new Dictionary<string, ManifestExtEntry>(StringComparer.Ordinal);
+        readonly HashSet<string> mixedVersions = new HashSet<string>(StringComparer.Ordinal);
         public readonly SortedDictionary<string, ManifestChara> Charas = new SortedDictionary<string, ManifestChara>(StringComparer.Ordinal);
         /// <summary>The <c>formatVersion</c> written: the lowest revision whose schema covers what the file holds (the base
         /// revision unless a document uses a later member; raised by <see cref="Covers(CoordDocument)"/>).</summary>
@@ -538,7 +577,7 @@ namespace HS2Next.Save
                 if (files.Count > 0)
                 {
                     foreach (var f in files) Writer.Add(fileRoot + EntryNames.ExtDir + ExtNamespaces.Kkex + "/" + f.Key, f.Value);
-                    AddExtEntry(ExtNamespaces.Kkex, scopeName, manifestRoot, KkexStore.ManifestVersion, false, null);
+                    AddExtEntry(ExtNamespaces.Kkex, scopeName, manifestRoot, KkexStore.ManifestVersion, false, data.KkexManifestUnknown);
                 }
             }
             nsWithData.Remove(ExtNamespaces.Kkex);
@@ -558,7 +597,8 @@ namespace HS2Next.Save
 
         /// <summary>Raises <see cref="WriteFormatVersion"/> to what a scene node needs: format 3 when a character's
         /// state.nippleThroughClothes is false (after 1.1.0), format 4 when its advanced-pose block or an item's material array
-        /// is not empty (after 1.2.0), format 5 when its wet block or its ragdoll block is not empty or an item has a bake or a cut (after 1.3.x).</summary>
+        /// is not empty (after 1.2.0), format 5 when its wet block or its ragdoll block is not empty or an item has a bake or a cut (after 1.3.x),
+        /// format 6 when its cloth block is not empty (after 1.4.0).</summary>
         public void Covers(SceneNode node)
         {
             if (node?.State is ItemNodeState item)
@@ -578,6 +618,8 @@ namespace HS2Next.Save
                 WriteFormatVersion = Math.Max(WriteFormatVersion, SaveFormats.WetVersion);
             if (c.Ragdoll != null && !c.Ragdoll.IsEmpty)
                 WriteFormatVersion = Math.Max(WriteFormatVersion, SaveFormats.RagdollVersion);
+            if (c.Cloth != null && !c.Cloth.IsEmpty)
+                WriteFormatVersion = Math.Max(WriteFormatVersion, SaveFormats.ClothVersion);
         }
 
         /// <summary>Raises <see cref="WriteFormatVersion"/> to what a scene's Timeline needs: format 4 when the scene has one
@@ -607,6 +649,12 @@ namespace HS2Next.Save
             if (ragdoll != null && !ragdoll.IsEmpty) WriteFormatVersion = Math.Max(WriteFormatVersion, SaveFormats.RagdollVersion);
         }
 
+        /// <summary>Raises <see cref="WriteFormatVersion"/> to what a scene's cloth block needs: format 6 when it is not empty (after 1.4.0).</summary>
+        public void Covers(SceneClothWorld cloth)
+        {
+            if (cloth != null && !cloth.IsEmpty) WriteFormatVersion = Math.Max(WriteFormatVersion, SaveFormats.ClothVersion);
+        }
+
         /// <summary>Raises <see cref="WriteFormatVersion"/> to what the map needs: format 4 when its material array is not empty
         /// (after 1.2.0).</summary>
         public void Covers(MapSettings map)
@@ -619,7 +667,14 @@ namespace HS2Next.Save
             string key = root + "\u0000" + scope + "\u0000" + ns;
             if (extEntries.TryGetValue(key, out var e))
             {
-                e.Required |= required;      // node scope: one entry covers every node
+                // node scope: one entry covers every node (required ORed, the highest version)
+                e.Required |= required;
+                if (version != e.Version)
+                {
+                    if (mixedVersions.Add(key))
+                        Findings.Info("ext.mixedVersions", EntryNames.Manifest, "node blocks of " + ns + " carry different versions; the manifest entry records the highest");
+                    if (version > e.Version) { e.Version = version; e.Unknown = unknown?.Clone(); }
+                }
                 return;
             }
             extEntries[key] = new ManifestExtEntry { Ns = ns, Scope = scope, Root = root, Version = version, Required = required, Unknown = unknown?.Clone() };

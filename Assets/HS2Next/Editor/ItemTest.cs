@@ -40,7 +40,7 @@ public static partial class ItemTest
     static readonly Dictionary<string, (int pass, int fail, int warn)> perTest = new Dictionary<string, (int, int, int)>();
     static string current = "setup";
     static readonly List<string> exceptions = new List<string>();
-    static string[] only;
+    static TestOnly only;
 
     static void Check(string name, bool ok, string detail = "")
     {
@@ -105,7 +105,7 @@ public static partial class ItemTest
     static void Begin()
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perTest.Clear(); exceptions.Clear();
-        only = OnlyArgs();
+        only = TestOnly.Of(OnlyArgs());
         Directory.CreateDirectory(OutDir);
         Application.logMessageReceived += OnLog;
     }
@@ -113,6 +113,7 @@ public static partial class ItemTest
     static void End(string file, string title, Stopwatch sw)
     {
         Application.logMessageReceived -= OnLog;
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal))
@@ -264,13 +265,6 @@ public static partial class ItemTest
             case UnityEngine.Rendering.ShaderPropertyType.Int: return new Vector4(m.GetInteger(prop), 0, 0, 0);
             default: return new Vector4(m.GetFloat(prop), 0, 0, 0);
         }
-    }
-
-    static bool IsColorOrVector(Material m, string prop)
-    {
-        int i = m.shader.FindPropertyIndex(prop);
-        var t = m.shader.GetPropertyType(i);
-        return t == UnityEngine.Rendering.ShaderPropertyType.Color || t == UnityEngine.Rendering.ShaderPropertyType.Vector;
     }
 
     /// <summary>Bit-equal float32 comparison of the components a property type has.</summary>
@@ -493,9 +487,8 @@ public static partial class ItemTest
             s.Set(id, "item.colors[2].pattern.item", null);
             s.Set(id, "item.colors[2].pattern.file", FileRef.FromUser("pattern/item_test_pattern.png"));
             Check("{user: pattern/x.png} → a texture", Mask(it, 2) != null, it.PatternSources[2]);
-            int f1 = s.Session.Findings.Count;
             s.Set(id, "item.colors[2].pattern.file", FileRef.FromUser("../outside.png"));
-            Check("{user: ../x} is refused (null, item.patternMissing)", Mask(it, 2) == null);
+            Check("{user: ../x} is refused (null mask)", Mask(it, 2) == null);
             s.Set(id, "item.colors[2].pattern.file", null);
             Check("cache back after the user reference", ItemTextures.CachedCount == cache0, "" + ItemTextures.CachedCount);
         }

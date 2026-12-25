@@ -296,7 +296,7 @@ public static partial class BridgeCoreTest
         c.Check(reg.Find("fx.shoot").Args.Where(a => a.Required).Select(a => a.Name).SequenceEqual(new[] { "from", "target" }), "RC2: fx.shoot needs from and target");
         c.Check(reg.Find("ragdoll.obstacle").Args.First(a => a.Name == "key").Required, "RC4: ragdoll.obstacle needs an item");
         var live = reg.Specs.Where(s => s.Owner == BridgeOwners.Core || s.Owner == BridgeOwners.Bridge).ToList();
-        c.Check(live.Count == 265 && live.Count(s => (s.Flags & CommandFlags.Experimental) != 0) == 107 && CoreCommands.ParityNames.Count == 111, "RC1: 265 commands, 107 experimental, 111 parity", live.Count + "");
+        c.Check(live.Count == 313 && live.Count(s => (s.Flags & CommandFlags.Experimental) != 0) == 155 && CoreCommands.ParityNames.Count == 111, "RC1: 313 commands, 155 experimental, 111 parity", live.Count + "");
         foreach (var n in names)
         {
             var h = c.Call(app, new { cmd = "help", name = n });
@@ -435,7 +435,6 @@ public static partial class BridgeCoreTest
         c.Check(hand["pos"].All(v => Math.Round((double)v, 3) == (double)v), "RC3: three decimals", hand["pos"].ToString(Formatting.None));
         C47Pause(c, false);
 
-        var at = body.Part("chest").Rb.linearVelocity;
         c.Check((bool?)c.Ok(new { cmd = "ragdoll.push", key = x.Chara, impulse = new[] { 0f, 0f, 50f } }, "RC3: ragdoll.push")["pushed"] == true, "RC3: pushed", Ctx.Short(c.LastText));
         C45Refused(c, new { cmd = "ragdoll.push", key = x.Chara }, "bad_args", "impulse", "RC2: a push needs one of impulse, local, away");
         C45Refused(c, new { cmd = "ragdoll.push", key = x.Chara, impulse = new[] { 1, 0, 0 }, local = new[] { 1, 0, 0 } }, "bad_args", "impulse", "RC2: two of them are refused");
@@ -1012,7 +1011,6 @@ public static partial class BridgeCoreTest
     {
         C47Reset(c, x);
         string k = x.Chara;
-        var res = new List<string>();
         // the first scene: a body in a strip of a room, a pusher, a tie, a shot, pushes, a settle
         c.Ok(new { cmd = "ragdoll.build", key = k, room = new[] { -30f, 30f, -15f, 15f } }, "RC7: {cmd: ragdoll.build, key, room}");
         var body = C47Body(x, k);
@@ -1288,7 +1286,6 @@ public static partial class BridgeCoreTest
         before?.Invoke();
         c.Ok(new { cmd = "ragdoll.build", key, mapFloor = false }, what + ": a body");
         c.Ok(new { cmd = "ragdoll.set", key, preset = "limp" }, what + ": limp");
-        var body = C47Body(x, key);
         var r = x.App.Runtime.FindChara(key);
         c.Frames(2);
         var start = C47Pose(r);

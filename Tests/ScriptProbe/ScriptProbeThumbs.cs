@@ -114,7 +114,7 @@ namespace Stp3.Test.ScriptProbe
             int w = ThumbnailCapture.Width, h = ThumbnailCapture.Height;
             Color32[] cap;
             RenderPipelineManager.beginCameraRendering += Yt3OnBegin;
-            yt3Armed = true; yt3Seen = false;
+            yt3Armed = true; yt3Seen = false; yt3Floor = 0; yt3Drawn = 0; yt3Under = 0; yt3Least = float.MaxValue;
             try { cap = SceneThumb(); }
             finally { yt3Armed = false; RenderPipelineManager.beginCameraRendering -= Yt3OnBegin; }
             var m = new Jr6Moment

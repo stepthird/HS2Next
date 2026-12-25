@@ -91,12 +91,14 @@ public static class MapShaderTest
     public static void Run()
     {
         Begin();
+        Directory.CreateDirectory(OutDir);
         var sw = Stopwatch.StartNew();
         rep.AppendLine($"MapShaderTest (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType})");
         try { Headless(); }
         catch (Exception e) { Check("headless part ran without an exception", false, e.ToString()); }
         if (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null)
         {
+            File.WriteAllText(Path.Combine(OutDir, "map_shader_probe_cells.txt"), "");
             try { Graphics(); }
             catch (Exception e) { Check("graphics part ran without an exception", false, e.ToString()); }
             finally { ShaderFit.SetPipeline(null); }
@@ -572,8 +574,7 @@ public static class MapShaderTest
             Check($"a {origName} source material in the map", src != null);
             if (src == null) continue;
             Info($"source {src.name}: keywords [{string.Join(" ", MaterialCopies.KeywordsOf(src))}], queue {src.renderQueue}");
-            double rms = -1;
-            try { rms = Probe(origName, src.shader, replName, file, 0.002, src); }
+            try { Probe(origName, src.shader, replName, file, 0.002, src); }
             catch (Exception e) { Check(origName + " probe ran", false, e.ToString()); }
             finally { ShaderFit.SetPipeline(prevPipe); }
             yield return null;

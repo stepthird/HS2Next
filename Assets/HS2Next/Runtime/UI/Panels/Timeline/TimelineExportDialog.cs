@@ -26,7 +26,6 @@ namespace HS2Next.UI.Panels
     public sealed class TimelineExportDialog : VisualElement
     {
         public const string DialogId = "timeline-export";
-        public static TimelineExportDialog Open { get; private set; }
 
         static readonly int[] Rates = { 24, 25, 30, 60 };
         /// <summary>The choices of the last dialog (kept for the next one in this session).</summary>
@@ -48,6 +47,9 @@ namespace HS2Next.UI.Panels
             this.ctx = ctx;
             name = DialogId;
             AddToClassList("hs-tl__export");
+            PanelKit.Style(this);   // the problem line's hs-hint is the browsers' sheet's (before 73f it applied only after a drag)
+            var tlSheet = Resources.Load<StyleSheet>(TimelinePanel.StyleResource);   // hs-tl__export, the note and the command line are the Timeline sheet's; the dialog is outside the panel
+            if (tlSheet != null && !styleSheets.Contains(tlSheet)) styleSheets.Add(tlSheet);
             foreach (var s in InspectorSchemas.Capture)
                 InspectorUi.AddSection(ctx, s, TargetSelector.Scene, this, f => f.Kind == FieldKind.Button ? Array.Empty<VisualElement>() : null);
             sizeLabel = new Label { name = "timeline-export-size" };
@@ -121,6 +123,7 @@ namespace HS2Next.UI.Panels
         /// <summary>Why Start cannot run now, or null.</summary>
         public string Refusal()
         {
+            FrameRecorder.ReleaseStale();
             if (FrameRecorder.IsBusy) return L10n.Get("timeline.export.busy");
             if (!CaptureService.Available) return L10n.Get("timeline.export.noDevice");
             var view = ctx.Runtime?.GetPart<SceneViewCamera>()?.Camera;
@@ -152,6 +155,7 @@ namespace HS2Next.UI.Panels
         /// <summary>Starts the recording of the dialog's values; null when it started, else the reason (also shown as a toast).</summary>
         public string Start()
         {
+            lastFolder = folder.text ?? "";   // the field is delayed: Enter in it starts before its change event arrives
             string why = Refusal();
             if (why == null)
             {
@@ -179,8 +183,7 @@ namespace HS2Next.UI.Panels
             spec.Buttons.Add(DialogButton.Of("start", "timeline.export.start", isDefault: true));
             spec.Buttons.Add(DialogButton.Of("close", "common.close", isCancel: true));
             spec.CanClose = id => id != "start" || d.Start() == null;
-            Open = d;
-            ctx.Dialogs.Show(spec, _ => { if (Open == d) Open = null; ctx.Options.Save(); });
+            ctx.Dialogs.Show(spec, _ => ctx.Options.Save());
             d.Refresh();
             return d;
         }

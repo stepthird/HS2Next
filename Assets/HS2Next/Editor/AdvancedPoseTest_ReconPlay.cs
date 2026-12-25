@@ -4,6 +4,8 @@
 // where a second pass of the applier would not. Rows: 19/0/0 at 0.5, dance_00, back on 19/0/0, Chair_A (the same controller as 19/0/0), back on 19/0/0; Chair_A and attack_01 as first binds and a scene save and load on a sample of
 // 50 cards. Exceptions: Tools/modifier_known.json, each with a reason and a count. Report Spike/out/advancedpose/recon_play.txt, SUMMARY first. Arguments: -minutes N (the
 // budget, default 54), -limit N (a trial on the first N cards), -only <hash>+<hash> (these cards, by the first 12 hex of their SHA-256). Cards by hash, bones by name, no image opened.
+// An empty population (no card folder, every card refused, -only matching nothing) FAILs, as does an -only hash not found. A skipped sample WARNs with the card hash; a
+// sampled tally with no card measured FAILs.
 // AdvancedPoseTest.ReconStep0 (FM0, by hand, not a row): where a base of this frame's input and a base frozen on the T-pose row differ.
 using System;
 using System.Collections;
@@ -97,9 +99,11 @@ public static partial class AdvancedPoseTest
         public readonly SortedDictionary<string, int>[] Bones = { new SortedDictionary<string, int>(StringComparer.Ordinal), new SortedDictionary<string, int>(StringComparer.Ordinal), new SortedDictionary<string, int>(StringComparer.Ordinal) };
         public readonly double[] Worst = new double[3];
         public readonly string[] Where = { "", "", "" };
+        public int Measured;   // cards added, one per call
 
         public void Add(string hash, List<RecMod> mods, (Vector3 p, Quaternion r, Vector3 s)[] off, (Vector3 p, Quaternion r, Vector3 s)[] on)
         {
+            Measured++;
             for (int i = 0; i < mods.Count; i++)
             {
                 var m = mods[i];
@@ -182,16 +186,18 @@ public static partial class AdvancedPoseTest
         Time.captureDeltaTime = Dt;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var ordered = cards.OrderBy(x => x.File, StringComparer.Ordinal).ToList();
+        HashSet<string> pick = null;
         if (Arg("-only") is string onlyCards)
         {
-            var pick = new HashSet<string>(onlyCards.Split('+'), StringComparer.OrdinalIgnoreCase);
+            pick = new HashSet<string>(onlyCards.Split('+'), StringComparer.OrdinalIgnoreCase);
             ordered = ordered.Where(x => pick.Contains(x.Hash)).ToList();
         }
+        var notFound = pick == null ? new List<string>() : pick.Where(h => !ordered.Any(x => string.Equals(x.Hash, h, StringComparison.OrdinalIgnoreCase))).ToList();
         (int, int, int) idle = (19, 0, 0), dance = (11, 5, 0), chair = (19, 1, 11), attack = (15, 31, 1);
         var mainRows = new List<(int g, int cat, int no)> { idle, dance, idle, chair, idle };
         var tallies = new[] { new Tally(), new Tally(), new Tally(), new Tally(), new Tally() };
         var chairT = new Tally(); var attackT = new Tally(); var loadT = new Tally();
-        int measured = 0, failed = 0;
+        int measured = 0, failed = 0, sampled = 0;
         int sampleEvery = Math.Max(1, ordered.Count / 50);
         var off = new List<(Vector3 p, Quaternion r, Vector3 s)[]>();
         var on = new List<(Vector3 p, Quaternion r, Vector3 s)[]>();
@@ -204,7 +210,7 @@ public static partial class AdvancedPoseTest
             s.AppendLine($"measured {measured} of {ordered.Count} cards in {sw.Elapsed.TotalMinutes:F1} min, {failed} failed. Real frames, headless play mode, UI off; each card twice, modifiers off and on, the same order; physics and look off, FK and IK off, joint correction rows on. NOT SHOWN = with the modifiers on the value is not the value with them off with the modifier composed (1e-4, 0.01 deg).");
             void Line(string name, Tally t)
             {
-                s.AppendLine($"== {name}");
+                s.AppendLine($"== {name} ({t.Measured} cards measured)");
                 for (int ch = 0; ch < 3; ch++) s.AppendLine($"   {ChanNames[ch]}: {t.With[ch]} modifiers with a value; NOT SHOWN {t.Not[ch]} on {t.Cards[ch].Count} cards; worst {t.Worst[ch]:G3} {t.Where[ch]}{(t.Bones[ch].Count > 0 ? "; " + S0Top(t.Bones[ch], 24) : "")}");
             }
             Line("row 19/0/0 at 0.5 after the T-pose row, every card", tallies[0]);
@@ -231,33 +237,40 @@ public static partial class AdvancedPoseTest
             for (int k = 0; k < mainRows.Count; k++) tallies[k].Add(c.Hash, mods, off[k], on[k]);
             if (ci % sampleEvery == 0)
             {
+                sampled++;
                 var firstOff = off[0].ToArray();
                 // the same character saved and loaded: the bind then happens in the build
                 yield return ReconPass(app, c, true, new List<(int g, int cat, int no)> { idle }, on);
                 if (pA != null)
                 {
                     yield return PCall(app, new { cmd = "scene.save", name = "recon_" + c.Hash, overwrite = true, thumb = "placeholder", clock = SaveClock });
-                    string path = (string)pLast["path"];
-                    yield return PCall(app, new { cmd = "scene.new" });
-                    yield return PCall(app, new { cmd = "scene.load", path });
-                    yield return PFrames(15);
-                    var rl = app.Runtime.Charas().FirstOrDefault();
-                    if (rl != null && rl.State == RealizationState.Built)
+                    string path = (string)pLast?["path"];
+                    if (path == null) Warn($"card {c.Hash}: scene.save gave no path (code {(string)pLast?["code"] ?? "-"}); scene save and load sample skipped");
+                    else
                     {
-                        var ml = RecMods(rl, c);
-                        if (ml.Count == mods.Count) loadT.Add(c.Hash, ml, firstOff, ml.Select(m => Local(m.T)).ToArray());
-                        else Warn($"card {c.Hash}: after the scene load {ml.Count} modifiers, before {mods.Count}");
+                        yield return PCall(app, new { cmd = "scene.new" });
+                        yield return PCall(app, new { cmd = "scene.load", path });
+                        yield return PFrames(15);
+                        var rl = app.Runtime.Charas().FirstOrDefault();
+                        if (rl != null && rl.State == RealizationState.Built)
+                        {
+                            var ml = RecMods(rl, c);
+                            if (ml.Count == mods.Count) loadT.Add(c.Hash, ml, firstOff, ml.Select(m => Local(m.T)).ToArray());
+                            else Warn($"card {c.Hash}: after the scene load {ml.Count} modifiers, before {mods.Count}");
+                        }
+                        else Warn($"card {c.Hash}: not built after the scene load ({(rl == null ? "no character" : rl.State.ToString())})");
+                        File.Delete(path);
                     }
-                    if (path != null) File.Delete(path);
                 }
+                else Warn(ReconFailure(c, true) + " (scene save and load sample)");
                 // the other rows as first binds
-                foreach (var (row, t) in new[] { (chair, chairT), (attack, attackT) })
+                foreach (var (row, t, label) in new[] { (chair, chairT, "Chair_A"), (attack, attackT, "attack_01") })
                 {
                     var one = new List<(int g, int cat, int no)> { row };
                     yield return ReconPass(app, c, false, one, off);
-                    if (pA == null) continue;
+                    if (pA == null) { Warn(ReconFailure(c, false) + " (first bind " + label + ")"); continue; }
                     yield return ReconPass(app, c, true, one, on);
-                    if (pA == null) continue;
+                    if (pA == null) { Warn(ReconFailure(c, true) + " (first bind " + label + ")"); continue; }
                     t.Add(c.Hash, reconMods, off[0], on[0]);
                 }
             }
@@ -278,7 +291,13 @@ public static partial class AdvancedPoseTest
                     counts.TryGetValue(name, out int n);
                     counts[name] = n + kv.Value;
                 }
+        Check("cards with modifiers found", ordered.Count > 0, $"{ordered.Count} cards; " + head.ToString().Replace(Environment.NewLine, "; ").Replace("\n", "; ").Trim());
+        if (pick != null) Check("every -only card found", notFound.Count == 0, notFound.Count == 0 ? $"{pick.Count} found" : "not found: " + string.Join(", ", notFound));
         Check("every card was measured", limit < ordered.Count || (measured == ordered.Count && failed == 0), $"{measured} of {ordered.Count}, {failed} failed");
+        // sampled counts the measured cards that reached the sample; a sampled tally that kept none of them lost every sample
+        if (sampled > 0)
+            foreach (var (name, t) in new[] { ("Chair_A as the first bind", chairT), ("attack_01 as the first bind", attackT), ("a scene save and load", loadT) })
+                Check("sample measured: " + name, t.Measured > 0, $"{t.Measured} of {sampled} sampled cards");
         foreach (var kv in counts)
         {
             var k = known.Where(x => x.name == kv.Key).ToList();

@@ -1,8 +1,11 @@
 // A plugin's view of the bridge's frame clock (IPluginContext.Frames): the bridge's own clock, except that the actions the
 // plugin schedules (AtUpdate, AtLate) run only while this context's plugin instance is loaded: once it is unloaded, faulted
 // or disabled they are dropped, not run (also after a runtime enable, which makes a new instance with a new context). The
-// handlers it adds to FrameStarted / LateFrame are removed with its other registrations. While a scheduled action runs, the
-// plugin's code counts as on the stack (its fault guard's depth). Waits are the bridge's own tasks.
+// handlers it adds to FrameStarted / LateFrame are removed with its other registrations. Scheduled actions and the
+// FrameStarted / LateFrame handlers run inside the plugin's fault guard: its code counts as on the stack (a disable answers
+// busy meanwhile) and an exception counts as a fault of the plugin (hooks "frame action", "frameStarted", "lateFrame"), so
+// a plugin that throws every frame becomes faulted after 10. Waits are the bridge's own tasks. Own wraps any other action
+// the same way (a plugin command's AfterReply).
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -27,35 +30,32 @@ namespace HS2Next.App.Plugins
             this.guard = guard ?? (() => null);
         }
 
-        /// <summary>Actions dropped because the plugin was no longer loaded when they were due.</summary>
-        public int Dropped { get; private set; }
-
         public int Frame => inner.Frame;
         public double Realtime => inner.Realtime;
 
         public void AtUpdate(int afterFrames, Action action)
         {
             if (action == null) throw new ArgumentNullException(nameof(action));
-            inner.AtUpdate(afterFrames, Owned(action));
+            inner.AtUpdate(afterFrames, Own(action));
         }
 
         public void AtLate(int afterFrames, Action action)
         {
             if (action == null) throw new ArgumentNullException(nameof(action));
-            inner.AtLate(afterFrames, Owned(action));
+            inner.AtLate(afterFrames, Own(action));
         }
 
-        Action Owned(Action action) => () =>
+        /// <summary>The action as this view runs it: dropped once the plugin instance is no longer loaded, else run as the
+        /// plugin's code (its guard's depth).</summary>
+        public Action Own(Action action) => () =>
         {
-            if (!alive())
-            {
-                lock (gate) Dropped++;
-                return;
-            }
+            if (!alive()) return;
             var g = guard();
-            g?.Enter();
+            if (g == null) { action(); return; }
+            g.Enter();
             try { action(); }
-            finally { g?.Exit(); }
+            catch (Exception e) { g.Count("frame action", e); }
+            finally { g.Exit(); }
         };
 
         public Task WaitFrames(int frames) => inner.WaitFrames(frames);
@@ -63,20 +63,29 @@ namespace HS2Next.App.Plugins
 
         public event Action<int> FrameStarted
         {
-            add => Add(started, value, w => inner.FrameStarted += w);
+            add => Add(started, value, "frameStarted", w => inner.FrameStarted += w);
             remove => Remove(started, value, w => inner.FrameStarted -= w);
         }
 
         public event Action<int> LateFrame
         {
-            add => Add(late, value, w => inner.LateFrame += w);
+            add => Add(late, value, "lateFrame", w => inner.LateFrame += w);
             remove => Remove(late, value, w => inner.LateFrame -= w);
         }
 
-        void Add(List<KeyValuePair<Action<int>, Action<int>>> list, Action<int> h, Action<Action<int>> subscribe)
+        void Add(List<KeyValuePair<Action<int>, Action<int>>> list, Action<int> h, string hook, Action<Action<int>> subscribe)
         {
             if (h == null) return;
-            Action<int> w = f => { if (alive()) h(f); };
+            Action<int> w = f =>
+            {
+                if (!alive()) return;
+                var g = guard();
+                if (g == null) { h(f); return; }
+                g.Enter();
+                try { h(f); }
+                catch (Exception e) { g.Count(hook, e); }
+                finally { g.Exit(); }
+            };
             lock (gate) list.Add(new KeyValuePair<Action<int>, Action<int>>(h, w));
             subscribe(w);
         }
@@ -95,9 +104,6 @@ namespace HS2Next.App.Plugins
                     }
             if (w != null) unsubscribe(w);
         }
-
-        /// <summary>The handlers the plugin added to the clock's events (both events).</summary>
-        public int HandlerCount { get { lock (gate) return started.Count + late.Count; } }
 
         /// <summary>Removes every handler the plugin added (the host's unload, fault and disable).</summary>
         public void Clear()

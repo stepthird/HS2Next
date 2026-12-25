@@ -362,6 +362,7 @@ namespace HS2Next.Scenes.Overrides
 
         bool SetCameraCore(double tx, double ty, double tz, double qx, double qy, double qz, double qw, double dist, double fov)
         {
+            tx = Finite(tx); ty = Finite(ty); tz = Finite(tz); dist = Finite(dist); fov = Finite(fov);
             qx = Finite(qx); qy = Finite(qy); qz = Finite(qz); qw = Finite(qw);
             if (!Bits.Normalise(ref qx, ref qy, ref qz, ref qw)) throw new ArgumentException("path " + Path + ": a rotation of length 0", "value");
             if (hasValue && Bits.Same(values[0], tx) && Bits.Same(values[1], ty) && Bits.Same(values[2], tz) && Bits.Same(values[3], qx) &&
@@ -434,12 +435,12 @@ namespace HS2Next.Scenes.Overrides
                 {
                     JObj(o, what, "point");
                     var p = JNums(o["point"], 3, 3, what + ".point");
-                    return OverrideFocus.OfPoint(p[0], p[1], p[2]);
+                    return OverrideFocus.OfPoint(Finite(p[0]), Finite(p[1]), Finite(p[2]));
                 }
                 if (o["dist"] != null)
                 {
                     JObj(o, what, "dist");
-                    return OverrideFocus.OfDist(JNum(o["dist"], what + ".dist"));
+                    return OverrideFocus.OfDist(Finite(JNum(o["dist"], what + ".dist")));
                 }
                 if (o["node"] != null)
                 {
@@ -455,7 +456,7 @@ namespace HS2Next.Scenes.Overrides
                     if (b.Type != JTokenType.String || string.IsNullOrEmpty((string)b)) throw Form("a bone name string for " + what + ".bone");
                     var off = o["offset"];
                     var v = off == null || off.Type == JTokenType.Null ? new double[3] : JNums(off, 3, 3, what + ".offset");
-                    return OverrideFocus.OfBone((string)n, (string)b, v[0], v[1], v[2]);
+                    return OverrideFocus.OfBone((string)n, (string)b, Finite(v[0]), Finite(v[1]), Finite(v[2]));
                 }
             }
             throw new ArgumentException("path " + Path + ": " + what + " must be null, \"pivot\", {\"node\": id}, {\"node\": id, \"bone\": name, \"offset\": [x, y, z]}, {\"point\": [x, y, z]} or {\"dist\": d}", "json");

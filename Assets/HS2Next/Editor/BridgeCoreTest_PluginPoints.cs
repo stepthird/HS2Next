@@ -34,7 +34,7 @@ public static partial class BridgeCoreTest
     const string PxGuid = "stp3.test.points", PxOther = "stp3.test.other";
 
     static PluginEngineServices PxServices(Ctx c, string guid, List<string> log, Func<UiContext> ui = null) =>
-        new PluginEngineServices(guid, new PluginGuard(guid, l => log.Add(l)), l => log.Add(l), l => log.Add(l), () => c.App?.Runtime, ui);
+        new PluginEngineServices(guid, new PluginGuard(guid, l => log.Add(l)), l => log.Add(l), () => c.App?.Runtime, ui);
 
     /// <summary>BR-Chan loaded (into a fresh host unless <paramref name="sameHost"/>); its built context (null when the load
     /// failed: reported).</summary>
@@ -135,9 +135,8 @@ public static partial class BridgeCoreTest
         c.Check(s.MosaicProtected == pairs.Length && sup.Supplied.Count == 0 && s.SupplyCount == 0, "PX3: the refusals are counted, nothing is supplied", "" + s.MosaicProtected);
         c.Check(!sup.Supply("", "HS2Next/AIT Item", out string why2) && why2 != null && !sup.Supply("PX/x", null, out _), "PX3: empty names are refused", why2 ?? "");
         s.Unload();
-        PluginEngine.Install();
         c.Check(PluginHost.EngineFactory != null && PluginHost.EngineFactory.Method.Name == nameof(PluginEngine.Create) && PluginHost.EngineFactory.Method.DeclaringType == typeof(PluginEngine),
-            "PX3: the engine layer is the loader's engine factory", "");
+            "PX3: the Editor's script load installed the engine layer as the loader's engine factory", "");
     }
 
     /// <summary>PX4: build hooks, the re-assert after a plugin's Final hook, AfterMosaic not registrable, FK rows, unload.</summary>

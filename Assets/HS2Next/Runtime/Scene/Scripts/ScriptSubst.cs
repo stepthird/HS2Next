@@ -25,8 +25,6 @@ namespace HS2Next.Scenes.Scripts
         public readonly List<string> UnknownRoles = new List<string>();
         /// <summary>Declared roles named but not cast (distinct, in order of first use).</summary>
         public readonly List<string> UncastRoles = new List<string>();
-        /// <summary>Declared roles named (distinct, in order of first use).</summary>
-        public readonly List<string> RolesUsed = new List<string>();
 
         /// <summary>True when the request names no unknown and no uncast role (it can be sent as substituted).</summary>
         public bool Complete => UnknownRoles.Count == 0 && UncastRoles.Count == 0;
@@ -36,7 +34,6 @@ namespace HS2Next.Scenes.Scripts
             Replaced = Escaped = MaxDepth = 0;
             UnknownRoles.Clear();
             UncastRoles.Clear();
-            RolesUsed.Clear();
         }
     }
 
@@ -116,7 +113,6 @@ namespace HS2Next.Scenes.Scripts
                         if (!r.UnknownRoles.Contains(role)) r.UnknownRoles.Add(role);
                         return t.DeepClone();
                     }
-                    if (!r.RolesUsed.Contains(role)) r.RolesUsed.Add(role);
                     if (cast == null || !cast.TryGetValue(role, out string node) || string.IsNullOrEmpty(node))
                     {
                         if (!r.UncastRoles.Contains(role)) r.UncastRoles.Add(role);
@@ -178,9 +174,6 @@ namespace HS2Next.Scenes.Scripts
         }
 
         // ------------------------------------------------------------ the preparation's mark
-
-        /// <summary>The number of hex characters of a mark.</summary>
-        public const int MarkLength = 16;
 
         /// <summary>
         /// The preparation's mark of steps already substituted: the save layer's <see cref="ScriptText.PreparationMark"/> (the first 16 hex of

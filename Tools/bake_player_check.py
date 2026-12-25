@@ -25,9 +25,9 @@ Sessions (one player at a time, each windowed at 1920 x 1080 with -noUi):
      same blobs; BR9 (without) the sample's items load as the fallback and save byte-equal
   O1, O2  the last build (--baseline-exe, Builds\\AppPrev68: 6.7's acceptance player) with Tests\\WetProbe's frames-only build, before and after W: BW8's frame with no bake and a bundle item's build,
      over HTTP only, as in W
-  W  the test plugins and Shapes, its own UserData in a fresh folder (an earlier run's w is moved aside to w_prev_<time>, kept); nothing else may run: BW1-BW10 (spec 17.3; a time over its bar is WARN; BW7 has a control: a known 256 MB allocation must read at least
+  W  the test plugins and Shapes, its own UserData in a fresh folder (an earlier run's w is moved aside to w_prev_<time>; only the newest such folder is kept); nothing else may run: BW1-BW10 (spec 17.3; a time over its bar is WARN; BW7 has a control: a known 256 MB allocation must read at least
      200 MB, else NOT READ), BR9 (again) the torus back, bent as saved, byte-equal. BW10 imports a copy of the old bakes' folder made in W's folder; the originals are hashed before the copy
-     and at the end of W (a difference FAILs); without the folder (a public checkout) BW10 is a SKIP line
+     and at the end of W (a difference FAILs); without the folder (a public checkout) BW10 is a WARN line (not run)
      Last, BW7C (INFO lines, no bar): three cycles of {BR-Chan baked whole by bake.make, scene.new, one UnloadUnusedAssets + GC}, the private bytes and the managed heap
      after each, and cycle 3 - cycle 1
   G  the test plugins: BD12 Step 0's sample of item rows read in the player, every row with a mesh the player cannot read cut by a plane 1 unit under its bounds (a bake of the item through the GPU
@@ -72,7 +72,8 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)        # python -I does not add the script's folder
-from constraint_player_check import (Abort, Results, SetupError, free_gb, game_processes, guard, http, log, port_listeners, running_games, target_rel, CREATE_NO_WINDOW, T0)  # noqa: E402
+from constraint_player_check import (Abort, Results, SetupError, endpoint_pid_check, free_gb, game_processes, guard, http, log, move_aside, port_listeners, running_games,  # noqa: E402
+                                     target_rel, CREATE_NO_WINDOW, T0)
 from wet_player_check import Session, build_probe, check_log, kill, mirror_on, new_map, stop, two, utc_now  # noqa: E402
 
 # bars of spec 17.3 (ms, bytes, ms of a frame); over a bar: WARN
@@ -202,6 +203,7 @@ def start(C, deadline):
             raise SetupError("not ready after %.0f s" % (time.time() - t0))
         time.sleep(0.5)
     ready = time.time() - t0
+    endpoint_pid_check(C, ep)
     with open(os.path.join(C.project, "Tools", "targets.json"), encoding="utf-8") as f:
         C.targets = json.load(f)
     p = C.call({"cmd": "ping"})
@@ -471,7 +473,7 @@ def http_measure(C, label):
         keys.append(key_of(r))
     C.call({"cmd": "delete", "keys": keys})
     C.a.store.setdefault("bw8", {})[label] = {"frames": frames, "items": items}
-    C.R.add("BW8" + label, "PASS", "%s over HTTP: the frame with no bake %s ms (median %.3f); a bundle item's build with a frame after it %s ms (median %.2f)"
+    C.R.add("BW8" + label, "INFO", "%s over HTTP: the frame with no bake %s ms (median %.3f); a bundle item's build with a frame after it %s ms (median %.2f)"
             % (label, ", ".join("%.3f" % x for x in frames), med(frames), ", ".join("%.1f" % x for x in items), med(items)))
 
 
@@ -507,7 +509,7 @@ def bw8(C):
     ok = not parts["bakeParts"] and not parts["bakeCache"] and not members and not bins
     C.R.add("BW8", "PASS" if ok else "FAIL", "a scene with no bake, no cut, no generated row: runtime parts of this phase %s, the bake cache %s; bake or cut members in scene.json %d, bin entries %d"
             % (parts["bakeParts"] or "none", parts["bakeCache"], len(members), len(bins)))
-    C.R.add("BW8", "PASS", "subscriptions: not measured (no reader), code inspected: " + BW8_INSPECTED)
+    C.R.add("BW8", "INFO", "subscriptions: not measured (no reader), code inspected: " + BW8_INSPECTED)
     g = probe(C, "appgroup", rounds=7)
     cost = g["refreshMedian"] + g["shapeMedian"]
     C.R.add("BW8", "PASS" if cost <= BAR["BW8"] else "WARN", "the start-up cost of the app's group: its store rows listed again %.3f ms (%d rows) + a group of its shape registered and disposed (two categories, four rows) %.3f ms = %.3f ms; registered %s. Bar %.0f"
@@ -682,7 +684,7 @@ def bw5(C, whole):
 def old_folder(a):
     if a.old_dir:
         return a.old_dir
-    with open(os.path.join(a.project, "Config", "settings.local.json"), encoding="utf-8") as f:
+    with open(os.path.join(a.project, "Config", "settings.local.json"), encoding="utf-8-sig") as f:
         hs2 = json.load(f).get("hs2Root")
     return os.path.join(os.path.abspath(os.path.join(a.project, hs2)), "UserData", "CharaToItem") if hs2 else None
 
@@ -706,7 +708,7 @@ def bw10(C):
         return
     folder = old_folder(a)
     if not folder or not os.path.isdir(folder):
-        C.R.add("BW10", "SKIP", "the old bakes' folder is absent: nothing imported")
+        C.R.add("BW10", "WARN", "the old bakes' folder is absent: nothing imported")
         return
     before = hash_tree(folder)
     a.store["bw10"] = {"folder": folder, "before": before}
@@ -816,7 +818,7 @@ def run_w(C):
     C.R.add("BW6", "PASS" if wb["bytes"] <= BAR["BW6"] else "WARN", "bytes in res/ of a whole character: %.1f MiB (bake.make %.0f ms). Bar %.0f MiB" % (wb["bytes"] / 1048576.0, wr["ms"], BAR["BW6"] / 1048576.0))
     C.R.add("BW6", "PASS" if pb["bytes"] <= BAR["BW6g"] else "WARN", "bytes in res/ of a garment: %.2f MiB (bake.make %.0f ms). Bar %.0f MiB" % (pb["bytes"] / 1048576.0, pr["ms"], BAR["BW6g"] / 1048576.0))
     wi = probe(C, "item", key=whole)
-    C.R.add("BW7", "PASS", "video memory of a whole bake: %.0f MiB of textures (computed from formats: the device's counter is not read), meshes %.1f MiB; no bar (BQ21)"
+    C.R.add("BW7", "INFO", "video memory of a whole bake: %.0f MiB of textures (computed from formats: the device's counter is not read), meshes %.1f MiB; no bar (BQ21)"
             % ((wi.get("prototype") or {}).get("videoBytes", 0) / 1048576.0, (wi.get("prototype") or {}).get("meshBytes", 0) / 1048576.0))
     guard(C, "BW3", lambda C_: bw3(C_, br, whole))
     guard(C, "BW5", lambda C_: bw5(C_, whole))
@@ -1422,6 +1424,7 @@ def main(argv):
         stop_all("timed out after %.1f min (--timeout-min); the started player was killed" % a.timeout_min)
 
     def gate_poll():
+        nonlocal exit_code
         while not stop_gate.wait(30):
             try:
                 games = running_games()
@@ -1429,6 +1432,9 @@ def main(argv):
                 continue
             if games:
                 gated[0] = True
+                exit_code = 3
+                if not live:   # between sessions: no session reports the gate, so its line is written here
+                    R.add("GATE", "WARN", "aborted by the game gate (%s): no further session is started" % ", ".join(games))
                 stop_all("aborted by the game gate (%s)" % ", ".join(games))
                 return
 
@@ -1452,13 +1458,20 @@ def main(argv):
         if g is not None and g < a.min_free_gb:
             R.add("SETUP" + letter, "FAIL", "free RAM %.1f GB < %.1f GB after %.0f min: session %s not started" % (g, a.min_free_gb, a.ram_wait_min, letter))
             return
+        if gated[0]:
+            R.add("GATE", "WARN", "session %s not started: the game gate tripped" % letter)
+            exit_code = 3
+            return
+        if time.time() >= deadline:
+            R.add("SETUP" + letter, "FAIL", "session %s not started: past --timeout-min" % letter)
+            exit_code = exit_code or 2
+            return
         if letter in ("W", "I0", "I1", "I") and ud is None:
             # session W starts in a fresh folder: an earlier run's store would hold BW10's imported bakes, and a second import adds nothing; the identity sessions likewise (their fixtures and stores)
             w = os.path.join(a.out, letter.lower())
-            if os.path.isdir(w):
-                kept = "%s_prev_%s" % (w, time.strftime("%Y%m%d-%H%M%S"))
-                os.rename(w, kept)
-                R.add("FRESH" + letter, "INFO", "session %s's folder of an earlier run moved aside to %s (kept for the record)" % (letter, kept))
+            kept, gone = move_aside(w)
+            if kept:
+                R.add("FRESH" + letter, "INFO", "session %s's folder of an earlier run moved aside to %s (the newest earlier copy is kept; %d older removed)" % (letter, kept, len(gone)))
         C = Run(a, R, letter, plugins, ud, exe)
         live.append(C)
         try:
@@ -1512,7 +1525,11 @@ def main(argv):
             old_exe = os.path.abspath(a.baseline_exe) if a.baseline_exe else None
             old_plugins = None
             if want_w and old_exe and os.path.isfile(old_exe):
-                old_plugins = build_probe(types.SimpleNamespace(exe=old_exe, project=a.project), os.path.join(a.out, "old"), True)
+                try:
+                    old_plugins = build_probe(types.SimpleNamespace(exe=old_exe, project=a.project), os.path.join(a.out, "old"), True)
+                except (SetupError, subprocess.TimeoutExpired) as e:   # a FAIL line; the other sessions go on
+                    R.add("SETUPO1", "FAIL", "the last build's frames-only probe (--baseline-exe %s) did not build: %s: %s; sessions O1 and O2 not run, the other sessions go on"
+                          % (old_exe, type(e).__name__, e))
             if exit_code == 0 and want_w and old_plugins:
                 session("O1", old_plugins, run_old, None, old_exe)
             if exit_code == 0 and want_w:

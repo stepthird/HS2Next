@@ -92,13 +92,11 @@ namespace HS2Next.App.Commands
             var roots = new List<object>();
             if (s != null)
             {
-                var rootPaths = new Dictionary<Transform, string>();
-                MapStructure.Walk(s.Roots, (t, p) => { if (!t.parent) rootPaths[t] = p; });
                 foreach (var g in s.Roots)
                 {
                     if (!g) continue;
                     var t = g.transform;
-                    roots.Add(new BridgeReply().With("name", g.name).With("path", rootPaths.TryGetValue(t, out var p) ? p : g.name)
+                    roots.Add(new BridgeReply().With("name", g.name).With("path", s.PathOf(t) ?? g.name)
                         .With("pos", D3(t.localPosition)).With("rot", D3(t.localEulerAngles)).With("active", g.activeSelf).With("children", t.childCount));
                 }
             }

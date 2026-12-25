@@ -1,10 +1,9 @@
 // Value conversions of the inspectors: widget values (double, bool, string, double[],
 // Unity vectors / colours) to the model's value types (float, int, Vec3, Vec4, Color4, FileRef) and back, reads of a row's
-// value on one target through FieldAccessor (component rows, face list positions), and mixed-value detection over several
-// targets. Unity types appear only as accepted inputs.
+// value on one target through FieldAccessor (component rows, face list positions), and a canonical text of a value for
+// comparisons. Unity types appear only as accepted inputs.
 using System;
 using System.Collections;
-using System.Collections.Generic;
 using System.Globalization;
 using HS2Next.Save;
 using HS2Next.Scenes;
@@ -135,7 +134,7 @@ namespace HS2Next.UI.Panels
             // a picked path → a file reference by the one converter of every image picker (Phase 3.6 package C,
             // DefaultData referenced, others embedded); a path it cannot convert stays a string
             // (the op then refuses the type with its message)
-            if (u == typeof(FileRef)) return v as FileRef ?? (v is string s && s.Length > 0 ? (FileRefs.TryFromPicked(s, null, null, out var fr, out _) ? fr : (object)s) : null);
+            if (u == typeof(FileRef)) return v as FileRef ?? (v is string s && s.Length > 0 ? (FileRefs.TryFromPicked(s, null, out var fr, out _) ? fr : (object)s) : null);
             return v;
         }
 
@@ -166,23 +165,6 @@ namespace HS2Next.UI.Panels
                 return pos >= 0 ? pos : I(v);
             }
             return v;
-        }
-
-        /// <summary>The shown values on every target; <paramref name="mixed"/> when they differ (canonical text compare).</summary>
-        public static object ShownMany(StudioOps ops, FieldSpec f, string path, IReadOnlyList<string> ids, out bool mixed)
-        {
-            mixed = false;
-            object first = null;
-            string firstText = null;
-            bool any = false;
-            foreach (var id in ids)
-            {
-                var v = Shown(ops, f, path, id);
-                string t = Text(v);
-                if (!any) { first = v; firstText = t; any = true; continue; }
-                if (!string.Equals(t, firstText, StringComparison.Ordinal)) { mixed = true; break; }
-            }
-            return first;
         }
 
         /// <summary>A canonical text of a value for comparisons.</summary>

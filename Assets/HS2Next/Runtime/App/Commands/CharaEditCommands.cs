@@ -281,19 +281,21 @@ namespace HS2Next.App.Commands
                 .Return("creators", ArgTypes.ArrayOf(ArgTypes.Object), "{name (create_skin_face, create_skin detail_face, create_skin_body, create_skin detail_body), width, height, size [w, h], mips, bytes, rebuilds, lastRebuildMs, layers}")
                 .Return("creatorBytes", ArgTypes.Int, "").Return("ownedMaterials", ArgTypes.Int, "").Return("decodedLayers", ArgTypes.Int, "")
                 .Return("parts", ArgTypes.Object, "{head, skin, hair[4], clothes[8], accessories[{accessory, slot (the build slot), ref, loaded}]}")
-                .Return("accessories", ArgTypes.Object, "the accessories: {slots [{slot (0-based build slot), accessory (the id; null for a card build), category, item, loaded, notLoaded (≥ 20 with MoreAccessories off), facts (as chara.edit.accessories)}] (build-slot order), lastFlush {accessorySlotsSwapped [slots whose object the flush replaced, loaded or removed], accessoryHairShaded [hair-type slots whose materials got the hair shader pass]} or null}")
+                .Return("accessories", ArgTypes.Object, "the accessories: {slots [{slot (0-based build slot), accessory (the id), category, item, loaded, notLoaded (≥ 20 with MoreAccessories off), facts (as chara.edit.accessories)}] (build-slot order), lastFlush {accessorySlotsSwapped [slots whose object the flush replaced, loaded or removed], accessoryHairShaded [hair-type slots whose materials got the hair shader pass]} or null}")
+                .ReturnsNote("Also (diagnostics): editFlushes (flushes that ran on this node's editors, across rebuilds), editRebuilds (rebuilds a flush asked for), lastEditRebuild (the editor's rebuild paths of the last edit rebuild, or null).")
                 .WithFlags(CommandFlags.ReadOnly), Info);
             CommandKit.Register(r, app, CommandKit.Spec("shape.info", "HS2's shape.info: the body (33) and face (59) slider values of a character from its documents, its head and versions.", "chara edit")
                 .Arg("key", ArgTypes.Node, "a character (imported)", true)
                 .Return("bodyValues", ArgTypes.ArrayOf(ArgTypes.Float), "").Return("faceValues", ArgTypes.ArrayOf(ArgTypes.Float), "")
                 .Return("headId", ArgTypes.Int, "the head's local id").Return("headRef", ArgTypes.String, "the head \"<guid>#<id>\" (HS2Next)")
+                .ReturnsNote("Also (HS2's members): sex, bodyCount, faceCount, updatePending (the editor holds unflushed edits), headName, headMainAB, headShapeAnime (the head row's columns; left out without the row), gameVersion, unityVersion, product (the application's), bodyRoot, bodyRootParent, headRoot, headRootParent (object names; null unless built).")
                 .WithFlags(CommandFlags.ReadOnly), ShapeInfo);
             CommandKit.Register(r, app, CommandKit.Spec("shape.set", "HS2's shape.set: sets body / face slider values (whole arrays from index 0, or one index), stored as given; the flush runs before the reply (one undo entry).", "chara edit")
                 .Arg("key", ArgTypes.Node, "a character", true)
                 .Arg("body", ArgTypes.ArrayOf(ArgTypes.Float), "body values from index 0 (at most 33)")
                 .Arg("face", ArgTypes.ArrayOf(ArgTypes.Float), "face values from index 0 (at most 59)")
-                .Arg("bodyIndex", ArgTypes.Int, "one body index (0..32)").Arg("bodyValue", ArgTypes.Float, "its value", false, 0.5)
-                .Arg("faceIndex", ArgTypes.Int, "one face index (0..58)").Arg("faceValue", ArgTypes.Float, "its value", false, 0.5)
+                .Arg("bodyIndex", ArgTypes.Int, "one body index (0..32)").Arg("bodyValue", ArgTypes.Float, "its value (a number; null is bad_args: leave it out for 0.5)", false, 0.5)
+                .Arg("faceIndex", ArgTypes.Int, "one face index (0..58)").Arg("faceValue", ArgTypes.Float, "its value (a number; null is bad_args: leave it out for 0.5)", false, 0.5)
                 .Arg("minFrames", ArgTypes.Int, "HS2's settle wait (accepted; HS2Next applies before replying)", false, 3)
                 .Arg("maxFrames", ArgTypes.Int, "HS2's settle wait (accepted; HS2Next applies before replying)", false, 120)
                 .Return("bodySet", ArgTypes.Int, "").Return("faceSet", ArgTypes.Int, "").Return("framesWaited", ArgTypes.Int, "0")
@@ -365,7 +367,7 @@ namespace HS2Next.App.Commands
                 .Arg("kind", ArgTypes.Any, "part clothes only: one clothes kind (name or 0..7; default every kind)")
                 .Arg("grid", ArgTypes.Int, "cells per side (1.." + MaxRtGrid + ")", false, 8)
                 .Return("part", ArgTypes.String, "").Return("grid", ArgTypes.Int, "")
-                .Return("creators", ArgTypes.ArrayOf(ArgTypes.Object), "{name (colour / detail), creator (the HS2Next name), kind and group (0..2; part clothes), material, mainTex, w, h, srgb, format, mips, mean [r,g,b,a], std [4], cells [grid × grid × 4] (rows from the texture's bottom row v = 0 upwards, u ascending), sha256 (of the RGBA32 mip-0 bytes), props (the create material's properties as chara.edit.materials)}; values are the stored 8-bit values / 255")
+                .Return("creators", ArgTypes.ArrayOf(ArgTypes.Object), "{name (colour / detail), creator (the HS2Next name), kind and group (0..2; part clothes), material, mainTex, w, h, srgb, format, mips, mean [r,g,b,a], std [4], cells [grid × grid × 4] (rows from the texture's bottom row v = 0 upwards, u ascending), sha256 (of the RGBA32 mip-0 bytes), props (the create material's properties as chara.edit.materials), readback (the read-back route used), unavailable (why the statistics are missing: \"no render texture\" / \"read-back failed\"; then the statistics are left out)}; values are the stored 8-bit values / 255")
                 .Example("{\"cmd\":\"chara.edit.rtstats\",\"key\":\"<id>\",\"part\":\"face\",\"grid\":8}")
                 .WithFlags(CommandFlags.ReadOnly | CommandFlags.Slow).WithTimeout(120), RtStatsCmd);
             CommandKit.Register(r, app, CommandKit.Spec("chara.edit.digest", "SHA-256 per section of the canonical text of a character's realized face / body / hair / clothes / accessories (read-only): drawn materials, creators (create materials and input rows), head-bone or body shape-bone local transforms (the destinations of the body shape map; never the eye-look bones) or the hair bundles' correction transforms, with a graphics device the creators' RT read-backs, for the body the mesh normals and the bust stage, for the hair its dynamic-bone chains, for the clothes their def / half / option objects, for the accessories their slot objects (activity, parent, the two transform sets). The same text in the Editor and the player.", "chara edit")
@@ -476,7 +478,7 @@ namespace HS2Next.App.Commands
                 .Arg("slot", ArgTypes.Int, "one build slot (0-based; a slot without an accessory reports type 350 and loaded false)")
                 .Arg("accessory", ArgTypes.String, "one accessory by id (not with slot)")
                 .Arg("served", ArgTypes.Bool, "also name the copy the catalog serves each prefab from (served)", false, true)
-                .Return("slots", ArgTypes.ArrayOf(ArgTypes.Object), "per slot holding an accessory (ascending; or the one asked for): {slot, extra (≥ 20), type (the category, 350 = none), id (the item ref \"<guid>#<id>\" or null), rawId (its local id), parentKey (the key in effect: the stored parent, else the row's Parent column when it is one of the 54 attach points, else \"\"), addMove [2 × {position, rotation, scale}] (stored), colorInfo [4 × {color, glossPower, metallicPower, smoothnessPower}] (stored), hideCategory, hideTiming, noShake, partsOfHead (the key in effect is a head attach point), show (the scene's visibility state.accessories), loaded, object, active, activeInHierarchy, row {category, id, ref, Name, MainManifest, MainAB, MainData, Parent, TexManifest, TexAB, TexD, TexC} or null, facts {hasCmpAccessory, parentColumn, headWeighted, fixed; with an object: cmpComponents, cmpOnRoot, cmpUsed, particleSystems, dynamicBones, colliders; with a CmpAccessory: typeHair, useColor [3], useGloss [4], useMetallic [4], alphaRenderers, alphaLength, normalRenderers, normalLength, move1, move2, moveNames [2]}, particleDummy, defaults [4 × {color, gloss, metallic}] (the prefab's raw values), anchor {name, path} (the slot object's parent), world {position, rotation, lossyScale, localPosition, localRotation}, moves [2 × null | {name, position, rotation (local Euler), localRotation, scale, worldPosition}], shaderType (the character's hair.shaderType), materials [{renderer, kind (normal / alpha / normal+alpha / other), slot, slots, enabled, active, activeInHierarchy, bounds {center, size}, material, shader, queue, mainTex, props {_Color, _Color2, _Color3, _TopColor, _UnderColor, _Specular, _Glossiness…4, _Metallic…4, _Smoothness: those the shader declares}}] (every renderer under the object), chains [{object, root, colliders, enabled, active, noShake, particles}]; then accessory (the id; null for a card build), category, item, parent (stored; \"\" = the row default), importSlot (the preferred slot), notLoaded (≥ 20 with MoreAccessories off), showFlag (the read MoreAccessories show), anchorUsed (the attach point the loader used, \"head bones\" or \"none\"), hairShaderType (the hair shader type applied to a hair-type slot, -1 otherwise), colourDefaults [4 × {color, gloss, metallic, smoothness}] (the document values «初期カラー» writes) or null, rules (Additional Accessory Controls' data as saved) or null, rowRef, served {MainData {kind, guid}} (served)}")
+                .Return("slots", ArgTypes.ArrayOf(ArgTypes.Object), "per slot holding an accessory (ascending; or the one asked for): {slot, extra (≥ 20), type (the category, 350 = none), id (the item ref \"<guid>#<id>\" or null), rawId (its local id), parentKey (the key in effect: the stored parent, else the row's Parent column when it is one of the 54 attach points, else \"\"), addMove [2 × {position, rotation, scale}] (stored), colorInfo [4 × {color, glossPower, metallicPower, smoothnessPower}] (stored), hideCategory, hideTiming, noShake, partsOfHead (the key in effect is a head attach point), show (the scene's visibility state.accessories), loaded, object, active, activeInHierarchy, row {category, id, ref, Name, MainManifest, MainAB, MainData, Parent, TexManifest, TexAB, TexD, TexC} or null, facts {hasCmpAccessory, parentColumn, headWeighted, fixed; with an object: cmpComponents, cmpOnRoot, cmpUsed, particleSystems, dynamicBones, colliders; with a CmpAccessory: typeHair, useColor [3], useGloss [4], useMetallic [4], alphaRenderers, alphaLength, normalRenderers, normalLength, move1, move2, moveNames [2]}, particleDummy, defaults [4 × {color, gloss, metallic}] (the prefab's raw values), anchor {name, path} (the slot object's parent), world {position, rotation, lossyScale, localPosition, localRotation}, moves [2 × null | {name, position, rotation (local Euler), localRotation, scale, worldPosition}], shaderType (the character's hair.shaderType), materials [{renderer, kind (normal / alpha / normal+alpha / other), slot, slots, enabled, active, activeInHierarchy, bounds {center, size}, material, shader, queue, mainTex, props {_Color, _Color2, _Color3, _TopColor, _UnderColor, _Specular, _Glossiness…4, _Metallic…4, _Smoothness: those the shader declares}}] (every renderer under the object), chains [{object, root, colliders, enabled, active, noShake, particles}]; then accessory (the id; null for a slot without an accessory), category, item, parent (stored; \"\" = the row default), importSlot (the preferred slot), notLoaded (≥ 20 with MoreAccessories off), showFlag (always true: MoreAccessories show is folded into state.accessories at the import), anchorUsed (the attach point the loader used, \"head bones\" or \"none\"), hairShaderType (the hair shader type applied to a hair-type slot, -1 otherwise), colourDefaults [4 × {color, gloss, metallic, smoothness}] (the document values «初期カラー» writes) or null, rules (Additional Accessory Controls' data as saved) or null, rowRef, served {MainData {kind, guid}} (served)}")
                 .Return("slotCount", ArgTypes.Int, "the realized slots (20 + the loaded MoreAccessories slots)")
                 .Return("shaderType", ArgTypes.Int, "hair.shaderType (0 hair_dithering, 1 hair_cutout)")
                 .Return("hairActive", ArgTypes.ArrayOf(ArgTypes.Any), "the four hair part objects' own activity (null: none)")
@@ -591,11 +593,8 @@ namespace HS2Next.App.Commands
             {
                 string arg = "set." + name;
                 string full = FullPath(name, arg);
-                Type t;
-                try { t = FieldAccessor.LeafType(model, nodes[0].Id, full); }
-                catch (CommandException e) { throw FromCommand(e, arg); }
                 object v;
-                try { v = FieldJson.FromText(set.RawJson(name), t); }
+                try { v = FieldAccessor.FromJsonText(model, nodes[0].Id, full, set.RawJson(name)); }
                 catch (CommandException e) { throw FromCommand(e, arg); }
                 catch (Exception e) { throw CommandKit.BadArgs(arg, "the save-format JSON form of " + full, e.Message); }
                 sets.Add((full, v));
@@ -639,7 +638,7 @@ namespace HS2Next.App.Commands
             var nodes = CharaKeys(c);
             if (c.Args.Kind("paths") != ArgKind.Array) throw CommandKit.BadArgs("paths", ArgTypes.ArrayOf(ArgTypes.String));
             JArray pa;
-            try { pa = JArray.Parse(c.Args.RawJson("paths")); }
+            try { pa = (JArray)CommandKit.ParseRaw(c.Args.RawJson("paths")); }
             catch (Exception e) { throw CommandKit.BadArgs("paths", ArgTypes.ArrayOf(ArgTypes.String), e.Message); }
             if (pa.Count == 0) throw CommandKit.BadArgs("paths", ArgTypes.ArrayOf(ArgTypes.String), "paths names no member");
             var paths = new List<string>(pa.Count);
@@ -668,7 +667,7 @@ namespace HS2Next.App.Commands
             else
             {
                 if (dk != ArgKind.Array) throw CommandKit.BadArgs("defaults", ArgTypes.ArrayOf(ArgTypes.Any));
-                var da = JArray.Parse(c.Args.RawJson("defaults"));
+                var da = (JArray)CommandKit.ParseRaw(c.Args.RawJson("defaults"));
                 if (da.Count != paths.Count) throw CommandKit.BadArgs("defaults", "one default per path (null = none)", "defaults has " + da.Count + " values for " + paths.Count + " paths");
                 for (int i = 0; i < da.Count; i++) defaults.Add(DefaultOf(da[i], "defaults[" + i + "]"));
             }
@@ -751,7 +750,7 @@ namespace HS2Next.App.Commands
                 {
                     if (f.Default == null || f.Path == null || f.Kind == FieldKind.Button || f.Kind == FieldKind.PartList || f.Kind == FieldKind.Push) continue;
                     string ph = f.Placeholder;
-                    string[] values = ph == null ? new string[] { null } : ph == InspectorSchemas.SidePlaceholder ? new[] { "left", "right" } : ph == InspectorSchemas.PaintPlaceholder ? new[] { "0", "1" } : new string[0];
+                    IReadOnlyList<string> values = ph == null ? new string[] { null } : ph == InspectorSchemas.SidePlaceholder ? InspectorSchemas.EyeSides : ph == InspectorSchemas.PaintPlaceholder ? new[] { "0", "1" } : new string[0];
                     foreach (var v in values)
                     {
                         string p = FieldPath.Canonical(v == null ? f.Path : f.Expand(v));
@@ -1140,7 +1139,7 @@ namespace HS2Next.App.Commands
             if (ctx != null)
                 for (int k = 0; k < ClothesSet.Count; k++)
                 {
-                    var p = ClothesReport.KindOf(ctx, k);
+                    var p = ClothesReport.KindOf(ctx, k, false, false);
                     if (p == null) continue;
                     var go = ClothesObject(ctx, k);
                     kinds.Add(new BridgeReply().With("kind", ClothesSet.Names[k]).With("index", k).With("item", p.Item).With("prefab", p.Prefab)
@@ -1313,9 +1312,11 @@ namespace HS2Next.App.Commands
                 .With("keywords", Keywords(m)).With("props", PropsOf(m, only, hair));
         }
 
+        // the tear look's mark and hidden properties (Phase 7.3a) are the cloth block's state, not the material's: left out here
         static List<string> Keywords(Material m)
         {
             var kw = new List<string>(m.shaderKeywords);
+            kw.RemoveAll(TearLookNames.IsKeyword);
             kw.Sort(StringComparer.Ordinal);
             return kw;
         }
@@ -1333,7 +1334,7 @@ namespace HS2Next.App.Commands
             for (int i = 0; i < count; i++)
             {
                 string name = sh.GetPropertyName(i);
-                if (props.ContainsKey(name)) continue;
+                if (props.ContainsKey(name) || TearLookNames.IsProperty(name)) continue;
                 if (only == null || only.Contains(name)) props[name] = PropValue(m, sh, i, hair);
                 if (hair && sh.GetPropertyType(i) == ShaderPropertyType.Texture && (only == null || only.Contains(name + "_ST")) && !props.ContainsKey(name + "_ST"))
                     props[name + "_ST"] = TexST(m, name);
@@ -1390,7 +1391,7 @@ namespace HS2Next.App.Commands
                 kind = KindArg(c, "kind");
             }
             var gk = c.Args.Kind("grid");
-            if (gk != ArgKind.Missing && gk != ArgKind.Integer) throw CommandKit.BadArgs("grid", ArgTypes.Int);
+            if (!CommandKit.Absent(gk) && gk != ArgKind.Integer) throw CommandKit.BadArgs("grid", ArgTypes.Int);
             int grid = c.Args.Get("grid", 8);
             if (grid < 1 || grid > MaxRtGrid) throw CommandKit.BadArgs("grid", "1.." + MaxRtGrid);
             var real = CommandKit.Built(c, n, "key");
@@ -1496,7 +1497,7 @@ namespace HS2Next.App.Commands
         {
             var n = CommandKit.Chara(c, "key");
             string parts = c.Args.Get("parts", "face");
-            if (!FaceDigest.IsPart(parts) || parts == null || Array.IndexOf(DigestParts, parts) < 0) throw CommandKit.BadArgs("parts", ArgTypes.Enum(DigestParts));
+            if (Array.IndexOf(DigestParts, parts) < 0) throw CommandKit.BadArgs("parts", ArgTypes.Enum(DigestParts));
             bool text = CommandKit.OptBool(c, "text") ?? false;
             var real = CommandKit.Built(c, n, "key");
             var ctx = real.Context;
@@ -1833,7 +1834,7 @@ namespace HS2Next.App.Commands
             var rules = real.ClothesStates;
             var kinds = new List<object>();
             for (int k = 0; k < ClothesSet.Count; k++)
-                if (only < 0 || k == only) kinds.Add(ClothesKindReply(ctx, ClothesReport.KindOf(ctx, k, served), st, rules, served));
+                if (only < 0 || k == only) kinds.Add(ClothesKindReply(ctx, ClothesReport.KindOf(ctx, k, served, false), st, rules, served));
             // the masks: flags, values on the reference renderers, the renderers themselves
             var x = ctx.Edit;
             int lower = x?.MaskLowerType ?? -1;
@@ -2146,7 +2147,7 @@ namespace HS2Next.App.Commands
             }
             else numbers = only >= 0 ? new List<int> { only } : AccessoryReport.SlotNumbers(ctx);
             var slots = new List<object>(numbers.Count);
-            foreach (int s in numbers) slots.Add(AccessorySlotReply(c, cur, ctx, AccessoryReport.SlotOf(ctx, s, served, true), shown, served));
+            foreach (int s in numbers) slots.Add(AccessorySlotReply(c, cur, ctx, AccessoryReport.SlotOf(ctx, s, served, false), shown, served));
             var hairActive = new List<object>(4);
             var hairChildren = new List<object>(4);
             for (int k = 0; k < 4; k++)
@@ -2160,7 +2161,7 @@ namespace HS2Next.App.Commands
             var table = StudioOps.AccessorySlotsOf(cur);
             return new BridgeReply().With("slots", slots).With("slotCount", ctx.Accessories.Count).With("shaderType", ctx.Chara?.Hair?.ShaderType ?? 0)
                 .With("hairActive", hairActive).With("hairChildren", hairChildren)
-                .With("male", ctx.IsMale).With("extraSlotsOn", AccessoryReport.Of(ctx, false, false)?.ExtraSlotsOn ?? false)
+                .With("male", ctx.IsMale).With("extraSlotsOn", AccessoryReport.ExtraOn(ctx))
                 .With("freeSlots", table != null ? (object)table.FreeSlots() : null);
         }
 
@@ -2184,7 +2185,7 @@ namespace HS2Next.App.Commands
                 : !empty && parentColumn != null && Array.IndexOf(DocEnum.AttachPoints, parentColumn) >= 0 ? parentColumn : "";
             int keyIndex = Array.IndexOf(DocEnum.AttachPoints, parentKey);
             bool headWeighted = parentColumn == "null";
-            // rawId: the item's local id (0 for an empty slot as HS2's part; a card build's slot carries the raw id as its item)
+            // rawId: the item's local id (0 for an empty slot as HS2's part; an item that is a plain number is read as that id)
             object rawId = empty ? (object)0 : null;
             if (!empty && p.Item != null)
             {
@@ -2443,7 +2444,7 @@ namespace HS2Next.App.Commands
                 if (CommandKit.Absent(k)) continue;
                 if (k != ArgKind.Array) throw CommandKit.BadArgs(arg, ArgTypes.ArrayOf(ArgTypes.Float));
                 JArray a;
-                try { a = JArray.Parse(c.Args.RawJson(arg)); }
+                try { a = (JArray)CommandKit.ParseRaw(c.Args.RawJson(arg)); }
                 catch (Exception e) { throw CommandKit.BadArgs(arg, ArgTypes.ArrayOf(ArgTypes.Float), e.Message); }
                 if (a.Count > count) throw CommandKit.BadArgs(arg, "at most " + count + " values", arg + " has " + a.Count + " values, the character has " + count);
                 for (int i = 0; i < a.Count; i++)

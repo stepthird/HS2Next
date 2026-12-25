@@ -73,8 +73,8 @@ namespace HS2Next.Api.Plugins
         IOverrideSlot Acquire(string nodeId, string path, int priority = 0);
 
         /// <summary>
-        /// The slots of every owner (the plugins and the core Timeline) that hold a value, for diagnostics: all of them with a
-        /// null <paramref name="nodeId"/>, else those of that node. Order: the scene-wide channels first (the camera, then the
+        /// The slots of every owner (the plugins, the core Timeline and the constraints) that hold a value, for diagnostics:
+        /// all of them with a null <paramref name="nodeId"/>, else those of that node. Order: the scene-wide channels first (the camera, then the
         /// depth of field), then the nodes in the scene tree's pre-order with deleted nodes last, each node's channels by path;
         /// within one channel by ascending priority, then in the order of acquisition. Empty when no scene runtime exists.
         /// </summary>

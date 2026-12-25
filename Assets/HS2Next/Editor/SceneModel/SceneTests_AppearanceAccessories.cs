@@ -38,6 +38,7 @@ namespace HS2Next.Scenes.Tests
             CopyPluginData(t);
             MoveToSlot(t);
             TypeAndItem(t);
+            TypeAndItemTogether(t);
             DefaultColours(t);
             HairColourFetch(t);
             Parent(t);
@@ -285,7 +286,6 @@ namespace HS2Next.Scenes.Tests
             string ear0 = FakeMakerData.Row(352, 0), neck0 = FakeMakerData.Row(355, 0);
             var rows = new OddParentRows(data, new Dictionary<string, string> { [ear0] = "N_Earring_L", [neck0] = "N_Chest" });
             var s = Golden(t, out string id);
-            s.Commands.ClearHistory();
             string start = Full(s, id);
             var o = Opts(s, data).WithRows(rows);
             // UI8 step 11 / 12: a type change to «耳» (parent "" = the row's N_Earring_L), then a mirrored copy
@@ -450,6 +450,64 @@ namespace HS2Next.Scenes.Tests
             r = Tx(s, "Change item", tx => MakerEdits.Edit(tx, s.Model, N(s, id), new List<(string, object)> { (P(A1, "item"), odd) }, Opts(s, data).WithRows(oddRows), null));
             t.Check(r.Ok && Acc(s, id, A1).Parent == "", "consequences: a new default parent that is not one of the 54 keys is stored as \"\" (the row default)");
             UndoRedo(t, s, id, start, "consequences");
+        }
+
+        // One edit that sets both the type and the item (the bridge's chara.edit): the colour rule runs once, from the stored row
+        // to the final pair, never on the new type with the old item.
+        static void TypeAndItemTogether(TestRunner t)
+        {
+            var data = new FakeMakerData();
+            var pool351 = FakeMakerData.Pool(351).Skip(10).Where(r => data.TryAccessoryColors(351, r, out _)).ToList();
+            var pool355 = FakeMakerData.Pool(355).Skip(10).Where(r => data.TryAccessoryColors(355, r, out _)).ToList();
+            string normal = pool351[0], hair = pool351[1], hair355 = pool355[0], normal355 = pool355[1];
+            string noDefs = FakeMakerData.Pool(351).First(r => !data.TryAccessoryColors(351, r, out _));
+            data.AccessoryFactsOf[normal] = Facts(351, normal, false);
+            data.AccessoryFactsOf[hair] = Facts(351, hair, true);
+            data.AccessoryFactsOf[hair355] = Facts(355, hair355, true);
+            data.AccessoryFactsOf[normal355] = Facts(355, normal355, false);
+            var s = Golden(t, out string id);
+            Do(t, s.Set(id, P(A1, "category"), 351), "together: a1's type 351");
+            Do(t, s.Set(id, P(A1, "item"), normal), "together: a1 is a normal row");
+            Do(t, s.Set(id, P(A1, "colors[2].gloss"), 1.75f), "together: a gloss edited");
+            s.Commands.ClearHistory();
+            string start = Full(s, id);
+            var back = N(s, id).Appearance.Stored.Chara.Hair.Parts[0];
+            // normal → hair-type: only the back hair's colours; the old row's defaults are never written
+            var rep = new MakerEditReport();
+            var r = Tx(s, "Change item", tx => MakerEdits.Edit(tx, s.Model, N(s, id), new List<(string, object)> { (P(A1, "category"), 355), (P(A1, "item"), hair355) }, Opts(s, data), rep));
+            var e = Acc(s, id, A1);
+            t.Check(r.Ok && e.Category == 355 && e.Item == hair355 && e.Colors[0].Color.Equals(back.BaseColor) && e.Colors[1].Color.Equals(back.TopColor) &&
+                    e.Colors[2].Color.Equals(back.UnderColor) && e.Colors[3].Color.Equals(back.Specular) && e.Colors[0].Smoothness == back.Smoothness && e.Colors[0].Metallic == back.Metallic,
+                "together: type and item in one call, normal → hair-type: the back hair's colours");
+            t.Check(e.Colors[2].Gloss == 1.75f, "together: the members the hair rule does not write keep their values (no defaults of the new type with the old item; gloss " + e.Colors[2].Gloss + ")");
+            t.Check(!rep.Warnings.Any(w => w.StartsWith("edit.defaultsUnavailable", StringComparison.Ordinal)), "together: no defaults warning (" + string.Join("; ", rep.Warnings) + ")");
+            // the old row has no prefab defaults: no warning naming it, the new row's defaults
+            Do(t, s.Set(id, P(A1, "category"), 351), "together: a1's type 351 again");
+            Do(t, s.Set(id, P(A1, "item"), noDefs), "together: a1 on a row without prefab defaults");
+            data.TryAccessoryColors(355, normal355, out var defs355);
+            rep = new MakerEditReport();
+            r = Tx(s, "Change item", tx => MakerEdits.Edit(tx, s.Model, N(s, id), new List<(string, object)> { (P(A1, "category"), 355), (P(A1, "item"), normal355) }, Opts(s, data), rep));
+            t.Check(r.Ok && !rep.Warnings.Any(w => w.Contains(noDefs)) && Acc(s, id, A1).Colors.Select(Doc).SequenceEqual(defs355.Select(Doc)),
+                "together: the colours are the final row's defaults and no warning names the old row (" + string.Join("; ", rep.Warnings) + ")");
+            // a colour set after the type and the item in the same call is applied after the colour rule
+            Do(t, s.Set(id, P(A1, "category"), 351), "together: a1's type 351 (normal)");
+            Do(t, s.Set(id, P(A1, "item"), normal), "together: a1 is a normal row again");
+            r = Tx(s, "Change item", tx => MakerEdits.Edit(tx, s.Model, N(s, id), new List<(string, object)> { (P(A1, "category"), 355), (P(A1, "item"), normal355), (P(A1, "colors[2].gloss"), 0.3f) }, Opts(s, data), null));
+            e = Acc(s, id, A1);
+            t.Check(r.Ok && e.Item == normal355 && e.Colors[2].Gloss == 0.3f && new[] { 0, 1, 3 }.All(k => Doc(e.Colors[k]) == Doc(defs355[k])),
+                "together: a colour set after type and item in the same call wins (gloss " + e.Colors[2].Gloss + "), the other colours are the final row's defaults");
+            // hair-type → hair-type: kept, with and without keep colours
+            foreach (bool keep in new[] { false, true })
+            {
+                Do(t, s.Set(id, P(A1, "category"), 351), "together: a1's type 351 (hair)");
+                Do(t, s.Set(id, P(A1, "item"), hair), "together: a1 is a hair-type row");
+                Do(t, s.Set(id, P(A1, "colors[1].color"), new Color4(0.5f, 0.25f, 0.125f, 1f)), "together: a hair colour edited");
+                var before = Acc(s, id, A1).Colors.Select(Doc).ToList();
+                r = Tx(s, "Change item", tx => MakerEdits.Edit(tx, s.Model, N(s, id), new List<(string, object)> { (P(A1, "category"), 355), (P(A1, "item"), hair355) }, Opts(s, data, keep: keep), null));
+                t.Check(r.Ok && Acc(s, id, A1).Item == hair355 && Acc(s, id, A1).Colors.Select(Doc).SequenceEqual(before),
+                    "together: hair-type → hair-type keeps the colours" + (keep ? " (keep colours)" : ""));
+            }
+            UndoRedo(t, s, id, start, "type and item together");
         }
 
         sealed class OddParentRows : IAppearanceRows

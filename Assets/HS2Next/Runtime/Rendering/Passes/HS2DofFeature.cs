@@ -61,8 +61,6 @@ namespace HS2Next
 
         public Shader Shader { get => shader; set => shader = value; }
         public float MaxBlurSize => maxBlurSize;
-        /// <summary>The pass (tests read its last parameters).</summary>
-        public HS2DofPass Pass => pass;
         /// <summary>Frames in which the pass was enqueued (tests).</summary>
         public static int EnqueuedCount { get; private set; }
 

@@ -6,6 +6,10 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaAlphaCullOff (29-property copy)"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         _Cutoff ("Mask Clip Value", Float) = 0.5
         _DetailNormalMap2 ("DetailNormalMap2", 2D) = "bump" {}
         _DetailNormalMap ("DetailNormalMap", 2D) = "bump" {}
@@ -62,6 +66,8 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaAlphaCullOff (29-property copy)"
             #define HS2_HOOH_REPLICA
             #define HS2_HOOH_CULLOFF
             #define HS2_HOOH_NODMT1
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHooh.hlsl"
             ENDHLSL
         }
@@ -78,6 +84,8 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaAlphaCullOff (29-property copy)"
             #define HS2_HOOH_REPLICA
             #define HS2_HOOH_CULLOFF
             #define HS2_HOOH_NODMT1
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHooh.hlsl"
             ENDHLSL
         }
@@ -93,6 +101,8 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaAlphaCullOff (29-property copy)"
             #define HS2_HOOH_REPLICA
             #define HS2_HOOH_CULLOFF
             #define HS2_HOOH_NODMT1
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHooh.hlsl"
             ENDHLSL
         }
@@ -108,6 +118,8 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaAlphaCullOff (29-property copy)"
             #define HS2_HOOH_REPLICA
             #define HS2_HOOH_CULLOFF
             #define HS2_HOOH_NODMT1
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHooh.hlsl"
             #define HS2_PASS_A HS2HoohAttributes
             #define HS2_PASS_V HS2HoohVaryings
@@ -130,6 +142,8 @@ Shader "HS2Next/Compatible/hooh/ClotheReplicaAlphaCullOff (29-property copy)"
             #define HS2_HOOH_REPLICA
             #define HS2_HOOH_CULLOFF
             #define HS2_HOOH_NODMT1
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextHooh.hlsl"
             #define HS2_PASS_A HS2HoohAttributes
             #define HS2_PASS_V HS2HoohVaryings

@@ -13,9 +13,12 @@
 //   RunCards (TC5): the cards whose S1 baseline reports a texture.badmip (the guard engaged: 28 + 1 at 429c2b6) built with
 //       the repaired copies switched off, so the check patches the originals in memory: snapshot = baseline.
 //   RunCache (TC6): the verdict cache - a second look is a cache hit, a changed stamp checks again, a corrupted line is
-//       ignored and the file rewritten, a new cache reads the file back; a malformed bundle's verdict refuses it.
+//       ignored and the file rewritten, a new cache reads the file back; a malformed bundle's verdict refuses it; the repair
+//       index serves a copy only while its source's stamp is unchanged, ignores a line without the stamp or whose zipmod
+//       is gone, and deletes old copies no line names.
 //   RunQuarantine: the crash quarantine (QC1 marking and its cost, QC2 a marker left behind -> refused, QC3 a stamp change
-//       and a clear lift it); -phase crash / after with -userDataDir and -testCrashOnLoad: a real crash and the next start.
+//       and a clear lift it, QC4 a first asset load during a scene load hands the marker back to the scene load); -phase
+//       crash / after with -userDataDir and -testCrashOnLoad: a real crash and the next start.
 // Run: -executeMethod TextureCheckTest.RunParity [-cross <dir>] | RunLoad [-keys <file>] [-limit N] | RunCards [-limit N] | RunCache
 //      | RunQuarantine [-phase unit|crash|crashuse|after] [-userDataDir d] [-key k] [-testCrashOnLoad k]
 //      | RunMesh [-key k]: the meshes whose last field is missing are completed and every prefab loads (L0e's effects pack rows)
@@ -206,7 +209,8 @@ public static class TextureCheckTest
         Check("TC2: the check's patch of every indexed bundle equals its repaired copy texture by texture (or an explained difference)",
               differ == 0 && failed == 0 && index.Count > 0,
               $"{same} bundles equal, {explained} with explained differences, {differ} differ, {failed} failed; textures equal {texEqual}, explained {texExplained}, differ {texDiffer}; explained: " +
-              string.Join(", ", explainedKinds.Select(kv => kv.Key + " " + kv.Value)));
+              string.Join(", ", explainedKinds.Select(kv => kv.Key + " " + kv.Value)) +
+              (index.Count == 0 ? "; nothing compared: no line of the repair index names a copy of Tools/texguard_repair.py (LZ4) - the app ignores and prunes index lines without a source stamp, so regenerate them with: python Tools/texguard_repair.py --force" : ""));
         if (cross != null) Check("TC2: every object equal to the texguard_repair --cross-check copy", crossDiffer == 0 && crossEqual == crossCompared && crossCompared > 0, $"{crossEqual} equal, {crossDiffer} differ of {crossCompared} bundles in both");
         Finish("parity", "TC2 parity with the Python repair", sw);
     }
@@ -244,7 +248,6 @@ public static class TextureCheckTest
             }
         };
         Application.logMessageReceivedThreaded += hook;
-        bool guardWas = TextureGuard.Enabled;
         int opened = 0, notOpened = 0, scenes = 0, textures = 0, mismatched = 0, n = 0, readableStreamed = 0, otherSize = 0;
         var head = new StringBuilder();
         var catalog = CardResolveTest.BuildDb(head);
@@ -312,7 +315,6 @@ public static class TextureCheckTest
         finally
         {
             Application.logMessageReceivedThreaded -= hook;
-            TextureGuard.Enabled = guardWas;
             catalog.UnloadAll();
         }
         var st = catalog.TextureCheckStats;
@@ -403,6 +405,7 @@ public static class TextureCheckTest
         Reset();
         var sw = Stopwatch.StartNew();
         string keepRoot = TextureGuard.CacheRoot;
+        var keepStampOf = TextureGuard.SourceStampOf;
         string tmp = Path.Combine(Path.GetTempPath(), "hs2next_tc6_" + Guid.NewGuid().ToString("N").Substring(0, 8));
         Directory.CreateDirectory(tmp);
         rep.AppendLine("TC6 verdict cache (a temporary cache folder; the fixtures of Editor/Fixtures/TextureCheck)");
@@ -441,25 +444,57 @@ public static class TextureCheckTest
             var vm = ContentCatalog.TextureVerdictOf(new BundleFileRef { Key = "tc6:malformed", File = mal, Offset = 0, Length = fi2.Length, Stamp = "m" });
             Check("a malformed bundle's verdict is malformed (the catalog refuses it)", vm.Kind == TextureVerdictKind.Malformed, vm.ToString());
             // the repair cache layout the guard reads back
+            // the source's stamp the guard compares with (the catalog's in a run; here a test value)
+            string stampNow = "1:1";
+            TextureGuard.SourceStampOf = k => stampNow;
             var patched = TextureCheck.Patch(Hs2BundleFile.OpenFile(file, 0, new FileInfo(file).Length, "tc6"), out var acts);
-            string copy = TextureRepairCache.Store(tmp, "tc6:mip0", "tc6:mip0.unity3d", patched, string.Join("|", acts.Select(a => a.Texture + "=" + a.Action)));
+            string copy = TextureRepairCache.Store(tmp, "tc6:mip0", "tc6:mip0.unity3d", patched, string.Join("|", acts.Select(a => a.Texture + "=" + a.Action)), "1:1");
             TextureGuard.ReloadIndex();
             // the index keeps the copy's path relative with '/' (as the repair tool writes it): compared as full paths
             string served = TextureGuard.RepairedPath("tc6:mip0");
             Check("a stored patch is the guard's repaired copy of its key",
                   copy != null && served != null && string.Equals(Path.GetFullPath(served), Path.GetFullPath(copy), StringComparison.OrdinalIgnoreCase),
                   $"stored {copy}; the guard serves {served ?? "(none)"}");
+            stampNow = "2:2";
+            TextureGuard.ReloadIndex();
+            string stale = TextureGuard.RepairedPath("tc6:mip0");
+            Check("a copy made from another version of the source is not served", stale == null, $"the guard serves {stale ?? "(none)"}");
+            // a line without the source stamp (the layout before it was stored) naming an existing copy; two copies no line names
+            stampNow = "1:1";
+            string bundles = Path.Combine(TextureRepairCache.Dir(tmp), "bundles");
+            File.AppendAllText(TextureRepairCache.IndexFile(tmp), "tc6:old\tbundles/" + Path.GetFileName(copy ?? "") + "\ttc6:old.unity3d\tt=mips 0->1\n");
+            string oldCopy = Path.Combine(bundles, "0000000000000000.unity3d"), newCopy = Path.Combine(bundles, "1111111111111111.unity3d");
+            File.WriteAllBytes(oldCopy, new byte[] { 1 });
+            File.WriteAllBytes(newCopy, new byte[] { 2 });
+            File.SetLastWriteTimeUtc(oldCopy, DateTime.UtcNow.AddHours(-2));
+            // a line of a zipmod that is no longer there, naming an old copy
+            string goneCopy = Path.Combine(bundles, "2222222222222222.unity3d");
+            File.WriteAllBytes(goneCopy, new byte[] { 3 });
+            File.SetLastWriteTimeUtc(goneCopy, DateTime.UtcNow.AddHours(-2));
+            string goneKey = Path.Combine(tmp, "gone.zipmod") + "!abdata/chara/gone.unity3d";
+            File.AppendAllText(TextureRepairCache.IndexFile(tmp), goneKey + "\tbundles/2222222222222222.unity3d\tgone.guid:chara/gone.unity3d\tt=mips 0->1\t1:1\n");
+            TextureGuard.ReloadIndex();
+            string old = TextureGuard.RepairedPath("tc6:old"), again = TextureGuard.RepairedPath("tc6:mip0");
+            Check("a line without the source stamp is ignored; the stamped line of the same copy is served", old == null && again != null,
+                  $"tc6:old -> {old ?? "(none)"}, tc6:mip0 -> {again ?? "(none)"}");
+            Check("reading the index deletes an old copy no line names and keeps a new one and the indexed copy",
+                  !File.Exists(oldCopy) && File.Exists(newCopy) && copy != null && File.Exists(copy),
+                  $"old {File.Exists(oldCopy)}, new {File.Exists(newCopy)}, indexed {copy != null && File.Exists(copy)}");
+            string gone = TextureGuard.RepairedPath(goneKey);
+            Check("a line whose zipmod is gone is ignored and its copy deleted", gone == null && !File.Exists(goneCopy),
+                  $"served {gone ?? "(none)"}, copy {File.Exists(goneCopy)}");
         }
         catch (Exception e) { Check("no exception", false, e.GetType().Name + ": " + e.Message + " " + e.StackTrace); }
         finally
         {
+            TextureGuard.SourceStampOf = keepStampOf;
             TextureGuard.CacheRoot = keepRoot;
             try { Directory.Delete(tmp, true); } catch (IOException) { }
         }
         Finish("cache", "TC6 verdict cache", sw);
     }
 
-    // ================================================================ the crash quarantine (QC1-QC3; SW9's Editor part)
+    // ================================================================ the crash quarantine (QC1-QC4; SW9's Editor part)
 
     // a zipmod bundle of the loaded set holding a texture: (zipmod, bundle path, texture name)
     static (ZipmodInfo z, string path, string tex) PickBundle(ContentCatalog cat, string want)
@@ -488,7 +523,8 @@ public static class TextureCheckTest
     /// -phase unit (default): the quarantine in one process - the first asset load of a zipmod bundle is marked and the mark
     /// stays for the first use of what it returned until the frame ends (QC1, with the cost of a marker write), a marker left
     /// behind becomes an entry at the next start and the bundle is refused with content.quarantined (QC2), a changed stamp
-    /// lifts it, a clear lifts it (QC3).
+    /// lifts it, a clear lifts it (QC3), a first asset load of another bundle during a scene load holds the marker for its
+    /// frame and the frame end writes the scene load's line back until EndLoadMark (QC4).
     /// -phase crash -userDataDir d [-key k]: loads with -testCrashOnLoad k (the process crashes at the load); -phase crashuse
     /// -userDataDir d [-key k]: the load returns, then the process crashes while it uses the asset (as an item's realization
     /// from a freshly loaded prefab can); -phase after -userDataDir d -key k: the next start quarantines k and refuses it (SW9,
@@ -557,6 +593,31 @@ public static class TextureCheckTest
                   q.Writes == 1 && armedAfterLoad && !q.Armed && MarkerClear(q.MarkerFile), $"writes {q.Writes}, armed after the load {armedAfterLoad}");
             cat.LoadAssetFrom<Texture2D>(bundle, tex, z, path);
             Check("QC1: a second load from the same bundle writes nothing", q.Writes == 1);
+            // QC4: a first asset load of another zipmod bundle during a scene load (the loaded first bundle stands for a map's
+            // scene bundle) holds the marker for its frame; the frame end writes the scene load's line back, EndLoadMark clears it
+            bool qc4 = false;
+            foreach (var (zz, pp) in cat.ZipmodsInLoadOrder.Where(x => x.Path != z.Path && x.BundlePaths.Count > 0 && x.BundlePaths.First().IndexOf("map", StringComparison.OrdinalIgnoreCase) < 0)
+                .Select(x => (x, x.BundlePaths.First())).Where(t => (cat.BundleFileOfKey(t.x.Path + "!" + t.Item2)?.Length ?? long.MaxValue) < (4 << 20)))
+            {
+                var b2 = cat.LoadBundle(zz, pp, null);
+                if (!b2) continue;
+                var names2 = b2.isStreamedSceneAssetBundle ? new string[0] : b2.GetAllAssetNames();
+                if (names2.Length == 0) { cat.UnloadBundle(b2); continue; }
+                cat.BeginLoadMark(bundle);
+                bool sceneArmed = q.Armed && SameKey(MarkerKey(q.MarkerFile), key);
+                cat.LoadAssetFrom<Object>(b2, Path.GetFileNameWithoutExtension(names2[0]), zz, pp);
+                bool firstUse = SameKey(MarkerKey(q.MarkerFile), zz.Path + "!" + pp);
+                cat.EndFirstUseMark();   // what the end of the frame does
+                bool back = q.Armed && SameKey(MarkerKey(q.MarkerFile), key);
+                cat.EndLoadMark();
+                bool cleared = !q.Armed && MarkerClear(q.MarkerFile);
+                Check("QC4: a first asset load during a scene load holds the marker for its frame; the frame end writes the scene load's line back and EndLoadMark clears it",
+                      sceneArmed && firstUse && back && cleared, $"scene mark {sceneArmed}, first use {firstUse}, written back {back}, cleared {cleared} ({zz.Path}!{pp})");
+                cat.UnloadBundle(b2);
+                qc4 = true;
+                break;
+            }
+            if (!qc4) Check("QC4: a second zipmod bundle with an asset to load", false, "none");
             // the cost of a marker write: the first loads of more bundles
             var keys = cat.ZipmodsInLoadOrder.Where(x => x.BundlePaths.Count > 0 && x.BundlePaths.First().IndexOf("map", StringComparison.OrdinalIgnoreCase) < 0)
                 .Select(x => (x, x.BundlePaths.First())).Where(t => (cat.BundleFileOfKey(t.x.Path + "!" + t.Item2)?.Length ?? long.MaxValue) < (4 << 20)).Take(60).ToList();
@@ -613,6 +674,24 @@ public static class TextureCheckTest
         using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             return fs.Length == 0 || fs.ReadByte() == 0;
     }
+
+    // the key a marker names (its text up to the first tab), or null when it names no load in flight
+    static string MarkerKey(string f)
+    {
+        byte[] b;
+        using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            b = new byte[fs.Length];
+            int n = 0, r;
+            while (n < b.Length && (r = fs.Read(b, n, b.Length - n)) > 0) n += r;
+        }
+        if (b.Length == 0 || b[0] == 0) return null;
+        string s = Encoding.UTF8.GetString(b);
+        int tab = s.IndexOf('\t');
+        return tab >= 0 ? s.Substring(0, tab) : s;
+    }
+
+    static bool SameKey(string a, string b) => a != null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     // ================================================================ assets that need a truncated mesh (the fix of L0e)
 
@@ -739,8 +818,9 @@ public static class TextureCheckTest
         var sw = Stopwatch.StartNew();
         string dir = Arg("-cacheDir");
         int limitSec = int.Parse(Arg("-limitSec", "1500"));
-        Check("an empty cache folder is given", dir != null && (!Directory.Exists(dir) || !Directory.EnumerateFileSystemEntries(dir).Any()), dir ?? "(none)");
-        if (dir == null) { Finish("prescanmem", "the background check's memory", sw); return; }
+        bool emptyGiven = dir != null && (!Directory.Exists(dir) || !Directory.EnumerateFileSystemEntries(dir).Any());
+        Check("an empty cache folder is given", emptyGiven, dir ?? "(none)");
+        if (!emptyGiven) { Finish("prescanmem", "the background check's memory", sw); return; }
         var cat = CardResolveTest.BuildDb(new StringBuilder());
         string before = TextureGuard.CacheRoot;
         try
@@ -977,7 +1057,7 @@ public static class TextureCheckTest
         };
         Application.logMessageReceivedThreaded += hook;
         var keys = keyFile != null ? File.ReadAllLines(keyFile).Select(l => l.Split('\t')[0].Trim()).Where(l => l.Length > 0 && !l.StartsWith("#")).ToList() : new List<string> { key };
-        int failedReads = 0, withData = 0, textures = 0;
+        int textures = 0;
         try
         {
             foreach (var k in keys)
@@ -985,9 +1065,7 @@ public static class TextureCheckTest
                 int open0 = CountInLog("Could not open file"), fail0 = CountInLog("async texture load: failed");
                 var t = LoadRawOne(k, file, asset);
                 textures += t.textures;
-                withData += t.withData;
                 int open1 = CountInLog("Could not open file") - open0, fail1 = CountInLog("async texture load: failed") - fail0;
-                failedReads += fail1;
                 Info($"   -> {open1} 'could not open file' lines, {fail1} failed texture data reads; {t.withData} of {t.textures} textures hold more than 864 B");
             }
         }

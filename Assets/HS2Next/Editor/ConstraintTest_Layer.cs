@@ -169,10 +169,10 @@ public static partial class ConstraintTest
             Check("the same question from the slot above gives the next one down", ov.ValueBelow(top, into) && into[0] == pl[0]);
             top.Release(); pl.Release();
             ov.ValueBelow(c, into);
-            long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 10000; i++) ov.ValueBelow(c, into);
-            long alloc = GC.GetAllocatedBytesForCurrentThread() - before;
-            Check("0 B over 10,000 calls", alloc == 0, alloc + " B");
+            Action<int> call = i => ov.ValueBelow(c, into);
+            var alloc = AllocMeter.Measure(10000, call);
+            if (alloc.Live) Check("0 B over 10,000 calls", alloc.Clean, alloc.Detail);
+            else Warn("0 B over 10,000 calls: not measured, the meter did not count the control: " + alloc.Detail);
             tl.Release(); c.Release();
         }
         finally { h.Dispose(); }

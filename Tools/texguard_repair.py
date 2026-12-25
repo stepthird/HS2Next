@@ -8,7 +8,12 @@ that list, opens each listed bundle (from its zipmod, or from <game>/abdata), fi
 is broken by the rules below, and writes
 
   Cache/texguard/bundles/<sha1(cache key)[:16]>.unity3d   the repaired bundle (LZ4)
-  Cache/texguard/repaired.tsv                            cache key, file, source label, "name=action|..." per bundle
+  Cache/texguard/repaired.tsv                            cache key, file, source label, "name=action|...", source stamp
+                                                         (size:ticks of the zipmod or abdata file) per bundle
+
+A row whose source stamp differs from the source file now installed (the mod or abdata was updated), or a row without the
+stamp (written before it was stored), is dropped when the index is read: a listed bundle of it is repaired again from the
+original. The app ignores such rows the same way (TextureGuard.RepairedPath).
 
 ContentCatalog opens a listed bundle from its repaired copy (IBundleCache.GetOrLoad -> TextureGuard.RepairedPath), and
 TextureGuard reports the repaired textures a build uses as CharaContext.Missing "texture.badmip".
@@ -124,7 +129,7 @@ def pad_block_size(tt):
         return None
     if mips > full_chain(pw, ph):
         return None
-    if size == chain_size(pw, ph, fmt, mips) and mips <= full_chain(pw, ph):
+    if size == chain_size(pw, ph, fmt, mips):
         # the data is the padded size's chain (most encoders pad the top level and halve from there): the header only
         return f'pad {w}x{h}->{pw}x{ph}', {'m_Width': pw, 'm_Height': ph}
     if mips > full_chain(w, h) or size < chain_size(w, h, fmt, mips):
@@ -311,6 +316,23 @@ def cross_check(a, game_root):
     return 1 if failed else 0
 
 
+def source_file(key, game_root):
+    """The file a cache key's bundle is read from (read_bundle): the zipmod for '<zip>!<path>', else <game>/abdata/<path>."""
+    if '!' in key:
+        return key.split('!', 1)[0]
+    return os.path.join(game_root, 'abdata', key.split(':', 1)[1] if ':' in key else key)
+
+
+def source_stamp(key, game_root):
+    """The source file's stamp as the index stores it, '<size>:<mtime in .NET ticks (100 ns since 0001-01-01 UTC)>' (the
+    app's FileInfo.Length and LastWriteTimeUtc.Ticks); '' when the file is missing."""
+    try:
+        st = os.stat(source_file(key, game_root))
+    except (OSError, ValueError):
+        return ''
+    return f'{st.st_size}:{st.st_mtime_ns // 100 + 621355968000000000}'
+
+
 def read_bundle(key, game_root):
     if '!' in key:
         zp, inner = key.split('!', 1)
@@ -329,7 +351,7 @@ def main():
     ap.add_argument('--list', default=os.path.join(ROOT, 'Cache', 'texguard', 'bad_textures.tsv'))
     ap.add_argument('--out', default=os.path.join(ROOT, 'Cache', 'texguard'))
     ap.add_argument('--settings', default=os.path.join(ROOT, 'Config', 'settings.local.json'))
-    ap.add_argument('--force', action='store_true', help='rewrite bundles already in the index')
+    ap.add_argument('--force', action='store_true', help='rewrite the listed bundles from the original even when the index has them (under a new file name); entries of other bundles stay')
     ap.add_argument('--cross-check', metavar='KEYS', help="the app's rules on every defective texture of these bundles (see above)")
     a = ap.parse_args()
     import UnityPy
@@ -358,11 +380,13 @@ def main():
                 reasons.setdefault(p[7], set()).add(p[6] if len(p) > 6 else '')
     index_path = os.path.join(a.out, 'repaired.tsv')
     index = {}
-    if os.path.exists(index_path) and not a.force:
+    if os.path.exists(index_path):
         with open(index_path, encoding='utf-8-sig') as f:
             for line in f:
                 p = line.rstrip('\n').split('\t')
-                if len(p) >= 4 and not line.startswith('#') and os.path.exists(os.path.join(a.out, p[1])):
+                # a row of another version of its source (or without the stamp) is dropped: that bundle is repaired again
+                if len(p) >= 5 and not line.startswith('#') and os.path.exists(os.path.join(a.out, p[1])) \
+                        and p[4] == source_stamp(p[0], game_root):
                     index[p[0]] = p
     os.makedirs(os.path.join(a.out, 'bundles'), exist_ok=True)
     done = failed = 0
@@ -372,10 +396,11 @@ def main():
             # its node table is broken (thumb_guard_census.py): no repaired copy; the lists show the error tile
             print(f'  {source}: malformed bundle, not repaired (the lists show the error tile)')
             continue
-        if key in index:
+        if key in index and not a.force:
             # a bundle repaired before is read again only when the list names a texture its repair did not touch; it is
             # written again (from the original, every rule) only when that adds an action, under a new file name, so a
-            # process that has the old copy open is not disturbed (it takes the new one with the index)
+            # process that has the old copy open is not disturbed (it takes the new one with the index); --force rewrites a
+            # listed bundle in any case (also under a new file name) and leaves the other entries of the index as they are
             acted = {t.rsplit('=', 1)[0] for t in index[key][3].split('|') if '=' in t}
             if not (listed.get(key, set()) - acted):
                 continue
@@ -405,7 +430,7 @@ def main():
                 continue   # nothing new for this copy
             stem = hashlib.sha1(key.encode('utf-8')).hexdigest()[:16]
             rel = os.path.join('bundles', stem + '.unity3d')
-            if acted is not None or (os.path.exists(os.path.join(a.out, rel)) and not a.force):
+            if key in index or (os.path.exists(os.path.join(a.out, rel)) and not a.force):
                 n = 2
                 while os.path.exists(os.path.join(a.out, 'bundles', f'{stem}_{n}.unity3d')):
                     n += 1
@@ -413,16 +438,16 @@ def main():
             bundle_file = next(iter(env.files.values()))
             with open(os.path.join(a.out, rel), 'wb') as f:
                 f.write(bundle_file.save(packer='lz4'))
-            index[key] = [key, rel.replace('\\', '/'), source, '|'.join(actions)]
+            index[key] = [key, rel.replace('\\', '/'), source, '|'.join(actions), source_stamp(key, game_root)]
             done += 1
             print(f'  {source}: {", ".join(actions)}')
         except Exception as e:   # one broken bundle must not stop the others
             failed += 1
             print(f'  {source}: FAILED {type(e).__name__}: {e}')
     with open(index_path, 'w', encoding='utf-8', newline='\n') as f:
-        f.write('# cache key\trepaired file\tsource label\ttextures (name=action)\n')
+        f.write('# cache key\trepaired file\tsource label\ttextures (name=action)\tsource stamp (size:ticks)\n')
         for p in sorted(index.values()):
-            f.write('\t'.join(p[:4]) + '\n')
+            f.write('\t'.join(p[:5]) + '\n')
     print(f'texguard_repair: {done} bundles repaired, {failed} failed, {len(index)} in the index ({os.path.relpath(index_path, ROOT)})')
     return 1 if failed else 0
 

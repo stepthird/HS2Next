@@ -5,7 +5,8 @@
 // sends them): a click on a new folder's row, then F2; a right click on the row, then the menu's Rename. Each checks a few frames
 // later that the rename field holds the innermost focus, that the router (and ui.state.focus) name the field, that the tool keys
 // E and R typed into it go in as letters without switching the tool, that Ctrl+Z there runs no shortcut (the scene's undo ran
-// before), and that Esc cancels the rename (the name unchanged).
+// before), and that Esc cancels the rename (the name unchanged). Last, FocusPanel moves the keyboard focus from the tree's search field
+// into the inspector (the panel's content or the panel itself).
 using System;
 using System.Collections;
 using System.Linq;
@@ -144,5 +145,15 @@ public static partial class UiShellTest
             ui.Tool = tool0;
             label = ui.Model.Find(id).Label;
         }
+        // FocusPanel moves the keyboard focus into the panel (here from the tree's search field into the inspector, a tab shown just now)
+        search?.Focus();
+        yield return Frames(2);
+        sh.FocusPanel(UiShell.InspectorId);
+        yield return Frames(4);
+        var focused = fc.focusedElement as VisualElement;
+        var ir = sh.PanelRoot(UiShell.InspectorId);
+        c.Check(focused != null && ir != null && (focused == ir || ir.Contains(focused)), "FocusPanel moves the keyboard focus into the panel (" + NameOf(focused) + ")");
+        sh.FocusPanel(UiShell.WorkspaceId);
+        yield return Frames(2);
     }
 }

@@ -2,7 +2,8 @@
 // after the folder name; enabling it at run time runs them then (PluginScan.Revalidate): the Api and app versions, the
 // listed assemblies present, no assembly name the host has, no command prefix of a host group, and no prefix that
 // overlaps one a loaded plugin holds (its own GUID ignored). The codes and texts equal the scan's; the candidate is not
-// changed. Fixture plugin folders are written to the run's temp folder.
+// changed. A plugin that loaded before is enabled again with the prefix part alone (PluginScan.LoadedPrefixClash, the
+// same text). Fixture plugin folders are written to the run's temp folder.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -75,6 +76,14 @@ namespace HS2Next.App.Plugins.Tests
             t.Check(reasons["d.group"]?.Contains("is a group of the app") == true, "the group refusal says so");
             t.Check(reasons["d.overlap"]?.Contains("pa.sub.") == true, "a longer prefix inside a held one is refused");
             t.Check(reasons["d.wider"]?.Contains("q.") == true, "a shorter prefix around a held one is refused");
+
+            // a plugin that loaded before is enabled again with the prefix part alone (LoadedPrefixClash)
+            t.Equal(PluginCodes.PrefixTaken, PluginScan.LoadedPrefixClash(Fx.Get(scan, "d.taken"), loaded, out string lr), "re-enable d.taken: a held prefix refuses");
+            t.Equal(reasons["d.taken"], lr, "re-enable d.taken: the same text as Revalidate");
+            t.Equal(PluginCodes.PrefixTaken, PluginScan.LoadedPrefixClash(Fx.Get(scan, "d.overlap"), loaded, out _), "re-enable d.overlap: a longer prefix inside a held one refuses");
+            t.Equal(null, PluginScan.LoadedPrefixClash(Fx.Get(scan, "d.self"), loaded, out _), "re-enable d.self: its own GUID is ignored");
+            t.Equal(null, PluginScan.LoadedPrefixClash(Fx.Get(scan, "d.api"), loaded, out _), "re-enable d.api: only the prefix part runs");
+            t.Equal(null, PluginScan.LoadedPrefixClash(Fx.Get(scan, "d.taken"), null, out _), "re-enable d.taken with no loaded prefixes: may load");
 
             // without loaded prefixes the prefix refusals of other plugins disappear; the per-candidate ones stay
             t.Equal(null, PluginScan.Revalidate(Fx.Get(scan, "d.taken"), Options(all), null, out _), "no loaded prefixes: d.taken may load");

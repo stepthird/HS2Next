@@ -5,7 +5,8 @@
 // PlayMain from EditorApplication.update and exits with its result. The scene runtime runs with its play-mode
 // drivers (Apply every Update, LateApply every LateUpdate) and the parts of Package C (map, view camera, chara light).
 //   D1  play mode entered from -executeMethod in -batchmode without the Test Framework; the player loop advances
-//   L1-L3  MapRealization without a session: cold load and clear; a superseded load in flight is discarded; the same
+//   L1-L3  MapRealization without a session: cold load and clear; a superseded load in flight is discarded (its roots
+//       inactive while its unload runs); the same
 //       map re-requested while its first load is in flight (one scene, the shared bundle kept until Clear)
 //   P1  SetMap(illusion.hs2#10): Loaded within 120 s, map scene active, >= 1 root, no Built-in shader, no enabled
 //       camera or audio listener inside it
@@ -139,7 +140,7 @@ public static partial class SceneRuntimeTest
             Check("L1: clear unloads scene and bundle, app scene active", ok[0] && map.State == MapState.None && bundle == null &&
                   SceneManager.sceneCount == scenes0 && SceneManager.GetActiveScene() == app, $"scenes {SceneManager.sceneCount} (before {scenes0})");
 
-            // L2: a load in flight is superseded: the arriving scene is unloaded at once
+            // L2: a load in flight is superseded: the arriving scene's roots are deactivated and the scene unloaded at once
             sw.Restart();
             map.SetTarget(MapRef, Vec3.Zero, Vec3.Zero);
             map.Apply();
@@ -147,7 +148,22 @@ public static partial class SceneRuntimeTest
             int gen = map.Generation;
             map.SetTarget(null, Vec3.Zero, Vec3.Zero);
             map.Apply();
-            yield return PlayModeHarness.WaitUntil(() => { map.Apply(); return SceneManager.sceneCount == scenes0 && map.PendingUnloads == 0; }, 120, ok);
+            int seenFrames = 0, activeFrames = 0;
+            yield return PlayModeHarness.WaitUntil(() =>
+            {
+                map.Apply();
+                // while the superseded scene is loaded (waiting for its unload) none of its roots may be active
+                for (int i = 0; i < SceneManager.sceneCount; i++)
+                {
+                    var s = SceneManager.GetSceneAt(i);
+                    if (!s.isLoaded || !string.Equals(s.name, sceneName, StringComparison.OrdinalIgnoreCase)) continue;
+                    seenFrames++;
+                    if (s.GetRootGameObjects().Any(r => r && r.activeSelf)) activeFrames++;
+                }
+                return SceneManager.sceneCount == scenes0 && map.PendingUnloads == 0;
+            }, 120, ok);
+            Check("L2: the superseded scene's roots are inactive while it waits for its unload", activeFrames == 0,
+                  $"{activeFrames} of {seenFrames} observed frames with an active root");
             yield return PlayModeHarness.WaitFrames(2);
             map.Apply();
             bool bundleGone = !AssetBundle.GetAllLoadedAssetBundles().Any(b => b && b.GetAllScenePaths().Any(p => string.Equals(Path.GetFileNameWithoutExtension(p), sceneName, StringComparison.OrdinalIgnoreCase)));

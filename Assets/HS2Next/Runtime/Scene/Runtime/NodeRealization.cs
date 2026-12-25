@@ -52,6 +52,9 @@ namespace HS2Next.Scenes.Runtime
         public bool HasScaleChannel => Kind == NodeKind.Chara || Kind == NodeKind.Item;
         /// <summary>The holder sits in the inactive graveyard (deleted node kept for undo).</summary>
         public bool InGraveyard => HasHolder && Runtime.GraveyardRoot && Holder.IsChildOf(Runtime.GraveyardRoot);
+        /// <summary>Dirty field paths that arrived while the node was out of the model (buried); queued again when its holder is
+        /// revived.</summary>
+        internal HashSet<string> DeferredPaths;
 
         protected RuntimeServices Services => Runtime.Services;
 
@@ -107,8 +110,11 @@ namespace HS2Next.Scenes.Runtime
             return Holder;
         }
 
-        /// <summary>Own renderers: forceRenderingOff = !visible on every renderer down to the next holder.</summary>
-        protected internal virtual void ApplyVisibility(bool visible) => VisibilityApplier.SetOwn(Holder, visible);
+        /// <summary>The value the own renderers take: the node's visibility and the view isolate (SceneRuntime.SetIsolate).</summary>
+        internal bool ShownInView(bool visible) => visible && (Runtime == null || Runtime.IsolateShows(Node));
+
+        /// <summary>Own renderers: forceRenderingOff = !ShownInView(visible) on every renderer down to the next holder.</summary>
+        protected internal virtual void ApplyVisibility(bool visible) => VisibilityApplier.SetOwn(Holder, ShownInView(visible));
 
         /// <summary>The runtime moved the node's holder (reparent, revive).</summary>
         protected internal virtual void OnReparented() { }

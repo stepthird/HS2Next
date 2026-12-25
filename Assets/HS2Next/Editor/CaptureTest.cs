@@ -56,7 +56,6 @@ public sealed class CaptureRig
     public string LastText;
     public readonly List<string> Measurements = new List<string>();
     HS2Next.App.AppPipeline pipe;
-    bool ppAssigned;
     static RuntimeServices services;
     public readonly string Name;
 
@@ -93,7 +92,8 @@ public sealed class CaptureRig
         pipe = new HS2Next.App.AppPipeline();
         pipe.Apply();
         Info("pipeline: " + pipe.Summary);
-        ppAssigned = EnsurePostProcessData();
+        var urd = (GraphicsSettings.currentRenderPipeline as UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset)?.rendererDataList[0] as UnityEngine.Rendering.Universal.UniversalRendererData;
+        Check("set-up: the production renderer carries URP's PostProcessData", urd && urd.postProcessData, urd ? (urd.postProcessData ? urd.postProcessData.name : "none") : "no Universal renderer data");
         var log = new StringBuilder();
         services ??= SceneRuntimeTest.NewServices(log);
         if (Directory.Exists(UserData)) Directory.Delete(UserData, true);
@@ -111,27 +111,10 @@ public sealed class CaptureRig
              $"view {View?.Camera?.pixelWidth} × {View?.Camera?.pixelHeight}, max texture {SystemInfo.maxTextureSize}");
     }
 
-    UnityEngine.Rendering.Universal.UniversalRendererData ppData;
-
-    /// <summary>EffectsTest's rule: the production renderer needs URP's PostProcessData (assigned in memory when the asset has none).</summary>
-    bool EnsurePostProcessData()
-    {
-        var asset = GraphicsSettings.currentRenderPipeline as UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset;
-        var urd = asset ? asset.rendererDataList[0] as UnityEngine.Rendering.Universal.UniversalRendererData : null;
-        if (!urd) { Info("no Universal renderer data"); return false; }
-        if (urd.postProcessData) { Info("renderer post-processing data: " + urd.postProcessData.name + " (asset)"); return false; }
-        urd.postProcessData = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.Universal.PostProcessData>("Packages/com.unity.render-pipelines.universal/Runtime/Data/PostProcessData.asset");
-        urd.SetDirty();
-        ppData = urd;
-        Info("the production renderer has no PostProcessData: URP's default assigned in memory for this test");
-        return urd.postProcessData;
-    }
-
     public void Stop()
     {
         try { if (Stage) Object.Destroy(Stage.gameObject); } catch (Exception e) { Info("stage: " + e.Message); }
         try { App?.Dispose(); } catch (Exception e) { Info("dispose: " + e.Message); }
-        if (ppAssigned && ppData) { ppData.postProcessData = null; ppData.SetDirty(); }
         pipe?.Restore();
         CaptureSettings.Reset();
     }
@@ -416,9 +399,10 @@ public static class CaptureTest
         CaptureLimits.MaxPixels = CaptureLimits.HardMaxPixels;
         g.Check("with capture.maxPixels 33,177,600: 3840 × 2160 at supersample 2 (an 8K render) passes and 4096 × 4096 × 2 is still refused",
             CaptureLimits.Check(3840, 2160, 2, 0, out _) == null && CaptureLimits.Check(4096, 4096, 2, 0, out _) != null);
+        yield return g.Call(new { cmd = "capture", name = "s2_large", width = 2050, height = 2050, supersample = 2 });
         CaptureLimits.MaxPixels = CaptureLimits.DefaultMaxPixels;
-        g.Check("the warning capture.largeRender is given above 16.6 Mpix (render 4100 × 4100: checked on the request, not rendered)",
-            (long)4100 * 4100 > CaptureLimits.WarnPixels && CaptureLimits.LargeRenderWarning.StartsWith("capture.largeRender"));
+        g.Check("capture 2050 × 2050 at supersample 2 (render 4100 × 4100 = 16.8 Mpix, capture.maxPixels 33,177,600) → the envelope warning capture.largeRender",
+            g.Ok && (g.Last["warnings"] as JArray)?.Any(w => ((string)w).StartsWith("capture.largeRender", StringComparison.Ordinal)) == true, g.Short);
 
         // ---------------------------------------------------------------- S4 box filter
         g.Section("S4", "the linear-light box filter");
@@ -592,7 +576,6 @@ public static class CaptureTest
                 g.Check("the main-thread time is the render (the encode is not in it) and frames passed before the reply", main <= render + 5 && enc > 0 && g.LastFrames >= 2, $"main {main:F1}, render {render:F1}, encode {enc:F1}, frames {g.LastFrames}");
                 var mem = g.Last["memory"];
                 g.Measure($"4K screenshot Gfx Used Memory before {(long)mem["gfxBefore"] / 1048576.0:F0} MiB, after render {(long)mem["gfxAfterRender"] / 1048576.0:F0} MiB (Editor; R-M1 is measured in the player)");
-                g.Check("a screenshot of the window size at 1× renders and reads back within 150 ms (render + read-back of the viewport size, measured next)", true);
             }
             else g.Check("4K screenshot", false, g.Short);
             yield return g.Call(new { cmd = "screenshot", mode = "viewport", frame = false, name = "s9_window" });
@@ -603,10 +586,10 @@ public static class CaptureTest
                 g.Measure($"viewport-size screenshot {(int)g.Last["width"]} × {(int)g.Last["height"]}: render {(double)tt["renderMs"]:F1} ms + read-back {(double)tt["readbackMs"]:F1} ms (target ≤ 150 ms render + read-back)");
                 g.Check("viewport-size screenshot: render + read-back ≤ 150 ms", rr <= 150, $"{rr:F1} ms");
             }
+            else g.Check("viewport-size screenshot", false, g.Short);
         }
     }
 
-    static CaptureRig.Shot b1OffCache;
     static CaptureRig.Shot b1Off()
     {
         using (var tx = g.Session.Commands.BeginOrJoin("test", default)) { tx.Set(null, "effects.depthOfField.enabled", false); tx.Commit(); }
@@ -672,7 +655,7 @@ public static class CaptureTest
         g.Settle();
         var cam = g.View.Camera;
         var rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
-        var prevT = cam.targetTexture; var prevAspect = cam.aspect;
+        var prevT = cam.targetTexture;
         cam.targetTexture = rt;
         cam.aspect = w / (float)h;
         cam.Render();

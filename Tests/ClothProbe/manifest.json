@@ -1,0 +1,12 @@
+{
+  "manifestVersion": 1,
+  "guid": "stp3.test.clothplayerprobe",
+  "name": "Cloth player probe",
+  "version": "0.1.0",
+  "apiVersion": "1.3",
+  "assemblies": ["Stp3.Test.ClothPlayerProbe.dll"],
+  "commandPrefixes": ["clothplayer."],
+  "author": "stp3",
+  "license": "CC0-1.0",
+  "description": "Test plugin of the row ClothCheck.player: on the player's main thread, whether the cloth jobs run as compiled code, and the times and memory of cloth work that no command reports."
+}

@@ -84,9 +84,11 @@ public static class SaveFormatTest
             .OrderBy(g => g.Name, StringComparer.Ordinal)
             .ToList();
         var body = new StringBuilder();
+        int ran = 0;
         foreach (var g in groups)
         {
             if (filter != null && !filter.Any(f => g.Name.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0)) continue;
+            ran++;
             t.Group = g.Name;
             int before = t.Failed, lines = t.Lines.Count;
             var sw = Stopwatch.StartNew();
@@ -94,6 +96,12 @@ public static class SaveFormatTest
             catch (TargetInvocationException e) { t.Check(false, "group threw " + e.InnerException); }
             body.AppendLine($"{(t.Failed == before ? "PASS" : "FAIL")} {g.Name} ({sw.ElapsedMilliseconds} ms{(t.Failed == before ? "" : ", " + (t.Failed - before) + " failed")})");
             for (int i = lines; i < t.Lines.Count; i++) body.AppendLine("   " + t.Lines[i]);
+        }
+        if (filter != null && ran == 0)
+        {
+            t.Group = "(filter)";
+            t.Check(false, "-groups matched no group: " + string.Join(",", filter));
+            body.AppendLine("FAIL -groups matched no group: " + string.Join(",", filter));
         }
         Finish(t, "saveformat_report.txt", body, "SaveFormatTest headless group");
     }
@@ -108,13 +116,14 @@ public static class SaveFormatTest
             $"T16: {what}: 504x704, bit depth 8, colour type 2 (RGB), no interlace (got {(h.HasValue ? $"{h.Value.Width}x{h.Value.Height} depth {h.Value.BitDepth} type {h.Value.ColorType} interlace {h.Value.Interlace}" : "no valid PNG")}, {png?.Length ?? 0} bytes)");
     }
 
-    /// <summary>Fraction of pixels that differ from the background by more than 8 levels (decoded in memory; never shown or saved).</summary>
+    /// <summary>Fraction of pixels that differ from the background by more than 8 levels (decoded in memory; never shown or saved);
+    /// 0 when the PNG does not decode.</summary>
     static float Coverage(byte[] png, Color32 bg)
     {
         var tex = new Texture2D(2, 2, TextureFormat.RGB24, false);
         try
         {
-            tex.LoadImage(png);
+            if (!tex.LoadImage(png)) return 0f;
             var px = tex.GetPixels32();
             int n = 0;
             foreach (var p in px) if (Math.Abs(p.r - bg.r) > 8 || Math.Abs(p.g - bg.g) > 8 || Math.Abs(p.b - bg.b) > 8) n++;
@@ -143,13 +152,20 @@ public static class SaveFormatTest
         var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
         cube.transform.position = new Vector3(0, 10, 0);
         cube.transform.localScale = new Vector3(4, 8, 4);
-        byte[] png;
-        try { png = ThumbnailCapture.CaptureCoordinateShot(1, settings); }
-        finally { Object.DestroyImmediate(cube); }
-        CheckPng(t, png, "primitive scene");
-        float cov = Coverage(png, settings.Background);
-        body.AppendLine($"primitive: {png.Length} bytes, non-background pixels {cov:P1}");
-        t.Check(cov > 0.01f && cov < 0.9f, $"T16: the primitive is in frame and the background is the 128 grey ({cov:P1} non-background)");
+        try
+        {
+            byte[] png;
+            try { png = ThumbnailCapture.CaptureCoordinateShot(1, settings); }
+            finally { Object.DestroyImmediate(cube); }
+            CheckPng(t, png, "primitive scene");
+            if (png != null)
+            {
+                float cov = Coverage(png, settings.Background);
+                body.AppendLine($"primitive: {png.Length} bytes, non-background pixels {cov:P1}");
+                t.Check(cov > 0.01f && cov < 0.9f, $"T16: the primitive is in frame and the background is the 128 grey ({cov:P1} non-background)");
+            }
+        }
+        catch (Exception e) { t.Check(false, "T16: primitive capture threw " + e); }
 
         // 2. the female visual target, built as in CompareTest (Studio rest state), placed at the origin facing +Z
         try

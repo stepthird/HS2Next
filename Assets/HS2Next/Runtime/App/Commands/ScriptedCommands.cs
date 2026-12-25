@@ -50,7 +50,7 @@ namespace HS2Next.App.Commands
         {
             CommandKit.Register(r, app, Spec("obj.moveTo", "Moves a node in a straight line over the ground towards a target on the scene clock, stopping some units before it: the node turns to face the target at once, then its position runs from where it is shown to the end over the given seconds (the pause holds it). The end goes into the scene; nothing enters the history. A new move of the node replaces the running one.", CommandFlags.Mutates)
                     .Arg("key", ArgTypes.Node, "the node that moves", true)
-                    .Arg("target", ArgTypes.Any, "where it goes: " + PointForms + "; a character's bone defaults to " + DefaultBone + "; the height is not used", true)
+                    .Arg("target", ArgTypes.Any, "where it goes: " + PointForms + "; an [x, y, z] is in the space of the node's position (its parent's; the world for a node at the scene's root), a node or bone is a world point taken into that space; a character's bone defaults to " + DefaultBone + "; the height is not used", true)
                     .Arg("stop", ArgTypes.Float, "the distance at which it stops before the target", false, DefaultStop)
                     .Arg("time", ArgTypes.Float, "the seconds the move takes (at least 0.05)", false, DefaultTime)
                     .Arg("stanceSpeed", ArgTypes.Float, "above 0: a character's animation speed becomes the speed of the move divided by this, between 0.2 and 2", false, DefaultStance)

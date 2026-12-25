@@ -16,7 +16,7 @@ namespace HS2Next.Import.Pose.Tests
         public string Magic = PoseFile.Magic;
         public int Version = 101, Sex = 1;
         public string Name = "sample";
-        public byte[] NameRaw;                 // overrides Name: raw bytes written after a 7-bit length (or RawNameWithPrefix)
+        public byte[] NameRaw;                 // overrides Name: raw bytes written after a 7-bit length (or NameRawWithPrefix)
         public byte[] NameRawWithPrefix;       // complete raw string bytes (prefix included)
         public int Group = 0, Category = 2, No = 11;
         public uint TimeBits = 0x3F000000u;    // 0.5
@@ -36,14 +36,14 @@ namespace HS2Next.Import.Pose.Tests
         public static uint[] Bits(float px, float py, float pz, float rx, float ry, float rz, float sx = 1, float sy = 1, float sz = 1) =>
             new[] { FloatBits.ToBits(px), FloatBits.ToBits(py), FloatBits.ToBits(pz), FloatBits.ToBits(rx), FloatBits.ToBits(ry), FloatBits.ToBits(rz), FloatBits.ToBits(sx), FloatBits.ToBits(sy), FloatBits.ToBits(sz) };
 
-        /// <summary>A pose with 13 IK targets and the vanilla female FK key set, every value distinct.</summary>
+        /// <summary>A pose with 13 IK targets and the vanilla female FK key set: random IK positions and FK rotations (key 0 also gets a random Y position), scales 1.</summary>
         public static PoseSpec Standard(int seed = 1)
         {
             var s = new PoseSpec();
             var rnd = new Random(seed);
             float R(float a) => (float)((rnd.NextDouble() * 2 - 1) * a);
             for (int k = 0; k < 13; k++) s.IK.Add((k, Bits(R(10), R(10), R(10), (k % 3 == 0) ? R(180) : 0, 0, (k % 3 == 0) ? R(90) : 0)));
-            foreach (int k in FemaleVanillaKeys()) s.FK.Add((k, Bits(k == 0 ? 0 : 0, k == 0 ? R(5) : 0, 0, R(360), R(360), R(360))));
+            foreach (int k in FemaleVanillaKeys()) s.FK.Add((k, Bits(0, k == 0 ? R(5) : 0, 0, R(360), R(360), R(360))));
             return s;
         }
 

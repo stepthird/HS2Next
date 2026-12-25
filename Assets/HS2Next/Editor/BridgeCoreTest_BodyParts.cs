@@ -7,7 +7,8 @@
 // a part of the mosaic region.
 //   KB1  a BodyMesh PNG layer (and a texture layer): the body creator's layers +1 (+2), its rebuilds and the editor's flushes
 //        as the plugin-free build, one CharaBuilt (no rebuild), the layer in the build statistics and log as <guid>/<id>;
-//        with the card's plugin data off the plugin's layer is still composited
+//        with the card's plugin data off the plugin's layer is still composited, and an edit that redoes the final stage
+//        runs the plugin's Final hook again
 //   KB2  stage and id rules: the BodyMesh points throw at Textures and Final; bytes that are no image -> false; removing an
 //        id the plugin never set -> false
 //   KB3  the body renderer replaced by the copy with the hands scaled by 1.05 (BR-Chan, HERO107): Replaced, the drawn
@@ -75,13 +76,9 @@ public static partial class BridgeCoreTest
         {
             UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = ContentSettings.ProjectRoot,
         };
-        using (var p = Process.Start(psi))
-        {
-            string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-            bool exited = p.WaitForExit(300000);
-            c.Info("KB: the body probe staged by the check: plugins.ps1 exit " + (exited ? p.ExitCode.ToString() : "timeout") + " in " + sw.Elapsed.TotalSeconds.ToString("F1") + " s");
-            if (!exited || p.ExitCode != 0) { c.Check(false, "KB: plugins.ps1 -Build " + project + " -Stage " + KbDir, Ctx.Short(o)); return false; }
-        }
+        bool exited = RunTool(psi, 300000, out int code, out string o);
+        c.Info("KB: the body probe staged by the check: plugins.ps1 exit " + (exited ? code.ToString() : "timeout") + " in " + sw.Elapsed.TotalSeconds.ToString("F1") + " s");
+        if (!exited || code != 0) { c.Check(false, "KB: plugins.ps1 -Build " + project + " -Stage " + KbDir, Ctx.Short(o)); return false; }
         return C37Stage(c) && File.Exists(dll);
     }
 
@@ -229,6 +226,14 @@ public static partial class BridgeCoreTest
                 var ctx3 = KbChara(c, k3).Context;
                 c.Check(off.BodyLayers == freeOff.BodyLayers + 1 && off.BodyRebuilds == freeOff.BodyRebuilds && ctx3.Stats.SkinLayersComposited.ContainsKey("BodyOver " + KbGuid + "/mark"),
                     "KB1: with the card's plugin data off, the plugin's layer is still composited (layers + 1)", off + " vs " + freeOff);
+                // an edit that redoes the final stage (the character keeps the options it was built with: plugin data off)
+                int n0 = (int?)KbState(c)["finalRuns"] ?? -1;
+                c.Ok(new { cmd = "chara.edit.set", key = k3, set = new Dictionary<string, object> { ["chara.body.visible"] = false } }, "KB1 plugin data off: chara.body.visible false");
+                c.App.Runtime.ApplyNow();
+                var flush = KbChara(c, k3)?.LastEditFlush;
+                int n1 = (int?)KbState(c)["finalRuns"] ?? -1;
+                c.Check(flush != null && flush.ExtFinalRan && n0 >= 0 && n1 == n0 + 1,
+                    "KB1: with the card's plugin data off, an edit that redoes the final stage runs the plugin's Final hook again (finalRuns + 1)", $"finalRuns {n0} -> {n1}, final stage ran {flush?.ExtFinalRan}");
             }
         }
     }

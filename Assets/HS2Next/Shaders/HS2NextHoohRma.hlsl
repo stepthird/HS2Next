@@ -12,6 +12,9 @@
 //                      (+ _ExGloss on the smoothness)
 //   HS2_RMA_BLEND      (Clothing) SrcAlpha blending, alpha MainTex.a x BaseColor.a
 //   HS2_RMA_MASKED     (Clothing, with HS2_RMA_BLEND) clip(alpha - _Cutoff) as well
+//   HS2_TEAR_LOOK        the tear look of Phase 7.3a (HS2NextTearLook.hlsl): the look stream on TEXCOORD6, the clip in every pass and the
+//                        tint in the colour pass while the material carries the local dynamic-branch keyword _HS2_TEAR (set
+//                        with `#pragma dynamic_branch_local _HS2_TEAR` by the 21 garment shaders and the wet film only)
 //
 // Measured (flat probe values exact to the 4th decimal):
 //   metallic   = saturate(sliders + MGM.G (+ DetailMainTex.R)), smoothness = saturate(sliders + MGM.R (+ DetailMainTex.B
@@ -47,13 +50,28 @@ CBUFFER_START(UnityPerMaterial)
 #if defined(HS2_RMA_BLEND)
     float _HS2FogModes;
 #endif
+#if defined(HS2_TEAR_LOOK)
+    float4 _HS2TearFray, _HS2TearRag, _HS2TearMisc;   // the tear look's values (HS2NextTearLook.hlsl), hidden properties
+#endif
 CBUFFER_END
+#if defined(HS2_TEAR_LOOK)
+#include "HS2NextTearLook.hlsl"
+#endif
 
-struct HS2RmaAttributes { float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0; };
+struct HS2RmaAttributes
+{
+    float4 pos : POSITION; float3 n : NORMAL; float4 t : TANGENT; float2 uv : TEXCOORD0;
+#if defined(HS2_TEAR_LOOK)
+    float4 look : TEXCOORD6;   // the tear look's stream: rest position, edge distance (HS2NextTearLook.hlsl)
+#endif
+};
 struct HS2RmaVaryings
 {
     float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float3 wpos : TEXCOORD1;
     float3 n : TEXCOORD2; float4 t : TEXCOORD3; float3 b : TEXCOORD4;
+#if defined(HS2_TEAR_LOOK)
+    float4 look : TEXCOORD5;
+#endif
 };
 
 HS2RmaVaryings HS2RmaVert(HS2RmaAttributes a)
@@ -65,6 +83,9 @@ HS2RmaVaryings HS2RmaVert(HS2RmaAttributes a)
     o.n = nn.normalWS; o.t = float4(nn.tangentWS, a.t.w * GetOddNegativeScale());
     o.b = cross(o.n, o.t.xyz) * o.t.w;   // Built-in surface shaders build the binormal per vertex
     o.uv = a.uv;
+#if defined(HS2_TEAR_LOOK)
+    o.look = a.look;
+#endif
     return o;
 }
 
@@ -96,6 +117,9 @@ half4 HS2RmaFrag(HS2RmaVaryings i) : SV_Target
 {
     float2 uv = i.uv;
     half alpha = HS2RmaAlpha(uv);
+#if defined(HS2_TEAR_LOOK)
+    HS2TearResult tr = HS2TearApply(i.look, uv, i.pos);
+#endif
     half3 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, TRANSFORM_TEX(uv, _MainTex)).rgb;
     half4 mg = SAMPLE_TEXTURE2D(_MetallicGlossMap, sampler_MetallicGlossMap, TRANSFORM_TEX(uv, _MetallicGlossMap));
 #if defined(HS2_RMA_ACCESSORY)
@@ -108,6 +132,9 @@ half4 HS2RmaFrag(HS2RmaVaryings i) : SV_Target
     half4 dmt = SAMPLE_TEXTURE2D(_DetailMainTex, sampler_DetailMainTex, TRANSFORM_TEX(uv, _DetailMainTex));
     half metallic = saturate(mg.g + dmt.r);
     half smoothness = saturate(mg.r + dmt.b + _ExGloss);
+#endif
+#if defined(HS2_TEAR_LOOK)
+    if (_HS2_TEAR) albedo = HS2TearTint(albedo, tr);
 #endif
     half occlusion = mg.b * _OcclusionStrength;   // measured: a product, not a lerp (strength 0 = no ambient)
     half3 bm = SAMPLE_TEXTURE2D(_BumpMapMask, sampler_BumpMapMask, TRANSFORM_TEX(uv, _BumpMapMask)).rgb;
@@ -150,6 +177,9 @@ HS2RmaVaryings HS2RmaShadowVert(HS2RmaAttributes a)
 half4 HS2RmaDepthFrag(HS2RmaVaryings i) : SV_Target
 {
     HS2RmaAlpha(i.uv);
+#if defined(HS2_TEAR_LOOK)
+    HS2TearClip(i.look, i.uv, i.pos);
+#endif
     return 0;
 }
 #endif

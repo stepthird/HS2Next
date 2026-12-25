@@ -41,8 +41,6 @@ namespace HS2Next.Scenes.Bake
         public readonly List<MatData> Materials = new List<MatData>();
         public readonly List<RendData> Renderers = new List<RendData>();
         public InsidesData Insides = new InsidesData();
-        /// <summary>The format layer's unknown members of the main, carried through unchanged (opaque here).</summary>
-        public object Unknown;
 
         public sealed class SourceInfo
         {
@@ -51,7 +49,6 @@ namespace HS2Next.Scenes.Bake
             /// <summary>For an item source: its ref, group and category.</summary>
             public string Ref;
             public int Group, Category;
-            public object Unknown;
         }
 
         public sealed class NodeData
@@ -63,7 +60,6 @@ namespace HS2Next.Scenes.Bake
             public Vector3 S = Vector3.one;
             public bool Active = true;
             public int Layer;
-            public object Unknown;
         }
 
         public sealed class MeshRef
@@ -73,7 +69,6 @@ namespace HS2Next.Scenes.Bake
             public string Name;
             /// <summary>The mesh as data while it is made or built; null once only the blob counts.</summary>
             public MeshData Data;
-            public object Unknown;
         }
 
         public sealed class TexRef
@@ -85,11 +80,10 @@ namespace HS2Next.Scenes.Bake
             public float Bias;
             /// <summary>The built texture (the prototype's), when made from the capture or a blob.</summary>
             public Texture Built;
-            /// <summary>Capture facts (report only): the route, the source's format, its kind.</summary>
-            public string Route, SourceFormat, SourceKind;
+            /// <summary>Capture facts (report only): the route and the source's format.</summary>
+            public string Route, SourceFormat;
             /// <summary>The texture it was read from (a capture's, while it lasts; not stored).</summary>
             public Texture Source;
-            public object Unknown;
         }
 
         public sealed class PropData
@@ -105,7 +99,6 @@ namespace HS2Next.Scenes.Bake
             public int Tex = -1;
             /// <summary>Scale x, y, offset x, y.</summary>
             public Vector4 St = new Vector4(1f, 1f, 0f, 0f);
-            public object Unknown;
         }
 
         public sealed class MatData
@@ -118,7 +111,6 @@ namespace HS2Next.Scenes.Bake
             public readonly List<PropData> Props = new List<PropData>();
             /// <summary>The flat colour of a skin material's inside copy (gamma rgb), else null.</summary>
             public Vector3? Inside;
-            public object Unknown;
 
             public PropData Prop(string name)
             {
@@ -146,7 +138,15 @@ namespace HS2Next.Scenes.Bake
             public string Part = "";
             public bool Member;
             public string Inside = InsideNone;
-            public object Unknown;
+            /// <summary>(7.3a) The tear look the renderer carried (its mark's 12 values and small holes); null: none.</summary>
+            public LookData Look;
+        }
+
+        /// <summary>(7.3a) A baked renderer's tear look: the 12 values of _HS2TearFray, _HS2TearRag, _HS2TearMisc and the small holes (rest centre xyz, radius).</summary>
+        public sealed class LookData
+        {
+            public float[] Values = new float[12];
+            public readonly List<Vector4> Holes = new List<Vector4>();
         }
 
         public sealed class InsidesData
@@ -154,7 +154,6 @@ namespace HS2Next.Scenes.Bake
             public bool Fill;
             public Vector3 Section = new Vector3(0.35f, 0.03f, 0.03f);
             public bool OwnInside = true;
-            public object Unknown;
         }
 
         /// <summary>Index of the first node named <paramref name="name"/>, or −1.</summary>
@@ -193,8 +192,6 @@ namespace HS2Next.Scenes.Bake
         public bool Insides = true;
         /// <summary>A part bake's origin at its surface centroid.</summary>
         public bool Centre = true;
-        /// <summary>The blink is held open while capturing (V7); a test may switch it off to see the blink.</summary>
-        public bool HoldBlinkOpen = true;
     }
 
     /// <summary>The result of a capture: the bake, where its item goes, and what the capture saw.</summary>
@@ -212,8 +209,6 @@ namespace HS2Next.Scenes.Bake
         public readonly FindingList Findings = new FindingList();
         public readonly Dictionary<string, int> Counts = new Dictionary<string, int>(StringComparer.Ordinal);
         public readonly Dictionary<string, double> Ms = new Dictionary<string, double>(StringComparer.Ordinal);
-        /// <summary>The blink's open rate when the capture began (−1: no blink running).</summary>
-        public float BlinkOpenRateSeen = -1f;
         /// <summary>The blend weights each skinned renderer was baked with (by its index in BakeData.Renderers).</summary>
         public readonly Dictionary<int, float[]> Weights = new Dictionary<int, float[]>();
 
@@ -275,26 +270,6 @@ namespace HS2Next.Scenes.Bake
             foreach (var p in parts) p.Renderers = counts.TryGetValue(p.Key, out int n) ? n : 0;
             if (counts.TryGetValue("other", out int o) && o > 0) parts.Add(new PartInfo { Key = "other", Label = "Other", Renderers = o });
             return parts;
-        }
-
-        /// <summary>The part keys of a preset: body, hair, clothes, accessories; null for an unknown name.</summary>
-        public static List<string> Preset(CharaContext ctx, string preset)
-        {
-            var l = new List<string>();
-            foreach (var p in PartRoots(ctx))
-            {
-                bool hairSlot = p.Key.StartsWith("hair", StringComparison.Ordinal);
-                bool acc = p.Key.StartsWith("acc", StringComparison.Ordinal);
-                switch (preset)
-                {
-                    case "body": if (p.Key == "body" || p.Key == "head" || hairSlot || (acc && p.HairType)) l.Add(p.Key); break;
-                    case "hair": if (hairSlot || (acc && p.HairType)) l.Add(p.Key); break;
-                    case "clothes": if (p.Key.StartsWith("clothes", StringComparison.Ordinal)) l.Add(p.Key); break;
-                    case "accessories": if (acc && !p.HairType) l.Add(p.Key); break;
-                    default: return null;
-                }
-            }
-            return l;
         }
 
         static Dictionary<Transform, string> PartMap(List<PartInfo> parts)
@@ -383,6 +358,7 @@ namespace HS2Next.Scenes.Bake
         public static BakeCaptureResult Chara(CharaRealization c, BakeOptions o, IBakeTextureSink sink)
         {
             if (c == null || c.State != RealizationState.Built || !c.Root || c.Context == null) throw new InvalidOperationException("the character is not built");
+            c.Runtime?.GetPart<ClothPart>()?.FinishSettleNow(c.NodeId);   // a settle of the character ends first: the bake reads the drape it keeps
             var res = Context(c.Context, c.Root.transform, NameOf(c), c.Sex, FkDriver.TableFor(c), c.Correction, o, sink);
             Films(c, res);
             return res;
@@ -396,14 +372,15 @@ namespace HS2Next.Scenes.Bake
         {
             var wet = c.Runtime?.GetPart<WetPart>();
             if (wet == null || !wet.Root) return;
-            var meshes = new HashSet<Mesh>();
-            foreach (var r in res.Live) if (r is SkinnedMeshRenderer s && s.sharedMesh) meshes.Add(s.sharedMesh);
+            // a film takes its garment's mesh and root bone; garments of other characters may share the mesh but not the root bone
+            var owned = new HashSet<(Mesh, Transform)>();
+            foreach (var r in res.Live) if (r is SkinnedMeshRenderer s && s.sharedMesh) owned.Add((s.sharedMesh, s.rootBone));
             var names = new List<string>();
             foreach (var f in wet.Root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                if (f.enabled && f.gameObject.activeInHierarchy && f.sharedMesh && meshes.Contains(f.sharedMesh)) names.Add(f.sharedMesh.name);
+                if (f.enabled && f.gameObject.activeInHierarchy && f.sharedMesh && owned.Contains((f.sharedMesh, f.rootBone))) names.Add(f.sharedMesh.name);
             if (names.Count == 0) return;
             res.Inc("filmsOmitted", names.Count);
-            res.Findings.Warning("bake.filmOmitted", string.Join(", ", names), names.Count + " wet film(s) left out; the stain's colour stays");
+            res.Findings.Warning(BakeFindings.FilmOmitted, string.Join(", ", names), names.Count + " wet film(s) left out; the stain's colour stays");
         }
 
         /// <summary>A built character by its context (a Maker build without a scene node as well): its FK table and joint correction given
@@ -424,7 +401,7 @@ namespace HS2Next.Scenes.Bake
             b.Origin = centre ? BakeData.OriginCentre : BakeData.OriginChara;
             var kept = Renderers(root, r => chosen != null && !chosen.Contains(PartOf(map, r.transform, root)), out int lod);
             if (lod > 0) res.Inc("lod.skipped", lod);
-            using (BlinkHold.Open(ctx.Motion, o.HoldBlinkOpen, res))
+            using (BlinkHold.Open(ctx.Motion, res))
                 Capture(b, res, root, kept, r => PartOf(map, r.transform, root), sink);
             // FK: the character's FK bones of the chosen groups, pruned to what moves the bake, renamed apart
             BakeFk.ForChara(b, res, fk, o.FkGroups);
@@ -578,6 +555,13 @@ namespace HS2Next.Scenes.Bake
                 b.Meshes.Add(new BakeData.MeshRef { Name = md.Name, Data = md });
                 sw.Restart();
                 rd.Materials = mats.Of(r, rd.Member);
+                // 7.3a: the tear look the renderer draws now (its materials' look values are not stored with them, 7.2 form 2)
+                if (HS2Next.Scenes.Runtime.ClothLook.RecordOf(r, out var lookValues, out var lookHoles))
+                {
+                    rd.Look = new BakeData.LookData { Values = lookValues };
+                    rd.Look.Holes.AddRange(lookHoles);
+                    res.Inc("renderer.look");
+                }
                 res.AddMs("materials", sw.Elapsed.TotalMilliseconds);
                 b.Renderers.Add(rd);
                 res.Live.Add(r);
@@ -595,7 +579,7 @@ namespace HS2Next.Scenes.Bake
             res.Scale = root.lossyScale;
             res.Position = root.position;
             if (!centre) return;
-            if (!BakeMeshes.Centroid(b, res, out var c)) { b.Origin = BakeData.OriginChara; return; }
+            if (!BakeMeshes.Centroid(b, out var c)) { b.Origin = BakeData.OriginChara; return; }
             res.Position = c;
             // a new root "centre" at the centroid, the old root under it at its offset
             var s = res.Scale;
@@ -632,13 +616,12 @@ namespace HS2Next.Scenes.Bake
             HS2Next.Motion.Face.ExpressionStage stage;
             float eyes, brow;
 
-            public static IDisposable Open(HS2Next.Motion.CharaMotion motion, bool on, BakeCaptureResult res)
+            public static IDisposable Open(HS2Next.Motion.CharaMotion motion, BakeCaptureResult res)
             {
                 var h = new BlinkHold();
                 var s = motion ? motion.Get<HS2Next.Motion.Face.ExpressionStage>() : null;
                 if (s == null || !s.Enabled) return h;
-                res.BlinkOpenRateSeen = s.Blink.FixedFlags == 0 ? s.Blink.OpenRate : -1f;
-                if (!on || s.Blink.FixedFlags != 0 || s.Blink.OpenRate >= 1f) return h;
+                if (s.Blink.FixedFlags != 0 || s.Blink.OpenRate >= 1f) return h;
                 h.stage = s;
                 h.eyes = s.Eyes.OpenRate;
                 h.brow = s.Eyebrow.OpenRate;

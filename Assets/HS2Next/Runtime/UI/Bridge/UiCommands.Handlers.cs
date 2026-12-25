@@ -7,17 +7,20 @@
 //                   loadDialog {open, sex, flags, selected, loadEnabled, …}, thumbnailFraming, loadFlags} — the File page)
 //                   (v0.3 trial 2: thumbs {pending, headerChecks, assetLoads, fromBundles, fromDisk, failed, failReasons,
 //                   headerRejected, headerUnchecked, guardSkipped, unloadsDeferred, openBundles, …} — the Maker list thumbnails)
-//   ui.action      action (the spec's `id`: an envelope field), args → {ran, result}; unknown id → bad_args; CanExecute false → unavailable
+//   ui.action      action (the spec's `id`: an envelope field), args → {ran, result}; unknown id or non-object args → bad_args; CanExecute false → unavailable; the action threw → internal
 //   ui.panel       panel (the spec's `id`), op show / hide / focus / move, region → {panel}
-//   ui.query       name ("name", "#name" or ".class"), all → [{name, type, text, value, enabled, visible, worldBound, screenRect}]
+//   ui.query       name ("name", "#name" or ".class"), all → [{name, type, text, label, value, enabled, visible, focused, classes,
+//                   worldBound, screenRect, children}], count (mode in setup)
 //   ui.input       events [{type key / text / pointer / wheel, key, mods, text, x, y (panel px) or target + ox / oy, button,
-//                   phase down / move / up, delta}], frames → {sent, consumed}; one event per frame, then `frames` frames;
+//                   clicks, phase key down / up / press, pointer down / move / up / click, delta}], frames → {sent, consumed,
+//                   errors}; one event per frame, then `frames` frames;
 //                   Delete / Backspace / Ctrl+A edit a focused TextField (4.2)
-//   ui.screenshot  name → {path} (the window with the UI, ScreenCapture at the end of a frame; needs graphics)
+//   ui.screenshot  name → {path, width, height} (the window with the UI, ScreenCapture at the end of a frame; needs graphics)
 // Registered with the Core commands (CoreCommands: one Group line and the name list) and answer `unavailable` while no UI
 // runs (-noUi, test hosts). Events are synthesised through the panel (visualTree.SendEvent with pooled events), never the OS.
 // Phase 5.3: gate None. While the setup host runs (the first-run guide, the progress page of a long scan) ui.state answers
-// {enabled, mode "setup", page, pagesSeen, outcome, language, focus, modal, toasts}, ui.query and ui.input work on its panel,
+// {enabled, mode "setup", page, pagesSeen, outcome, language, focus, modal, toasts, startProblem} (a setup host whose start
+// failed answers {enabled: false, mode "setup", startProblem}), ui.query and ui.input work on its panel,
 // ui.action takes an element name of the guide (a button is pressed; a text field gets args.value; a toggle args.value) or
 // ui.language {language}, ui.panel answers unavailable and ui.screenshot captures the window; while the app starts with the
 // UI on and no panel is up yet the commands answer not_ready.
@@ -31,6 +34,7 @@ using HS2Next.Api.Bridge;
 using HS2Next.App;
 using HS2Next.App.Commands;
 using HS2Next.UI.Core;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -44,10 +48,43 @@ namespace HS2Next.UI.Bridge
 
         public static void Register(ICommandRegistry r, AppCore app)
         {
-            CommandKit.Register(r, app, CommandKit.Spec("ui.state", "The Studio UI's state: language, key preset, tool / space / pivot / snap, layout and panels, focus, modal dialog, selection, IME composition, FPS (unavailable without the UI).", "ui")
-                .Return("enabled", ArgTypes.Bool, "").Return("layout", ArgTypes.Object, "regions {size, collapsed, panels, active}")
-                .Return("panels", ArgTypes.ArrayOf(ArgTypes.Object), "{id, region, visible, active}").Return("focus", ArgTypes.String, "focused element name or null")
-                .Return("modal", ArgTypes.String, "open dialog id or null")
+            CommandKit.Register(r, app, CommandKit.Spec("ui.state", "The Studio UI's state: language, key preset, tool / space / pivot / snap, layout and panels, focus, modal dialog, selection, IME composition, FPS (without the UI only {enabled: false}; while the setup host runs {enabled, mode \"setup\", page, ...}).", "ui")
+                .Return("enabled", ArgTypes.Bool, "").Return("layout", ArgTypes.Object, "regions {size, collapsed, panels, active}", false)
+                .Return("panels", ArgTypes.ArrayOf(ArgTypes.Object), "{id, region, visible, active}", false).Return("focus", ArgTypes.String, "focused element name or null", false)
+                .Return("modal", ArgTypes.String, "open dialog id or null", false)
+                .Return("language", ArgTypes.String, "UI language (en, ja, zh-Hans)", false)
+                .Return("preset", ArgTypes.String, "key preset name", false)
+                .Return("keyboard", ArgTypes.String, "keyboard layout (Us / Jis)", false)
+                .Return("tool", ArgTypes.String, "active tool", false)
+                .Return("space", ArgTypes.String, "gizmo space", false)
+                .Return("pivot", ArgTypes.String, "individual / centre", false)
+                .Return("snap", ArgTypes.Bool, "snapping on", false)
+                .Return("screen", ArgTypes.ArrayOf(ArgTypes.Int), "[w, h] (window px)", false)
+                .Return("root", ArgTypes.ArrayOf(ArgTypes.Float), "[x, y, w, h] of the UI root (panel px)", false)
+                .Return("focusKind", ArgTypes.String, "None / TextField / Control", false)
+                .Return("menuOpen", ArgTypes.Bool, "a menu is open", false)
+                .Return("selection", ArgTypes.Object, "{selected, primary}", false)
+                .Return("sub", ArgTypes.String, "sub-selection or null", false)
+                .Return("imeComposing", ArgTypes.Bool, "an IME composition is open", false)
+                .Return("fps", ArgTypes.Float, "", false)
+                .Return("firstFrameMs", ArgTypes.Float, "time to the first UI frame (ms)", false)
+                .Return("panelScale", ArgTypes.Float, "the panel's pixels per point", false)
+                .Return("userScale", ArgTypes.Float, "the user's UI scale as applied", false)
+                .Return("file", ArgTypes.String, "current scene file or null", false)
+                .Return("dirty", ArgTypes.Bool, "unsaved changes", false)
+                .Return("viewport", ArgTypes.Object, "{worldBound, cameraRect, pointerOver, pick, pickMs, surfacePickMs, toolRunning}", false)
+                .Return("gizmo", ArgTypes.Object, "{visible, tool, dragging, hover, pivot, length, pivotPanel, handles}", false)
+                .Return("makerFile", ArgTypes.Object, "the Edit tab's File page", false)
+                .Return("thumbs", ArgTypes.Object, "the Maker lists' part thumbnails (null before a page used them)", false)
+                .Return("poses", ArgTypes.Object, "the pose browser's scan (null before its first show)", false)
+                .Return("keys", ArgTypes.ArrayOf(ArgTypes.String), "the shortcut router's last 8 resolutions", false)
+                .Return("toasts", ArgTypes.ArrayOf(ArgTypes.String), "the last 5 toasts", false)
+                .Return("mode", ArgTypes.String, "\"setup\" while the setup host runs", false)
+                .Return("page", ArgTypes.String, "setup: the guide's page", false)
+                .Return("pagesSeen", ArgTypes.ArrayOf(ArgTypes.String), "setup: the pages shown so far", false)
+                .Return("outcome", ArgTypes.String, "setup: the guide's outcome", false)
+                .Return("progressOnly", ArgTypes.Bool, "setup: only the progress page of a long scan", false)
+                .Return("written", ArgTypes.ArrayOf(ArgTypes.String), "setup: the settings keys the guide wrote", false)
                 .WithGate(ReadyGate.None).WithFlags(CommandFlags.ReadOnly | CommandFlags.Experimental), State);
             CommandKit.Register(r, app, CommandKit.Spec("ui.action", "Runs a UI action by id (the same behaviour as its key, menu and toolbar button).", "ui")
                 .Arg("action", ArgTypes.String, "an action id (edit.undo, tool.move, file.saveAs, add.female, …); `id` is the envelope's request id", true)
@@ -64,16 +101,20 @@ namespace HS2Next.UI.Bridge
             CommandKit.Register(r, app, CommandKit.Spec("ui.query", "Finds UI elements by name (\"name\" or \"#name\") or class (\".class\"): text, value, enabled, visible, bounds.", "ui")
                 .Arg("name", ArgTypes.String, "element name, #name or .class", true)
                 .Arg("all", ArgTypes.Bool, "every match (default: the first)", false, false)
-                .Return("elements", ArgTypes.ArrayOf(ArgTypes.Object), "{name, type, text, value, enabled, visible, tooltip, worldBound [x, y, w, h] (panel px), screenRect [x, y, w, h] (window px, y up)}")
+                .Return("elements", ArgTypes.ArrayOf(ArgTypes.Object), "{name, type, text, label, value, enabled, visible, focused, classes, tooltip, worldBound [x, y, w, h] (panel px), screenRect [x, y, w, h] (window px, y up), children (child count)}")
+                .Return("count", ArgTypes.Int, "number of elements returned")
+                .Return("mode", ArgTypes.String, "\"setup\" while the setup host runs", false)
                 .WithGate(ReadyGate.None).WithFlags(CommandFlags.ReadOnly | CommandFlags.Experimental), Query);
             CommandKit.Register(r, app, CommandKit.Spec("ui.input", "Synthesises key, text, pointer and wheel events through the UI panel (one event per frame), then waits `frames` frames. Key events Delete / Backspace / Ctrl+A edit a focused text field as typing does.", "ui")
-                .Arg("events", ArgTypes.ArrayOf(ArgTypes.Object), "[{type: key|text|pointer|wheel, key, mods [ctrl, shift, alt], text, x, y (panel px) or target (element name) + ox, oy, button (0 left, 1 right, 2 middle), phase down|move|up, delta}]", true)
-                .Arg("frames", ArgTypes.Int, "frames to wait after the last event", false, 1)
+                .Arg("events", ArgTypes.ArrayOf(ArgTypes.Object), "[{type: key|text|pointer|wheel, key, mods [ctrl, shift, alt] or \"ctrl+shift\", text, x, y (panel px) or target (element name) + ox, oy, button (0 left, 1 right, 2 middle), clicks (1), phase key: down|up|press (default), pointer: down|move|up|click (default), delta}]", true)
+                .Arg("frames", ArgTypes.Int, "frames to wait after the last event (0–100000)", false, 1)
                 .Return("sent", ArgTypes.Int, "").Return("consumed", ArgTypes.Int, "events whose propagation was stopped (a handler took them)")
+                .Return("errors", ArgTypes.ArrayOf(ArgTypes.String), "events that could not be sent, with the reason")
                 .WithGate(ReadyGate.None).WithFlags(CommandFlags.Mutates | CommandFlags.Defers | CommandFlags.Experimental), Input);
             CommandKit.Register(r, app, CommandKit.Spec("ui.screenshot", "A screenshot of the window with the UI (shots/ui_<name>.png in the output root; needs graphics).", "ui")
                 .Arg("name", ArgTypes.String, "file name stem", false, "ui")
                 .Return("path", ArgTypes.Path, "")
+                .Return("width", ArgTypes.Int, "captured width (px)").Return("height", ArgTypes.Int, "captured height (px)")
                 .WithGate(ReadyGate.None).WithFlags(CommandFlags.ReadOnly | CommandFlags.Defers | CommandFlags.Experimental), Screenshot);
         }
 
@@ -97,7 +138,14 @@ namespace HS2Next.UI.Bridge
         {
             if (SetupActive) return SetupState();
             var h = Host;
-            if (h == null || h.Context == null || !h.IsReady) return new BridgeReply().With("enabled", false);
+            if (h == null || h.Context == null || !h.IsReady)
+            {
+                // a setup host whose start threw never attaches to the bridge and never becomes ready: name its problem
+                var failed = HS2Next.UI.Setup.SetupHost.Current;
+                if (failed != null && !failed.Closed && failed.StartProblem != null)
+                    return new BridgeReply().With("enabled", false).With("mode", "setup").With("startProblem", failed.StartProblem);
+                return new BridgeReply().With("enabled", false);
+            }
             var ui = h.Context;
             var regions = new Dictionary<string, object>();
             var panels = new List<object>();
@@ -190,18 +238,34 @@ namespace HS2Next.UI.Bridge
             if (c.Args.Has("args"))
             {
                 var raw = c.Args.RawJson("args");
-                if (!string.IsNullOrEmpty(raw) && JToken.Parse(raw) is JObject o)
-                    foreach (var p in o.Properties()) args[p.Name] = Plain(p.Value);
+                if (!string.IsNullOrEmpty(raw))
+                {
+                    var tok = ParseRaw(raw);
+                    if (tok is JObject o) foreach (var p in o.Properties()) args[p.Name] = Plain(p.Value);
+                    else if (tok.Type != JTokenType.Null)
+                        throw CommandKit.BadArgs("args", ArgTypes.Object, "args must be a JSON object (got " + tok.Type.ToString().ToLowerInvariant() + ")");
+                }
             }
             if (!ui.Registry.Actions.Contains(id))
             {
                 var known = ui.Registry.Actions.All.Select(a => a.Id).Where(x => x.StartsWith(id.Split('.')[0], StringComparison.Ordinal)).Take(20).ToList();
                 throw CommandKit.BadArgs("action", "a registered action id", "unknown action \"" + id + "\"" + (known.Count > 0 ? " (" + string.Join(", ", known) + ")" : ""));
             }
+            if ((id == ActionIds.FileSave || id == ActionIds.FileSaveAs) && ui.Session.Commands.ActiveTransaction != null)
+                throw new BridgeException(BridgeError.Busy("finish or cancel the current edit before saving"));
             var st = ui.Registry.RunWith(id, new ActionInvocation { Source = "bridge", Args = args }, out var result);
             if (st == ActionRunStatus.Unavailable) throw new BridgeException(new BridgeError(CommandKit.Unavailable, "action " + id + " is not available now"));
             if (st == ActionRunStatus.NoBehaviour) throw CommandKit.Unsupported("action " + id + " has no behaviour");
+            if (st == ActionRunStatus.Failed) throw new BridgeException(new BridgeError(BridgeCodes.Internal, "action " + id + " threw: " + result));
             return new BridgeReply().With("ran", st == ActionRunStatus.Ran).With("result", Plainify(result));
+        }
+
+        /// <summary>Parses the raw JSON text of an argument without turning date-like strings into dates (the bridge's own
+        /// request parse keeps them as strings too).</summary>
+        static JToken ParseRaw(string raw)
+        {
+            using (var r = new JsonTextReader(new StringReader(raw)) { DateParseHandling = DateParseHandling.None })
+                return JToken.ReadFrom(r);
         }
 
         static object Plain(JToken t)
@@ -347,9 +411,11 @@ namespace HS2Next.UI.Bridge
             var h = setup ? null : Need(c);
             var raw = c.Args.RawJson("events");
             JArray events;
-            try { events = JArray.Parse(raw ?? "[]"); }
+            try { events = ParseRaw(raw ?? "[]") as JArray ?? throw CommandKit.BadArgs("events", ArgTypes.ArrayOf(ArgTypes.Object)); }
+            catch (BridgeException) { throw; }
             catch (Exception) { throw CommandKit.BadArgs("events", ArgTypes.ArrayOf(ArgTypes.Object)); }
-            int frames = Math.Max(0, c.Args.Get("frames", 1));
+            int frames = c.Args.Get("frames", 1);
+            if (frames < 0 || frames > 100000) throw CommandKit.BadArgs("frames", "int (0..100000)");
             var d = c.Ctx.Defer();
             var frameSvc = c.Frames;
             int sent = 0, consumed = 0;
@@ -518,7 +584,11 @@ namespace HS2Next.UI.Bridge
             foreach (char ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_');
             string full = c.Output.Resolve("shots/ui_" + name + ".png", overwrite: true);
             var d = c.Ctx.Defer();
-            h.StartCoroutine(Shot(d, full));
+            // the app host outlives the setup / UI host, so a host closed in this frame cannot strand the reply; test hosts
+            // without the app fall back to the UI host
+            var app = HS2NextApp.Instance;
+            MonoBehaviour runner = app != null && app.isActiveAndEnabled ? (MonoBehaviour)app : h;
+            runner.StartCoroutine(Shot(d, full));
             return null;
         }
 
@@ -538,7 +608,5 @@ namespace HS2Next.UI.Bridge
             }
             catch (Exception e) { d.Fail(new BridgeError(BridgeCodes.Internal, "screenshot failed: " + e.Message)); }
         }
-
-        static partial void TickPendingImpl(UiHost h) { }
     }
 }

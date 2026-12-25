@@ -17,13 +17,19 @@ namespace HS2Next.Scenes.Runtime
         const float Zero = 1e-6f;
         readonly SceneRuntime runtime;
         readonly List<NodeRealization> attached = new List<NodeRealization>();
+        // nodes already reported as `scene.zeroParentScale` (the message is not built again); cleared with the runtime's findings
+        readonly HashSet<string> zeroReported = new HashSet<string>(System.StringComparer.Ordinal);
 
         public ScaleEnforcer(SceneRuntime runtime) { this.runtime = runtime; }
 
         /// <summary>Attached nodes (non-root, <c>inheritScale</c> false) enforced every LateApply.</summary>
         public int Count => attached.Count;
 
-        internal void Clear() => attached.Clear();
+        internal void Clear()
+        {
+            attached.Clear();
+            zeroReported.Clear();
+        }
 
         /// <summary>Re-collects the attached nodes in pre-order (after structural or `inheritScale` changes).</summary>
         internal void Rebuild(IReadOnlyList<TreeNode> preOrder, IReadOnlyDictionary<string, NodeRealization> reals)
@@ -66,7 +72,7 @@ namespace HS2Next.Scenes.Runtime
                 Mathf.Abs(p.x) < Zero ? Keep(cur.x, ref zero) : s.x / p.x,
                 Mathf.Abs(p.y) < Zero ? Keep(cur.y, ref zero) : s.y / p.y,
                 Mathf.Abs(p.z) < Zero ? Keep(cur.z, ref zero) : s.z / p.z);
-            if (zero) runtime.ReportOnce(FindingSeverity.Warning, "scene.zeroParentScale", r.NodeId, "parent lossy scale " + p + " has a component near 0; the previous local scale is kept");
+            if (zero && zeroReported.Add(r.NodeId)) runtime.ReportOnce(FindingSeverity.Warning, "scene.zeroParentScale", r.NodeId, "parent lossy scale " + p + " has a component near 0; the previous local scale is kept");
             if (cur.x != l.x || cur.y != l.y || cur.z != l.z) h.localScale = l;
         }
 

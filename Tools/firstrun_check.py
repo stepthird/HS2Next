@@ -222,7 +222,7 @@ def main():
         rep.check("setup", False, "port %d is free" % a.port)
         finish(2)
     try:
-        with open(os.path.join(project, "Config", "settings.local.json"), encoding="utf-8") as f:
+        with open(os.path.join(project, "Config", "settings.local.json"), encoding="utf-8-sig") as f:
             hs2 = json.load(f).get("hs2Root")
         hs2 = os.path.abspath(os.path.join(project, hs2)) if hs2 else None
     except (OSError, ValueError):
@@ -232,7 +232,11 @@ def main():
         finish(2)
     for lk in (a.gpu_lock, a.input_lock):
         if lk:
-            fd = os.open(lk, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            try:
+                fd = os.open(lk, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except OSError:
+                rep.check("setup", False, "the lock %s is free" % lk)
+                finish(2)
             os.write(fd, ("F firstrun_check PID %d start %s\n" % (os.getpid(), time.strftime("%Y-%m-%d %H:%M:%S"))).encode())
             os.close(fd)
             locks.append(lk)
@@ -240,8 +244,8 @@ def main():
     warm = a.cache == "warm"
     project_cache = os.path.join(project, "Cache")
     p = None
+    copy = os.path.join(out, "copy")
     try:
-        copy = os.path.join(out, "copy")
         nc.remove_own_tree(copy)
         nc.plain_copy(dist, copy)
         legacy, planted = plant_legacy(project, copy)
@@ -458,6 +462,10 @@ def main():
         rep.check("RS3", new_pid is not None, "a new app starts (%.1f s after the old one quit)" % (time.time() - t_quit), info)
         rep.check("RS3", not pid_alive(old_pid) and copies(copy) == ([new_pid] if new_pid else []), "only the new app runs (the old PID has ended)", copies(copy))
         if new_pid is None:
+            # the old app may still run, or the helper's new app came too late: stop every app of this script's copy
+            nc.stop(p)
+            for x in copies(copy):
+                stop_pid(x)
             finish(1)
         tok = token_now() if info.get("tokenRequired") else None
         rep.check("RS4", wait_page_pid(a.port, tok, "welcome", 60, new_pid) is not None, "the new app opens the guide (-setup) on the welcome page")
@@ -527,6 +535,8 @@ def main():
         rep.check("setup", False, "the check ran to its end", "%s: %s" % (type(e).__name__, e))
         if p is not None:
             nc.stop(p)
+        for x in copies(copy):   # an app the restart started (not p)
+            stop_pid(x)
         finish(1)
     finish(0 if rep.failed == 0 else 1)
 

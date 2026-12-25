@@ -186,8 +186,9 @@ namespace HS2Next.UI.Panels
 
         void UpdateCore(double budgetMs)
         {
-            var sw = Stopwatch.StartNew();
-            while (inFlight.Count < MaxInFlight && waiting.Count > 0 && sw.Elapsed.TotalMilliseconds < budgetMs)
+            long start = Stopwatch.GetTimestamp();
+            double Ms() => (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
+            while (inFlight.Count < MaxInFlight && waiting.Count > 0 && Ms() < budgetMs)
             {
                 var s = waiting.Dequeue();
                 s.Queued = false;
@@ -209,7 +210,7 @@ namespace HS2Next.UI.Panels
                 }
                 catch (Exception) { Fail(s); }
             }
-            for (int i = inFlight.Count - 1; i >= 0 && sw.Elapsed.TotalMilliseconds < budgetMs; i--)
+            for (int i = inFlight.Count - 1; i >= 0 && Ms() < budgetMs; i--)
             {
                 var s = inFlight[i];
                 if (!s.Request.isDone) continue;
@@ -321,6 +322,7 @@ namespace HS2Next.UI.Panels
         {
             if (path == null || !slots.TryGetValue(path, out var s)) return;
             Drop(s);
+            s.Owners.Clear();   // a slot still queued in `waiting` is then skipped when it is dequeued
             if (s.Request != null) { inFlight.Remove(s); s.Request.Dispose(); s.Request = null; }
             s.Generating = false;
             slots.Remove(path);

@@ -32,8 +32,6 @@ namespace HS2Next.UI.Binding
         public FieldWriter Writer;
         /// <summary>Gate predicate (SchemaGates names; null = rows always shown).</summary>
         public Func<string, IReadOnlyList<string>, bool> Gate;
-        /// <summary>Per-node defaults ("@name" rows): (name, target id) → value or null.</summary>
-        public Func<string, string, object> NamedDefault;
         /// <summary>Choices of Ref / Node rows (value, label).</summary>
         public Func<FieldSpec, IReadOnlyList<(string value, string label)>> RefChoices;
         /// <summary>Label text instead of L10n.Get(spec.LabelKey) (e.g. a bone name).</summary>
@@ -112,6 +110,10 @@ namespace HS2Next.UI.Binding
                 void OnOption(string k) { if (k == row.Path) ShowOption(row); }
                 row.RegisterCallback<AttachToPanelEvent>(_ => { ctx.Options.Changed -= OnOption; ctx.Options.Changed += OnOption; ShowOption(row); });
                 row.RegisterCallback<DetachFromPanelEvent>(_ => ctx.Options.Changed -= OnOption);
+                // a gated option row evaluates its gate on the row's targets: shown again on a selection change and on any
+                // change of a target node (the binding reads no path; its values are not used)
+                if (spec.Gate != null)
+                    row.Binding = ctx.Bindings.Bind(row, new FieldBinding { Selector = selector, Path = null, Apply = (el, _) => ShowOption(row) });
             }
             else row.Binding = new FieldBinding { Selector = selector };
             return row;
@@ -134,7 +136,9 @@ namespace HS2Next.UI.Binding
         static void ShowOption(FieldRow row)
         {
             var v = row.Ctx.Options.Get(row.Path);
-            Show(row, new BoundValues { Targets = new string[] { null }, Values = new[] { v }, Value = v, Mixed = false, Empty = v == null });
+            // the targets only serve the gate: a gated row asks it about the row's nodes
+            IReadOnlyList<string> targets = row.Spec.Gate != null ? row.Targets : new string[] { null };
+            Show(row, new BoundValues { Targets = targets, Values = new[] { v }, Value = v, Mixed = false, Empty = v == null });
         }
 
         static void Show(FieldRow row, BoundValues v)
@@ -239,16 +243,7 @@ namespace HS2Next.UI.Binding
             var ctx = row.Ctx;
             var spec = row.Spec;
             var targets = row.Targets;
-            if (spec.Target != FieldTarget.Option && targets.Count == 0) return OpResult.NothingToDo();
-            // Esc took the drag back: a late preview writes nothing
-            if (phase == EditPhase.Preview && row.Edit != null && !row.Edit.IsOpen) return OpResult.NothingToDo();
-            // Begin / End of a drag: the transaction
-            if (phase == EditPhase.Begin)
-            {
-                row.Edit?.Cancel();
-                row.Edit = ctx.BeginEdit(spec.OpLabel ?? "Edit");
-                return OpResult.Success();
-            }
+            // End of a drag: close the transaction even when the row lost its targets during the drag
             if (phase == EditPhase.End)
             {
                 var e = row.Edit;
@@ -256,6 +251,16 @@ namespace HS2Next.UI.Binding
                 var r = e != null ? e.Commit() : OpResult.NothingToDo();
                 row.Binding?.MarkDirty();
                 return row.LastResult = ctx.ShowResult(r);
+            }
+            if (spec.Target != FieldTarget.Option && targets.Count == 0) return OpResult.NothingToDo();
+            // Esc took the drag back: a late preview writes nothing
+            if (phase == EditPhase.Preview && row.Edit != null && !row.Edit.IsOpen) return OpResult.NothingToDo();
+            // Begin of a drag: the transaction
+            if (phase == EditPhase.Begin)
+            {
+                row.Edit?.Cancel();
+                row.Edit = ctx.BeginEdit(spec.OpLabel ?? "Edit");
+                return OpResult.Success();
             }
             string mergeKey = phase == EditPhase.Typed ? "ui.typed/" + string.Join(",", targets.Where(t => t != null).OrderBy(t => t, StringComparer.Ordinal)) + "/" + row.Path : null;
             var o = UiContext.User(string.IsNullOrEmpty(spec.OpLabel) ? null : spec.OpLabel, mergeKey);
@@ -300,10 +305,13 @@ namespace HS2Next.UI.Binding
             return row.LastResult = ctx.ShowResult(res);
         }
 
-        static OpResult Route(FieldRow row, IReadOnlyList<string> targets, object value, ExecuteOptions o)
+        static OpResult Route(FieldRow row, IReadOnlyList<string> targets, object value, ExecuteOptions o) =>
+            Route(row.Ctx, row.Fc, row.Spec, row.Path, targets, value, o);
+
+        static OpResult Route(UiContext ctx, FieldContext fc, FieldSpec spec, string path, IReadOnlyList<string> targets, object value, ExecuteOptions o)
         {
-            var w = new FieldWrite { Spec = row.Spec, Path = row.Path, Targets = targets, Value = value, Options = o };
-            return row.Fc.Writer != null ? row.Fc.Writer(row.Ctx, w) : FieldWriters.Write(row.Ctx, w);
+            var w = new FieldWrite { Spec = spec, Path = path, Targets = targets, Value = value, Options = o };
+            return fc.Writer != null ? fc.Writer(ctx, w) : FieldWriters.Write(ctx, w);
         }
 
         static Type LeafType(UiContext ctx, string id, string path)
@@ -316,7 +324,7 @@ namespace HS2Next.UI.Binding
         {
             var d = row.Spec.Default;
             if (d is string s && s.StartsWith("@", StringComparison.Ordinal))
-                return row.Fc.NamedDefault?.Invoke(s, target) ?? DefaultResolver?.Invoke(row.Ctx, s, target);
+                return DefaultResolver?.Invoke(row.Ctx, s, target);
             return d;
         }
 
@@ -374,12 +382,17 @@ namespace HS2Next.UI.Binding
             if (layer == null) return;
             var edit = ctx.BeginEdit(spec.OpLabel ?? "Edit");
             row.Edit = edit;
+            bool intensityEdited = false;
             picker.Changed += (c, inten) =>
             {
                 if (!spec.ColorAlpha) c.a = spec.Kind == FieldKind.ColorHdr ? 1 : sw.Value.a;
-                var r = Route(row, row.Targets, new HS2Next.Save.Color4(c.r, c.g, c.b, c.a), UiContext.User(spec.OpLabel));
-                if (spec.Kind == FieldKind.ColorHdr && spec.IntensityPath != null && r.Ok)
-                    Route(new FieldRow { Spec = spec, Path = spec.IntensityPath, Ctx = ctx, Fc = row.Fc }, row.Targets, inten, UiContext.User(spec.OpLabel));
+                var ts = row.Targets;
+                var r = Route(row, ts, new HS2Next.Save.Color4(c.r, c.g, c.b, c.a), UiContext.User(spec.OpLabel));
+                // items T5: each target keeps its own HDR intensity until the picker's HDR field moves away from the value it
+                // opened with (the first target's); from then on the picker's intensity goes to every target
+                if (inten != intensity) intensityEdited = true;
+                if (spec.Kind == FieldKind.ColorHdr && spec.IntensityPath != null && r.Ok && intensityEdited)
+                    Route(ctx, row.Fc, spec, spec.IntensityPath, ts, inten, UiContext.User(spec.OpLabel));
             };
             picker.Closed += commit =>
             {
@@ -429,7 +442,6 @@ namespace HS2Next.UI.Binding
             var spec = row.Spec;
             var labels = new List<string>();
             for (int i = 0; i < (spec.Choices?.Count ?? 0); i++) labels.Add(L10n.Get(spec.ChoiceLabelKey(i)));
-            bool stringEnum = false;
             if (labels.Count <= 4)
             {
                 var wrap = new VisualElement();
@@ -438,29 +450,29 @@ namespace HS2Next.UI.Binding
                 l.AddToClassList("hs-field__label");
                 wrap.Add(l);
                 var sb = new SegmentedButtons(labels);
-                sb.Selected += i => Write(row, ChoiceValue(row, i, ref stringEnum), EditPhase.Commit);
+                sb.Selected += i => Write(row, ChoiceValue(row, i), EditPhase.Commit);
                 wrap.Add(sb);
                 row.Add(wrap);
                 row.Control = sb;
                 for (int i = 0; i < sb.Buttons.Count; i++) Loc.Bind(sb.Buttons[i], spec.ChoiceLabelKey(i));
-                Loc.Bind(l, spec.LabelKey ?? "");
+                if (spec.LabelKey != null && row.Fc.Label == null) Loc.Bind(l, spec.LabelKey);
             }
             else
             {
                 var dd = new DropdownField(label, labels, 0) { name = "dropdown" };
-                dd.RegisterValueChangedCallback(e => { int i = dd.index; if (i >= 0) Write(row, ChoiceValue(row, i, ref stringEnum), EditPhase.Commit); });
+                dd.RegisterValueChangedCallback(e => { int i = dd.index; if (i >= 0) Write(row, ChoiceValue(row, i), EditPhase.Commit); });
                 row.Control = dd;
                 row.Add(dd);
             }
         }
 
-        static object ChoiceValue(FieldRow row, int i, ref bool stringEnum)
+        static object ChoiceValue(FieldRow row, int i)
         {
             // option rows store the choice string (the screenshot dialog's size mode / supersampling; Phase 3.6, found by UI2)
-            if (row.Spec.Target == FieldTarget.Option) { stringEnum = true; return row.Spec.ChoiceValue(i, true); }
+            if (row.Spec.Target == FieldTarget.Option) return row.Spec.ChoiceValue(i, true);
             var t = row.Targets;
             Type leaf = t.Count > 0 ? LeafType(row.Ctx, t[0], row.Path) : null;
-            stringEnum = leaf == typeof(string);
+            bool stringEnum = leaf == typeof(string);
             return row.Spec.ChoiceValue(i, stringEnum);
         }
 

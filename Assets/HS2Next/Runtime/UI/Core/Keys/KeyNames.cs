@@ -44,7 +44,7 @@ namespace HS2Next.UI.Core
             };
             for (int i = 0; i <= 9; i++) l.Add("Keypad" + i);
             for (int i = 0; i <= 9; i++) l.Add("Alpha" + i);
-            for (int i = 1; i <= 15; i++) l.Add("F" + i);
+            for (int i = 1; i <= 24; i++) l.Add("F" + i);
             for (char c = 'A'; c <= 'Z'; c++) l.Add(c.ToString());
             return l;
         }
@@ -108,8 +108,6 @@ namespace HS2Next.UI.Core
             if (n.Length == 0) return null;
             return canonical.TryGetValue(n, out var c) ? c : null;
         }
-
-        public static bool IsKnown(string name) => name != null && canonical.TryGetValue(name, out var c) && c == name;
 
         public static bool IsWheel(string key) => key == WheelUp || key == WheelDown;
 

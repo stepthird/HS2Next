@@ -12,7 +12,7 @@ namespace HS2Next.Chara.Edit.Units
 {
     public sealed class ProfileUnit : UnitBase
     {
-        public ProfileUnit() : base(UnitMap.Profile, EditStep.Parts, -10, "profile.name") { }
+        public ProfileUnit() : base(UnitMap.Profile, EditStep.Parts, -10) { }
 
         public override void Apply(EditContext x)
         {
@@ -38,7 +38,7 @@ namespace HS2Next.Chara.Edit.Units
     /// <summary>Step 7: pushUp (stored), AAC startup rules, ABMX, DBE, InvisibleBody.</summary>
     public sealed class ExtFinalUnit : UnitBase
     {
-        public ExtFinalUnit() : base(UnitMap.ExtFinal, EditStep.PluginFinal, 0, "body.boneMods", "body.visible", "ruleOverrides") { }
+        public ExtFinalUnit() : base(UnitMap.ExtFinal, EditStep.PluginFinal, 0) { }
 
         public override void Apply(EditContext x)
         {
@@ -59,7 +59,6 @@ namespace HS2Next.Chara.Edit.Units
             if (x.InBuild)
             {
                 if (!x.Root || !CharaAssembler.OwnAllMaterials) return;
-                int before = x.Owned.Count;
                 int made = x.OwnAll(x.Root);
                 x.Log.Add($"materials: {x.Owned.Count} own ({made} copied after the extension stage)");
                 return;
@@ -135,6 +134,7 @@ namespace HS2Next.Chara.Edit.Units
             // physics history from the old shape / parts goes: the chain bones back to their rest pose first, the chains
             // re-derived (or rebuilt in full-build order), then every chain starts with its particles at the bones
             // (chains of destroyed parts are skipped: their component and bones are gone)
+            HS2Next.Scenes.Runtime.ChainInstance.BeforeDynBoneRebuild(x.Ctx.Root);   // 7.4: the hair physics' bones back first, re-taken after (spec 10.6)
             foreach (var c in stage.Chains) if (c.Source && c.Root) c.ResetAll();
             bool full = x.DynBoneFull;
             x.DynBoneFull = false;

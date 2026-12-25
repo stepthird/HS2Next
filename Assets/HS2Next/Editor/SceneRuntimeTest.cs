@@ -15,6 +15,7 @@
 // (ImportSetup.ImporterOf): R1–R9 run with the importer unregistered and their characters are imported at the add.
 // Report: Spike/out/scene/scene_runtime_report.txt, first line "SUMMARY: N PASS, M FAIL"; EditorApplication.Exit(1) on
 // any FAIL. Images are never rendered or judged here (Package C's RunRender / RunPlay live in partial-class files).
+// 7.4a (SceneRuntimeTest_LookSave.cs): R14 the look through save -> load -> save with the clock running.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -154,7 +155,7 @@ public static partial class SceneRuntimeTest
     static readonly Dictionary<string, (int pass, int fail)> perTest = new Dictionary<string, (int, int)>();
     static string current = "setup";
     static readonly List<string> exceptions = new List<string>();
-    static string[] only;
+    static TestOnly only;
 
     static string OutDir => Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "scene");
 
@@ -201,7 +202,7 @@ public static partial class SceneRuntimeTest
     {
         rep = new StringBuilder(); passes = fails = 0; perTest.Clear(); exceptions.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
         Application.logMessageReceived += OnLog;
         var head = new StringBuilder();
@@ -241,6 +242,8 @@ public static partial class SceneRuntimeTest
             Guard("R11", () => R11(services));
             Guard("R12", () => R12(services));
             Guard("R13", () => R13(services));
+            Guard("R14", () => R14(services));
+            Guard("R15", () => R15(services));
             Guard("parts", () => Parts(services));
         }
         catch (Exception e) { Check("run (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
@@ -250,6 +253,7 @@ public static partial class SceneRuntimeTest
             f?.Dispose();
             LookTargets.DefaultCamera = null;
         }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -375,6 +379,8 @@ public static partial class SceneRuntimeTest
                 foreach (var m in r.sharedMaterials) { if (!m) continue; mats2.Add(m); if (!IsUrp(m)) nonUrp2++; }
         Check("after Idle_00 and back: still URP, same number of distinct material instances (no double copies)", nonUrp2 == 0 && mats2.Count == mats1.Count && !mats2.Overlaps(mats1),
               $"first {mats1.Count}, again {mats2.Count}, not URP {nonUrp2}");
+        int alive1 = mats1.Count(m => m);
+        Check("the first load's option-item material copies are destroyed (owned by the character)", alive1 == 0, $"{alive1} of {mats1.Count} alive");
         var bad2 = NonUrp(br.Holder);
         Check("BR-Chan own materials still URP (no re-mapping of the character root)", bad2.Count == 0, Join(bad2));
         f.Session.SetAnimation(f.BrChan, Fixture.Idle);
@@ -404,7 +410,7 @@ public static partial class SceneRuntimeTest
               $"{F(b.Holder.position)} vs {F(p0)}, {Quaternion.Angle(b.Holder.rotation, q0):F4}°");
         var hp0 = hand.position;
         for (int i = 0; i < 30; i++) rt.Tick(1f / 30f);
-        Check("after 30 Tick(1/30) with Idle_00: B still at N_Hand_R ±1e-4 (and the hand moved)", VErr(b.Holder.position, hand.position) <= 1e-4f,
+        Check("after 30 Tick(1/30) with Idle_00: B still at N_Hand_R ±1e-4 (and the hand moved > 1e-3)", VErr(b.Holder.position, hand.position) <= 1e-4f && VErr(hp0, hand.position) > 1e-3f,
               $"{F(b.Holder.position)} vs {F(hand.position)}; hand moved {VErr(hp0, hand.position):F5}");
 
         // DynamicBoneSetup.AddParts (repeated by DynamicBoneStage.Rebuild) skips scene node holders under the body.
@@ -556,6 +562,88 @@ public static partial class SceneRuntimeTest
         }
         finally { set.GraveyardMaxCharas = mc; set.GraveyardMaxNodes = mn; }
         R6Rebuilds(f);
+        R6Revive(f);
+        R6ForgetSubtree(f);
+    }
+
+    // A buried subtree whose inner members are forgotten before its top (a duplicate entry dropped first): every item
+    // realization destroyed with an ancestor's holder releases its content (the Releasing hook is reached for each; the live bundle owners return to the count before).
+    static void R6ForgetSubtree(Fixture f)
+    {
+        var rt = f.Runtime; var s = f.Session;
+        var ledger = f.Services.Catalog?.Ledger;
+        if (ledger == null) { Info("R6 forget subtree: no catalog ledger, row skipped"); return; }
+        var releases = new Dictionary<string, int>(StringComparer.Ordinal);
+        var prevHook = ItemMotionHooks.Releasing;
+        ItemMotionHooks.Releasing = it => { releases.TryGetValue(it.NodeId, out int k); releases[it.NodeId] = k + 1; prevHook?.Invoke(it); };
+        try
+        {
+            int owners0 = ledger.Stats().Owners;
+            var x = s.AddFolder();
+            var y = x.Ok ? rt.Ops.AddItem(ContentId.Vanilla(399), x.NewId) : null;
+            var z = y != null && y.Ok ? rt.Ops.AddItem(ContentId.Vanilla(399), y.NewId) : null;
+            rt.Apply();
+            var dup = z != null && z.Ok ? rt.Ops.Duplicate(new[] { y.NewId }) : null;
+            rt.Apply();
+            var y2 = dup != null && dup.Ok ? s.Model.Find(dup.NewId) : null;
+            string z2 = y2 != null && y2.Children.Count == 1 ? y2.Children[0].Id : null;
+            var ids = new[] { y?.NewId, z?.NewId, dup?.NewId, z2 };
+            if (ids.Any(i => i == null) || ids.Any(i => !(rt.Find(i) is ItemRealization ir) || ir.State != RealizationState.Built))
+            {
+                Check("forget subtree: folder X > item Y > item Z and the duplicate Y' > Z' built", false, $"{x}; {y}; {z}; {dup}");
+                return;
+            }
+            int owners1 = ledger.Stats().Owners;
+            // undo the duplicate and the three adds before one Apply: one graveyard entry with top X
+            int undos = 0;
+            while (s.Model.Find(x.NewId) != null && undos < 8) { if (!s.Commands.Undo().Ok) break; undos++; }
+            rt.Apply();
+            var xr = rt.Find(x.NewId);
+            Check("forget subtree: the duplicate and the adds undone in one Apply bury X with Y, Z, Y', Z'", xr != null && xr.InGraveyard && rt.Graveyard.EntryCount == 1,
+                  $"undos {undos}; X in graveyard {xr?.InGraveyard}; entries {rt.Graveyard.EntryCount}");
+            // a new command drops the redo branch: NodeForgotten for Y' and Z' (the duplicate's entry) comes before X's
+            var w = s.AddFolder();
+            rt.Apply();
+            int owners2 = ledger.Stats().Owners;
+            int once = ids.Count(i => releases.TryGetValue(i, out int k) && k == 1);
+            Check("forget subtree: every item's release reached the Releasing hook, none left realized, graveyard empty",
+                  w.Ok && once == 4 && releases.Count == 4 && ids.All(i => rt.Find(i) == null) && rt.Find(x.NewId) == null && rt.Graveyard.EntryCount == 0,
+                  $"released {once} of 4 ({string.Join(", ", releases.Values)}); graveyard entries {rt.Graveyard.EntryCount}");
+            Check("forget subtree: live bundle owners back to the count before the adds", owners2 == owners0,
+                  $"before {owners0}, built {owners1}, after the forget {owners2}");
+            s.Commands.Undo();
+            rt.Apply();
+            s.Commands.ClearHistory();
+            rt.Apply();
+        }
+        finally { ItemMotionHooks.Releasing = prevHook; }
+    }
+
+    // A field change undone together with the add of its node before one Apply, then redo: the revived graveyard holder shows the
+    // model's value (correctness never depends on the graveyard).
+    static void R6Revive(Fixture f)
+    {
+        var rt = f.Runtime; var s = f.Session;
+        var add = rt.Ops.AddLight(ContentId.Vanilla(2));
+        rt.Apply();
+        var lr = add.Ok ? rt.Find(add.NewId) as LightRealization : null;
+        if (lr?.Light == null) { Info("R6 revive: light 2 not built, row skipped"); return; }
+        var r = s.Set(add.NewId, "light.range", 25f);
+        rt.Apply();
+        Check("revive: light.range set to 25 on the light", r.Ok && Mathf.Approximately(lr.Light.range, 25f), $"{r}; range {lr.Light.range}");
+        s.Commands.Undo();
+        s.Commands.Undo();
+        rt.Apply();
+        Check("revive: the field change and the add undone before one Apply: the light is buried", lr.InGraveyard && s.Model.Find(add.NewId) == null, $"in graveyard {lr.InGraveyard}");
+        s.Commands.Redo();
+        rt.Apply();
+        var st = s.Model.Find(add.NewId)?.State as LightNodeState;
+        Check("revive: field change and add undone in one Apply, then redo: the revived holder (same realization) shows the model's light.range",
+            st != null && rt.Find(add.NewId) == lr && lr.Light && lr.Light.range == st.Range, $"light {(lr.Light ? lr.Light.range : float.NaN)}, model {st?.Range}");
+        s.Commands.Undo();
+        rt.Apply();
+        s.Commands.ClearHistory();
+        rt.Apply();
     }
 
     // Rebuild protocol, duplicate through SceneOps, NodeForgotten.
@@ -716,18 +804,21 @@ public static partial class SceneRuntimeTest
 
             // delete + undo of a 200-item folder
             sw.Restart();
-            for (int i = 0; i < 200; i++) s.AddItem(ItemDefaultsFor(services), folder);
+            int folderAdds = 0;
+            for (int i = 0; i < 200; i++) if (s.AddItem(ItemDefaultsFor(services), folder).Ok) folderAdds++;
             rt.Apply();
-            Info($"folder with 200 items built in {sw.ElapsedMilliseconds} ms");
+            int folderKids = s.Model.Find(folder)?.Children.Count ?? -1;
+            Info($"folder with 200 items built in {sw.ElapsedMilliseconds} ms ({folderAdds} adds Ok, {folderKids} children)");
             sw.Restart();
             var d = rt.Ops.Delete(new[] { folder });
             double fd = sw.Elapsed.TotalMilliseconds;
             sw.Restart();
             var u = s.Commands.Undo(); rt.Apply();
             double fu = sw.Elapsed.TotalMilliseconds;
-            Check("delete + undo of a 200-item folder (graveyard) ≤ 50 ms each way (2× = 100)", d.Ok && u.Ok && fd <= 100 && fu <= 100 && rt.LastRevived >= 1 && rt.LastBuilt == 0,
-                  $"delete {fd:F1} ms, undo {fu:F1} ms; revived {rt.LastRevived}, built {rt.LastBuilt}");
-            // delete + undo of a character with its 20 attached items
+            Check("delete + undo of a 200-item folder (graveyard) ≤ 50 ms each way (2× = 100); the folder holds the 200 items", d.Ok && u.Ok && fd <= 100 && fu <= 100 && rt.LastRevived >= 1 && rt.LastBuilt == 0
+                  && folderAdds == 200 && folderKids == 200,
+                  $"delete {fd:F1} ms, undo {fu:F1} ms; revived {rt.LastRevived}, built {rt.LastBuilt}; adds Ok {folderAdds}, folder children {folderKids}");
+            // delete + undo of a character with its 10 attached items (all on N_Hand_L: i % 10 and i % 2 share parity)
             sw.Restart();
             d = rt.Ops.Delete(new[] { charas[3] });
             double cd = sw.Elapsed.TotalMilliseconds;
@@ -766,36 +857,39 @@ public static partial class SceneRuntimeTest
         var rootsBefore = SceneManager.GetActiveScene().GetRootGameObjects().ToList();
         var app = new GameObject("App Camera");
         var appCam = app.AddComponent<Camera>();
-        var s = NewSession(services, 0x7777UL);
-        var rt = new SceneRuntime(s, services, null, false).AddStandardParts();
         try
         {
-            var parts = rt.Parts.Select(p => p.GetType().Name).ToList();
-            // 2.2's three parts first, then the Phase 3.3 parts in their documented order (
-            // packages B and S insert SceneEffects / SceneSky between StudioLights and SceneSound)
-            var order33 = new[] { "StudioLights", "SceneEffects", "SceneSky", "SceneSound" };
-            var got33 = parts.Skip(3).Where(n => order33.Contains(n)).ToList();
-            Check("AddStandardParts: map, view camera, chara light, then the 3.3 parts (StudioLights … SceneSound) in that order; idempotent",
-                  parts.Take(3).SequenceEqual(new[] { nameof(MapRealization), nameof(SceneViewCamera), nameof(SceneCharaLight) }) &&
-                  got33.SequenceEqual(order33.Where(got33.Contains)) && got33.Contains(nameof(StudioLights)) && got33.Contains(nameof(SceneSound)) &&
-                  rt.AddStandardParts().Parts.Count == parts.Count, string.Join(", ", parts));
-            var view = rt.GetPart<SceneViewCamera>();
-            var light = rt.GetPart<SceneCharaLight>();
-            rt.Tick(0f);
-            Check("view camera under View, chara light under it, LookTargets.DefaultCamera = view camera",
-                  view.Camera && view.Camera.transform.IsChildOf(rt.ViewRoot) && light.Light && light.Light.transform.parent == view.Camera.transform && LookTargets.DefaultCamera == view.Camera.transform);
-            view.UseCamera(appCam);
-            rt.Tick(0f);
-            Check("adopted app camera: the chara light moves under it", light.Light && light.Light.transform.parent == app.transform && LookTargets.DefaultCamera == app.transform);
+            var s = NewSession(services, 0x7777UL);
+            var rt = new SceneRuntime(s, services, null, false).AddStandardParts();
+            try
+            {
+                var parts = rt.Parts.Select(p => p.GetType().Name).ToList();
+                // 2.2's three parts first, then the Phase 3.3 parts in their documented order (
+                // packages B and S insert SceneEffects / SceneSky between StudioLights and SceneSound)
+                var order33 = new[] { "StudioLights", "SceneEffects", "SceneSky", "SceneSound" };
+                var got33 = parts.Skip(3).Where(n => order33.Contains(n)).ToList();
+                Check("AddStandardParts: map, view camera, chara light, then the 3.3 parts (StudioLights … SceneSound) in that order; idempotent",
+                      parts.Take(3).SequenceEqual(new[] { nameof(MapRealization), nameof(SceneViewCamera), nameof(SceneCharaLight) }) &&
+                      got33.SequenceEqual(order33.Where(got33.Contains)) && got33.Contains(nameof(StudioLights)) && got33.Contains(nameof(SceneSound)) &&
+                      rt.AddStandardParts().Parts.Count == parts.Count, string.Join(", ", parts));
+                var view = rt.GetPart<SceneViewCamera>();
+                var light = rt.GetPart<SceneCharaLight>();
+                rt.Tick(0f);
+                Check("view camera under View, chara light under it, LookTargets.DefaultCamera = view camera",
+                      view.Camera && view.Camera.transform.IsChildOf(rt.ViewRoot) && light.Light && light.Light.transform.parent == view.Camera.transform && LookTargets.DefaultCamera == view.Camera.transform);
+                view.UseCamera(appCam);
+                rt.Tick(0f);
+                Check("adopted app camera: the chara light moves under it", light.Light && light.Light.transform.parent == app.transform && LookTargets.DefaultCamera == app.transform);
+            }
+            finally { rt.Dispose(); }
+            bool lightLeft = app.GetComponentsInChildren<Light>(true).Length > 0;
+            var rootsAfter = SceneManager.GetActiveScene().GetRootGameObjects().ToList();
+            var added = rootsAfter.Where(g => !rootsBefore.Contains(g)).ToList();
+            Check("Dispose: the chara light under the adopted camera is destroyed, the app camera stays, DefaultCamera released, no runtime objects left",
+                  !lightLeft && appCam && LookTargets.DefaultCamera != app.transform && added.Count == 1 && added[0] == app,
+                  $"light left {lightLeft}; roots added: {string.Join(", ", added.Select(g => g.name))}");
         }
-        finally { rt.Dispose(); }
-        bool lightLeft = app.GetComponentsInChildren<Light>(true).Length > 0;
-        var rootsAfter = SceneManager.GetActiveScene().GetRootGameObjects().ToList();
-        var added = rootsAfter.Where(g => !rootsBefore.Contains(g)).ToList();
-        Check("Dispose: the chara light under the adopted camera is destroyed, the app camera stays, DefaultCamera released, no runtime objects left",
-              !lightLeft && appCam && LookTargets.DefaultCamera != app.transform && added.Count == 1 && added[0] == app,
-              $"light left {lightLeft}; roots added: {string.Join(", ", added.Select(g => g.name))}");
-        Object.DestroyImmediate(app);
+        finally { if (app) Object.DestroyImmediate(app); }
     }
 
     // ================================================================ R9 findings

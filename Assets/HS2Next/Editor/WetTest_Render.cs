@@ -1,4 +1,4 @@
-// WetTest.render, drawing and mirrors (package R: WD1-WD7, WD9, WO1-WO10). Images stay in memory and are judged by numbers; nothing is written as a picture. Targets: the
+// WetTest.render, drawing and mirrors (package R: WD1-WD7, WD9, WO1-WO11). Images stay in memory and are judged by numbers; nothing is written as a picture. Targets: the
 // clothed SFW cards, a character through a test host, a code-made stain: one map per target from a plain distance, no rig. The mirror's image is read from its target (WetMirrorRig).
 using System;
 using System.Collections;
@@ -98,7 +98,13 @@ public static partial class WetTest
     {
         var req = AsyncGPUReadback.Request(rt, 0, TextureFormat.RGBA32);
         req.WaitForCompletion();
-        return req.hasError ? new Color32[rt.width * rt.height] : req.GetData<Color32>().ToArray();
+        if (req.hasError)
+        {
+            // a failed readback is a FAIL: two failed reads must not compare equal
+            Check("GPU readback", false, rt.name);
+            throw new InvalidOperationException("GPU readback failed: " + rt.name);
+        }
+        return req.GetData<Color32>().ToArray();
     }
 
     /// <summary>A target with a code-made stain.</summary>
@@ -342,7 +348,7 @@ public static partial class WetTest
                             int left = FlatPixels(px, i => i % w < w / 2 - 12), right = FlatPixels(px, i => i % w > w / 2 + 12);
                             Check($"{shader}: over the garment where the mask says", left > 1000 && right == 0, $"{left} px on the stained half, {right} on the other");
                             // the garment's own alpha mask hides the film
-                            string mask = shader.Contains("True") ? "_alpha_a" : "_alpha_a";
+                            const string mask = "_alpha_a";
                             var black = new Texture2D(4, 4, TextureFormat.RGBA32, false, true);
                             var bp = new Color32[16]; for (int i = 0; i < 16; i++) bp[i] = new Color32(0, 0, 0, 255);
                             black.SetPixels32(bp); black.Apply(false);
@@ -421,6 +427,22 @@ public static partial class WetTest
                             int flat = FlatPixels(s.Shot());
                             FlatFilm(f, false);
                             Check($"{shader}: it draws", flat > 1000, $"{flat} px");
+                            // the film culls as its garment: back faces only where the garment draws them
+                            bool backCull = shader.EndsWith("BackCull", StringComparison.Ordinal);
+                            float cull = f.Material.GetFloat("_WetFilmCull");
+                            Check($"{shader}: the film culls as the garment", cull == (backCull ? 2f : 0f), cull.ToString());
+                            var camPos = s.Cam.transform.position; var camRot = s.Cam.transform.rotation;
+                            int backFlat;
+                            try
+                            {
+                                // the sheet's triangles face -z, toward the default camera: from +z the camera sees their back faces
+                                s.Cam.transform.SetPositionAndRotation(at + Vector3.forward * 30f, Quaternion.Euler(0f, 180f, 0f));
+                                FlatFilm(f, true);
+                                backFlat = FlatPixels(s.Shot());
+                                FlatFilm(f, false);
+                            }
+                            finally { s.Cam.transform.SetPositionAndRotation(camPos, camRot); }
+                            Check($"{shader}: back faces: the film draws where the garment does", backCull ? backFlat == 0 : backFlat > 1000, $"{backFlat} px");
                             // the family's surface: with no gloss of its own and opacity 1 the film repeats the garment
                             f.Set(0f, 0f, 1f);
                             var over = s.Shot();
@@ -585,6 +607,19 @@ public static partial class WetTest
         public void Dispose() { HS2FogFeature.Inputs = fog; HS2DofFeature.Inputs = dof; HS2AoFeature.Inputs = ao; }
     }
 
+    /// <summary>A dense exponential fog alone, for the length of the scope.</summary>
+    sealed class FogOnly : IDisposable
+    {
+        public static readonly Color ColorLinear = new Color(0.4f, 0.45f, 0.5f, 1f);
+        readonly HS2FogFeature.Input fog;
+        public FogOnly()
+        {
+            fog = HS2FogFeature.Inputs;
+            HS2FogFeature.Inputs = new HS2FogFeature.Input { Enabled = true, Mode = 2, Density = 0.05f, Start = 0f, End = 300f, Height = 5f, HeightDensity = 0f, ColorLinear = ColorLinear };
+        }
+        public void Dispose() { HS2FogFeature.Inputs = fog; }
+    }
+
     /// <summary>The view above the floor, the hidden camera in front of the body and below the floor, looking at it.</summary>
     static void MirrorView(Stage s, WetMirrorRig rig, float dist = 30f)
     {
@@ -603,38 +638,51 @@ public static partial class WetTest
             {
                 bool wide = MosaicWide.Enabled;
                 MosaicWide.Enabled = false;
-                s.Urp.renderPostProcessing = true; s.Urp.renderShadows = true;
-                s.Light.shadows = LightShadows.Soft;
-                MirrorView(s, rig);
-                int fog0 = HS2FogFeature.EnqueuedCount, dof0 = HS2DofFeature.EnqueuedCount, ao0 = HS2AoFeature.EnqueuedCount;
-                s.Shot();
-                s.Shot();
-                var nested = rig.Bytes();
-                Info($"outer camera's passes in two renders: fog {HS2FogFeature.EnqueuedCount - fog0}, DOF {HS2DofFeature.EnqueuedCount - dof0}, AO {HS2AoFeature.EnqueuedCount - ao0}");
-                var go = new GameObject("wet_test_top");
-                var top = go.AddComponent<Camera>();
-                top.enabled = false;
-                var d = go.AddComponent<UniversalAdditionalCameraData>();
-                top.CopyFrom(s.Cam);
-                d.renderPostProcessing = false; d.antialiasing = AntialiasingMode.None; d.requiresColorOption = CameraOverrideOption.Off; d.requiresDepthOption = CameraOverrideOption.Off; d.renderShadows = true;
-                var rt = new RenderTexture(rig.W, rig.H, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default);
-                top.targetTexture = rt; top.rect = new Rect(0f, 0f, 1f, 1f); top.allowMSAA = false;
-                top.cullingMask = rig.Mask;
-                top.worldToCameraMatrix = rig.View; top.projectionMatrix = rig.Projection;
-                top.transform.SetPositionAndRotation(rig.CameraPosition, rig.CameraRotation);
-                rig.Puddle.forceRenderingOff = true;
-                bool inv = GL.invertCulling;
-                GL.invertCulling = !inv;
-                try { top.Render(); top.Render(); }
-                finally { GL.invertCulling = inv; rig.Puddle.forceRenderingOff = false; }
-                var plain = Read(rt);
-                int differ = Diff(nested, plain, 0);
-                int lit = nested.Count(c => c.r + c.g + c.b > 12);
-                Check("the mirror's image equals the same camera at top level", differ == 0 && lit > 100, $"{differ} of {nested.Length} px differ, {lit} not black");
-                top.targetTexture = null;
-                rt.Release(); Object.DestroyImmediate(rt); Object.DestroyImmediate(go);
-                MosaicWide.Enabled = wide;
-                s.Light.shadows = LightShadows.None;
+                GameObject go = null;
+                RenderTexture rt = null;
+                try
+                {
+                    s.Urp.renderPostProcessing = true; s.Urp.renderShadows = true;
+                    s.Light.shadows = LightShadows.Soft;
+                    MirrorView(s, rig);
+                    int fog0 = HS2FogFeature.EnqueuedCount, dof0 = HS2DofFeature.EnqueuedCount, ao0 = HS2AoFeature.EnqueuedCount;
+                    s.Shot();
+                    s.Shot();
+                    var nested = rig.Bytes();
+                    Info($"outer camera's passes in two renders: fog {HS2FogFeature.EnqueuedCount - fog0}, DOF {HS2DofFeature.EnqueuedCount - dof0}, AO {HS2AoFeature.EnqueuedCount - ao0}");
+                    go = new GameObject("wet_test_top");
+                    var top = go.AddComponent<Camera>();
+                    top.enabled = false;
+                    var d = go.AddComponent<UniversalAdditionalCameraData>();
+                    top.CopyFrom(s.Cam);
+                    d.renderPostProcessing = false; d.antialiasing = AntialiasingMode.None; d.requiresColorOption = CameraOverrideOption.Off; d.requiresDepthOption = CameraOverrideOption.Off; d.renderShadows = true;
+                    rt = new RenderTexture(rig.W, rig.H, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default);
+                    top.targetTexture = rt; top.rect = new Rect(0f, 0f, 1f, 1f); top.allowMSAA = false;
+                    top.cullingMask = rig.Mask;
+                    top.worldToCameraMatrix = rig.View; top.projectionMatrix = rig.Projection;
+                    top.transform.SetPositionAndRotation(rig.CameraPosition, rig.CameraRotation);
+                    rig.Puddle.forceRenderingOff = true;
+                    bool inv = GL.invertCulling;
+                    GL.invertCulling = !inv;
+                    try { top.Render(); top.Render(); }
+                    finally { GL.invertCulling = inv; rig.Puddle.forceRenderingOff = false; }
+                    var plain = Read(rt);
+                    int differ = Diff(nested, plain, 0);
+                    int lit = nested.Count(c => c.r + c.g + c.b > 12);
+                    Check("the mirror's image equals the same camera at top level", differ == 0 && lit > 100, $"{differ} of {nested.Length} px differ, {lit} not black");
+                }
+                finally
+                {
+                    if (go != null)
+                    {
+                        var cam = go.GetComponent<Camera>();
+                        if (cam != null) cam.targetTexture = null;
+                        Object.DestroyImmediate(go);
+                    }
+                    if (rt != null) { rt.Release(); Object.DestroyImmediate(rt); }
+                    s.Light.shadows = LightShadows.None;
+                    MosaicWide.Enabled = wide;
+                }
             }
         });
 
@@ -705,9 +753,21 @@ public static partial class WetTest
                 int f0 = PlanarMirrors.Failures;
                 var keep = PlanarMirrors.BeforeRender;
                 int inner = -1;
-                PlanarMirrors.BeforeRender = rc => { inner = stack.Count; inside = VolumeManager.instance.stack; throw new InvalidOperationException("test"); };
+                int ditherId = Shader.PropertyToID(TemporalAAControl.DitherFrameName);
+                float od = Shader.GetGlobalFloat(SceneTextures.DepthValidId), oo = Shader.GetGlobalFloat(SceneTextures.OpaqueValidId), of = Shader.GetGlobalFloat(ditherId);
+                float id = -1f, io = -1f, idf = -1f;
+                PlanarMirrors.BeforeRender = rc =>
+                {
+                    inner = stack.Count; inside = VolumeManager.instance.stack;
+                    id = Shader.GetGlobalFloat(SceneTextures.DepthValidId); io = Shader.GetGlobalFloat(SceneTextures.OpaqueValidId); idf = Shader.GetGlobalFloat(ditherId);
+                    throw new InvalidOperationException("test");
+                };
                 try { s.Shot(); }
                 finally { PlanarMirrors.BeforeRender = keep; }
+                float ad = Shader.GetGlobalFloat(SceneTextures.DepthValidId), ao = Shader.GetGlobalFloat(SceneTextures.OpaqueValidId), af = Shader.GetGlobalFloat(ditherId);
+                Check("inside the mirror render the scene-texture globals and the dither frame are the hidden camera's (0 / 0 / 0)", id == 0f && io == 0f && idf == 0f,
+                    $"inside {id} / {io} / {idf}, the view camera's {od} / {oo} / {of}");
+                Check("after it the view camera's values are back", ad == od && ao == oo && af == of, $"after {ad} / {ao} / {af}, before {od} / {oo} / {of}");
                 Check("the exception is counted, the camera renders on", PlanarMirrors.Failures == f0 + 1, $"{PlanarMirrors.Failures - f0}");
                 Check("the hidden camera's frame was on the stack and is gone", inner == depth + 2 && stack.Count == depth, $"inside {inner}, after {stack.Count}, before {depth}");
                 Check("forceRenderingOff and GL.invertCulling are as before", !rig.Puddle.forceRenderingOff && GL.invertCulling == inv, "");
@@ -752,40 +812,43 @@ public static partial class WetTest
             {
                 bool wide = MosaicWide.Enabled;
                 MosaicWide.Enabled = false;
-                MirrorView(s, rig);
-                s.Shot();
-                s.Shot();
-                var dry = rig.Bytes();
-                var l = PaintAll(s, t => t.Kind == WetKinds.Clothes || t.Kind == WetKinds.Skin, new Color(0.1f, 0.9f, 0.1f), true);
-                foreach (var p in l) p.Film?.Suspend(true);
-                s.Shot();
-                var stained = rig.Bytes();
-                Check("the stain shows", Diff(dry, stained) > 500, $"{Diff(dry, stained)} of {dry.Length} px");
-                foreach (var p in l) p.Film?.Suspend(false);
-                s.Shot();
-                var film = rig.Bytes();
-                Check("the film shows", Diff(stained, film) > 500, $"{Diff(stained, film)} px");
-                Unpaint(s, l);
-                // a droplet: one mesh in world space
-                var mesh = new Mesh { name = "wet_test_drops" };
-                var at = s.Centre;
-                mesh.vertices = new[] { at, at, at };
-                mesh.normals = new[] { Vector3.up, Vector3.up, Vector3.up };
-                mesh.uv = new[] { new Vector2(-3f, -3f), new Vector2(3f, -3f), new Vector2(0f, 3f) };
-                mesh.colors32 = new[] { new Color32(255, 0, 255, 255), new Color32(255, 0, 255, 255), new Color32(255, 0, 255, 255) };
-                mesh.triangles = new[] { 0, 1, 2 };
-                mesh.bounds = new Bounds(at, Vector3.one * 100f);
-                var go = new GameObject("wet_test_drops") { layer = 10 };
-                go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                var mr = go.AddComponent<MeshRenderer>();
-                var mat = new Material(Shader.Find("HS2Next/Hidden/WetDrops"));
-                mat.renderQueue = 3000;
-                mr.sharedMaterial = mat;
-                s.Shot();
-                int drops = rig.Bytes().Count(Magenta);
-                Check("a droplet shows, oriented from the mirror's camera", drops > 50, $"{drops} px");
-                Object.DestroyImmediate(go); Object.DestroyImmediate(mat); Object.DestroyImmediate(mesh);
-                MosaicWide.Enabled = wide;
+                try
+                {
+                    MirrorView(s, rig);
+                    s.Shot();
+                    s.Shot();
+                    var dry = rig.Bytes();
+                    var l = PaintAll(s, t => t.Kind == WetKinds.Clothes || t.Kind == WetKinds.Skin, new Color(0.1f, 0.9f, 0.1f), true);
+                    foreach (var p in l) p.Film?.Suspend(true);
+                    s.Shot();
+                    var stained = rig.Bytes();
+                    Check("the stain shows", Diff(dry, stained) > 500, $"{Diff(dry, stained)} of {dry.Length} px");
+                    foreach (var p in l) p.Film?.Suspend(false);
+                    s.Shot();
+                    var film = rig.Bytes();
+                    Check("the film shows", Diff(stained, film) > 500, $"{Diff(stained, film)} px");
+                    Unpaint(s, l);
+                    // a droplet: one mesh in world space
+                    var mesh = new Mesh { name = "wet_test_drops" };
+                    var at = s.Centre;
+                    mesh.vertices = new[] { at, at, at };
+                    mesh.normals = new[] { Vector3.up, Vector3.up, Vector3.up };
+                    mesh.uv = new[] { new Vector2(-3f, -3f), new Vector2(3f, -3f), new Vector2(0f, 3f) };
+                    mesh.colors32 = new[] { new Color32(255, 0, 255, 255), new Color32(255, 0, 255, 255), new Color32(255, 0, 255, 255) };
+                    mesh.triangles = new[] { 0, 1, 2 };
+                    mesh.bounds = new Bounds(at, Vector3.one * 100f);
+                    var go = new GameObject("wet_test_drops") { layer = 10 };
+                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    var mr = go.AddComponent<MeshRenderer>();
+                    var mat = new Material(Shader.Find("HS2Next/Hidden/WetDrops"));
+                    mat.renderQueue = 3000;
+                    mr.sharedMaterial = mat;
+                    s.Shot();
+                    int drops = rig.Bytes().Count(Magenta);
+                    Check("a droplet shows, oriented from the mirror's camera", drops > 50, $"{drops} px");
+                    Object.DestroyImmediate(go); Object.DestroyImmediate(mat); Object.DestroyImmediate(mesh);
+                }
+                finally { MosaicWide.Enabled = wide; }
             }
         });
 
@@ -854,37 +917,72 @@ public static partial class WetTest
             {
                 bool wide = MosaicWide.Enabled;
                 MosaicWide.Enabled = false;
-                rig.Look(new Color(1f, 1f, 1f, 1f), 10f);
-                MirrorView(s, rig);
-                s.Shot();
-                var one = s.Shot();
-                void Against(string label, Func<byte[]> png)
+                try
                 {
-                    int r0 = PlanarMirrors.Renders;
-                    var bytes = png();
-                    int renders = PlanarMirrors.Renders - r0;
-                    var t = new Texture2D(2, 2, TextureFormat.RGB24, false);
-                    t.LoadImage(bytes);
-                    var px = t.GetPixels32();
-                    Object.DestroyImmediate(t);
-                    bool same = px.Length == one.Length;
-                    int w = s.Rt.width, h = s.Rt.height;
-                    // the puddle's middle: the image of the body
-                    var v = s.Cam.WorldToViewportPoint(new Vector3(rig.Puddle.transform.position.x, rig.Floor, rig.Puddle.transform.position.z));
-                    long sum = 0; int n = 0, cx = (int)(v.x * w), cy = (int)(v.y * h);
-                    if (same)
-                        for (int y = cy - 40; y < cy + 40; y++)
-                            for (int x = cx - 40; x < cx + 40; x++)
-                            {
-                                var a = px[y * w + x]; var b = one[y * w + x];
-                                sum += Math.Abs(a.r - b.r) + Math.Abs(a.g - b.g) + Math.Abs(a.b - b.b); n++;
-                            }
-                    double mean = n > 0 ? sum / (3.0 * n) : -1;
-                    Check($"{label}: the mirror renders in it, the puddle's pixels agree with one render of that camera", renders >= 1 && same && mean <= 2.0, $"{renders} mirror renders, mean {mean:F3} of 255 over {n} px");
+                    rig.Look(new Color(1f, 1f, 1f, 1f), 10f);
+                    MirrorView(s, rig);
+                    s.Shot();
+                    var one = s.Shot();
+                    void Against(string label, Func<byte[]> png)
+                    {
+                        int r0 = PlanarMirrors.Renders;
+                        var bytes = png();
+                        int renders = PlanarMirrors.Renders - r0;
+                        var t = new Texture2D(2, 2, TextureFormat.RGB24, false);
+                        t.LoadImage(bytes);
+                        var px = t.GetPixels32();
+                        Object.DestroyImmediate(t);
+                        bool same = px.Length == one.Length;
+                        int w = s.Rt.width, h = s.Rt.height;
+                        // the puddle's middle: the image of the body
+                        var v = s.Cam.WorldToViewportPoint(new Vector3(rig.Puddle.transform.position.x, rig.Floor, rig.Puddle.transform.position.z));
+                        long sum = 0; int n = 0, cx = (int)(v.x * w), cy = (int)(v.y * h);
+                        if (same)
+                            for (int y = cy - 40; y < cy + 40; y++)
+                                for (int x = cx - 40; x < cx + 40; x++)
+                                {
+                                    var a = px[y * w + x]; var b = one[y * w + x];
+                                    sum += Math.Abs(a.r - b.r) + Math.Abs(a.g - b.g) + Math.Abs(a.b - b.b); n++;
+                                }
+                        double mean = n > 0 ? sum / (3.0 * n) : -1;
+                        Check($"{label}: the mirror renders in it, the puddle's pixels agree with one render of that camera", renders >= 1 && same && mean <= 2.0, $"{renders} mirror renders, mean {mean:F3} of 255 over {n} px");
+                    }
+                    Against("capture", () => HS2Next.App.Commands.ViewCapture.Render(s.Cam, s.Rt.width, s.Rt.height, CaptureService.None));
+                    Against("the screenshot's and a recorded frame's call", () => CaptureService.RenderSync(null, s.Cam, new CaptureRequest { Width = s.Rt.width, Height = s.Rt.height, Supersample = 1, Aa = CaptureService.None }).Png);
                 }
-                Against("capture", () => HS2Next.App.Commands.ViewCapture.Render(s.Cam, s.Rt.width, s.Rt.height, CaptureService.None));
-                Against("the screenshot's and a recorded frame's call", () => CaptureService.RenderSync(null, s.Cam, new CaptureRequest { Width = s.Rt.width, Height = s.Rt.height, Supersample = 1, Aa = CaptureService.None }).Png);
-                MosaicWide.Enabled = wide;
+                finally { MosaicWide.Enabled = wide; }
+            }
+        });
+
+        Group("WO11", "the puddle takes the scene's fog", () =>
+        {
+            using (var s = new Stage(false, 960, 720))
+            using (var rig = new WetMirrorRig(-0.1f, 0.5f))
+            {
+                bool wide = MosaicWide.Enabled;
+                MosaicWide.Enabled = false;
+                try
+                {
+                    s.Urp.renderPostProcessing = true;
+                    MirrorView(s, rig);
+                    // an opaque disc and no mirror image: the middle of the view is the disc's colour
+                    rig.Look(new Color(0.1f, 0.1f, 0.1f, 1f), 0f);
+                    int mid = s.Rt.height / 2 * s.Rt.width + s.Rt.width / 2;
+                    s.Shot();
+                    var p0 = s.Shot()[mid];
+                    Color32 p1;
+                    using (new FogOnly())
+                    {
+                        s.Shot();
+                        p1 = s.Shot()[mid];
+                    }
+                    var fc = FogOnly.ColorLinear;
+                    var fog = s.Rt.sRGB ? (Color32)fc.gamma : (Color32)fc;
+                    int Dist(Color32 a) => Math.Abs(a.r - fog.r) + Math.Abs(a.g - fog.g) + Math.Abs(a.b - fog.b);
+                    Check("the puddle takes the scene's fog", Dist(p1) + 10 < Dist(p0),
+                        $"the puddle's middle without fog {p0}, with fog {p1}, fog colour {fog}: distance to the fog colour {Dist(p0)} -> {Dist(p1)}");
+                }
+                finally { MosaicWide.Enabled = wide; }
             }
         });
     }
@@ -904,14 +1002,15 @@ public static partial class WetTest
         Check("the map has mirrors", MapMirrors.ActiveHandles > 0, $"{MapMirrors.ActiveHandles} handles");
         var view = app.Runtime.GetPart<SceneViewCamera>().Camera;
         var map = app.Runtime.GetPart<MapRealization>();
-        if (!Check("a mirror renderer", map.Structure.Mirrors.Any(m => m.Renderer), "")) yield break;
-        var mirror = map.Structure.Mirrors.First(m => m.Renderer);
+        if (!Check("a mirror renderer that samples _ReflectionTex", map.Structure.Mirrors.Any(m => m.Renderer && m.Renderer.sharedMaterials.Any(mt => mt && mt.HasProperty("_ReflectionTex"))), "")) yield break;
+        var mirror = map.Structure.Mirrors.First(m => m.Renderer && m.Renderer.sharedMaterials.Any(mt => mt && mt.HasProperty("_ReflectionTex")));
         // the map's mirror in view: its renders per view frame, a plane on and off
         var c = mirror.Renderer.bounds.center;
         var nrm = mirror.Stub.transform.up;
         var pos = c + nrm * 2.5f + Vector3.up * 0.4f + Vector3.Cross(nrm, Vector3.up).normalized * 0.6f;
         var rot = Quaternion.LookRotation(c - pos).eulerAngles;
         yield return PCall(app, new { cmd = "camera.set", target = new[] { c.x, c.y, c.z }, rot = new[] { rot.x, rot.y, rot.z }, dist = (c - pos).magnitude });
+        Info(FormattableString.Invariant($"the mirror view (Tools/map_player_check.py --ssr-mirror takes it): camera.set target [{c.x:R}, {c.y:R}, {c.z:R}], rot [{rot.x:R}, {rot.y:R}, {rot.z:R}], dist {(c - pos).magnitude:R}"));
         yield return PFrames(5);
         // a batch Editor shows no view: each camera render here is a capture of the view
         const int Renders = 5;
@@ -931,20 +1030,26 @@ public static partial class WetTest
             Check("the view has the map's mirror and the plane's in it", before > 0 && planar > 0, $"{before} map mirror renders, {planar} planar mirror renders in {Renders * 2} camera renders");
             Check("map mirror renders per camera render are the same with a plane on", with == before, $"{with} against {before}");
         }
-        // with the reflections on: what a map mirror's camera does (information for the plan; nothing of this phase touches it)
+        // with the reflections on: a map mirror's camera draws with a volume stack of its own with the reflections disabled (7.4a; before, 18 render
+        // graph errors in these 10 renders)
         int errors = 0;
         string first = null;
         Application.LogCallback log = (text, stack, type) =>
         {
             if ((type == LogType.Error || type == LogType.Exception) && (text.Contains("Render Graph") || text.Contains("NullReference"))) { errors++; first = first ?? text; }
         };
+        int under;
         Application.logMessageReceived += log;
-        yield return PCall(app, new { cmd = "app.options", render = new { ssr = "on" } });
-        yield return PFrames(5);
-        int under = CameraRenders();
-        yield return PFrames(2);
-        Application.logMessageReceived -= log;
-        Info($"a map mirror under render.ssr on: {under} map mirror renders, {errors} render errors, ssr drawn {SsrControl.Last.Drawn} ({SsrControl.Last.Reason}){(first != null ? ", first: " + Short(first) : "")}");
+        try
+        {
+            pSsrOn = true;   // set before the call, so a throw inside it is covered too (an off request is harmless)
+            yield return PCall(app, new { cmd = "app.options", render = new { ssr = "on" } });
+            yield return PFrames(5);
+            under = CameraRenders();
+            yield return PFrames(2);
+        }
+        finally { Application.logMessageReceived -= log; }
+        Check("a map mirror under render.ssr on: no render error", under == before && before > 0 && errors == 0 && SsrControl.Last.Drawn, $"{under} map mirror renders ({before} with the reflections off), {errors} render errors, ssr drawn {SsrControl.Last.Drawn} ({SsrControl.Last.Reason}){(first != null ? ", first: " + Short(first) : "")}");
         // a planar mirror under the same option, on a map with no mirror of its own: the render is clean
         yield return PCall(app, new { cmd = "map.load", @ref = "illusion.hs2#10" });
         Check("map.load illusion.hs2#10", POk && (string)pLast["state"] == "Loaded", Short(pLastText));
@@ -954,15 +1059,19 @@ public static partial class WetTest
         yield return PFrames(5);
         errors = 0; first = null;
         Application.logMessageReceived += log;
-        using (var rig = new WetMirrorRig(view.transform.position.y - 6f, 0.5f))
+        try
         {
-            rig.Lay(view.transform.position + view.transform.forward * 18f, 6f);
-            int p0 = PlanarMirrors.Renders, f0 = PlanarMirrors.Failures;
-            CameraRenders();
-            Check("a planar mirror under render.ssr on: no render error", PlanarMirrors.Renders - p0 == Renders * 2 && PlanarMirrors.Failures == f0 && errors == 0, $"{PlanarMirrors.Renders - p0} planar mirror renders, {errors} render errors, ssr drawn {SsrControl.Last.Drawn}{(first != null ? ", first: " + Short(first) : "")}");
+            using (var rig = new WetMirrorRig(view.transform.position.y - 6f, 0.5f))
+            {
+                rig.Lay(view.transform.position + view.transform.forward * 18f, 6f);
+                int p0 = PlanarMirrors.Renders, f0 = PlanarMirrors.Failures;
+                CameraRenders();
+                Check("a planar mirror under render.ssr on: no render error", PlanarMirrors.Renders - p0 == Renders * 2 && PlanarMirrors.Failures == f0 && errors == 0, $"{PlanarMirrors.Renders - p0} planar mirror renders, {errors} render errors, ssr drawn {SsrControl.Last.Drawn}{(first != null ? ", first: " + Short(first) : "")}");
+            }
         }
-        Application.logMessageReceived -= log;
+        finally { Application.logMessageReceived -= log; }
         yield return PCall(app, new { cmd = "app.options", render = new { ssr = "off" } });
+        pSsrOn = false;
         yield return PCall(app, new { cmd = "map.load", clear = true });
     }
 
@@ -1181,6 +1290,8 @@ public static partial class WetTest
                 var upPos = new Vector3(0f, 1.2f, -10f);
                 var up = Sphere(upPos, new Color(1f, 0f, 1f, 1f));
                 var dn = Sphere(new Vector3(3f, -1.2f, -10f), new Color(0f, 1f, 0f, 1f));
+                var upMat = up.GetComponent<Renderer>().sharedMaterial;
+                var dnMat = dn.GetComponent<Renderer>().sharedMaterial;
                 try
                 {
                     s.Cam.transform.position = new Vector3(0f, 6f, -40f);
@@ -1210,9 +1321,7 @@ public static partial class WetTest
                     var cm = mainGrey[(int)(vm.y * s.Rt.height) * s.Rt.width + (int)(vm.x * s.Rt.width)];
                     var cr = bytes[(int)(vp.y * h) * w + (int)(vp.x * w)];
                     Check("the mirror's target holds the view's values: one marker through both", Math.Abs(cm.r - cr.r) <= 2 && Math.Abs(cm.g - cr.g) <= 2 && Math.Abs(cm.b - cr.b) <= 2, $"view {cm.r} {cm.g} {cm.b}, mirror {cr.r} {cr.g} {cr.b}, target sRGB {rig.Srgb}, view target sRGB {s.Rt.sRGB}");
-                    up.GetComponent<Renderer>().sharedMaterial.color = Color.magenta;
                     Object.DestroyImmediate(gm);
-                    up.GetComponent<Renderer>().sharedMaterial = new Material(unlit) { color = new Color(1f, 0f, 1f, 1f) };
                     // the same point through the puddle on the final image
                     int fw = s.Rt.width, fh = s.Rt.height, fn = 0; double fx = 0, fy = 0;
                     for (int y = 0; y < fh; y++)
@@ -1236,6 +1345,7 @@ public static partial class WetTest
                 finally
                 {
                     Object.DestroyImmediate(up); Object.DestroyImmediate(dn);
+                    Object.DestroyImmediate(upMat); Object.DestroyImmediate(dnMat);
                     s.Ctx.Root.SetActive(true);
                 }
             }

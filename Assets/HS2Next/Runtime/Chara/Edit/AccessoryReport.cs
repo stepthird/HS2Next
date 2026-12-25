@@ -25,7 +25,7 @@ namespace HS2Next.Chara.Edit
         /// <summary>The build loads MoreAccessories slots (≥ 20; CharaExtOptions.MoreAccessories).</summary>
         public bool ExtraSlotsOn;
         /// <summary>Every slot holding an accessory, ascending by build slot: the document entries (with the table of the
-        /// build) and, for a card build, the card's non-empty slots.</summary>
+        /// build) and, without a table, the non-empty realized slots.</summary>
         public readonly List<SlotReport> Slots = new List<SlotReport>();
 
         /// <summary>The list columns a slot report carries (empty and absent columns are left out).</summary>
@@ -55,13 +55,6 @@ namespace HS2Next.Chara.Edit
             /// <summary>DynamicBone components and DynamicBone colliders (sphere / capsule and plane) under the slot object.</summary>
             public int DynamicBones, Colliders;
 
-            public PrefabFacts Copy() => new PrefabFacts
-            {
-                HasCmpAccessory = HasCmpAccessory, TypeHair = TypeHair, UseColor = (bool[])UseColor.Clone(), AlphaRenderers = AlphaRenderers,
-                Move1 = Move1, Move2 = Move2, ParentColumn = ParentColumn, HeadWeighted = HeadWeighted, Fixed = Fixed,
-                DynamicBones = DynamicBones, Colliders = Colliders,
-            };
-
             public override string ToString() =>
                 !HasCmpAccessory ? "no CmpAccessory" :
                 $"{(TypeHair ? "hair " : "")}areas {(UseColor[0] ? 1 : 0)}{(UseColor[1] ? 1 : 0)}{(UseColor[2] ? 1 : 0)} alpha {AlphaRenderers} sets {(Move1 ? 1 : 0)}{(Move2 ? 1 : 0)}" +
@@ -72,10 +65,10 @@ namespace HS2Next.Chara.Edit
         {
             /// <summary>The build slot (0..19 HS2's slots, ≥ 20 MoreAccessories); shown as slot + 1.</summary>
             public int Slot;
-            /// <summary>The document entry's id (null for a card build's slot).</summary>
+            /// <summary>The document entry's id (null for a slot without a document entry).</summary>
             public string Id;
             public int Category;
-            /// <summary>The document's item reference ("guid#id"); for a card build the raw id as text.</summary>
+            /// <summary>The document's item reference ("guid#id"); null for a slot without a document entry.</summary>
             public string Item;
             /// <summary>The stored parent key ("" = the row's Parent column).</summary>
             public string Parent;
@@ -97,8 +90,8 @@ namespace HS2Next.Chara.Edit
             public bool Extra;
             /// <summary>A slot ≥ 20 the build does not load (MoreAccessories off).</summary>
             public bool NotLoaded;
-            /// <summary>The read `show` flag of the slot (MoreAccessories' show; true for slots 0..19). The scene's visibility is
-            /// state.accessories; this flag no longer hides the object.</summary>
+            /// <summary>Always true: MoreAccessories' show is folded into state.accessories at the import
+            ///; kept for the bridge reply showFlag.</summary>
             public bool Show = true;
             /// <summary>The slot object's own activity (false without an object).</summary>
             public bool Active;
@@ -166,17 +159,14 @@ namespace HS2Next.Chara.Edit
             return r;
         }
 
-        /// <summary>The build slots holding an accessory, ascending: the document table's slots (document builds), or the
-        /// non-empty realized slots (card builds).</summary>
+        /// <summary>The build slots holding an accessory, ascending: the slots of the build's document slot table (empty
+        /// without one).</summary>
         public static List<int> SlotNumbers(CharaContext ctx)
         {
             var l = new SortedSet<int>();
             if (ctx == null) return new List<int>();
             var table = ctx.Edit?.Input?.Slots;
             if (table != null) foreach (var s in table.EntryBySlot.Keys) l.Add(s);
-            else
-                for (int s = 0; s < ctx.Accessories.Count; s++)
-                    if (ctx.Accessories[s] != null && !ctx.Accessories[s].IsEmpty) l.Add(s);
             return l.ToList();
         }
 
@@ -187,7 +177,7 @@ namespace HS2Next.Chara.Edit
             return accessoryId != null && table != null && table.SlotById.TryGetValue(accessoryId, out int s) ? s : -1;
         }
 
-        static bool ExtraOn(CharaContext ctx) => ctx.Ext != null && ctx.Options != null && ctx.Options.Enabled && ctx.Options.MoreAccessories;
+        internal static bool ExtraOn(CharaContext ctx) => ctx.Ext != null && ctx.Options != null && ctx.Options.Enabled && ctx.Options.MoreAccessories;
 
         /// <summary>One slot's report (null for a null context or a negative slot). A slot without an accessory reports
         /// category 350 and nothing else.</summary>
@@ -203,14 +193,8 @@ namespace HS2Next.Chara.Edit
                 p.Id = e.Id; p.Category = e.Category; p.Item = e.Item; p.Parent = e.Parent ?? ""; p.ImportSlot = e.ImportSlot;
                 p.NoShake = e.NoShake; p.Rules = e.Rules;
             }
-            else if (acc != null && !acc.IsEmpty)
-            {
-                p.Category = acc.Type; p.Item = acc.Id.ToString(System.Globalization.CultureInfo.InvariantCulture); p.Parent = acc.ParentKey ?? "";
-                p.NoShake = acc.NoShake;
-            }
-            p.NotLoaded = p.Extra && (acc == null || slot >= ctx.Accessories.Count) && p.Category >= 351 && p.Category <= 363;
+            p.NotLoaded = p.Extra && acc == null && p.Category >= 351 && p.Category <= 363;
             if (acc == null) return p;
-            p.Show = acc.Show;
             var row = acc.Entry;
             if (row != null)
             {
@@ -223,11 +207,12 @@ namespace HS2Next.Chara.Edit
                 p.Facts.ParentColumn = row["Parent"];
                 p.Facts.HeadWeighted = p.Facts.ParentColumn == "null";
                 p.Facts.Fixed = p.Facts.ParentColumn == "0";
-                if (served && ctx.Catalog != null && !string.IsNullOrEmpty(row["MainAB"]) && !string.IsNullOrEmpty(row["MainData"]))
+                string dk = EditContext.DataKey(row, ctx.IsMale);   // the prefab column the loader read
+                if (served && ctx.Catalog != null && !string.IsNullOrEmpty(row["MainAB"]) && !string.IsNullOrEmpty(row[dk]))
                 {
                     try
                     {
-                        var ex = ctx.Catalog.ExplainLoad(row, row["MainAB"], row["MainData"]);
+                        var ex = ctx.Catalog.ExplainLoad(row, row["MainAB"], row[dk]);
                         p.ServedKind = ex?.ServedKind; p.ServedGuid = ex?.ServedGuid;
                     }
                     catch (System.Exception x) { p.ServedKind = "error: " + x.GetType().Name; }
@@ -258,14 +243,6 @@ namespace HS2Next.Chara.Edit
                     p.Chains.Add(new ChainState { Root = c.RootName, Colliders = c.ColliderCount, Particles = c.ParticleCount, Active = c.Active, NoShake = c.NoShake, Enabled = c.Enabled });
                 }
             return p;
-        }
-
-        /// <summary>The report of the slot holding accessory <paramref name="accessoryId"/> (null when the build's table has no
-        /// slot for it).</summary>
-        public static SlotReport AccessoryOf(CharaContext ctx, string accessoryId, bool served = false, bool materials = true)
-        {
-            int s = SlotOfAccessory(ctx, accessoryId);
-            return s < 0 ? null : SlotOf(ctx, s, served, materials);
         }
 
         /// <summary>The facts of a slot object's CmpAccessory (<paramref name="cmp"/> null: HasCmpAccessory false; the row's

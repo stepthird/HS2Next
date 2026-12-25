@@ -16,19 +16,17 @@ namespace HS2Next.Scenes.Runtime
     public sealed class ScriptPlayback : ISceneRuntimePart, IDisposable
     {
         /// <summary>The override owners of the script commands: moves, the camera follow, the depth-of-field command.</summary>
-        public const string OwnerMove = "move", OwnerFollow = "follow", OwnerDof = "dof";
+        public const string OwnerMove = ScriptedMoves.Owner, OwnerFollow = ScriptedFollow.Owner, OwnerDof = ScriptedDof.Owner;
 
         SceneRuntime rt;
         FrameRecorder watched;
         bool subscribed;
 
-        /// <summary>The scene runtime (null before Attach).</summary>
-        public SceneRuntime Runtime => rt;
-        /// <summary>The play in progress (a wait or a load holds it), or null.</summary>
+        /// <summary>The play in progress (a wait or a load holds it), or null. A scene new or load clears it: the play it held then ends with unavailable.</summary>
         public ScriptPlayRun Running { get; private set; }
-        /// <summary>The last play that ended (its result, or its refusal), or null.</summary>
+        /// <summary>The last play that ended (its result, or its refusal), or null; a play the scene's replacement ended is not recorded.</summary>
         public ScriptPlayResult LastPlay { get; private set; }
-        /// <summary>The scene script the last play that ran played: a stop with reset resets its cast. Null before the first.</summary>
+        /// <summary>The scene script the last play that ran played: a stop with reset resets its cast. Null before the first (a play of an earlier scene leaves none).</summary>
         public string LastScriptId { get; private set; }
         /// <summary>True while a recording a play started records.</summary>
         public bool Recording => watched != null && watched.IsActive;
@@ -68,7 +66,7 @@ namespace HS2Next.Scenes.Runtime
 
         // ------------------------------------------------------------ the player's calls
 
-        internal void Begin(ScriptPlayRun run, string scriptId)
+        internal void Begin(ScriptPlayRun run)
         {
             Running = run;
             Subscribe();
@@ -76,7 +74,9 @@ namespace HS2Next.Scenes.Runtime
 
         internal void End(ScriptPlayRun run)
         {
-            if (ReferenceEquals(Running, run)) Running = null;
+            // a run that is no longer the play in progress (a scene new or load, or the part's end, cleared it) writes nothing
+            if (!ReferenceEquals(Running, run)) return;
+            Running = null;
             LastPlay = run.Result;
             if (run.Result.Ok) LastScriptId = run.Result.Script;
         }
@@ -88,8 +88,13 @@ namespace HS2Next.Scenes.Runtime
             Subscribe();
         }
 
-        /// <summary>Stops watching (a stop of the script).</summary>
-        internal void StopWatching() => watched = null;
+        /// <summary>Stops watching (a stop of the script); returns the recording that was watched, or null.</summary>
+        internal FrameRecorder StopWatching()
+        {
+            var w = watched;
+            watched = null;
+            return w;
+        }
 
         void Subscribe()
         {

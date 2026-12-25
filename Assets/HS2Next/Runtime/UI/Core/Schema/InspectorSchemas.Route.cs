@@ -63,8 +63,7 @@ namespace HS2Next.UI.Core
             var speed = pb.FloatClamped(P("speed"), "speed", RouteSpeedMin, RouteSpeedMax);
             speed.Format = "0.0";
             speed.Gate = SchemaGates.RoutePointUnlinked;
-            var ease = pb.Enum(P("ease"), "ease", null, "route.ease.");
-            ease.Choices = RouteEaseChoices();
+            var ease = pb.Enum(P("ease"), "ease", RouteEaseChoices(), "route.ease.");
             ease.Gate = SchemaGates.RoutePointUnlinked;
             pb.Enum(P("connection"), "connection", new[] { "line", "curve" }, "enum.routeConnection.").Gate = SchemaGates.RoutePoint;
             pb.Bool(P("link"), "link").Gate = SchemaGates.RoutePointLinkable;

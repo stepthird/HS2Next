@@ -14,6 +14,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using HS2Next.Content;
 using HS2Next.Content.Studio;
@@ -69,10 +70,14 @@ namespace HS2Next.UI.Panels
         readonly TextField nameField, importField, search;
         readonly List<BakePartRow> partRows = new List<BakePartRow>();
         readonly List<BakeStoreRow> storeRows = new List<BakeStoreRow>();
-        // the damage check of the store's rows, by number and main blob: done on a worker
+        // the damage check of the store's rows, by number and main blob: one worker reads the blobs in turn, a blob found
+        // whole is not read again
         readonly Dictionary<string, bool> damaged = new Dictionary<string, bool>(StringComparer.Ordinal);
         readonly HashSet<string> checking = new HashSet<string>(StringComparer.Ordinal);
         readonly ConcurrentQueue<(string key, bool bad)> checkedRows = new ConcurrentQueue<(string, bool)>();
+        readonly ConcurrentQueue<(string key, BakeStoreRow row, BakeStore store)> toCheck = new ConcurrentQueue<(string, BakeStoreRow, BakeStore)>();
+        readonly ConcurrentDictionary<string, bool> goodBlobs = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
+        int workerOn;
         string partsShown, storeShown;
         int renaming = -1, asking = -1, revision = -1;
         TextField renameField;
@@ -81,8 +86,6 @@ namespace HS2Next.UI.Panels
 
         /// <summary>Reads of the scene and the store so far (tests: none while the panel is closed).</summary>
         public int Reads { get; private set; }
-        /// <summary>Reads of the store's rows so far.</summary>
-        public int StoreReads { get; private set; }
         /// <summary>The target characters, primary first.</summary>
         public IReadOnlyList<string> Targets => targets;
         /// <summary>The chosen parts; none: the whole character.</summary>
@@ -304,7 +307,7 @@ namespace HS2Next.UI.Panels
             {
                 OpResult r = null;
                 try { r = ctx.Ops.BakeMake(ids, opt, UiContext.User(OpLabels.BakeMake)); }
-                finally { busy = false; }
+                finally { busy = false; if (r == null) { progress.text = ""; MarkDirty(); } }
                 ctx.ShowResult(r);
                 if (r.Ok && r.Value is BakeMakeResult made)
                 {
@@ -336,7 +339,7 @@ namespace HS2Next.UI.Panels
             storeDirty = true;
         }
 
-        void EndRename(bool apply)
+        void EndRename(bool apply, bool refocus = true)
         {
             if (renaming < 0) return;
             int no = renaming;
@@ -352,7 +355,8 @@ namespace HS2Next.UI.Panels
             }
             storeShown = null;
             MarkDirty();
-            Focus();
+            // not after a focus-out to another element: the focus stays where the user put it
+            if (refocus || focusController?.focusedElement == null) Focus();
         }
 
         void Delete(int number)
@@ -475,8 +479,7 @@ namespace HS2Next.UI.Panels
             {
                 checking.Remove(c.key);
                 damaged[c.key] = c.bad;
-                storeShown = null;
-                storeDirty = true;
+                if (c.bad) storeDirty = true;   // a clean result shows nothing new; a bad one changes the list's signature
             }
             float now = Time.unscaledTime;
             bool due = now >= nextRead;
@@ -563,7 +566,6 @@ namespace HS2Next.UI.Panels
 
         void ReadStore()
         {
-            StoreReads++;
             storeRows.Clear();
             var r = ctx.Ops.BakeList(query, showDeleted);
             if (r.Value is BakeListResult list) storeRows.AddRange(list.Rows);
@@ -591,28 +593,52 @@ namespace HS2Next.UI.Panels
             foreach (var x in storeRows) storeList.Add(RowLine(x));
         }
 
-        // the blobs of rows not checked yet are read on a worker; the list shows "damaged" when they come back bad
+        // the blobs of rows not checked yet are read on one worker; the list shows "damaged" when they come back bad
         void CheckDamage()
         {
             BakeStore store = null;
+            bool queued = false;
             foreach (var x in storeRows)
             {
                 string key = RowKey(x);
                 if (damaged.ContainsKey(key) || checking.Contains(key)) continue;
                 store ??= ctx.Ops.OpenBakeStore();
-                if (store == null) return;
+                if (store == null) break;
                 checking.Add(key);
-                var row = x;
-                var s = store;
-                var q = checkedRows;
-                Task.Run(() =>
+                toCheck.Enqueue((key, x, store));
+                queued = true;
+            }
+            if (queued && Interlocked.CompareExchange(ref workerOn, 1, 0) == 0) Task.Run(Drain);
+        }
+
+        // the worker: checks the queued rows in turn; re-checks the queue after letting go so a row queued meanwhile is not left
+        void Drain()
+        {
+            while (true)
+            {
+                while (toCheck.TryDequeue(out var j))
                 {
                     bool bad;
-                    try { bad = s.IsDamaged(row); }
+                    try { bad = RowDamaged(j.store, j.row); }
                     catch (Exception) { bad = true; }
-                    q.Enqueue((key, bad));
-                });
+                    checkedRows.Enqueue((j.key, bad));
+                }
+                Volatile.Write(ref workerOn, 0);
+                if (toCheck.IsEmpty || Interlocked.CompareExchange(ref workerOn, 1, 0) != 0) return;
             }
+        }
+
+        // BakeStore.IsDamaged with a memory of whole blobs: a blob shared by several rows is read and hashed once; a missing
+        // or wrong blob is not remembered, so the next row that lists it reads it again
+        bool RowDamaged(BakeStore s, BakeStoreRow row)
+        {
+            foreach (var sha in row.Blobs())
+            {
+                if (goodBlobs.ContainsKey(sha)) continue;
+                if (s.ReadBlob(sha) == null) return true;
+                goodBlobs[sha] = true;
+            }
+            return false;
         }
 
         VisualElement RowLine(BakeStoreRow x)
@@ -632,7 +658,7 @@ namespace HS2Next.UI.Panels
                     if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) { EndRename(true); e.StopPropagation(); }
                     else if (e.keyCode == KeyCode.Escape) { EndRename(false); e.StopPropagation(); }
                 }, TrickleDown.TrickleDown);
-                f.RegisterCallback<FocusOutEvent>(_ => schedule.Execute(() => { if (renaming == no && renameField == f) EndRename(true); }));
+                f.RegisterCallback<FocusOutEvent>(_ => schedule.Execute(() => { if (renaming == no && renameField == f) EndRename(true, false); }));
                 renameField = f;
                 line.Add(f);
                 f.schedule.Execute(() => { if (renameField == f) { f.Focus(); f.SelectAll(); } });

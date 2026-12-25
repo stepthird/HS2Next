@@ -139,9 +139,6 @@ namespace HS2Next.Scenes.Timeline
         public bool Takes(NodeKind k) => TimelineTrackTypes.Takes(Type, k, Slot.HasValue);
 
         public int KeyCount => times.Length;
-        public double KeyTime(int i) => times[i];
-        /// <summary>The key's stored ease (the step-only types evaluate as step whatever it says).</summary>
-        public TimelineEase KeyEase(int i) => eases[i];
 
         // ---------- factories (keys in ascending time; one ease and one value per key) ----------
 

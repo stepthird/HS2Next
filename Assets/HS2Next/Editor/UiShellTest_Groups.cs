@@ -156,9 +156,11 @@ public static partial class UiShellTest
         yield return PlayModeHarness.WaitFrames(1);
         c.Check(ui.Tool == GizmoTool.Move && tf.value.Contains("abc"), "text focus: E blocked, typing goes to the field ('" + tf.value + "', tool " + ui.Tool + ")");
         int undoBefore = ui.Session.Commands.UndoList.Count;
+        int ran0 = r.Ran;
         Ev(c, new { type = "key", key = "Z", mods = new[] { "ctrl" } });
         yield return PlayModeHarness.WaitFrames(1);
-        c.Check(r.Log.Last().Contains("None") || r.Log.Last().Contains("text"), "Ctrl+Z in a field: no edit.undo (" + r.Log.Last() + ")");
+        c.Check(r.Ran == ran0 && ui.Session.Commands.UndoList.Count == undoBefore,
+            "Ctrl+Z in a field: no edit.undo (actions run by keys +" + (r.Ran - ran0) + ", undo entries " + undoBefore + " -> " + ui.Session.Commands.UndoList.Count + "; last router line: " + (r.Log.LastOrDefault() ?? "none") + ")");
         Ev(c, new { type = "key", key = "Escape" });
         yield return PlayModeHarness.WaitFrames(1);
         c.Check(!ShortcutFocusText(c), "Esc blurs the field");
@@ -243,6 +245,31 @@ public static partial class UiShellTest
         c.Check(Near(v4.Distance, v3.Distance / 1.1f, 1e-3f), $"wheel 1 notch → distance {v4.Distance:0.####} (expected {v3.Distance / 1.1f:0.####})");
         // one write per frame at most, and no history entry
         c.Check(ui.Session.Commands.UndoList.Count == 0 || ui.Session.Commands.UndoList[0].Label != "Camera", "camera moves are not recorded");
+        // hs2studio: B held + right drag (gizmo.resize) sets gizmo.size by 1 per px to the right and moves no camera
+        string preset0 = ui.Keys.PresetName;
+        int size0 = ui.Options.Int(OptionDefs.GizmoSize);
+        var realSrc = c.Host.Router.Source;
+        ui.Options.Set(OptionDefs.KeyPreset, Keymap.Hs2StudioPreset);
+        yield return PlayModeHarness.WaitFrames(2);
+        var bsrc = new HS2Next.UI.Input.ScriptedInputSource();
+        bsrc.Down.Add(KeyCode.B);
+        c.Host.Router.Source = bsrc;
+        cc.Flush();
+        var r0 = cc.Current;
+        Pointer(c, "down", center, 1);
+        Pointer(c, "move", center + new Vector2(20, 0), 1);
+        Pointer(c, "move", center + new Vector2(40, 0), 1);
+        Pointer(c, "up", center + new Vector2(40, 0), 1);
+        cc.Flush();
+        yield return PlayModeHarness.WaitFrames(1);
+        var r1 = cc.Current;
+        int size1 = ui.Options.Int(OptionDefs.GizmoSize), sizeWant = Mathf.Clamp(size0 + 40, 48, 192);
+        c.Host.Router.Source = realSrc;
+        bool still = r1.Distance == r0.Distance && r1.Rot.X == r0.Rot.X && r1.Rot.Y == r0.Rot.Y && r1.Pivot.X == r0.Pivot.X && r1.Pivot.Y == r0.Pivot.Y && r1.Pivot.Z == r0.Pivot.Z;
+        c.Check(size1 == sizeWant && still, $"hs2studio: B + right drag 40 px → gizmo.size {size0} → {size1} (expected {sizeWant}), camera unchanged {still} ({ui.Keys.PresetName})");
+        ui.Options.Set(OptionDefs.GizmoSize, size0);
+        ui.Options.Set(OptionDefs.KeyPreset, preset0);
+        yield return PlayModeHarness.WaitFrames(2);
         cc.Reset();
         cc.Flush();
         yield return PlayModeHarness.WaitFrames(1);
@@ -314,9 +341,6 @@ public static partial class UiShellTest
         // rotate Y ring (horizontal) by dragging along the ring
         ui.Tool = GizmoTool.Rotate;
         yield return PlayModeHarness.WaitFrames(1);
-        float ang = 200 * Mathf.Deg2Rad;   // a front point of the ring (camera at yaw 30: the ring's near side)
-        var ringPt = holder.position + new Vector3(Mathf.Cos(ang), 0, Mathf.Sin(ang)) * L;
-        var front = g.ToPanel(holder.position + Quaternion.Euler(0, 30, 0) * Vector3.back * L);
         Vector2 rp = g.ToPanel(holder.position + (Quaternion.Euler(0, 30, 0) * Vector3.back) * L);
         hit = g.HitTest(rp);
         c.Check(hit.Kind == HandleKind.RotateRing && hit.Axis == 1, "hit test on the Y ring's near point → " + hit);
@@ -332,9 +356,60 @@ public static partial class UiShellTest
         var rot1 = ui.Model.Find(id).Doc.Transform.Rot;
         float got = Mathf.DeltaAngle(rot0.Y, rot1.Y);
         c.Check(Near(got, expAng, 0.01f), $"Y ring drag → rot.y {got:0.###}° (expected {expAng:0.###}°)");
-        _ = ringPt; _ = front;
+        // the drag modifiers are the key map's actions: gizmo.precisionHold and gizmo.snapHold rebound to Alt (default preset)
+        string preset0 = ui.Keys.PresetName;
+        ui.Keys.Use(Keymap.DefaultPreset);
+        ui.Tool = GizmoTool.Move;
+        ui.Snap = false;
+        ui.Keys.Map.Set(ActionIds.GizmoPrecisionHold, "Alt");
+        ui.Ops.SetTransform(new[] { id }, Vector3.zero, Vector3.zero, null, UiContext.User());
+        yield return PlayModeHarness.WaitFrames(1);
+        float xFine = MoveXDrag(c, id, EventModifiers.Alt, out float expFine);
+        c.Check(Near(xFine, 0.1f * expFine, 1e-4f), $"precision rebound to Alt: Alt drag moves ×0.1 ({xFine:0.#####}, expected {0.1f * expFine:0.#####})");
+        ui.Keys.Map.Set(ActionIds.GizmoPrecisionHold, "Shift");
+        ui.Keys.Map.Set(ActionIds.GizmoSnapHold, "Alt");
+        ui.Ops.SetTransform(new[] { id }, Vector3.zero, Vector3.zero, null, UiContext.User());
+        yield return PlayModeHarness.WaitFrames(1);
+        float sm = ui.Options.Float(OptionDefs.GizmoSnapMove);
+        float xSnap = MoveXDrag(c, id, EventModifiers.Alt, out float expSnap);
+        c.Check(sm > 0 && Near(xSnap, Mathf.Round(expSnap / sm) * sm, 1e-4f), $"snap rebound to Alt: Alt drag snaps to {sm} ({xSnap:0.#####}, unsnapped {expSnap:0.#####})");
+        // hs2studio V-snap rounds only the dragged coordinate
+        ui.Keys.Use(Keymap.Hs2StudioPreset);
+        ui.Ops.SetTransform(new[] { id }, new Vector3(0.03f, 1.27f, 0.5f), Vector3.zero, null, UiContext.User());
+        yield return PlayModeHarness.WaitFrames(1);
+        string vstep = ui.Options.String(OptionDefs.GizmoHs2SnapStep);
+        float vst = float.Parse(vstep, System.Globalization.CultureInfo.InvariantCulture);
+        var vsrc = new HS2Next.UI.Input.ScriptedInputSource();
+        var vreal = c.Host.Router.Source;
+        c.Host.Router.Source = vsrc;
+        vsrc.Down.Add(KeyCode.V);
+        MoveXDrag(c, id, EventModifiers.None, out _);
+        vsrc.Down.Clear();
+        c.Host.Router.Source = vreal;
+        var vp = ui.Model.Find(id).Doc.Transform.Pos;
+        c.Check(Near(vp.Y, 1.27f, 1e-5f) && Near(vp.Z, 0.5f, 1e-5f) && Near(vp.X / vst, Mathf.Round(vp.X / vst), 1e-3f),
+            $"V-snap rounds only the dragged X (step {vstep}: pos ({vp.X:0.#####}, {vp.Y:0.#####}, {vp.Z:0.#####}))");
+        ui.Keys.Use(preset0);
+        ui.Ops.SetTransform(new[] { id }, Vector3.zero, Vector3.zero, null, UiContext.User());
         ui.Tool = GizmoTool.Move;
         yield return PlayModeHarness.WaitFrames(1);
+    }
+
+    // drags the X arrow of the node's move gizmo 60 px (pressed without modifiers, moved with mods); returns the stored x and
+    // the unscaled axis delta under the cursor
+    static float MoveXDrag(Ctx c, string id, EventModifiers mods, out float exp)
+    {
+        var ui = c.Ui;
+        var g = ui.Viewport.Gizmo;
+        var holder = ui.Runtime.HolderOf(id);
+        float L = ui.Options.Int(OptionDefs.GizmoSize) * g.WorldPerPx(holder.position);
+        Vector2 a0 = g.ToPanel(holder.position), aT = g.ToPanel(holder.position + Vector3.right * L);
+        Vector2 grab = Vector2.Lerp(a0, aT, 0.6f), end = grab + (aT - a0).normalized * 60;
+        exp = AxisT(ui.Viewport.RayAt(end), holder.position, Vector3.right) - AxisT(ui.Viewport.RayAt(grab), holder.position, Vector3.right);
+        if (!g.TryBegin(grab, EventModifiers.None) || !g.Dragging) return float.NaN;
+        g.Drag(end, mods);
+        g.End();
+        return ui.Model.Find(id).Doc.Transform.Pos.X;
     }
 
     static float AxisT(Ray r, Vector3 p0, Vector3 a)
@@ -414,6 +489,8 @@ public static partial class UiShellTest
             if (dr.Ok && dr.NewIds.Count > 0) { dup.Add(dr.NewIds[0]); ui.Ops.SetTransform(new[] { dr.NewIds[0] }, new Vector3((i % 3 - 1) * 0.3f, 0, -(i / 3 + 1) * 0.4f), null, null, UiContext.User()); }
         }
         yield return PlayModeHarness.WaitUntil(() => dup.All(x => ui.Runtime.FindChara(x)?.State == RealizationState.Built), 180, ok);
+        int built10 = dup.Count(x => ui.Runtime.FindChara(x)?.State == RealizationState.Built);
+        c.Check(ok[0] && dup.Count == 10, $"U-M4 population: 10 characters duplicated and built ({dup.Count} duplicated, {built10} built)");
         yield return PlayModeHarness.WaitFrames(1); yield return PlayModeHarness.WaitFrames(1);
         var t10 = new List<double>();
         for (int i = 0; i < 10; i++) t10.Add(ui.Viewport.Picker.Pick(ui.Viewport, cp).Ms);

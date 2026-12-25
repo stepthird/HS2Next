@@ -10,6 +10,8 @@
   checks every bundle of the loaded zipmods and of the base game (LZMA bundles last) and writes one verdict line per bundle;
   later sessions open those bundles without a first check. Patched copies are written only when a bundle is opened, not by
   this scan. The player is started by path and stopped by its PID when the bound is reached.
+  Exit code: 0 when the player finished and quit by itself, 1 when it exited with an error, 2 when it was stopped at the
+  bound (the verdicts written so far stay).
 
 .EXAMPLE
   & Tools\texcheck_prescan.ps1 -Player Builds\App\HS2Next.exe -Settings Config\settings.local.json
@@ -37,26 +39,37 @@ if (-not $UserData) { $UserData = Join-Path $Project 'Spike\out\texcheck\userdat
 New-Item -ItemType Directory -Force $UserData | Out-Null
 $UserData = (Resolve-Path $UserData).Path
 $args2 += @('-userData', $UserData)
+$defaultLog = -not $LogFile
 if (-not $LogFile) { $LogFile = Join-Path ([IO.Path]::GetTempPath()) 'hs2next_texcheck_prescan.log' }
+# a previous run's line in the shared default log must not be printed as this run's result
+if ($defaultLog -and (Test-Path -LiteralPath $LogFile)) { Remove-Item -LiteralPath $LogFile -Force }
 $args2 += @('-logFile', $LogFile)
 $t0 = Get-Date
+$rc = 0
 $p = Start-Process -FilePath $exe -ArgumentList $args2 -PassThru -WindowStyle Hidden
+$null = $p.Handle   # keeps the exit code readable after the exit
 Write-Host "[texcheck_prescan] started $exe (PID $($p.Id)), UserData $UserData, log $LogFile, bound $TimeoutMin min"
 if (-not $p.WaitForExit($TimeoutMin * 60 * 1000)) {
     Stop-Process -Id $p.Id -Force -Confirm:$false
     Write-Host "[texcheck_prescan] stopped at the bound ($TimeoutMin min); the verdicts written so far stay"
+    $rc = 2
+} elseif ($p.ExitCode -ne 0) {
+    Write-Host "[texcheck_prescan] the player exited with code $($p.ExitCode)"
+    $rc = 1
 }
 $done = Select-String -Path $LogFile -Pattern '\[content\] texture prescan: (.*)' -ErrorAction SilentlyContinue | Select-Object -Last 1
 if ($done) { Write-Host "[texcheck_prescan] $($done.Matches[0].Groups[1].Value)" }
-$cache = if ($CacheDir) { (Resolve-Path $CacheDir).Path } else { Join-Path $Project 'Cache' }
+$cache = (Resolve-Path $CacheDir).Path
 $file = Join-Path $cache 'texcheck\verdicts-v1.tsv'
 if (Test-Path $file) {
     $kinds = @{}
     foreach ($l in [IO.File]::ReadLines($file)) {
         if ($l.StartsWith('#')) { continue }
-        $k = $l.Split("`t")[2]
+        $f = $l.Split("`t")
+        if ($f.Count -lt 3) { continue }
+        $k = $f[2]
         $kinds[$k] = 1 + [int]$kinds[$k]
     }
     Write-Host ("[texcheck_prescan] verdict cache {0}: {1} ({2:F1} min)" -f $file, (($kinds.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', '), ((Get-Date) - $t0).TotalMinutes)
 } else { Write-Host "[texcheck_prescan] no verdict cache at $file (the player's cacheDir may differ: pass -CacheDir)" }
-exit 0
+exit $rc

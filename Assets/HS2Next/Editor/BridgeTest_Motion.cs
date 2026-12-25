@@ -97,7 +97,7 @@ public static partial class BridgeTest
                 var next = new SortedSet<int>((c.J["bones"] as JArray)?.OfType<JObject>().Select(b => (int)b["key"]) ?? new int[0]);
                 var expected = new SortedSet<int>(hs2.Where(k => k < 11000 || k > 11003));
                 var onlyHs2 = expected.Except(next).ToList();
-                var onlyNext = next.Except(hs2).ToList();
+                var onlyNext = next.Except(expected).ToList();
                 c.Check(hs2.Count > 0 && onlyHs2.Count == 0 && onlyNext.Count == 0, "the entry key set = HS2's pose_1 keys except 11000–11003",
                     $"HS2 {hs2.Count}, HS2Next {next.Count}; only HS2: {string.Join(",", onlyHs2.Take(12))}; only HS2Next: {string.Join(",", onlyNext.Take(12))}");
             }

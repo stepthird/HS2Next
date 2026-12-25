@@ -31,7 +31,7 @@ namespace HS2Next.App.Plugins
         {
             get
             {
-                var rt = host.App?.Runtime;
+                var rt = host.CurrentRuntime;
                 return rt != null && !rt.IsDisposed ? rt : null;
             }
         }

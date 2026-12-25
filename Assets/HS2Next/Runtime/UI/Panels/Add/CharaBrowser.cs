@@ -23,7 +23,7 @@ using UnityEngine.UIElements;
 
 namespace HS2Next.UI.Panels
 {
-    public sealed class CharaBrowser : VisualElement
+    public sealed class CharaBrowser : VisualElement, IDisposable
     {
         public const string PanelId = "add.chara";
 
@@ -126,7 +126,7 @@ namespace HS2Next.UI.Panels
             };
             var right = new VisualElement();
             right.AddToClassList("hs-grow");
-            grid = new CardGrid<CardEntry>("chara-grid", loader, e => e.FullPath, e => IsFavorite(e) ? BrowserViews.Star + e.DisplayName : e.DisplayName, e => !e.IsHs2n || true);
+            grid = new CardGrid<CardEntry>("chara-grid", loader, e => e.FullPath, e => IsFavorite(e) ? BrowserViews.Star + e.DisplayName : e.DisplayName);
             grid.AddToClassList("hs-grow");
             grid.Zoom = ThumbSize / CardGrid<CardEntry>.BaseWidth;
             grid.HintKey = HintKey;
@@ -165,24 +165,77 @@ namespace HS2Next.UI.Panels
             footer.Add(status);
             Add(footer);
 
-            ctx.SelectionChanged += _ => UpdateButtons();
-            ctx.Options.Changed += k =>
-            {
-                if (k == OptionDefs.AddUseCardState) useCardState.SetValueWithoutNotify(ctx.Options.Bool(k));
-                // the size set elsewhere (the options panel's row, its reset)
-                if (k == OptionDefs.ThumbSizeChara && Math.Abs(grid.CellWidth - ThumbSize) > 0.01f) { zoom.SetValueWithoutNotify(ThumbSize); grid.Zoom = ThumbSize / CardGrid<CardEntry>.BaseWidth; }
-            };
-            L10n.Default.LanguageChanged += _ => UpdateHint();
-            Favorites.Changed += OnFavoritesChanged;
-            BrowserFiles.Deleted += OnDeleted;
+            favSeen = Favorites.Revision;
+            delSeen = BrowserFiles.DeletesDone;
+            langSeen = L10n.Default.Language;
             PanelKit.EveryFrame(this, Tick);
-            RegisterCallback<DetachFromPanelEvent>(_ => { });
+            // the selection, the options, the language, the favourites and the deletes reach the browser only while it is on a
+            // panel (a hidden tab stays on it); back on a panel it catches up with what changed meanwhile
+            RegisterCallback<AttachToPanelEvent>(_ => Listen(true));
+            RegisterCallback<DetachFromPanelEvent>(_ => Listen(false));
             SetListMode(false);
             SetSex(1);
             UpdateHint();
         }
 
         bool descending;
+        // what the browser last saw of the favourites, the deletes and the language (it catches up when it comes back on a panel)
+        int favSeen, delSeen;
+        string langSeen;
+
+        void Listen(bool on)
+        {
+            ctx.SelectionChanged -= OnSelection;
+            ctx.Options.Changed -= OnOption;
+            L10n.Default.LanguageChanged -= OnLanguage;
+            Favorites.Changed -= OnFavoritesChanged;
+            BrowserFiles.Deleted -= OnDeleted;
+            if (!on) return;
+            ctx.SelectionChanged += OnSelection;
+            ctx.Options.Changed += OnOption;
+            L10n.Default.LanguageChanged += OnLanguage;
+            Favorites.Changed += OnFavoritesChanged;
+            BrowserFiles.Deleted += OnDeleted;
+            foreach (var f in BrowserFiles.DeletedSince(delSeen)) OnDeleted(f);
+            if (favSeen != Favorites.Revision) OnFavoritesChanged(null);
+            if (langSeen != L10n.Default.Language) OnLanguage(L10n.Default.Language);
+            OnOption(OptionDefs.AddUseCardState);
+            OnOption(OptionDefs.ThumbSizeChara);
+            UpdateButtons();
+        }
+
+        bool disposed;
+
+        /// <summary>The shell that built this browser is dropped (UiShell.Release): frees the thumbnails and stops the name worker.
+        /// The events are already off when the browser left its panel.</summary>
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            loader.Dispose();
+            names.Dispose();
+            // the browser of a newer shell may already be the current one
+            if (Current == this) Current = null;
+        }
+
+        void OnSelection(SelectionChangedArgs _) => UpdateButtons();
+
+        void OnOption(string k)
+        {
+            if (k == OptionDefs.AddUseCardState) useCardState.SetValueWithoutNotify(ctx.Options.Bool(k));
+            // the size set elsewhere (the options panel's row, its reset)
+            if (k == OptionDefs.ThumbSizeChara && Math.Abs(grid.CellWidth - ThumbSize) > 0.01f) { zoom.SetValueWithoutNotify(ThumbSize); grid.Zoom = ThumbSize / CardGrid<CardEntry>.BaseWidth; }
+        }
+
+        /// <summary>The list's column titles, the hint and the status follow the UI language.</summary>
+        void OnLanguage(string _)
+        {
+            langSeen = L10n.Default.Language;
+            foreach (var (col, key) in columnTitles) col.title = L10n.Get(key);
+            PanelKit.FitHeaders(listView);
+            UpdateHint();
+            UpdateStatus();
+        }
 
         /// <summary>The string key of the cells' and the footer's hint (what a click / double click / Enter does).</summary>
         public const string HintKey = "browser.chara.hint";
@@ -251,14 +304,20 @@ namespace HS2Next.UI.Panels
             return lv;
         }
 
+        // the list's column titles and their string keys (the date column's key follows the view)
+        readonly List<(Column column, string key)> columnTitles = new List<(Column, string)>();
+        /// <summary>The list's columns and the string keys of their titles (tests).</summary>
+        public IReadOnlyList<(Column column, string key)> ColumnTitles => columnTitles;
+
         void Column(MultiColumnListView lv, string id, string titleKey, float width, Func<CardEntry, string> text)
         {
             var c = new Column { name = id, title = L10n.Get(titleKey), width = width, stretchable = id == "name" };
+            columnTitles.Add((c, titleKey));
             c.makeCell = () =>
             {
                 var l = new Label();
                 l.AddToClassList("hs-list-cell");
-                DragController.MakeSource(l, _ => l.userData is CardEntry e ? new AddPayload(e.DisplayName, OpLabels.AddCharacter, (p, pt) => AddCard(e, p, pt)) : null);
+                DragController.MakeSource(l, () => l.userData is CardEntry e ? new AddPayload(e.DisplayName, OpLabels.AddCharacter, (p, pt) => AddCard(e, p, pt)) : null);
                 // a right click selects the row; its menu opens on the release
                 l.RegisterCallback<PointerDownEvent>(ev => { if (ev.button == 1 && l.userData is CardEntry e) { SelectInList(e); ev.StopPropagation(); } });
                 l.RegisterCallback<PointerUpEvent>(ev => { if (ev.button == 1 && l.userData is CardEntry e) { ShowMenu(e, ev.position); ev.StopPropagation(); } });
@@ -266,7 +325,9 @@ namespace HS2Next.UI.Panels
             };
             c.bindCell = (el, i) =>
             {
-                var e = Index.Rows[Index.Indices[i]];
+                var idx = Index;
+                if (idx == null || i >= idx.Indices.Count) return;
+                var e = idx.Rows[idx.Indices[i]];
                 ((Label)el).text = id == "name" && IsFavorite(e) ? BrowserViews.Star + text(e) : text(e);
                 el.userData = e;
             };
@@ -295,7 +356,7 @@ namespace HS2Next.UI.Panels
         void Show()
         {
             var lib = libs[sex];
-            if (lib == null) { grid.SetItems(Array.Empty<CardEntry>(), Array.Empty<int>()); return; }
+            if (lib == null) { grid.SetItems(Array.Empty<CardEntry>(), Array.Empty<int>()); listView.itemsSource = Array.Empty<int>(); listView.RefreshItems(); return; }
             folders.SetFolders(lib.Folders, rowLists[sex].Select(e => e.FolderKey));
             folders.Select(folderSel[sex]);
             ApplyView();
@@ -338,7 +399,14 @@ namespace HS2Next.UI.Panels
             dirButton.SetEnabled(!recent);
             if (recent) { Loc.Tooltip(sortField, "browser.view.sortLocked"); Loc.Tooltip(dirButton, "browser.view.sortLocked"); }
             else { sortField.tooltip = null; Loc.Tooltip(dirButton, descending ? "sort.descending" : "sort.ascending"); }
-            if (dateColumn != null) { dateColumn.title = L10n.Get(recent ? "browser.col.added" : "sort.date"); PanelKit.FitHeaders(listView); }
+            if (dateColumn != null)
+            {
+                string key = recent ? "browser.col.added" : "sort.date";
+                int at = columnTitles.FindIndex(x => x.column == dateColumn);
+                if (at >= 0) columnTitles[at] = (dateColumn, key);
+                dateColumn.title = L10n.Get(key);
+                PanelKit.FitHeaders(listView);
+            }
         }
 
         /// <summary>Refreshes the index and the view (after query / facet / sort / name changes).</summary>
@@ -390,7 +458,7 @@ namespace HS2Next.UI.Panels
             }
             loader.Update(4);
             drained.Clear();
-            if (names.Drain(drained, 2000) > 0 && Index != null)
+            if (names.Drain(drained, 2000) > 0)
             {
                 // character names arrive in batches: re-key the rows (search text, name sort) at most twice a second
                 pendingNames.AddRange(drained);
@@ -398,18 +466,34 @@ namespace HS2Next.UI.Panels
             if (pendingNames.Count > 0 && Time.realtimeSinceStartupAsDouble >= nextNameRefresh)
             {
                 nextNameRefresh = Time.realtimeSinceStartupAsDouble + 0.5;
+                var set = new HashSet<CardEntry>(pendingNames);
+                var sel = SelectedEntry;
+                bool shownRemoved = false;
                 for (int s = 0; s < 2; s++)
                 {
                     var idx = indexes[s];
                     if (idx == null) continue;
+                    // an HS2Next file whose manifest names the other sex leaves this sex's list once its header is read
+                    var rl = rowLists[s];
+                    int sx = s;
+                    if (rl.RemoveAll(e => e.IsHs2n && e.HeaderSex >= 0 && e.HeaderSex != sx && set.Contains(e)) > 0)
+                    {
+                        idx.SetRows(rl);
+                        if (s == sex) { folders.SetCounts(rl.Select(e => e.FolderKey)); shownRemoved = true; }
+                        continue;
+                    }
                     var pos = new List<int>();
-                    var set = new HashSet<CardEntry>(pendingNames);
                     for (int i = 0; i < idx.Rows.Count; i++) if (set.Contains(idx.Rows[i])) pos.Add(i);
                     if (pos.Count > 0) idx.RowsChanged(pos);
                 }
                 pendingNames.Clear();
                 var ch = Refresh();
                 if (ch == ListChange.Unchanged) { if (listMode) listView.RefreshItems(); else grid.RefreshVisible(); }
+                if (shownRemoved)
+                {
+                    if (listMode && sel != null && rowLists[sex].Contains(sel)) SelectInList(sel);
+                    UpdateButtons();
+                }
             }
         }
 
@@ -438,6 +522,7 @@ namespace HS2Next.UI.Panels
 
         void OnFavoritesChanged(string what)
         {
+            favSeen = Favorites.Revision;
             for (int s = 0; s < 2; s++)
             {
                 int sx = s;
@@ -470,6 +555,7 @@ namespace HS2Next.UI.Panels
         /// neighbour is selected when the file was.</summary>
         void OnDeleted(string full)
         {
+            delSeen = BrowserFiles.DeletesDone;
             bool shown = false;
             int was = -1;
             bool selected = string.Equals(SelectedEntry?.FullPath, full, StringComparison.OrdinalIgnoreCase);
@@ -527,7 +613,7 @@ namespace HS2Next.UI.Panels
         {
             var ids = ctx.SelectedOfKind(NodeKind.Chara);
             if (ids.Count == 0) return null;
-            return ctx.ShowResult(ctx.Ops.ChangeCharacter(ids, e.FullPath, null, UiContext.User()));
+            return ctx.ShowResult(ctx.Ops.ChangeCharacter(ids, e.FullPath, UiContext.User()));
         }
 
         /// <summary>Tests: the folders of a sex (HS2's, HS2Next's) instead of the app's; null = the app's. Takes effect at <see cref="Rescan"/>.</summary>

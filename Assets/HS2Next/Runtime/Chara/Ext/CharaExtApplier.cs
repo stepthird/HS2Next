@@ -1,17 +1,17 @@
 // Applies the "geometry" group of card plugin data to a character that CharaAssembler is building, in the order
 // vanilla assembly → textures/overlays → MaterialEditor → shapes →
-// ABMX (+pushUp) → DBE. CharaAssembler.Build calls Apply at four points:
+// ABMX (+pushUp) → DBE. Apply runs at two points (through EditContext.Hook):
 //   BodyMesh     right after the body prefab is spawned and rebound, before the body skin is composited: no module;
 //                the BodyMesh build hooks run (CharaBuildHooks; none in the official build), then the skin layers plugins
 //                set on the scene character outside builds are joined (none in the official build);
-//   Accessories  no module: the accessory units load MoreAccessories slots ≥ 20 like slots 0..19, and a slot's
-//                stored show = false is folded into the scene's accessory visibility at import, never toggled here;
-//   Textures     after the whole base assembly, before the shapes: skin layers (card KSOX + the layers build hooks
-//                registered) composited into the skin passes, KCOX clothes overlays, MaterialEditor
-//                edits on top of both;
-//   Final        after the shape sliders: pushUp stored (off), AdditionalAccessoryControls rules for the
-//                static dressed state, ABMX bone modifiers incl. the rule bone effects,
-//                DynamicBoneEditor overrides, InvisibleBody; then the Final build hooks.
+//   Final        after the shape sliders (ExtFinalUnit, EditContext.ReapplyFinal): pushUp stored (off),
+//                AdditionalAccessoryControls rules for the static dressed state, ABMX bone modifiers incl. the
+//                rule bone effects, DynamicBoneEditor overrides, InvisibleBody; then the Final hooks.
+// The texture group is not run here: EditContext.BuildTextures / ReapplyTextures (Runtime/Chara/Edit/
+// EditContext.Plugins.cs) composite the skin layers (card KSOX + the layers build hooks registered) into the skin
+// passes, apply the KCOX clothes overlays and the MaterialEditor edits on top of both.
+// MoreAccessories slots ≥ 20 are loaded by the accessory units like slots 0..19; a slot's stored show = false
+// is folded into the scene's accessory visibility at import, never toggled here.
 // The card's uncensor data (body.uncensor) is kept as data only: no module reads it.
 using System;
 using System.Collections.Generic;
@@ -20,7 +20,7 @@ using HS2Next.Data.Ext;
 
 namespace HS2Next.Chara.Ext
 {
-    public enum ExtStage { BodyMesh, Accessories, Textures, Final }
+    public enum ExtStage { BodyMesh, Final }
 
     /// <summary>KSOX "Texture size limit": how far an overlay larger than its render texture grows it.</summary>
     public enum OverlaySizeLimit { Original, OriginalX2, Unlimited }
@@ -51,7 +51,7 @@ namespace HS2Next.Chara.Ext
     /// <summary>What the extension stage did to one character (for tests and reports).</summary>
     public sealed class ExtStats
     {
-        public int ExtraSlotsUsed, ExtraSlotsLoaded, ExtraSlotsHidden;
+        public int ExtraSlotsUsed, ExtraSlotsLoaded;
         public int AbmxModifiers, AbmxApplied, AbmxIdentity, AbmxOnAccessories;
         public readonly List<string> AbmxUnknownBones = new List<string>();
         public int AacRules, AacRulesEvaluated, AacSlotsChanged, AacHairObjectsHidden, AacBoneEffects;
@@ -219,11 +219,6 @@ namespace HS2Next.Chara.Ext
         {
             switch (stage)
             {
-                case ExtStage.Textures:
-                    if (options.SkinOverlays) Run(ctx, "ksox", () => SkinOverlayApplier.Apply(ctx, ext.SkinOverlays, options));
-                    if (options.ClothesOverlays) Run(ctx, "kcox", () => ClothesOverlayApplier.Apply(ctx, ext.ClothesOverlays, options));
-                    if (options.MaterialEditor) Run(ctx, "materialEditor", () => MaterialEditorApplier.Apply(ctx, ext.MaterialEditor, options));
-                    break;
                 case ExtStage.Final:
                     if (ext.PushUp != null)
                     {

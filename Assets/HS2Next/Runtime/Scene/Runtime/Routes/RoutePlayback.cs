@@ -110,7 +110,9 @@ namespace HS2Next.Scenes.Runtime
             if (settingsDirty)
             {
                 settingsDirty = false;
-                foreach (var r in routes) r.PathDirty = true;
+                // only the timing enters a path; the other options are read where they are used
+                var t = RouteSettings.Timing;
+                foreach (var r in routes) if (r.Path == null || r.PathTiming != t) r.PathDirty = true;
             }
             for (int i = 0; i < routes.Count; i++)
             {
@@ -156,7 +158,9 @@ namespace HS2Next.Scenes.Runtime
             if (r.PathDirty || r.Path == null)
             {
                 r.PathDirty = false;
-                r.Path = RoutePath.Build(st, RouteSettings.Options());
+                var opt = RouteSettings.Options();
+                r.Path = RoutePath.Build(st, opt);
+                r.PathTiming = opt.Timing;
                 r.PathVersion++;
                 foreach (var f in r.Path.Findings)
                     rt.ReportOnce(f.Severity, f.Code, r.NodeId, f.Path + ": " + f.Message);

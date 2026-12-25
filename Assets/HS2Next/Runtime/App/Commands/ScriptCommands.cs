@@ -40,7 +40,8 @@ namespace HS2Next.App.Commands
         public const string GroupName = "script";
 
         /// <summary>The commands whose run with undo false clears the history (they add, remove, move or swap nodes, or load a pose): as a set-up step
-        /// (sent with undo false at every play) they clear it. The list is the measured set (ScriptTest's YH2).</summary>
+        /// (sent with undo false at every play) they clear it. The list is the measured set (ScriptTest's YH2). The Timeline panel's event warning
+        /// (TimelinePanel.EventClears) reads it too.</summary>
         public static readonly string[] StructuralCommands =
         {
             "bake.make", "camera.add", "chara.change", "chara.edit.load", "chara.load", "cut.make", "cut.marker", "delete", "item.add", "item.parent",
@@ -104,7 +105,7 @@ namespace HS2Next.App.Commands
                     .Return("uncast", ArgTypes.ArrayOf(ArgTypes.String), "the roles not cast")
                     .Example("{\"cmd\":\"script.cast\",\"script\":0,\"roles\":{\"a\":\"<id>\"}}"),
                 Cast);
-            CommandKit.Register(r, app, Spec("script.play", "Plays a scene script: casts its roles (with load: loads the map and the cast that is missing), runs its preparation when it is due (one history entry), sends its set-up, loads its Timeline into the scene's (one history entry when it changes) and plays it, or records one pass with record. A failed step is reported and the play goes on; with the envelope's strict it stops before the Timeline is loaded.", CommandFlags.Mutates | CommandFlags.Slow | CommandFlags.Defers)
+            CommandKit.Register(r, app, Spec("script.play", "Plays a scene script: casts its roles (with load: loads the map and the cast that is missing), runs its preparation when it is due (one history entry), sends its set-up, loads its Timeline into the scene's (one history entry when it changes) and plays it, or records one pass with record. A failed step is reported and the play goes on; with the envelope's strict it stops before the Timeline is loaded. Refused inside a batch. A step or timed command a file holds that a script may not send is skipped and counted.", CommandFlags.Mutates | CommandFlags.Slow | CommandFlags.Defers)
                     .WithTimeout(600)
                     .Arg("script", ArgTypes.Any, ScriptDoc, true)
                     .Arg("from", ArgTypes.Float, "the Timeline's time to play from", false, 0f)
@@ -127,7 +128,7 @@ namespace HS2Next.App.Commands
                     .Return("record", ArgTypes.Object, "with record: record.start's reply", false)
                     .Example("{\"cmd\":\"script.play\",\"script\":0}"),
                 Play);
-            CommandKit.Register(r, app, Spec("script.stop", "Stops the scene script: the Timeline stops and what the moves, the camera follow and the dof command hold is released; with reset the cast's ragdolls are released and the cast's stains dried. No history.", CommandFlags.Mutates)
+            CommandKit.Register(r, app, Spec("script.stop", "Stops the scene script: the Timeline stops and what the moves, the camera follow and the dof command hold is released; with reset the cast's ragdolls are released and the cast's stains dried. No history. A play still in its waits or loads ends (its script.play answers unavailable) and a recording a play started stops.", CommandFlags.Mutates)
                     .Arg("reset", ArgTypes.Bool, "release the cast's ragdolls and dry the cast's stains", false, true)
                     .Return("state", ArgTypes.String, "the Timeline's state")
                     .Return("released", ArgTypes.Int, "what the moves, the follow and the dof command held, released")
@@ -153,7 +154,7 @@ namespace HS2Next.App.Commands
                     .Return("recording", ArgTypes.Bool, "a recording of the script runs")
                     .Example("{\"cmd\":\"script.status\"}"),
                 Status);
-            CommandKit.Register(r, app, Spec("script.capture", "Writes the edits of the loaded Timeline back into its script: track keys, focus nodes and timed commands' strings that name a cast node become the role again. One history entry.", CommandFlags.Mutates)
+            CommandKit.Register(r, app, Spec("script.capture", "Writes the edits of the loaded Timeline back into its script: track keys, focus nodes and timed commands' strings that name a cast node become the role again. What the load left out (an uncast role's tracks, keys and timed commands) stays in the script. One history entry.", CommandFlags.Mutates)
                     .Arg("script", ArgTypes.Any, ScriptDoc + "; absent: the one the Timeline was loaded from")
                     .Return("script", ArgTypes.String, "the script's id")
                     .Return("tracks", ArgTypes.Int, "its Timeline's tracks")
@@ -257,7 +258,8 @@ namespace HS2Next.App.Commands
         /// <summary>The bus options of an edit whose label the operation chooses.</summary>
         static ExecuteOptions Exec(CoreContext c) => CommandKit.Exec(c, null);
 
-        /// <summary>True when an edit made for this request is recorded (undo, or a client's batch is open).</summary>
+        /// <summary>True when an edit made for this request is recorded (undo, or a client's batch is open; script.play is refused inside a batch,
+        /// so a batch reaches this only for script.capture).</summary>
         static bool Recorded(CoreContext c) => c.Undo || c.Session?.Commands?.ActiveTransaction != null;
 
         static string Utc(DateTime d) => d.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
@@ -398,6 +400,7 @@ namespace HS2Next.App.Commands
 
         static object Play(CoreContext c)
         {
+            if (c.Ctx.Batch != null) throw CommandKit.BadArgs("cmd", null, "script.play cannot run inside a batch: a play goes on over frames and makes its own entries; send it on its own");
             int i = Index(c);
             string id = CommandKit.Ops(c).ScriptAt(i).Id;
             float? from = CommandKit.OptFloat(c, "from");
@@ -540,7 +543,7 @@ namespace HS2Next.App.Commands
 
         /// <summary>
         /// The file an export writes: relative to the output root, or absolute under the output root or the user data folder (as the recorder's folders);
-        /// the extension added when missing; never under HS2's folders; io_denied otherwise.
+        /// the extension added when missing; never under HS2's folders; io_denied otherwise. Nothing is created (the write makes the folder).
         /// </summary>
         static string ExportPath(CoreContext c, string text)
         {
@@ -548,7 +551,7 @@ namespace HS2Next.App.Commands
             string named = FileRoots.WithExt(text, Ext);
             string root, rel;
             string outRoot = c.Output?.Root, ud = c.App?.Paths?.UserData;
-            if (Path.IsPathRooted(named))
+            if (named.IndexOfAny(Path.GetInvalidPathChars()) < 0 && Path.IsPathRooted(named))
             {
                 if (!Path.IsPathFullyQualified(named)) throw new BridgeException(BridgeError.IoDenied("a rooted path must start with its drive: " + named, "path"));
                 string full;
@@ -568,7 +571,7 @@ namespace HS2Next.App.Commands
                 rel = named.Replace('\\', '/');
             }
             string resolved;
-            try { resolved = c.App.RootFor(root).Resolve(rel, overwrite: true, createDirectory: true); }
+            try { resolved = c.App.RootFor(root).Resolve(rel, overwrite: true, createDirectory: false); }
             catch (BridgeException e) when (e.Code == BridgeCodes.IoDenied || e.Code == BridgeCodes.BadArgs)
             {
                 throw new BridgeException(e.Code, e.Error.Message, new BridgeErrorDetail { Arg = "path" });

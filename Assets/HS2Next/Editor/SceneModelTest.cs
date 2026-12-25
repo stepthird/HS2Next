@@ -45,9 +45,11 @@ public static class SceneModelTest
             .ToList();
         var body = new StringBuilder();
         var total = Stopwatch.StartNew();
+        int ran = 0;
         foreach (var g in groups)
         {
             if (filter != null && !filter.Any(f => g.Name.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0)) continue;
+            ran++;
             t.Group = g.Name;
             int before = t.Failed, passed = t.Passed, lines = t.Lines.Count;
             var sw = Stopwatch.StartNew();
@@ -55,6 +57,12 @@ public static class SceneModelTest
             catch (TargetInvocationException e) { t.Check(false, "group threw " + e.InnerException); }
             body.AppendLine($"{(t.Failed == before ? "PASS" : "FAIL")} {g.Name} ({t.Passed - passed} passed, {sw.ElapsedMilliseconds} ms{(t.Failed == before ? "" : ", " + (t.Failed - before) + " failed")})");
             for (int i = lines; i < t.Lines.Count; i++) body.AppendLine("   " + t.Lines[i]);
+        }
+        if (filter != null && ran == 0)
+        {
+            t.Group = "(filter)";
+            t.Check(false, "-groups matched no group: " + string.Join(",", filter));
+            body.AppendLine("FAIL -groups matched no group: " + string.Join(",", filter));
         }
         HS2Next.Scenes.SceneEvents.Log = prevLog;
         try { Directory.Delete(t.TempDir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }

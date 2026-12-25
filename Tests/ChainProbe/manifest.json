@@ -1,0 +1,12 @@
+{
+  "manifestVersion": 1,
+  "guid": "stp3.test.chainplayerprobe",
+  "name": "Chain player probe",
+  "version": "0.1.0",
+  "apiVersion": "1.3",
+  "assemblies": ["Stp3.Test.ChainPlayerProbe.dll"],
+  "commandPrefixes": ["chainplayer."],
+  "author": "stp3",
+  "license": "CC0-1.0",
+  "description": "Test plugin of the rows ChainCheck.player and ChainRehearsal.player: on the player's main thread, the chains' bytes, bone bits and skinned body state, the garments' frame and the skinned field's queries timed, a recorder of the chains at the frame's end, the capture rate, and the walks' moments in memory."
+}

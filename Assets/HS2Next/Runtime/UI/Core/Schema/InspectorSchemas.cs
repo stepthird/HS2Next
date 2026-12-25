@@ -1,7 +1,7 @@
 // The inspector schema tables: sections per node kind and for the scene
 // panel, built once. Ranges are the HS2 UI ranges (scene model A.1)
 // with the HS2Next changes of the confirmation tables (items T22). The tables themselves are in the partial files
-// InspectorSchemas.Chara.cs, .Item.cs, .Scene.cs (one per area). Unity-free.
+// InspectorSchemas.Chara.cs, .CharaEdit.cs, .Item.cs, .Route.cs, .Scene.cs (one per area). Unity-free.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -138,7 +138,7 @@ namespace HS2Next.UI.Core
             public FieldSpec Vec3(string path, string name, object def = null) =>
                 Add(new FieldSpec { Path = path, Kind = FieldKind.Vec3, LabelKey = Label(name), Default = def });
 
-            public FieldSpec Enum(string path, string name, string[] choices, string choicePrefix, object def = null) =>
+            public FieldSpec Enum(string path, string name, IReadOnlyList<string> choices, string choicePrefix, object def = null) =>
                 Add(new FieldSpec { Path = path, Kind = FieldKind.Enum, LabelKey = Label(name), Choices = choices, ChoiceLabelPrefix = choicePrefix, Default = def });
 
             public FieldSpec Ref(string path, string name) =>

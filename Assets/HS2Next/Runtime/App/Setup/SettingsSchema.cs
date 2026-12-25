@@ -1,7 +1,8 @@
 // What the settings page and app.settings know about each key of the settings file (Unity-free): its kind, its default, the
-// range or the choices, the command-line flag that overrides it, the Options section it is shown in, and that it applies at the
-// next start (the file is read once, at start). Validate checks a value with the rules the settings stage applies when it reads
-// the file (a member of the wrong JSON type or out of range is an error there, so the page and the command never write one).
+// range or the choices, the command-line flag that overrides it, the Options section it is shown in, and whether it applies at
+// the next start (the file is read once, at start) or at once (the plugin toggles and the kinematics keys). Validate checks a
+// value with the rules the settings stage applies when it reads the file (a member of the wrong JSON type or out of range is an
+// error there, so the page and the command never write one).
 // Unknown keys of a file get the nearest known key (edit distance at most 2) as a suggestion. Only rows whose key the runtime
 // reads (SettingsKeys) are offered.
 using System;
@@ -24,12 +25,10 @@ namespace HS2Next.App.Setup
         public string[] Choices;
         /// <summary>The command-line flags that set it (the page shows such a value locked).</summary>
         public string[] Args = Array.Empty<string>();
-        /// <summary>folders | content | automation | advanced, or null (not on the settings page).</summary>
+        /// <summary>folders | content | automation | kinematics | advanced, or null (not on the settings page).</summary>
         public string Section;
-        /// <summary>The value takes effect at the next start.</summary>
+        /// <summary>The value takes effect at the next start (false: the Options panel and app.settings set apply it at once).</summary>
         public bool Restart = true;
-        /// <summary>The Options panel marks it advanced.</summary>
-        public bool Advanced;
 
         public string LabelKey => "settings.key." + Key;
     }
@@ -43,10 +42,10 @@ namespace HS2Next.App.Setup
 
     public static class SettingsSchema
     {
-        public static readonly string[] Sections = { "folders", "content", "automation", "advanced" };
+        public static readonly string[] Sections = { "folders", "content", "automation", "kinematics", "advanced" };
 
-        static SettingDef D(string key, SettingKind kind, JToken def, string section = null, double? min = null, double? max = null, string[] choices = null, string[] args = null, bool advanced = false) =>
-            new SettingDef { Key = key, Kind = kind, Default = def, Section = section, Min = min, Max = max, Choices = choices, Args = args ?? Array.Empty<string>(), Advanced = advanced };
+        static SettingDef D(string key, SettingKind kind, JToken def, string section = null, double? min = null, double? max = null, string[] choices = null, string[] args = null, bool restart = true) =>
+            new SettingDef { Key = key, Kind = kind, Default = def, Section = section, Min = min, Max = max, Choices = choices, Args = args ?? Array.Empty<string>(), Restart = restart };
 
         static readonly SettingDef[] rows =
         {
@@ -56,7 +55,7 @@ namespace HS2Next.App.Setup
             D("cacheDir", SettingKind.Path, "", "folders", args: new[] { "-cacheDir" }),
             D("studio.accessoryItems", SettingKind.Bool, true, "content"),
             D("content.texturePrescan", SettingKind.Bool, true, "content", args: new[] { "-texturePrescan", "-noTexturePrescan" }),
-            D("content.bundleCacheMB", SettingKind.Int, 768, "content", 0, 1048576, args: new[] { "-bundleCacheMB" }, advanced: true),
+            D("content.bundleCacheMB", SettingKind.Int, 768, "content", 0, 1048576, args: new[] { "-bundleCacheMB" }),
             D("aiInstall", SettingKind.Bool, true, "content"),
             D("sideloaderZipmodSet", SettingKind.Bool, true, "content", args: new[] { "-sideloader" }),
             D("sideloaderAssetRedirect", SettingKind.Bool, true, "content", args: new[] { "-sideloader" }),
@@ -64,7 +63,7 @@ namespace HS2Next.App.Setup
             D("bridge.port", SettingKind.Int, 17322, "automation", 1024, 65535, args: new[] { "-bridgePort" }),
             D("bridge.token", SettingKind.Token, false, "automation", args: new[] { "-bridgeToken" }),
             D("bridge.allowQuit", SettingKind.Bool, false, "automation", args: new[] { "-bridgeAllowQuit" }),
-            D("bridge.outputDir", SettingKind.Path, ""),
+            D("bridge.outputDir", SettingKind.Path, "", args: new[] { "-bridgeOutputDir" }),
             D("app.runInBackground", SettingKind.Bool, true, "automation"),
             D("app.frameRate", SettingKind.Int, 0, "automation", 0, 1000),
             D("app.autoStart", SettingKind.Bool, true),
@@ -76,6 +75,14 @@ namespace HS2Next.App.Setup
             D("mapAudioLink", SettingKind.Bool, false, "advanced"),
             D("content.unloadUnusedMinSec", SettingKind.Float, 30, "advanced", 0, 86400),
             D("maps.audioLinkEditor", SettingKind.Bool, false),
+            D("cloth.settleFrameMs", SettingKind.Int, 25, min: 5, max: 200),
+            D("cloth.toolFrameMs", SettingKind.Int, 8, min: 2, max: 50),
+            D("cloth.toolRelaxSteps", SettingKind.Int, 120, min: 0, max: 1200),
+            D("cloth.coverReach", SettingKind.Float, 0.15, min: 0.02, max: 1),
+            D("cloth.takeoffSteps", SettingKind.Int, 1200, min: 60, max: 4800),
+            D("cloth.followQuietMs", SettingKind.Int, 500, min: 100, max: 5000),
+            D("cloth.lookRefreshMs", SettingKind.Int, 250, min: 50, max: 2000),
+            D("cloth.shotRayMs", SettingKind.Float, 1.0, min: 0.2, max: 10),
             D("render.aa", SettingKind.Choice, "smaa", choices: new[] { "smaa", "taa", "fxaa", "none" }),
             D("render.taaQuality", SettingKind.Choice, "high", choices: new[] { "veryLow", "low", "medium", "high", "veryHigh" }),
             D("render.grading", SettingKind.Choice, "hs2", choices: new[] { "hs2", "hdr" }),
@@ -84,10 +91,11 @@ namespace HS2Next.App.Setup
             D("render.shadowDistance", SettingKind.Float, 100, min: 10, max: 400),
             D("render.backgroundColor", SettingKind.Color, new JArray(0, 0, 0, 1)),
             D("render.ssr", SettingKind.Choice, "off", choices: new[] { "off", "on" }),
-            D("kinematics.exclusive", SettingKind.Bool, false),
-            D("kinematics.rotationLimits", SettingKind.Bool, false),
-            D("kinematics.limitMinInterior", SettingKind.Float, 20, min: 0, max: 179),
-            D("kinematics.missingTargetsFirstFrame", SettingKind.Bool, false),
+            // the IkOptions statics: the Options panel and app.settings set apply a written value at once (KinematicsSettings.ApplySetting)
+            D("kinematics.exclusive", SettingKind.Bool, false, "kinematics", restart: false),
+            D("kinematics.rotationLimits", SettingKind.Bool, false, "kinematics", restart: false),
+            D("kinematics.limitMinInterior", SettingKind.Float, 20, "kinematics", 0, 179, restart: false),
+            D("kinematics.missingTargetsFirstFrame", SettingKind.Bool, false, "kinematics", restart: false),
             D("ui.enabled", SettingKind.Bool, true, args: new[] { "-ui", "-noUi" }),
             D("ui.language", SettingKind.String, "en", args: new[] { "-uiLanguage" }),
             D("ui.scale", SettingKind.Int, 100, min: 75, max: 200, args: new[] { "-uiScale" }),
@@ -136,6 +144,7 @@ namespace HS2Next.App.Setup
                 case SettingKind.Int:
                 {
                     if (v.Type != JTokenType.Integer) throw new FormatException(w + " must be an integer");
+                    if (((JValue)v).Value is System.Numerics.BigInteger) throw new FormatException(w + " must be in " + d.Min + "–" + d.Max);
                     long x = (long)v;
                     if ((d.Min.HasValue && x < d.Min.Value) || (d.Max.HasValue && x > d.Max.Value)) throw new FormatException(w + " must be in " + d.Min + "–" + d.Max);
                     return v;
@@ -182,7 +191,7 @@ namespace HS2Next.App.Setup
 
         /// <summary>
         /// The value a command line gives the key (null when it gives none): a flag's value (-gameRoot, -cacheDir, -userData,
-        /// -bridgePort, -pluginsDir, -bundleCacheMB, -uiLanguage, -uiScale, -uiPreset, -sideloader on|off, -bridgeToken [value]),
+        /// -bridgePort, -pluginsDir, -bridgeOutputDir, -bundleCacheMB, -uiLanguage, -uiScale, -uiPreset, -sideloader on|off, -bridgeToken [value]),
         /// a switch's meaning (-noBridge false, -bridge true, -noPlugins false, -bridgeAllowQuit true, -texturePrescan true,
         /// -noTexturePrescan false, -ui true, -noUi false) or the extra -modsFolder folders.
         /// </summary>
@@ -203,7 +212,7 @@ namespace HS2Next.App.Setup
                 case "bridge.enabled": return Array.IndexOf(args, "-noBridge") >= 0 ? false : (JToken)true;
                 case "plugins.enabled": return false;
                 case "bridge.allowQuit": return true;
-                case "bridge.token": return (JToken)Next("-bridgeToken") ?? true;
+                case "bridge.token": { string tv = Next("-bridgeToken"); return tv != null ? (JToken)tv : true; }
                 case "content.texturePrescan": return Array.IndexOf(args, "-noTexturePrescan") < 0;
                 case "ui.enabled": return Array.IndexOf(args, "-noUi") < 0;
                 case "sideloaderZipmodSet":

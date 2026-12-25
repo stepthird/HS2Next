@@ -274,7 +274,8 @@ half HS2MS2Smoothness(HS2MS2Varyings i)
 
 half4 HS2MS2DepthFrag(HS2MS2Varyings i) : SV_Target
 {
-    float2 uvM = i.uv * _UV.xy + _UV.zw;
+    float2 uvM, uvD;
+    HS2MS2Uvs(i, uvM, uvD);   // the forward pass's UV, parallax offset included
     HS2MS2Alpha(i, uvM);
     return 0;
 }

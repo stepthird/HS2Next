@@ -262,7 +262,7 @@ namespace HS2Next.App.Commands
         static object Capture(CoreContext c)
         {
             string name = c.Args.Get<string>("name");
-            if (string.IsNullOrEmpty(name)) name = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
+            if (string.IsNullOrEmpty(name)) name = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff", System.Globalization.CultureInfo.InvariantCulture);
             foreach (var ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '_');
             int w = c.Args.Get("width", 1280), h = c.Args.Get("height", 720);
             if (w < 16 || w > 8192) throw CommandKit.BadArgs("width", "16-8192");
@@ -297,7 +297,7 @@ namespace HS2Next.App.Commands
                     var sw = Stopwatch.StartNew();
                     SceneImages.Ensure(rt);
                     var cam = view?.Camera;
-                    var res = HS2Next.Screenshots.CaptureService.RenderSync(rt ?? SceneImages.RuntimeOf(cam), cam, req, events);
+                    var res = HS2Next.Screenshots.CaptureService.RenderSync(rt, cam, req, events);
                     File.WriteAllBytes(full, res.Png);
                     HS2Next.Screenshots.CaptureEvents.RaiseFinished(events, true, full, res.Png.LongLength, null);
                     d.Complete(new BridgeReply().With("path", full).With("frame", frames.Frame).With("width", w).With("height", h).With("ms", sw.Elapsed.TotalMilliseconds)
@@ -328,21 +328,18 @@ namespace HS2Next.App.Commands
             var r = new BridgeReply().With("lights", lights).With("renderSettings", RenderSettingsDesc());
             var s = c.Session.Model.Settings;
             var cl = s.CharaLight;
-            r["studio"] = new BridgeReply()
-                .With("charaLight", new BridgeReply().With("color", CommandKit.C(cl.Color)).With("intensity", (double)cl.Intensity)
-                    .With("rot", new double[] { cl.Rot != null && cl.Rot.Length > 0 ? cl.Rot[0] : 0f, cl.Rot != null && cl.Rot.Length > 1 ? cl.Rot[1] : 0f })
-                    .With("shadow", cl.Shadow))
-                .With("mapLight", null).With("mapRef", s.Map.Ref).With("mapLightOn", s.Map.Lights)
-                .With("mainLight", new BridgeReply().With("name", MainLight.Current ? MainLight.Current.name : null).With("reason", MainLight.Reason));
             // Phase 3.3: the realized chara light, the Studio lights, ambient rule and sky state
             var charaPart = c.Runtime.GetPart<SceneCharaLight>();
             var cll = charaPart?.Light;
-            ((BridgeReply)r["studio"])["charaLight"] = new BridgeReply().With("color", CommandKit.C(cl.Color)).With("intensity", (double)cl.Intensity)
-                .With("rot", new double[] { cl.Rot != null && cl.Rot.Length > 0 ? cl.Rot[0] : 0f, cl.Rot != null && cl.Rot.Length > 1 ? cl.Rot[1] : 0f })
-                .With("shadow", cl.Shadow)
-                .With("realized", cll ? new BridgeReply().With("color", CommandKit.C(cll.color)).With("intensity", (double)cll.intensity)
-                    .With("shadows", cll.shadows.ToString()).With("shadowStrength", (double)cll.shadowStrength).With("localEuler", CommandKit.D3(cll.transform.localEulerAngles))
-                    .With("cullingMask", cll.cullingMask).With("mainLight", MainLight.Current == cll) : null);
+            r["studio"] = new BridgeReply()
+                .With("charaLight", new BridgeReply().With("color", CommandKit.C(cl.Color)).With("intensity", (double)cl.Intensity)
+                    .With("rot", new double[] { cl.Rot != null && cl.Rot.Length > 0 ? cl.Rot[0] : 0f, cl.Rot != null && cl.Rot.Length > 1 ? cl.Rot[1] : 0f })
+                    .With("shadow", cl.Shadow)
+                    .With("realized", cll ? new BridgeReply().With("color", CommandKit.C(cll.color)).With("intensity", (double)cll.intensity)
+                        .With("shadows", cll.shadows.ToString()).With("shadowStrength", (double)cll.shadowStrength).With("localEuler", CommandKit.D3(cll.transform.localEulerAngles))
+                        .With("cullingMask", cll.cullingMask).With("mainLight", MainLight.Current == cll) : null))
+                .With("mapLight", null).With("mapRef", s.Map.Ref).With("mapLightOn", s.Map.Lights)
+                .With("mainLight", new BridgeReply().With("name", MainLight.Current ? MainLight.Current.name : null).With("reason", MainLight.Reason));
             var studioLights = new List<object>();
             var sl = c.Runtime.GetPart<StudioLights>();
             if (sl != null)

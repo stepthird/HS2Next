@@ -3,6 +3,7 @@
 // centre to 1 at the outline; the rim fades over _WetPuddleEdge of the radius.
 // The image: at the screen position, alpha strength * shine * lerp(.3, 1, (1 - cos view)^2), tinted halfway to the puddle's hue
 // (max-normalised). A puddle whose plane has no image for this camera shows its disc.
+// The scene's fog of every mode at the end (it is drawn after the fog pass, like WetFilm over an opaque garment).
 Shader "HS2Next/Hidden/WetPuddle"
 {
     Properties
@@ -28,6 +29,7 @@ Shader "HS2Next/Hidden/WetPuddle"
             #pragma vertex Vert
             #pragma fragment Frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "HS2NextFog.hlsl"
             TEXTURE2D(_HS2WetMirror0); SAMPLER(sampler_HS2WetMirror0);
             TEXTURE2D(_HS2WetMirror1); SAMPLER(sampler_HS2WetMirror1);
             float4 _HS2WetMirrorPlanes;   // x, y: the planes' heights; z, w: 1 when the plane has an image for this camera
@@ -72,6 +74,7 @@ Shader "HS2Next/Hidden/WetPuddle"
                 // the image over the disc
                 float outA = m + core * (1 - m);
                 float3 rgb = (image * m + _WetPuddleColor.rgb * core * (1 - m)) / max(outA, 1e-4);
+                rgb = HS2ApplyFog(rgb, i.wpos, 7);   // drawn after the fog pass: the term of every mode, as the film over an opaque garment
                 return half4(rgb, outA);
             }
             ENDHLSL

@@ -391,6 +391,15 @@ namespace HS2Next.Save.Tests
             t.Equal(startId, ((RouteNodeState)upper.Nodes[0].State).Points[0].Id, "start point id derived from the lowercased node id");
             var other = DocIo.Scene(DocIo.Utf8("{\"nodes\":[" + Node(2, "route") + "]}"));
             t.Check(((RouteNodeState)other.Nodes[0].State).Points[0].Id != startId, "start point ids differ between routes");
+            // A repeated route point id: the later point gets an id derived as a duplicate accessory's, with a warning.
+            var fp = new FindingList();
+            var dupRoute = DocIo.Utf8("{\"nodes\":[{\"id\":\"" + H(1) + "\",\"kind\":\"route\",\"route\":{\"points\":[{\"id\":\"" + H(5) + "\"},{\"id\":\"" + H(5) + "\",\"pos\":[1,0,0]}]}}]}");
+            var sp = DocIo.Scene(dupRoute, fp);
+            var pts = ((RouteNodeState)sp.Nodes[0].State).Points;
+            t.Check(fp.Has("scene.duplicateRoutePointId") && pts.Count == 2 && pts[0].Id == H(5) && pts[1].Id != H(5) && pts[1].Id == CoordDocument.DuplicateId(H(5), 1),
+                "the later duplicate route point gets the derived id <old>/dup/<index> (" + fp + ")");
+            var dupBytes = DocIo.Bytes(sp);
+            t.Check(DocIo.Same(dupBytes, DocIo.Bytes(DocIo.Scene(dupRoute))) && DocIo.Same(dupBytes, DocIo.Bytes(DocIo.Scene(dupBytes))), "a route with a repeated point id read twice gives the same bytes, stable on the next round trip");
 
             // focus / caster naming no node: kept, reported.
             var fn = new FindingList();
@@ -441,6 +450,7 @@ namespace HS2Next.Save.Tests
             var fl = new FindingList();
             var lenient = DocIo.Chara(DocIo.Utf8("{\"face\":{\"shape\":\"x\",\"head\":\"test.mod#4\"}}"), fl, lenient: true);
             t.Check(fl.Has("json.typeError") && lenient.Face.Shape.Length == 59 && lenient.Face.Head == "test.mod#4", "lenient: absent value used, rest read");
+            LenientOptionals(t);
             t.ThrowsCode(SaveErrorCode.NonFinite, () => DocIo.Chara(DocIo.Utf8("{\"body\":{\"bust\":{\"weight\":1e39}}}")), "float outside the float32 range");
             var nan = new CharaDocument();
             nan.Face.Shape[2] = float.NaN;
@@ -506,6 +516,63 @@ namespace HS2Next.Save.Tests
             nz.Face.Detail.Power = -0f;
             var nzr = DocIo.Chara(DocIo.Bytes(nz));
             t.Check(BitConverter.ToInt32(BitConverter.GetBytes(nzr.Face.Detail.Power), 0) == 0, "−0 → +0");
+        }
+
+        // Optional members with no JSON null form (a bake's store row, a cut's pose and a step's pose, the scene cloth's maxSubsteps, an IK target, the
+        // ragdoll room's centre, a pin's at, follow and offset), each given a string: strict, the load fails; lenient, one json.typeError each and the
+        // absent value (null, an empty follow), the rest read.
+        static void LenientOptionals(TestRunner t)
+        {
+            string res = "res/" + new string('a', 64) + ".bin";
+            SortedDictionary<string, Vec3> NewPose() => new SortedDictionary<string, Vec3>(StringComparer.Ordinal) { ["cf_J_Hips"] = new Vec3(1f, 2f, 3f) };
+            int total = 0;
+            void Lenient<T>(string what, string json, Action<JObject> edit, int errors, Func<string, FindingList, bool, T> parse, Func<T, bool> absent) where T : class
+            {
+                var j = (JObject)DocReader.ParseText(json, what);
+                edit(j);
+                string bad = CanonicalJsonWriter.ToText(j);
+                t.ThrowsCode(SaveErrorCode.BadDocument, () => parse(bad, null, false), what + ": a wrong-typed optional member fails a strict load");
+                var fl = new FindingList();
+                T x = null;
+                string threw = null;
+                try { x = parse(bad, fl, true); }
+                catch (Exception e) { threw = e.GetType().Name + ": " + e.Message; }
+                int n = fl.CountOf("json.typeError");
+                total += n;
+                t.Check(threw == null && x != null && absent(x) && n == errors,
+                    what + ": lenient: " + errors + " json.typeError, the absent value used, the rest read (" + (threw ?? n + " type errors") + ")");
+            }
+
+            Lenient("item.bake.no", new ItemBake { Id = H(1), Main = res, No = 1 }.ToJson(), j => j["no"] = "x", 1,
+                (s, f, l) => ItemBake.Parse(s, f, lenient: l), b => b.No == null && b.Id == H(1) && b.Main == res);
+            var cut = new ItemCut { Source = new CutSource { Id = H(2), Main = res }, Pose = NewPose() };
+            cut.Steps.Add(new CutStep { Shape = CutShapes.Plane, Keep = CutShapes.Front, Pose = NewPose() });
+            Lenient("item.cut.pose and steps[0].pose", cut.ToJson(), j => { j["pose"] = "x"; ((JObject)((JArray)j["steps"])[0])["pose"] = "x"; }, 2,
+                (s, f, l) => ItemCut.Parse(s, f, lenient: l), c => c.Pose == null && c.Steps.Count == 1 && c.Steps[0].Pose == null && c.Steps[0].Shape == CutShapes.Plane);
+            Lenient("cloth.maxSubsteps", new SceneClothWorld { MaxSubsteps = 7 }.ToJson(), j => j["maxSubsteps"] = "x", 1,
+                (s, f, l) => SceneClothWorld.Parse(s, f, lenient: l), c => c.MaxSubsteps == null);
+            var world = new SceneRagdollWorld();
+            world.Room.Center = new Vec2(0.5f, -0.5f);
+            world.Room.Size = new Vec3(30f, 20f, 30f);
+            Lenient("ragdoll.room.center", world.ToJson(), j => ((JObject)j["room"])["center"] = "x", 1,
+                (s, f, l) => SceneRagdollWorld.Parse(s, f, lenient: l), w => w.Room.Center == null && w.Room.Size.Equals(new Vec3(30f, 20f, 30f)));
+            var body = new CharaRagdoll();
+            body.Pins.Add(new RagdollPin { Id = "a", Part = "hand_R", At = new Vec3(1f, 2f, 3f), Follow = H(3), Offset = new Vec3(0.1f, 0f, 0f) });
+            Lenient("chara.ragdoll.pins[0].at, follow and offset", body.ToJson(), j =>
+            {
+                var pin = (JObject)((JArray)j["pins"])[0];
+                pin["at"] = "x";
+                pin["follow"] = "x";
+                pin["offset"] = "x";
+            }, 3, (s, f, l) => CharaRagdoll.Parse(s, f, lenient: l), r => r.Pins.Count == 1 && r.Pins[0].At == null && r.Pins[0].Follow == "" && r.Pins[0].Offset == null && r.Pins[0].Part == "hand_R");
+            var ik = new SceneDocument();
+            var chara = new CharaNodeState();
+            chara.Ik.Targets[0] = new IkTarget { Pos = new Vec3(1f, 2f, 3f) };
+            chara.Ik.Targets[1] = new IkTarget { Pos = new Vec3(4f, 5f, 6f) };
+            ik.Nodes.Add(new SceneNode(H(4), chara));
+            Lenient("chara.ik.targets." + IkTargets.Names[0], DocIo.Text(DocIo.Bytes(ik)), j => ((JObject)j["nodes"][0]["chara"]["ik"]["targets"])[IkTargets.Names[0]] = "x", 1,
+                (s, f, l) => DocIo.Scene(DocIo.Utf8(s), f, l), d => d.Nodes.Count == 1 && d.Nodes[0].State is CharaNodeState c && c.Ik.Targets[0] == null && c.Ik.Targets[1] != null);
+            t.Equal(9, total, "lenient: the nine optional members give one json.typeError each");
         }
     }
 }

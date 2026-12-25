@@ -23,7 +23,6 @@
 using System;
 using System.Collections.Generic;
 using HS2Next.Content.Studio;
-using HS2Next.Motion.Animation;
 using HS2Next.Save;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -283,9 +282,6 @@ namespace HS2Next.Scenes.Runtime
                 }
             }
         }
-
-        /// <summary>Sex of a character built by CharaAssembler (true = male; false when unknown).</summary>
-        public static bool IsMale(GameObject charaRoot) => CharaAnimation.Of(charaRoot)?.Context?.IsMale ?? false;
 
         /// <summary>The highest layer in 24..31 used by no GameObject under <paramref name="runtimeRoot"/> or in <paramref name="mapScene"/>; -1 if none.</summary>
         public static int FreeLayer(Transform runtimeRoot, Scene mapScene)

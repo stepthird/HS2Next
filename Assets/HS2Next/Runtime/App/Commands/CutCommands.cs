@@ -42,7 +42,7 @@ namespace HS2Next.App.Commands
                     .Return("key", ArgTypes.String, "the marker's key")
                     .Example("{\"cmd\":\"cut.marker\",\"kind\":\"plane\",\"target\":\"<id>\"}"),
                 Marker);
-            CommandKit.Register(r, app, Spec("cut.make", "Cuts a character or an item by a marker or a shape into pieces, in one history entry; the target is hidden, not deleted. A character or a plain item is baked as drawn first (needs a graphics device); a bake item is cut at its FK pose; a piece is cut again from its own source.", CommandFlags.Mutates)
+            CommandKit.Register(r, app, Spec("cut.make", "Cuts a character or an item by a marker or a shape into pieces, in one history entry; the target is hidden, not deleted. A character or a plain item is baked as drawn first (needs a graphics device); a bake item is cut at its FK pose; a piece is cut again from its own source.", CommandFlags.Mutates | CommandFlags.Slow)
                     .Arg("key", ArgTypes.Node, "the target: a character or an item", true)
                     .Arg("marker", ArgTypes.Node, "a marker")
                     .Arg("shape", ArgTypes.Object, ShapeDoc)
@@ -54,9 +54,10 @@ namespace HS2Next.App.Commands
                     .Arg("name", ArgTypes.String, "the pieces' name, with the side when there are two; empty: the target, the side and the time", false, "")
                     .Return("pieces", ArgTypes.ArrayOf(ArgTypes.String), "the pieces' keys")
                     .Return("ms", ArgTypes.Float, "milliseconds the cut took")
-                    .Example("{\"cmd\":\"cut.make\",\"key\":\"<id>\",\"marker\":\"<marker>\",\"mode\":\"both\",\"ragged\":{\"amp\":0.1}}"),
+                    .Example("{\"cmd\":\"cut.make\",\"key\":\"<id>\",\"marker\":\"<marker>\",\"mode\":\"both\",\"ragged\":{\"amp\":0.1}}")
+                    .WithTimeout(300),
                 Make);
-            CommandKit.Register(r, app, Spec("cut.set", "Changes a piece's cut and computes the piece again from its source, in one history entry: the last step's shape (by a marker or values), mode, ragged edge and clothes only, and the section. recut computes it again with no change.", CommandFlags.Mutates)
+            CommandKit.Register(r, app, Spec("cut.set", "Changes a piece's cut and computes the piece again from its source, in one history entry: the last step's shape (by a marker or values), mode, ragged edge and clothes only, and the section. recut computes it again with no change.", CommandFlags.Mutates | CommandFlags.Slow)
                     .Arg("key", ArgTypes.Node, "a piece", true)
                     .Arg("marker", ArgTypes.Node, "a marker the last step takes")
                     .Arg("shape", ArgTypes.Object, ShapeDoc)
@@ -67,7 +68,8 @@ namespace HS2Next.App.Commands
                     .Arg("recut", ArgTypes.Bool, "compute the piece again from its source with no change", false, false)
                     .Return("changed", ArgTypes.Bool, "the piece's cut or its result changed")
                     .Return("ms", ArgTypes.Float, "milliseconds it took")
-                    .Example("{\"cmd\":\"cut.set\",\"key\":\"<piece>\",\"section\":{\"color\":\"bone\"}}"),
+                    .Example("{\"cmd\":\"cut.set\",\"key\":\"<piece>\",\"section\":{\"color\":\"bone\"}}")
+                    .WithTimeout(300),
                 Set);
             CommandKit.Register(r, app, Spec("cut.status", "A piece's cut as stored.", CommandFlags.ReadOnly)
                     .Arg("key", ArgTypes.Node, "a piece", true)
@@ -239,7 +241,7 @@ namespace HS2Next.App.Commands
                 Recut = CommandKit.OptBool(c, "recut") ?? false,
             };
             var g = RaggedOf(c, out bool clean);
-            if (clean && c.Args.Kind("ragged") != ArgKind.Missing) req.ClearRagged = true;
+            if (clean) req.ClearRagged = true;
             else req.Ragged = g;
             var r = CommandKit.Check(c, CommandKit.Ops(c).CutSet(n.Id, req, CommandKit.Exec(c, StudioOps.Labels.CutEdit)));
             var res = (CutSetResult)r.Value;
@@ -275,18 +277,12 @@ namespace HS2Next.App.Commands
             var n = CommandKit.Node(c, "key");
             var r = CommandKit.Check(c, CommandKit.Ops(c).CutStatus(n.Id));
             var s = (CutStatusInfo)r.Value;
-            BridgeReply pose = null;
-            if (s.Pose != null)
-            {
-                pose = new BridgeReply();
-                foreach (var kv in s.Pose) pose[kv.Key] = CommandKit.D3(kv.Value);
-            }
             var steps = new List<object>();
             foreach (var st in s.Steps) steps.Add(StepRow(st));
             return new BridgeReply
             {
                 ["source"] = s.Source == null ? null : new BridgeReply { ["bake"] = s.Source.Id, ["main"] = s.Source.Main, ["data"] = new List<string>(s.Source.Data) },
-                ["pose"] = pose,
+                ["pose"] = PoseRow(s.Pose),
                 ["steps"] = steps,
                 ["section"] = s.Section == null ? null : new BridgeReply { ["color"] = CommandKit.D3(s.Section.Color), ["ownInside"] = s.Section.OwnInside },
                 ["recomputed"] = s.Recomputed,

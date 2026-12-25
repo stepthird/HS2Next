@@ -3,8 +3,8 @@
 // list labels fill their rows (descenders were clipped), F list-browser facets (only groups with matches during a search;
 // counts add up), M the item list's name column keeps its minimum, I a narrow inspector (no horizontal overflow, one-line
 // segmented buttons, tabs inside the strip), S BR-Chan has no warning for parts without a mask renderer, R a language switch
-// keeps the selected node's name, P the colour picker: hex + Enter applies and commits, Esc reverts and closes. Events are
-// synthesised through the panel (UiCommands.Send, as ui.input does).
+// keeps the selected node's name, P the colour picker: hex + Enter applies and commits, Esc reverts and closes, "+" shows
+// the new swatch at once. Events are synthesised through the panel (UiCommands.Send, as ui.input does).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -115,7 +115,7 @@ public static partial class UiShellTest
             var shownKeys = shown.Where(k => k != null).ToList();
             c.Check(br.Index.Indices.Count > 0 && shown.Count > 1 && shown[0] == null, "F search: matches " + br.Index.Indices.Count + ", group rows " + shown.Count + " (All first)");
             c.Check(shownKeys.All(k => counts.TryGetValue(k, out int n) && n > 0), "F search: every shown group has matches (no \"(0)\" rows)");
-            c.Check(shownKeys.Sum(k => counts[k]) == br.Index.Indices.Count, "F search: the shown group counts add up to the matches (" + shownKeys.Sum(k => counts.TryGetValue(k, out int n) ? n : 0) + ")");
+            c.Check(shownKeys.Sum(k => counts.TryGetValue(k, out int n) ? n : 0) == br.Index.Indices.Count, "F search: the shown group counts add up to the matches (" + shownKeys.Sum(k => counts.TryGetValue(k, out int n) ? n : 0) + ")");
             c.Check(shownKeys.Count < allGroups, "F search: groups without matches hidden (" + shownKeys.Count + " of " + allGroups + ")");
             string g0 = shownKeys.FirstOrDefault();
             if (g0 != null)
@@ -238,6 +238,35 @@ public static partial class UiShellTest
                         col = v is HS2Next.Save.Color4 c5 ? new Color(c5.R, c5.G, c5.B) : Color.clear;
                         c.Check(root.Q<ColorPicker>() == null && Near(col, Color.red, 0.005f) && ui.Session.Commands.UndoList.Count == n0 + 1,
                             "P Esc in the hex field reverts and closes (" + col + ", picker " + (root.Q<ColorPicker>() == null ? "closed" : "open") + ")");
+                        // "+" adds the current colour to the user's set and shows its swatch at once (colors.json is not written)
+                        var cf = ColorPicker.ColorsFile;
+                        ColorPicker.ColorsFile = null;
+                        try
+                        {
+                            yield return Click(c, swatch);
+                            yield return PlayModeHarness.WaitFrames(3);
+                            var pk = root.Q<ColorPicker>();
+                            var addBtn = pk?.Q<Button>("add-swatch");
+                            c.Check(addBtn != null, "P picker reopened with its \"+\" button");
+                            if (addBtn != null)
+                            {
+                                pk.Q<TextField>("hex").value = "3A7BC8";
+                                var cur = pk.Current;
+                                int n = pk.Query<Button>(className: "hs-colorpicker__swatch").ToList().Count;
+                                yield return Click(c, addBtn);
+                                yield return PlayModeHarness.WaitFrames(1);
+                                var sws = pk.Query<Button>(className: "hs-colorpicker__swatch").ToList();
+                                var last = sws.Count > 0 ? sws[sws.Count - 1].style.backgroundColor.value : Color.clear;
+                                bool countOk = sws.Count == n + 1 || (sws.Count == n && n >= ColorPicker.SetMax);
+                                c.Check(countOk && Near(last, new Color(cur.r, cur.g, cur.b, 1), 0.005f),
+                                    "P \"+\" shows the new swatch at once (swatches " + n + " → " + sws.Count + ", last " + last + ", current " + cur + ")");
+                                yield return Click(c, pk.Q<Button>("cancel"));
+                                yield return PlayModeHarness.WaitFrames(2);
+                                c.Check(root.Q<ColorPicker>() == null && ui.Session.Commands.UndoList.Count == n0 + 1,
+                                    "P Cancel after \"+\" closes the picker without an entry (" + n0 + " → " + ui.Session.Commands.UndoList.Count + ")");
+                            }
+                        }
+                        finally { ColorPicker.ColorsFile = cf; }
                     }
                     else c.Check(false, "P picker reopened");
                 }

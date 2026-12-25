@@ -174,7 +174,6 @@ namespace HS2Next.UI.Setup
         /// <summary>The zipmod count of the current folder (-1 while it is counted or unknown).</summary>
         public int Zipmods => Verdict != null && countFor == Verdict.Path ? countResult : -1;
         public event Action Changed;
-        public IReadOnlyList<InstallSuggestion> Suggestions { get; private set; } = new List<InstallSuggestion>();
 
         public Hs2FolderBox(Func<Dialogs> dialogs, string current)
         {
@@ -282,7 +281,6 @@ namespace HS2Next.UI.Setup
             {
                 var r = gather.IsFaulted ? new SuggestionResult() : gather.Result;
                 gather = null;
-                Suggestions = r.Items;
                 suggestions.Clear();
                 int i = 0;
                 foreach (var s in r.Items)
@@ -301,17 +299,9 @@ namespace HS2Next.UI.Setup
             {
                 if (!count.IsFaulted && count.Result.Key == countFor) countResult = count.Result.Value;
                 count = null;
-                if (countFor != null && countResult < 0 && Verdict != null && Verdict.Usable && Verdict.Path == countFor)
-                {
-                    string folder = countFor;
-                    count = Task.Run(() => new KeyValuePair<string, int>(folder, Hs2InstallCheck.CountZipmods(Path.Combine(folder, "mods"))));
-                }
                 Refresh();
                 Changed?.Invoke();
             }
         }
-
-        /// <summary>The suggestions are still being gathered.</summary>
-        public bool Searching => gather != null;
     }
 }

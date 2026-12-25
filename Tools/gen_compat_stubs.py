@@ -133,13 +133,11 @@ def scan_bundle(data, label):
 def collect():
     ab = os.path.join(GAME, "abdata")
     files = []
-    for sub in ["chara", "studio", "list/characustom", "studio/info", "animator", "custom"]:
+    for sub in ["chara", "studio", "list/characustom", "animator", "custom"]:
         d = os.path.join(ab, sub)
         if not os.path.isdir(d):
             continue
         for root, _, fs in os.walk(d):
-            if sub == "studio" and os.path.relpath(root, d).count(os.sep) > 0 and "info" not in root:
-                pass
             files += [os.path.join(root, f) for f in fs if f.endswith(".unity3d")]
     random.seed(1)
     # chara/ is big; keep all *_00 and base bundles, sample the rest
@@ -227,10 +225,10 @@ class Emitter:
 
     def find_script(self, cls):
         # Referencable only within the same assembly (asmdefs cannot see Assembly-CSharp).
-        for full in self.known.get(self.asm, ()):
-            if full.split(".")[-1] == cls:
-                return "global::" + full if "." in full else "global::" + full
-        return None
+        hits = sorted(full for full in self.known.get(self.asm, ()) if full.split(".")[-1] == cls)
+        if len(hits) == 1:
+            return "global::" + hits[0]
+        return None   # none, or an ambiguous simple name (two namespaces in the assembly): the caller emits MonoBehaviour, never a guessed namespace
 
 
 def main():

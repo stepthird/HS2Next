@@ -103,6 +103,9 @@ def main():
         except (OSError, ValueError) as e:
             print("setup: %s: %s" % (p, e))
             return 2
+        if not isinstance(doc, dict):
+            print("setup: %s is not a scene script (a JSON %s, not an object)" % (p, type(doc).__name__))
+            return 2
         if doc.get("format") != "hs2next.script":
             print("setup: %s is not a scene script (format %r)" % (p, doc.get("format")))
             return 2
@@ -124,6 +127,12 @@ def main():
         mapping = read_json(a.forms) if a.forms else None
     except (OSError, ValueError) as e:
         print("setup: %s" % e)
+        return 2
+    if not isinstance(census, dict):
+        print("setup: %s is not a census (not a JSON object)" % a.census)
+        return 2
+    if mapping is not None and not isinstance(mapping, dict):
+        print("setup: %s is not a forms file (not a JSON object)" % a.forms)
         return 2
     wanted = []
     for cmd, cv in (census.get("commands") or {}).items():

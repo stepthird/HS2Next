@@ -9,9 +9,11 @@
 // chara.edit.set / .item, a push row its first effective cell (.preset, .layout, .swatch), a button its command (.hairSkin,
 // .hairBundle, .clothesDefaults, .accessoryDefaults, .accessoryHairColour, .accessory, chara.edit.load, chara.edit.coordinate;
 // a reset button after a preparing edit, so that it has something to reset); then the history must have grown by exactly
-// one entry and one undo must give both documents back as they were (chara.edit.get, canonical text). Rows that are not
-// edits (read-only lines, view-state options, saves, the preview) and rows without a bridge command are listed with the
-// reason. Pass = no failure and no row without a bridge path or a recorded reason. Numbers and documents only.
+// one entry and one undo must give both documents back as they were (chara.edit.get, canonical text), and the edit must
+// have changed at least one of the documents (a row that records an entry but leaves both equal is a failure unless listed
+// in UnchangedAllowed with its reason). Rows that are not edits (read-only lines, view-state options, saves, the preview)
+// and rows without a bridge command are listed with the reason. Pass = no failure, no unchanged row outside
+// UnchangedAllowed and no row without a bridge path or a recorded reason. Numbers and documents only.
 // Run: -executeMethod MakerSchemaTest.Run (headless; -nographics is fine). Report Spike/out/maker/maker_schema_report.txt, the
 // rows Spike/out/maker/maker_schema_rows.tsv; test files under Spike/out/maker/schema/.
 using System;
@@ -39,10 +41,10 @@ public static class MakerSchemaTest
 
     enum Outcome { Done, Excluded, Failed }
 
-    /// <summary>One row of a page as shown for the character: the spec, its expanded path, the section and tree node.</summary>
+    /// <summary>One row of a page as shown for the character: the spec, the section and the relative path.</summary>
     sealed class Row
     {
-        public string Node, Section, Path, Rel;
+        public string Section, Rel;
         public FieldSpec Spec;
         /// <summary>A hair bundle row of the HairBundleList (Bundle ≥ 0): the bundle index, "move" / "rotate" / "noShake", the
         /// component (0..2) and the bundle's effective values on the setup state.</summary>
@@ -59,7 +61,19 @@ public static class MakerSchemaTest
         public int Rows, Done, Excluded, Failed, Gated, Unchanged;
         public double Ms;
         public readonly SortedDictionary<string, int> Reasons = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        /// <summary>Unchanged rows listed in <see cref="UnchangedAllowed"/>, by reason (counted in Done, not in Unchanged).</summary>
+        public readonly SortedDictionary<string, int> UnchangedAllowedReasons = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        /// <summary>The first 15 unchanged rows outside <see cref="UnchangedAllowed"/> (section, row id, kind).</summary>
+        public readonly List<string> UnchangedRows = new List<string>();
     }
+
+    /// <summary>
+    /// Row id (<see cref="Row.Id"/>) -> the recorded reason why its edit may add a history entry without changing chara or
+    /// coord. Any other row whose entry leaves both documents equal is a failure of its node. Empty: no row needs it.
+    /// </summary>
+    static readonly Dictionary<string, string> UnchangedAllowed = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+    };
 
     /// <summary>The character under test and the bridge host.</summary>
     sealed class Ctx
@@ -85,6 +99,22 @@ public static class MakerSchemaTest
         public bool Ok(JObject r) => r.Value<bool?>("ok") == true;
 
         public int UndoCount() => (Call(new { cmd = "history" })["undo"] as JArray)?.Count ?? -1;
+
+        /// <summary>Undoes until the history holds <paramref name="count"/> entries. Returns null when it got there, else the
+        /// failure text (an undo was refused or did not shorten the history).</summary>
+        public string UndoTo(int count)
+        {
+            int n = UndoCount();
+            while (n > count)
+            {
+                var r = Call(new { cmd = "undo" });
+                string text = LastText;
+                int m = UndoCount();
+                if (!Ok(r) || m >= n) return "undo refused or no progress at " + n + ": " + text;
+                n = m;
+            }
+            return null;
+        }
         public string TopLabel() => (string)(Call(new { cmd = "history" })["undo"] as JArray)?.FirstOrDefault();
 
         public (string chara, string coord) Docs()
@@ -148,7 +178,7 @@ public static class MakerSchemaTest
         catch (Exception e) { Check("run: no exception", false, e.GetType().Name + ": " + e.Message + " " + Short(e.StackTrace, 1200)); }
         finally
         {
-            try { app?.Dispose(); } catch (Exception e) { Info("host dispose threw: " + e.Message); }
+            try { app?.Dispose(); } catch (Exception e) { Warn("host dispose threw", e.ToString()); }
             services?.Catalog?.UnloadAll();
             try
             {
@@ -173,8 +203,10 @@ public static class MakerSchemaTest
                 if (!x.Stats.TryGetValue(node, out var st)) continue;
                 Info(string.Format(CultureInfo.InvariantCulture, "{0,-12} {1,6} {2,6} {3,8} {4,6} {5,7} {6,9} {7,9:F1}", node, st.Rows, st.Done, st.Excluded, st.Failed, st.Gated, st.Unchanged, st.Ms / 1000));
                 foreach (var kv in st.Reasons) Info("      excluded " + kv.Value + " x: " + kv.Key);
-                Check(x.SexName + " " + node + ": " + st.Done + " of " + st.Rows + " rows driven, " + st.Excluded + " excluded with a reason, 0 failed",
-                    st.Failed == 0 && st.Done + st.Excluded == st.Rows, st.Failed + " failed");
+                foreach (var kv in st.UnchangedAllowedReasons) Info("      unchanged allowed " + kv.Value + " x: " + kv.Key);
+                if (st.UnchangedRows.Count > 0) Info("      unchanged (entry recorded, documents equal): " + string.Join("; ", st.UnchangedRows));
+                Check(x.SexName + " " + node + ": " + st.Done + " of " + st.Rows + " rows driven, " + st.Excluded + " excluded with a reason, 0 failed, 0 unchanged",
+                    st.Failed == 0 && st.Unchanged == 0 && st.Done + st.Excluded == st.Rows, st.Failed + " failed, " + st.Unchanged + " unchanged");
             }
             if (x.LabelMismatch.Count > 0)
                 Info("history labels other than the row's label (" + x.LabelMismatch.Count + ", first 15): " + string.Join("; ", x.LabelMismatch.Take(15)));
@@ -205,7 +237,19 @@ public static class MakerSchemaTest
                 st.Rows++;
                 string detail;
                 var outcome = Drive(x, ops, row, out detail);
-                if (outcome == Outcome.Done) { st.Done++; if (detail == "unchanged") st.Unchanged++; }
+                if (outcome == Outcome.Done)
+                {
+                    st.Done++;
+                    if (detail != null && detail.StartsWith("unchanged", StringComparison.Ordinal))
+                    {
+                        if (UnchangedAllowed.TryGetValue(row.Id, out var why)) { st.UnchangedAllowedReasons.TryGetValue(why, out int k); st.UnchangedAllowedReasons[why] = k + 1; }
+                        else
+                        {
+                            st.Unchanged++;
+                            if (st.UnchangedRows.Count < 15) st.UnchangedRows.Add(row.Section + " " + row.Id + " (" + row.Spec.Kind + ")");
+                        }
+                    }
+                }
                 else if (outcome == Outcome.Excluded) { st.Excluded++; st.Reasons.TryGetValue(detail, out int k); st.Reasons[detail] = k + 1; }
                 else
                 {
@@ -234,14 +278,14 @@ public static class MakerSchemaTest
         var r = x.Call(new { cmd = "chara.save", key = x.Key, path = "schema/" + x.SexName + "_source", overwrite = true, thumb = "placeholder", clock = Clock });
         Check(x.SexName + ": source saved", x.Ok(r), Short(x.LastText));
         x.SourceChara = (string)r["path"];
-        while (x.UndoCount() > n0) x.Call(new { cmd = "undo" });
+        { var e = x.UndoTo(n0); if (e != null) { Check(x.SexName + ": undo the preparing edits", false, Short(e, 300)); return; } }
         var a = x.Call(new { cmd = "chara.edit.accessory", key = x.Key, op = "add", category = 353, @ref = "illusion.hs2#0" });
         Check(x.SexName + ": source accessory added", x.Ok(a), Short(x.LastText));
         x.Call(new { cmd = "chara.edit.set", key = x.Key, set = new Dictionary<string, object> { ["coord.clothes.top.colors[0].base"] = new[] { 0.65, 0.15, 0.25, 1.0 } } });
         var cr = x.Call(new { cmd = "coord.save", key = x.Key, path = "schema/" + x.SexName + "_coord", coordName = "Schema Coord", overwrite = true, thumb = "placeholder", clock = Clock });
         Check(x.SexName + ": source coordinate saved", x.Ok(cr), Short(x.LastText));
         x.SourceCoord = (string)cr["path"];
-        while (x.UndoCount() > n0) x.Call(new { cmd = "undo" });
+        { var e = x.UndoTo(n0); if (e != null) Check(x.SexName + ": undo the preparing edits", false, Short(e, 300)); }
         Check(x.SexName + ": the preparing edits are undone", x.Docs().Equals(x.Base));
     }
 
@@ -315,12 +359,12 @@ public static class MakerSchemaTest
                     any = true;
                     foreach (var member in new[] { "move", "rotate" })
                         for (int c = 0; c < 3; c++)
-                            yield return new Row { Node = tree, Section = sectionId, Path = path, Rel = rel, Spec = f, Bundle = index, BundleMember = member, BundleComponent = c, BundleEffective = eff };
-                    yield return new Row { Node = tree, Section = sectionId, Path = path, Rel = rel, Spec = f, Bundle = index, BundleMember = "noShake", BundleEffective = eff };
+                            yield return new Row { Section = sectionId, Rel = rel, Spec = f, Bundle = index, BundleMember = member, BundleComponent = c, BundleEffective = eff };
+                    yield return new Row { Section = sectionId, Rel = rel, Spec = f, Bundle = index, BundleMember = "noShake", BundleEffective = eff };
                 }
                 if (any) continue;
             }
-            yield return new Row { Node = tree, Section = sectionId, Path = path, Rel = rel, Spec = f };
+            yield return new Row { Section = sectionId, Rel = rel, Spec = f };
         }
     }
 
@@ -384,8 +428,8 @@ public static class MakerSchemaTest
         changed = !after.Equals(before);
         if (n1 != count + 1)
         {
-            while (x.UndoCount() > count) x.Call(new { cmd = "undo" });
-            return "history " + count + " -> " + n1 + " (want one entry)";
+            var e = x.UndoTo(count);
+            return "history " + count + " -> " + n1 + " (want one entry)" + (e != null ? "; " + e : "");
         }
         if (label != null && top != label && x.LabelMismatch.Count < 200) x.LabelMismatch.Add(label + " -> \"" + top + "\"");
         if (!x.Ok(x.Call(new { cmd = "undo" }))) return "undo refused: " + Short(x.LastText, 300);
@@ -439,15 +483,17 @@ public static class MakerSchemaTest
     static Outcome Steps(Ctx x, Row row, IEnumerable<(string what, object request)> steps, out string detail)
     {
         var bad = new List<string>();
+        var unchangedSteps = new List<string>();
         int n = 0;
         foreach (var (what, req) in steps)
         {
             n++;
-            string e = EditUndo(x, req, x.Base, x.BaseCount, row.Spec.OpLabel, out _);
+            string e = EditUndo(x, req, x.Base, x.BaseCount, row.Spec.OpLabel, out bool changed);
             if (e == "noentry") e = "no history entry";
             if (e != null) { bad.Add(what + ": " + e); x.Rebase(); }
+            else if (!changed) unchangedSteps.Add(what);
         }
-        detail = bad.Count == 0 ? null : string.Join("; ", bad);
+        detail = bad.Count > 0 ? string.Join("; ", bad) : unchangedSteps.Count == 0 ? null : "unchanged: " + string.Join(", ", unchangedSteps);
         return bad.Count == 0 ? Outcome.Done : Outcome.Failed;
     }
 

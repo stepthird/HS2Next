@@ -169,7 +169,7 @@ namespace HS2Next.UI.Viewport
             if (freeEscRoot == null) return;
             freeEsc = e =>
             {
-                if (e.keyCode != KeyCode.Escape || e.modifiers != EventModifiers.None) return;
+                if (e.keyCode != KeyCode.Escape || HS2Next.UI.Input.ShortcutRouter.Mods(e.modifiers) != KeyMods.None) return;
                 ViewFov.Set(ctx, pressValue);
                 // only this row's own pointer; the row may have left the panel already (a popup's own Esc comes first)
                 for (int id = 0; id < PointerId.maxPointers; id++)

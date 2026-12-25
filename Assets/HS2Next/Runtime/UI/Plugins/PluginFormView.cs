@@ -1,7 +1,7 @@
 // One drawn plugin form (a panel's content, or an inspector section for one node): the rows are the host widgets of
 // PluginWidgetKit, the values come from the plugin's read command and edits go to its write command (the protocol of
 // FormProtocol, inline calls through the form's host). Reads: when the form is first drawn, after a commit, a cancel, an
-// undo, a redo and a button, when its tab or section is shown again, on Refresh and after a new or loaded scene — at most
+// undo, a redo and a button, when the view is attached to a panel again, on Refresh and after a new or loaded scene — at most
 // one per frame (a request in the frame of a read waits for the next frame). A failed read shows its error text in place of
 // the rows, which stay disabled until the next good read; a value of the wrong shape shows "—" and is reported once in the
 // plugin's log. Writes: a drag sends preview writes (at most one per frame, the last value of a frame wins), then commit, or
@@ -77,9 +77,6 @@ namespace HS2Next.UI.Plugins
         public FormDef Def { get; }
         /// <summary>The node the form is drawn for (sections), or null (panels).</summary>
         public string NodeId { get; }
-        /// <summary>Reads and writes sent so far (tests).</summary>
-        public int Reads { get; private set; }
-        public int Writes { get; private set; }
         /// <summary>The error text of the last read, or null after a good one.</summary>
         public string ReadError { get; private set; }
         public bool Dropped { get; private set; }
@@ -95,6 +92,7 @@ namespace HS2Next.UI.Plugins
             error = new Label { name = def.ElementName + "-error" };
             error.AddToClassList(ErrorClass);
             error.AddToClassList("hs-plugin-error");
+            error.AddToClassList("hs-text--error");
             error.style.display = DisplayStyle.None;
             Add(error);
             body = new VisualElement { name = def.ElementName + "-rows" };
@@ -104,7 +102,7 @@ namespace HS2Next.UI.Plugins
             {
                 host.Registry?.Add(this);
                 if (!ticking) { PanelTicker.Add(Tick); ticking = true; }
-                if (++attaches > 1) RequestRead();   // a tab or section shown again
+                if (++attaches > 1) RequestRead();   // attached again (a panel moved, the layout rebuilt)
             });
             RegisterCallback<DetachFromPanelEvent>(_ =>
             {
@@ -146,12 +144,15 @@ namespace HS2Next.UI.Plugins
                     double? def = FormValues.Number(d.Default);
                     Func<double?> reset = def.HasValue ? () => s.ToDisplay(def.Value) : (Func<double?>)null;
                     bool wholeShown = s.Whole && s.Scale == 1;
+                    // the typed limits in display units clamp the label drag too, as on the host's rows (a negative scale swaps the ends)
+                    double? tlo = d.TypedMin.HasValue ? s.ToDisplay(d.TypedMin.Value) : (double?)null, thi = d.TypedMax.HasValue ? s.ToDisplay(d.TypedMax.Value) : (double?)null;
+                    if (s.Scale < 0) (tlo, thi) = (thi, tlo);
                     return PluginWidgetKit.Number(n, d.LabelKey, min, max, wholeShown, d.Format ?? (s.Whole && s.Scale == 1 ? "0" : null), reset, (v, p, typed) =>
                     {
                         double stored = typed ? s.ParseTyped(v) : s.OnGrid(s.FromDisplay(v));
                         if (s.Whole) stored = Math.Round(stored, MidpointRounding.AwayFromZero);
                         Edit(row, FormValues.Number(stored, s.Whole), p, typed);
-                    });
+                    }, tlo, thi);
                 }
                 case RowKind.Vec2:
                 case RowKind.Vec3:
@@ -267,12 +268,11 @@ namespace HS2Next.UI.Plugins
 
         // ------------------------------------------------------------ reads
 
-        /// <summary>Asks for a read (done in this or the next frame, at most one per frame).</summary>
+        /// <summary>Asks for a read (done in this or the next frame while the form is attached, at most one per frame; a detached form reads when it is attached again).</summary>
         public void RequestRead()
         {
             if (Dropped) return;
             readWanted = true;
-            if (!ticking && panel == null) return;   // not shown: read when shown again
         }
 
         void Tick()
@@ -301,7 +301,6 @@ namespace HS2Next.UI.Plugins
             readWanted = false;
             if (Dropped || !host.Live) return;
             lastReadFrame = Time.frameCount;
-            Reads++;
             var r = FormProtocol.ParseRead(Call(FormProtocol.Read(Def.ReadCommand, Def.Id, NodeId)));
             if (!r.Ok)
             {
@@ -339,6 +338,7 @@ namespace HS2Next.UI.Plugins
             bool present = r.Values.TryGetValue(d.Key, out var v);
             if (!present)
             {
+                row.Box.RemoveFromClassList(WrongClass);
                 row.Read = null;
                 Show(row, null, true);
                 return;
@@ -456,7 +456,6 @@ namespace HS2Next.UI.Plugins
 
         bool WriteQuiet(Row row, JToken value, string phase, out string err)
         {
-            Writes++;
             return FormProtocol.Succeeded(Call(FormProtocol.Write(Def.WriteCommand, Def.Id, NodeId, row.Def.Key, value, phase)), out err, out _);
         }
 
@@ -477,15 +476,11 @@ namespace HS2Next.UI.Plugins
                 string node = NodeId, key = row.Def.Key;
                 JToken b = before.DeepClone(), a = after.DeepClone();
                 string label = row.Def.LabelKey != null ? L10n.Get(row.Def.LabelKey) : key;
-                var res = h.Record(label, () => UndoWrite(h, def, node, key, b, FormProtocol.Undo), () => UndoWrite(h, def, node, key, a, FormProtocol.Redo),
+                h.Record(label, () => UndoWrite(h, def, node, key, b, FormProtocol.Undo), () => UndoWrite(h, def, node, key, a, FormProtocol.Redo),
                     typed ? PluginFormRules.MergeKey(def.Guid, def.Id, node, key) : null);
-                LastRecord = res;
             }
             RequestRead();
         }
-
-        /// <summary>The result of the last undo record (tests).</summary>
-        public HistoryRecordResult? LastRecord { get; private set; }
 
         /// <summary>An undo or redo of a form entry: the write in the plugin's name, then a read of every drawn view of that form and node.</summary>
         static void UndoWrite(IPluginFormHost h, FormDef def, string node, string key, JToken value, string phase)
@@ -522,8 +517,6 @@ namespace HS2Next.UI.Plugins
     public sealed class PluginFormRegistry
     {
         readonly List<PluginFormView> views = new List<PluginFormView>();
-
-        public IReadOnlyList<PluginFormView> Views => views;
 
         internal void Add(PluginFormView v) { if (!views.Contains(v)) views.Add(v); }
 

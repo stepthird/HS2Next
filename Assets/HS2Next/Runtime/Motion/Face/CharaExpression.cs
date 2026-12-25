@@ -117,6 +117,7 @@ namespace HS2Next.Motion.Face
         readonly List<string> log;
         readonly GameObject headTongue;
         readonly List<GameObject> bodyTongues = new List<GameObject>();
+        readonly HashSet<(string, int)> rejectLogged = new HashSet<(string, int)>();
         readonly ShapeEngine faceShape;
         float[] faceShapeValues;
         bool maskApplied;
@@ -134,7 +135,7 @@ namespace HS2Next.Motion.Face
             if (ctx?.Head) headTongue = Find(ctx.Head.transform, "o_tang")?.gameObject;
             if (ctx?.Body) FindAll(ctx.Body.transform, "N_tang", bodyTongues);
             faceShape = ctx?.FaceShape;
-            var fv = ctx?.Chara?.Face?.Shape ?? ctx?.Card?.Face.Get("shapeValueFace").Floats() ?? System.Array.Empty<float>();
+            var fv = ctx?.Chara?.Face?.Shape ?? System.Array.Empty<float>();
             if (IsMale && fv.Length > 59) System.Array.Resize(ref fv, 59);
             faceShapeValues = new float[fv.Length];
             for (int i = 0; i < fv.Length; i++) faceShapeValues[i] = ShapeEngine.CardValue(fv[i], IsMale);   // as CharaAssembler.ApplyShapes
@@ -451,6 +452,7 @@ namespace HS2Next.Motion.Face
         bool Reject(string what, int value, int count)
         {
             Rejections++;
+            if (!rejectLogged.Add((what, value))) return false;   // logged once per (what, value): a value re-applied every frame does not grow the log
             string msg = $"face: {what} {value} rejected (valid 0..{count - 1})";
             if (log != null) log.Add(msg); else Debug.LogWarning(msg);
             return false;

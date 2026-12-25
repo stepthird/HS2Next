@@ -12,12 +12,12 @@ namespace HS2Next.Scenes
     public static class SceneDocumentConverter
     {
         /// <summary>The scene.json document of the model: nodes in pre-order (shared objects), settings, the Timeline, the constraints,
-        /// the ragdoll block, the scripts, scene ext, unknown members.</summary>
+        /// the ragdoll block, the scripts, the cloth block, scene ext, unknown members.</summary>
         public static SceneDocument ToDocument(SceneModel m)
         {
             var nodes = new List<SceneNode>(m.Count);
             foreach (var n in m.PreOrder()) nodes.Add(n.Doc);
-            return new SceneDocument { Nodes = nodes, Scene = m.Settings, Timeline = m.Timeline, Constraints = m.Constraints, Ragdoll = m.Ragdoll, Scripts = m.Scripts, Ext = m.SceneExt,
+            return new SceneDocument { Nodes = nodes, Scene = m.Settings, Timeline = m.Timeline, Constraints = m.Constraints, Ragdoll = m.Ragdoll, Scripts = m.Scripts, Cloth = m.Cloth, Ext = m.SceneExt,
                 Unknown = m.RootUnknown };
         }
 
@@ -26,7 +26,7 @@ namespace HS2Next.Scenes
         /// built by hand must have a repaired tree: a missing parent, a parent that takes no children or a cycle throws
         /// <see cref="ArgumentException"/>.
         /// </summary>
-        internal static void Bind(SceneContainer c, SceneModel m, FindingList findings)
+        internal static void Bind(SceneContainer c, SceneModel m)
         {
             CheckTree(c);
             var doc = c.Scene ?? new SceneDocument();
@@ -37,6 +37,7 @@ namespace HS2Next.Scenes
             m.Constraints = doc.Constraints != null && doc.Constraints.Count > 0 ? doc.Constraints : null;
             m.Ragdoll = doc.Ragdoll != null && !doc.Ragdoll.IsEmpty ? doc.Ragdoll : null;
             m.Scripts = doc.Scripts != null && doc.Scripts.Count > 0 ? doc.Scripts : null;
+            m.Cloth = doc.Cloth != null && !doc.Cloth.IsEmpty ? doc.Cloth : null;
             m.SceneExt = doc.Ext ?? new ExtInline();
             m.RootUnknown = doc.Unknown;
             var docs = doc.Nodes ?? new List<SceneNode>();

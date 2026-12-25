@@ -53,7 +53,7 @@ namespace HS2Next.App
         {
             public UiHost Host;
             public UiContext Ui;
-            public string F, M;
+            public string F;
             public int U1;
             public string Docs1, DocsEnd;
             public JObject Dig1, DigEnd;
@@ -98,7 +98,6 @@ namespace HS2Next.App
         static IEnumerator U4Female(AcceptanceCtx c, U4State s)
         {
             var ui = s.Ui;
-            var host = s.Host;
             var lists = MakerCatalog.For(ui.App?.Catalog);
             if (!c.Check(lists != null, "the Maker lists of the catalog")) yield break;
 
@@ -179,7 +178,7 @@ namespace HS2Next.App
             var skinRows = skinL.AllItems.Where(x => !x.NotListed).ToList();
             var skinTarget = skinRows.Skip(1).FirstOrDefault(x => x.Ref != skinCur) ?? skinRows.FirstOrDefault(x => x.Ref != skinCur);
             if (!c.Check(skinTarget != null, $"head 3 lists another skin ({skinRows.Count} rows)")) yield break;
-            string word = (skinTarget.Name ?? "").Split(new[] { ' ', '　', '　' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? skinTarget.Ref;
+            string word = (skinTarget.Name ?? "").Split(new[] { ' ', '　' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? skinTarget.Ref;
             var search = skinL.Q<TextField>("partlist-search");
             yield return U4Type(c, s, search, word, "the skin list's search field");
             c.Check(skinL.SearchText == word && skinL.PositionOf(skinTarget.Ref) >= 0 && skinL.Items.Count <= skinRows.Count,
@@ -191,7 +190,7 @@ namespace HS2Next.App
             c.Check(U4Ref(ui, id, "skin") == skinTarget.Ref, $"face.skin = {U4Ref(ui, id, "skin")} ({skinTarget.Ref})");
             yield return U4Type(c, s, search, "", "the skin list's search field (cleared)");
             yield return c.Frames(2);
-            c.Check(skinL.SearchText.Trim() == "" && skinL.Items.Count(x => !x.NotListed) == skinRows.Count, $"the cleared search shows every skin again ({skinL.Items.Count(x => !x.NotListed)} of {skinRows.Count})");
+            c.Check(skinL.SearchText == "" && skinL.Items.Count(x => !x.NotListed) == skinRows.Count, $"the cleared search shows every skin again ({skinL.Items.Count(x => !x.NotListed)} of {skinRows.Count})");
             c.Check(U4Marked(skinL, skinTarget.Ref), "the picked skin carries the current mark");
 
             // ---- 5: Eyebrows: a row and its colour
@@ -421,7 +420,6 @@ namespace HS2Next.App
             if (!c.Check(c.Last != null && c.Last.Ok && !string.IsNullOrEmpty(id), "ui.action add.male {path} → a new character (HERO107)", AcceptanceCtx.Short(c.Last?.ToString()))) yield break;
             for (int i = 0; i < 600 && ui.Runtime.FindChara(id)?.State != HS2Next.Scenes.Runtime.RealizationState.Built; i++) yield return c.Frames(1);
             if (!c.Check(ui.Runtime.FindChara(id)?.State == HS2Next.Scenes.Runtime.RealizationState.Built, "the male character is built")) yield break;
-            s.M = id;
             var tab = new CharaEditTab[1];
             yield return U4OpenPage(c, s, id, "beard", tab);
             if (tab[0] == null) yield break;
@@ -488,6 +486,12 @@ namespace HS2Next.App
         {
             var l = ui.Session.Commands.UndoList;
             c.Check(l.Count == before + 1 && l[0].Label == label, $"{what}: one history entry \"{label}\" ({l.Count - before} entries, last \"{(l.Count > 0 ? l[0].Label : "")}\")");
+        }
+
+        static void U4NoEntry(AcceptanceCtx c, UiContext ui, int before, string what)
+        {
+            var l = ui.Session.Commands.UndoList;
+            c.Check(l.Count == before, $"{what}: no history entry (re-picking the current row does nothing; {l.Count - before} entries)");
         }
 
         static string U4Ref(UiContext ui, string id, string member)
@@ -574,33 +578,15 @@ namespace HS2Next.App
             detail = "";
             if (a == null || b == null) { detail = "no digest"; return false; }
             var bad = new List<string>();
-            int looks = 0;
             foreach (var k in U4DigestSections)
             {
                 if (a[k] == null && b[k] == null) continue;
                 if (JToken.DeepEquals(a[k], b[k])) continue;
                 string ta = (string)a["texts"]?[k], tb = (string)b["texts"]?[k];
-                if (k == "bones" && ta != null && tb != null && U4SameBonesButLook(ta, tb, out int look)) { looks += look; continue; }
                 bad.Add(k + (ta != null && tb != null ? " (" + U4FirstLine(ta, tb) + ")" : ""));
             }
-            detail = bad.Count == 0 ? string.Join(", ", U4DigestSections.Where(k => a[k] != null)) + " equal" + (looks > 0 ? $" (bones: {looks} lines of the eye-look bones cf_J_look_* left out: the look stage writes them every frame)" : "") : "differ: " + string.Join("; ", bad);
+            detail = bad.Count == 0 ? string.Join(", ", U4DigestSections.Where(k => a[k] != null)) + " equal" : "differ: " + string.Join("; ", bad);
             return bad.Count == 0;
-        }
-
-        /// <summary>The bone texts are equal except the lines of the eye-look bones (written by the look stage each frame).</summary>
-        static bool U4SameBonesButLook(string a, string b, out int look)
-        {
-            look = 0;
-            var la = a.Split('\n');
-            var lb = b.Split('\n');
-            if (la.Length != lb.Length) return false;
-            for (int i = 0; i < la.Length; i++)
-            {
-                if (la[i] == lb[i]) continue;
-                if (!la[i].Contains(" cf_J_look_") || !lb[i].Contains(" cf_J_look_")) return false;
-                look++;
-            }
-            return true;
         }
 
         static string U4FirstLine(string a, string b)
@@ -630,7 +616,7 @@ namespace HS2Next.App
         static IEnumerator U4Reveal(AcceptanceCtx c, U4State s, VisualElement e, string what, Vector2[] point) => RevealPastToasts(c, s.Host, e, what, point);
 
         /// <summary>Scrolls every scroll view around <paramref name="e"/> to it (inner first), waits for a toast over it to go
-        /// (up to about 10 s) and gives its centre (UI3 and UI4).</summary>
+        /// (up to about 10 s) and gives its centre (UI1 to UI4).</summary>
         static IEnumerator RevealPastToasts(AcceptanceCtx c, UiHost host, VisualElement e, string what, Vector2[] point)
         {
             for (var x = e.hierarchy.parent; x != null; x = x.hierarchy.parent)
@@ -747,9 +733,7 @@ namespace HS2Next.App
                 new { type = "pointer", phase = "click", x = p[0].x, y = p[0].y, button = 0 },
                 new { type = "key", key = "A", mods = new[] { "ctrl" } },
             };
-            // an empty text: a space (ui.input's Delete / Backspace keys do not edit a text field; the field selects all on focus
-            // and the normalised search of a blank text matches every row)
-            if (string.IsNullOrEmpty(text)) ev.Add(new { type = "text", text = " " });
+            if (string.IsNullOrEmpty(text)) ev.Add(new { type = "key", key = "Backspace" });
             else ev.Add(new { type = "text", text });
             ev.Add(new { type = "key", key = "Return" });
             yield return c.Call(new { cmd = "ui.input", frames = 3, events = ev.ToArray() });

@@ -37,7 +37,7 @@ namespace HS2Next.Chara.Ext
 
             int n = ctx.Accessories.Count;
             var shown = new bool[n];
-            for (int s = 0; s < n; s++) shown[s] = ctx.Accessories[s].Object && ctx.Accessories[s].Show;
+            for (int s = 0; s < n; s++) shown[s] = ctx.Accessories[s].Object;
             var before = (bool[])shown.Clone();
             var slots = new Dictionary<int, AdditionalAccessoryControlsData.SlotData>();
             foreach (var sd in aac.Slots) if (!sd.IsEmpty && sd.VisibilityRules.Count > 0 && sd.SlotNumber >= 0 && sd.SlotNumber < n) slots[sd.SlotNumber] = sd;

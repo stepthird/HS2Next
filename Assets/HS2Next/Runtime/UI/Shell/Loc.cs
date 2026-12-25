@@ -20,13 +20,23 @@ namespace HS2Next.UI
         internal WeakReference<VisualElement> Target;
 
         static readonly List<WeakReference<LocBinding>> live = new List<WeakReference<LocBinding>>();
+        static int sweepAt = 1024;
 
         public LocBinding(string key, params object[] args)
         {
             Key = key;
             Args = args != null && args.Length > 0 ? args : null;
             updateTrigger = BindingUpdateTrigger.WhenDirty;
-            lock (live) live.Add(new WeakReference<LocBinding>(this));
+            lock (live)
+            {
+                // dead entries are dropped once the list reaches twice its size after the last sweep, at least 1024 (order is kept)
+                if (live.Count >= sweepAt)
+                {
+                    live.RemoveAll(w => !w.TryGetTarget(out _));
+                    sweepAt = Math.Max(1024, live.Count * 2);
+                }
+                live.Add(new WeakReference<LocBinding>(this));
+            }
         }
 
         public string Text => Args == null ? L10n.Get(Key) : L10n.Format(Key, Args);
@@ -51,13 +61,18 @@ namespace HS2Next.UI
             int n = 0;
             lock (live)
             {
-                for (int i = live.Count - 1; i >= 0; i--)
+                // oldest to newest, so that a binding which replaced an earlier one on the same element writes last;
+                // dead entries are dropped in the same pass
+                int w = 0;
+                for (int i = 0; i < live.Count; i++)
                 {
-                    if (!live[i].TryGetTarget(out var b)) { live.RemoveAt(i); continue; }
+                    if (!live[i].TryGetTarget(out var b)) continue;
+                    live[w++] = live[i];
                     // written at once (the WhenDirty update was not seen to run for these text bindings in batch play)
                     if (b.Target != null && b.Target.TryGetTarget(out var el)) { b.Write(el); n++; }
                     b.MarkDirty();
                 }
+                live.RemoveRange(w, live.Count - w);
             }
             return n;
         }
@@ -76,7 +91,6 @@ namespace HS2Next.UI
             {
                 case Tab tab: tab.label = t; break;
                 case Foldout f: f.text = t; break;
-                case Toggle tg when tg.label != null: tg.label = t; break;
                 case TextElement te: te.text = t; break;
                 case BaseField<float> bf: bf.label = t; break;
                 case BaseField<int> bi: bi.label = t; break;

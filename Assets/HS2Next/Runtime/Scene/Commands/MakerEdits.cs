@@ -16,8 +16,9 @@
 // The class is split by page (Step 0 of Phase 4.4): this file holds the
 // categories, the planner (Plan, the row checks, the Consequences dispatcher, the clothes item consequence), the shared
 // colour helpers, the execution and the labels; MakerServices.cs the service interfaces, facts and option / report types;
-// MakerEdits.Face.cs, .Body.cs, .Hair.cs and .Accessories.cs each page's consequences and ops; MakerGates.cs the Maker
-// gates; MakerEdits.Clothes.cs is reserved for the clothes pages (Phase 4.4).
+// MakerEdits.Face.cs, .Body.cs, .Hair.cs, .Clothes.cs and .Accessories.cs each page's consequences and ops (.Clothes.cs and
+// .Accessories.cs also their gate rules, .Clothes.cs also the coordinate load); MakerGates.cs the gate names (MakerGate),
+// GateContext, GateHolds and the hair gates.
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -106,6 +107,18 @@ namespace HS2Next.Scenes
             public readonly HashSet<string> CallerPaths = new HashSet<string>(StringComparer.Ordinal);
             // effective values of this call's sets (exact paths)
             public readonly Dictionary<string, object> Overlay = new Dictionary<string, object>(StringComparer.Ordinal);
+            // accessories whose category and item are both set by this call: the colour rule runs once at the later of the two
+            // caller sets (stored pair → final pair)
+            public readonly List<string> DeferredKindColours = new List<string>();
+
+            /// <summary>True when this call sets both the category and the item of accessory <paramref name="id"/>.</summary>
+            public bool BothKindPaths(string id) =>
+                CallerPaths.Contains(AppearancePaths.Accessory(id, "category")) && CallerPaths.Contains(AppearancePaths.Accessory(id, "item"));
+
+            public void DeferKindColours(string id)
+            {
+                if (!DeferredKindColours.Contains(id)) DeferredKindColours.Add(id);
+            }
 
             public object Current(string path)
             {
@@ -129,8 +142,9 @@ namespace HS2Next.Scenes
 
         /// <summary>
         /// The sets of one edit of node <paramref name="node"/>, caller sets first-to-last, each followed by its consequences
-        ///. Throws <see cref="CommandException"/>: bad_args (path or value), unsupported (rebuild-only path without
-        /// AllowRebuild, a card-backed node), not_found (an item row not listed for the character).
+        ///; the colour rule of an accessory whose category and item are both set in the call follows the later of its
+        /// two caller sets. Throws <see cref="CommandException"/>: bad_args (path or value), unsupported (rebuild-only path
+        /// without AllowRebuild, a card-backed node), not_found (an item row not listed for the character).
         /// </summary>
         public static List<AppearanceSet> Plan(SceneModel model, TreeNode node, IReadOnlyList<(string path, object value)> sets, MakerEditOptions o, MakerEditReport report)
         {
@@ -148,17 +162,30 @@ namespace HS2Next.Scenes
                 canon.Add((c, value));
                 ps.CallerPaths.Add(c);
             }
-            foreach (var (path, value) in canon)
+            // per accessory with both caller paths: the index of the later of its category and item sets
+            var kindAt = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (int i = 0; i < canon.Count; i++)
+                if (AppearancePaths.TryAccessory(canon[i].Item1, out string aid, out string am) && (am == "category" || am == "item") && ps.BothKindPaths(aid))
+                    kindAt[aid] = i;
+            for (int i = 0; i < canon.Count; i++)
             {
-                CheckRebuild(ps, path, value);
-                if (!CheckAccessoryParent(ps, path, value)) continue;
-                if (!CheckRow(ps, path, value)) continue;
-                var before = ps.Current(path);
-                ps.Add(path, value, false);
-                if (FieldSchema.Same(before, value)) continue;   // no change, no consequence
-                Consequences(ps, path, value, before);
+                PlanOne(ps, canon[i].Item1, canon[i].Item2);
+                foreach (var kv in kindAt)
+                    if (kv.Value == i && ps.DeferredKindColours.Contains(kv.Key)) AccessoryKindColoursOfCall(ps, kv.Key);
             }
             return ps.Out;
+        }
+
+        // One caller set and its consequences.
+        static void PlanOne(PlanState ps, string path, object value)
+        {
+            CheckRebuild(ps, path, value);
+            if (!CheckAccessoryParent(ps, path, value)) return;
+            if (!CheckRow(ps, path, value)) return;
+            var before = ps.Current(path);
+            ps.Add(path, value, false);
+            if (FieldSchema.Same(before, value)) return;   // no change, no consequence
+            Consequences(ps, path, value, before);
         }
 
         static void CheckRebuild(PlanState ps, string path, object value)
@@ -218,7 +245,7 @@ namespace HS2Next.Scenes
             if (AppearancePaths.TryAccessory(path, out string id, out string am))
             {
                 if (am == "category" && value is int cat) AccessoryCategory(ps, id, cat);
-                else if (am == "item" && value is string ai) AccessoryItem(ps, id, ai, null);
+                else if (am == "item" && value is string ai) AccessoryItem(ps, id, ai);
             }
         }
 

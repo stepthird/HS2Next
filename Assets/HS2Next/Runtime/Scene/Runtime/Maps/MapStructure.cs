@@ -60,13 +60,6 @@ namespace HS2Next.Scenes.Runtime
 
         Dictionary<Transform, string> paths;
 
-        /// <summary>Classes the map realization handles itself (not reported as inert).</summary>
-        static readonly HashSet<Type> Handled = new HashSet<Type>
-        {
-            typeof(Studio.MapComponent), typeof(ME_LightCurves), typeof(UVScroll), typeof(AnimatedFountainUVs), typeof(MirrorReflection),
-            typeof(LightmapPrefab), typeof(ftLightmapsStorage), typeof(BundleLightOriginal),
-        };
-
         public static MapStructure Build(GameObject[] roots)
         {
             var s = new MapStructure { Roots = roots ?? Array.Empty<GameObject>() };
@@ -99,7 +92,6 @@ namespace HS2Next.Scenes.Runtime
                         case MonoBehaviour mb:
                         {
                             var t = mb.GetType();
-                            if (Handled.Contains(t)) break;
                             string ns = t.Namespace ?? "";
                             if (ns.StartsWith("HS2Next", StringComparison.Ordinal) || IsUnityAssembly(t)) break;
                             string name = ns.Length > 0 ? ns + "." + t.Name : t.Name;
@@ -235,8 +227,5 @@ namespace HS2Next.Scenes.Runtime
             for (var x = t.parent; x; x = x.parent) sb.Insert(0, x.name + "/");
             return sb.ToString();
         }
-
-        /// <summary>Forgets the cached paths (after objects were added or renamed).</summary>
-        public void InvalidatePaths() => paths = null;
     }
 }

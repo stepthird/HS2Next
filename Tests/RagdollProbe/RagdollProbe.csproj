@@ -14,6 +14,10 @@
     <NoWarn>$(NoWarn);CS1701;CS1702;NU1701</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <!-- the allocation meter shared by the probes (compiled into each, so two probes in one process share no assembly) -->
+    <Compile Include="..\ProbeKit\ProbeAllocMeter.cs" Link="ProbeAllocMeter.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <Reference Include="HS2Next.Api"><HintPath>$(PlayerManaged)\HS2Next.Api.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="HS2Next.Api.Unity"><HintPath>$(PlayerManaged)\HS2Next.Api.Unity.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="HS2Next.Bridge"><HintPath>$(PlayerManaged)\HS2Next.Bridge.dll</HintPath><Private>false</Private></Reference>

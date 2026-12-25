@@ -5,9 +5,12 @@
 .hs-main { flex-grow: 1; }
 .hs-toolbar { height: 36px; flex-direction: row; align-items: center; background-color: var(--hs-bg-0); border-bottom-width: 1px; border-color: var(--hs-border); padding-left: 4px; padding-right: 4px; flex-shrink: 0; }
 .hs-toolbar__button { height: 26px; min-width: 26px; margin-left: 1px; margin-right: 1px; padding-left: 6px; padding-right: 6px; background-color: var(--hs-bg-1); border-width: 0; border-radius: var(--hs-radius); color: var(--hs-text); -unity-text-align: middle-center; }
+.hs-root .unity-button.hs-toolbar__button { background-color: var(--hs-bg-1); }
 .hs-toolbar__button:hover { background-color: var(--hs-bg-hover); }
-.hs-toolbar__button:disabled { color: var(--hs-text-disabled); }
-.hs-toolbar__button--on { background-color: var(--hs-accent-dim); }
+.hs-root .unity-button.hs-toolbar__button:disabled { color: var(--hs-text-disabled); }
+/* 73f: the "on" states of buttons are written with their base class under .hs-root (as single classes they lost to the dark look's
+   `.hs-root .unity-button` and never showed) */
+.hs-root .hs-toolbar__button.hs-toolbar__button--on { background-color: var(--hs-accent-dim); }
 .hs-toolbar__sep { width: 1px; height: 20px; margin-left: 5px; margin-right: 5px; background-color: var(--hs-border); }
 .hs-toolbar__spacer { flex-grow: 1; }
 
@@ -22,12 +25,15 @@
 .hs-region--bottom { min-height: 160px; }
 .hs-tabs__strip { flex-direction: row; flex-wrap: wrap; background-color: var(--hs-bg-0); flex-shrink: 0; }
 /* a tab keeps its whole label: tabs that do not fit wrap to another line of the strip (the sidebar holds eight) */
-.hs-tab { height: 24px; flex-shrink: 0; white-space: nowrap; padding-left: 10px; padding-right: 10px; margin: 0; border-width: 0; border-radius: 0; background-color: var(--hs-bg-0); color: var(--hs-text-dim); }
-.hs-tab:hover { color: var(--hs-text); background-color: var(--hs-bg-2); }
-.hs-tab--active { color: var(--hs-text); background-color: var(--hs-bg-1); border-top-width: 2px; border-color: var(--hs-accent); }
+.hs-tab { height: 24px; flex-shrink: 0; white-space: nowrap; padding-left: 10px; padding-right: 10px; margin: 0; border-radius: 0; }
+/* the tabs' colours and the shown tab's mark are written with the strip, so that they beat the dark look's `.hs-root .unity-button`
+   rules below and the theme's focus border: as single classes they never applied (the shown tab kept the buttons' grey and a 2 px
+   line in the border colour; only the theme's focus border of a clicked tab showed, until the focus moved on) */
+.hs-root .hs-tabs__strip > .hs-tab { border-width: 0; background-color: var(--hs-bg-0); color: var(--hs-text-dim); }
+.hs-root .hs-tabs__strip > .hs-tab:hover { color: var(--hs-text); background-color: var(--hs-bg-2); }
+.hs-root .hs-tabs__strip > .hs-tab.hs-tab--active { color: var(--hs-text); background-color: var(--hs-bg-1); border-top-width: 2px; border-color: var(--hs-accent); }
 .hs-tabs__content { flex-grow: 1; }
 .hs-panel { flex-grow: 1; padding: 4px; }
-.hs-panel--hidden { display: none; }
 /* empty-state texts and the inspector's notes wrap at the panel's width (a narrow sidebar, the player's UI scale) */
 .hs-panel__empty { color: var(--hs-text-dim); -unity-text-align: middle-center; flex-grow: 1; white-space: normal; }
 .hs-inspector__note { white-space: normal; }
@@ -39,7 +45,6 @@
 .hs-viewport__fov { padding: 0 4px; border-radius: 3px; }
 .hs-viewport__fov:hover { background-color: var(--hs-bg-hover); }
 .hs-viewport__fov-popup { padding: 6px 8px; min-width: 0; }
-.hs-viewport__tools { position: absolute; top: 4px; left: 4px; flex-direction: row; }
 .unity-two-pane-split-view__dragline-anchor { background-color: var(--hs-bg-0); }
 
 .hs-overlay { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
@@ -56,7 +61,7 @@
 .hs-dialog.hs-dialog--options { width: 760px; height: 680px; max-height: 85%; }
 .hs-dialog--options > .hs-dialog__content { flex-grow: 1; }
 .hs-dialog__button { min-width: 80px; height: 26px; }
-.hs-dialog__button--default { background-color: var(--hs-accent-dim); }
+.hs-root .hs-dialog__button.hs-dialog__button--default { background-color: var(--hs-accent-dim); }
 .hs-toast-stack { position: absolute; right: 12px; bottom: 30px; flex-direction: column-reverse; align-items: flex-end; }
 .hs-toast { margin-top: 6px; padding: 8px 12px; max-width: 480px; white-space: normal; background-color: var(--hs-bg-3); border-radius: 4px; border-left-width: 4px; border-color: var(--hs-accent); }
 .hs-toast--success { border-color: var(--hs-success); }
@@ -83,9 +88,9 @@
 .hs-vector { flex-direction: row; align-items: center; }
 .hs-vector__field { flex-grow: 1; flex-basis: 0; margin: 0 1px; }
 .hs-vector__field > .unity-label { min-width: 12px; width: auto; padding: 0 2px; -unity-font-style: bold; }   /* auto: a 12 px box showed X as an ellipsis (v0.2) */
-.hs-vector__field--x > .unity-label { color: var(--hs-axis-x); }
-.hs-vector__field--y > .unity-label { color: var(--hs-axis-y); }
-.hs-vector__field--z > .unity-label { color: var(--hs-axis-z); }
+.hs-root .hs-vector__field--x > .unity-label { color: var(--hs-axis-x); }
+.hs-root .hs-vector__field--y > .unity-label { color: var(--hs-axis-y); }
+.hs-root .hs-vector__field--z > .unity-label { color: var(--hs-axis-z); }
 .hs-color { flex-direction: row; align-items: center; }
 .hs-color__swatch { flex-grow: 1; height: 20px; padding: 2px; margin: 0; }
 .hs-color__chip { flex-grow: 1; border-radius: 2px; }
@@ -103,7 +108,7 @@
 .hs-segmented { flex-direction: row; flex-grow: 1; flex-shrink: 1; min-width: 0; }
 /* one line per button, cut with an ellipsis when the row is narrow (v0.2: the text wrapped out of the 20 px button); the tooltip has the text */
 .hs-segmented__button { flex-grow: 1; flex-basis: 0; min-width: 0; margin: 0 1px; height: 20px; padding-left: 2px; padding-right: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hs-segmented__button--on { background-color: var(--hs-accent-dim); }
+.hs-root .hs-segmented__button.hs-segmented__button--on { background-color: var(--hs-accent-dim); }
 .hs-segmented__button--mixed { opacity: 0.7; }
 .hs-field__enum { flex-direction: row; align-items: center; }
 .hs-ref { flex-direction: row; align-items: center; }
@@ -113,8 +118,9 @@
 .hs-file { flex-direction: row; align-items: center; }
 .hs-file__name { flex-grow: 1; overflow: hidden; }
 .hs-field__button { height: 22px; }
+.hs-root .hs-field__button.hs-field__button--armed { background-color: var(--hs-accent-dim); }
 .hs-history__row { height: 20px; padding-left: 6px; -unity-text-align: middle-left; }
-.hs-history__row--redo { color: var(--hs-text-dim); }
+.hs-root .hs-history__row.hs-history__row--redo { color: var(--hs-text-dim); }
 .hs-history__row--current { -unity-font-style: bold; }
 .hs-section__title { -unity-font-style: bold; margin-top: 6px; margin-bottom: 2px; color: var(--hs-text); }
 
@@ -122,6 +128,33 @@
 .hs-root .unity-label { color: var(--hs-text); }
 .hs-root .unity-button { background-color: var(--hs-bg-2); color: var(--hs-text); border-color: var(--hs-border); border-radius: var(--hs-radius); }
 .hs-root .unity-button:hover { background-color: var(--hs-bg-hover); }
+/* the base colours of labels and the remaining states, raised as 73f did (as single classes they lost to .hs-root .unity-label);
+   the 73f states below win ties by order */
+.hs-root .unity-label.hs-statusbar__item { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-panel__empty { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-menu__shortcut { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-field__label { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-number__label { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-vector__label { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-color__label { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-ref__label { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-file__label { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-row__badge { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-acc-slot__mark { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-acc-picker__label { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-acc-parent__label { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-maker-vector__axislabel { color: var(--hs-text-dim); }
+.hs-root .hs-acc-slot--add .unity-label { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-row__badge--warning { color: var(--hs-warning); }
+.hs-root .unity-label.hs-acc-slot__mark--warning { color: var(--hs-warning); }
+.hs-root .unity-label.hs-acc-parent__unknown { color: var(--hs-warning); }
+.hs-root .hs-menu__item--disabled > .unity-label { color: var(--hs-text-disabled); }
+/* 73f: the text colours of label states, written to beat `.hs-root .unity-label` above (as single classes they never showed on a label) */
+.hs-root .unity-label.hs-text--dim { color: var(--hs-text-dim); }
+.hs-root .unity-label.hs-text--warning { color: var(--hs-warning); }
+.hs-root .unity-label.hs-text--error { color: var(--hs-error); }
+.hs-root .unity-label.hs-statusbar__finding { color: var(--hs-warning); }
+.hs-root .unity-label.hs-partlist__label { color: var(--hs-text-dim); }
 .hs-root .unity-base-field__input { background-color: var(--hs-bg-0); color: var(--hs-text); border-color: var(--hs-border); }
 .hs-root .unity-base-text-field__input { background-color: var(--hs-bg-0); color: var(--hs-text); }
 .hs-root .unity-base-field__label { color: var(--hs-text-dim); }
@@ -157,40 +190,22 @@
 .unity-base-dropdown .unity-base-dropdown__separator { background-color: var(--hs-border); }
 .unity-base-dropdown .unity-scroller { background-color: var(--hs-bg-2); }
 
-/* generic panel building blocks (packages C and I: ask package A for more in the questions file) */
+/* shared panel rules (the app's own classes) */
 .hs-section { margin-bottom: 6px; }
-.hs-section__header { flex-direction: row; align-items: center; height: 22px; }
 .hs-row { flex-direction: row; align-items: center; min-height: var(--hs-row-height); }
 .hs-row--selected { background-color: var(--hs-accent-dim); }
-.hs-row--hover:hover { background-color: var(--hs-bg-hover); }
-.hs-row__icon { width: 18px; -unity-text-align: middle-center; color: var(--hs-text-dim); }
 .hs-row__label { flex-grow: 1; overflow: hidden; text-overflow: ellipsis; -unity-text-align: middle-left; }
 .hs-row__badge { margin-left: 4px; padding: 0 4px; font-size: 10px; border-radius: 3px; background-color: var(--hs-bg-3); color: var(--hs-text-dim); }
 .hs-row__badge--warning { color: var(--hs-warning); }
 .hs-text--dim { color: var(--hs-text-dim); }
 .hs-text--warning { color: var(--hs-warning); }
 .hs-text--error { color: var(--hs-error); }
-.hs-text--active-camera { color: var(--hs-error); }
 .hs-search { margin: 2px 0 4px 0; }
-.hs-list { flex-grow: 1; }
-.hs-grid { flex-direction: row; flex-wrap: wrap; }
-.hs-grid__cell { width: 126px; height: 196px; margin: 3px; background-color: var(--hs-bg-2); border-radius: 3px; overflow: hidden; }
-.hs-grid__cell--selected { border-width: 2px; border-color: var(--hs-accent); }
-.hs-grid__image { flex-grow: 1; background-color: var(--hs-bg-0); -unity-background-scale-mode: scale-to-fit; }
-.hs-grid__caption { height: 18px; font-size: 11px; -unity-text-align: middle-center; overflow: hidden; text-overflow: ellipsis; }
-.hs-facets { flex-direction: row; flex-wrap: wrap; margin-bottom: 4px; }
-.hs-facet { height: 20px; margin: 1px; padding: 0 6px; }
-.hs-facet--on { background-color: var(--hs-accent-dim); }
-.hs-split-row { flex-direction: row; flex-grow: 1; }
-.hs-column { flex-direction: column; flex-grow: 1; }
-.hs-panel__toolbar { flex-direction: row; align-items: center; height: 26px; flex-shrink: 0; }
 .hs-inspector__tabs { flex-direction: row; flex-wrap: wrap; flex-shrink: 0; }
 /* tabs that wrap fill each line (v0.2: a narrow inspector left a ragged second line) */
 .hs-inspector__tab { flex-grow: 1; height: 22px; padding: 0 6px; margin: 1px; white-space: nowrap; }
 .hs-inspector__node-id { flex-grow: 1; flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; -unity-text-align: middle-left; }
-.hs-inspector__tab--active { background-color: var(--hs-accent-dim); }
-.hs-drop-target { border-width: 1px; border-color: var(--hs-accent); }
-.hs-drop-between { border-top-width: 2px; border-color: var(--hs-accent); }
+.hs-root .hs-inspector__tab.hs-inspector__tab--active { background-color: var(--hs-accent-dim); }
 
 /* Phase 4.1 package W: segmented buttons keep their 20 px against the runtime theme's button padding /
    border (v0.2 resolved 24 px), the Maker thumbnail list / push grid, the colour row, the eye side selector */
@@ -203,7 +218,7 @@
 /* the search field takes what the row's fixed parts leave, whatever its placeholder's length, so the expand button stays in the pane */
 .hs-partlist__tools > .hs-search { flex-grow: 1; flex-shrink: 1; flex-basis: 0; min-width: 0; }
 .hs-partlist__button { width: 24px; height: 20px; padding: 0; margin: 0 0 0 2px; }
-.hs-partlist__button--on { background-color: var(--hs-accent-dim); }
+.hs-root .hs-partlist__button.hs-partlist__button--on { background-color: var(--hs-accent-dim); }
 .hs-partlist__grid { flex-shrink: 0; background-color: var(--hs-bg-0); border-radius: var(--hs-radius); }
 .hs-partlist .hs-card-grid__row { flex-direction: row; padding-left: 4px; }
 .hs-partlist .hs-card { margin-right: 4px; margin-top: 2px; border-radius: var(--hs-radius); border-width: 2px; border-color: rgba(0, 0, 0, 0); background-color: var(--hs-bg-2); overflow: hidden; }
@@ -212,7 +227,6 @@
 .hs-partlist .hs-card__image { flex-shrink: 0; background-color: var(--hs-bg-1); -unity-background-scale-mode: scale-to-fit; }
 .hs-partlist .hs-card__image--none { background-color: var(--hs-bg-3); }
 .hs-partlist .hs-card__text { font-size: 10px; -unity-text-align: middle-center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hs-partlist--text .hs-card__text { font-size: 11px; white-space: normal; }
 .hs-partlist .hs-card__badge { right: 2px; top: 1px; font-size: 9px; padding: 0 2px; border-radius: 2px; background-color: var(--hs-bg-3); color: var(--hs-text-dim); }
 .hs-partlist .hs-card--warning .hs-card__badge { color: var(--hs-warning); }
 .hs-maker-color { align-items: center; }
@@ -257,6 +271,7 @@
 .hs-clothes-pattern__arrow { flex-shrink: 0; margin-left: 4px; }
 .hs-coord-browser { flex-direction: column; flex-grow: 1; }
 .hs-coord-browser__header { flex-direction: row; align-items: center; flex-shrink: 0; }
+.hs-coord-browser__footer { flex-direction: row; align-items: center; flex-shrink: 0; }
 .hs-coord-browser__grid { height: 300px; flex-shrink: 0; }
 .hs-coord-dialog { width: 520px; max-width: 100%; }
 .hs-costume-tab { flex-direction: column; }
@@ -280,13 +295,13 @@
 .hs-acc-picker { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .hs-acc-picker__label { font-size: 10px; color: var(--hs-text-dim); margin-right: 4px; }
 .hs-acc-picker__slot { width: 30px; height: 22px; margin: 1px; padding: 0; font-size: 10px; }
-.hs-acc-picker__slot--occupied { color: var(--hs-warning); }
-.hs-acc-picker__slot--selected { background-color: var(--hs-accent); color: var(--hs-text); }
+.hs-root .hs-acc-picker__slot.hs-acc-picker__slot--occupied { color: var(--hs-warning); }
+.hs-root .hs-acc-picker__slot.hs-acc-picker__slot--selected { background-color: var(--hs-accent); color: var(--hs-text); }
 .hs-acc-parent { flex-direction: column; }
 .hs-acc-parent__group { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .hs-acc-parent__label { width: 100%; margin-top: 2px; font-size: 10px; color: var(--hs-text-dim); }
 .hs-acc-parent__key { flex-grow: 1; flex-shrink: 0; flex-basis: auto; height: 22px; margin: 1px; padding-left: 4px; padding-right: 4px; font-size: 11px; }
-.hs-acc-parent__key--current { background-color: var(--hs-accent); color: var(--hs-text); }
+.hs-root .hs-acc-parent__key.hs-acc-parent__key--current { background-color: var(--hs-accent); color: var(--hs-text); }
 .hs-acc-parent__unknown { color: var(--hs-warning); }
 .hs-maker-vector { flex-direction: column; }
 .hs-maker-vector__label { overflow: hidden; text-overflow: ellipsis; }
@@ -297,7 +312,6 @@
 .hs-maker-vector__field { flex-grow: 1; flex-shrink: 1; min-width: 30px; margin: 0; }
 .hs-maker-vector__step { width: 15px; height: 18px; margin: 0; padding: 0; font-size: 10px; flex-shrink: 0; }
 .hs-maker-vector__reset { width: 18px; flex-shrink: 0; margin: 0; padding: 0; }
-.hs-acc-set { flex-direction: column; margin-top: 3px; }
 .hs-acc-set__head { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .hs-acc-set__title { -unity-font-style: bold; margin-right: 6px; }
 .hs-acc-set__head > .hs-segmented { flex-grow: 1; min-width: 96px; }

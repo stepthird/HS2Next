@@ -51,7 +51,7 @@ namespace HS2Next.Chara.Edit.Units
         bool appliedSkip;
         string appliedReload;
 
-        public ClothesPartUnit(int kind) : base(UnitMap.ClothesUnits[kind], EditStep.Parts, 20 + kind, "clothes." + UnitMap.ClothesKinds[kind]) { k = kind; }
+        public ClothesPartUnit(int kind) : base(UnitMap.ClothesUnits[kind], EditStep.Parts, 20 + kind) { k = kind; }
 
         /// <summary>Diagnostic (MakerClothesTest WT11): false = the release of a top / bottom leaves the bones of its chains
         /// where the simulation, a clip or FK put them (the behaviour before 4.4). Default true.</summary>
@@ -176,7 +176,7 @@ namespace HS2Next.Chara.Edit.Units
     {
         public override bool LoadsAllEachRun => true;
         readonly int k;
-        public ClothesColorsUnit(int kind) : base(ClothesNames.ColorsUnit(kind), EditStep.Composites, 20 + kind, "clothes." + UnitMap.ClothesKinds[kind] + ".colors") { k = kind; }
+        public ClothesColorsUnit(int kind) : base(ClothesNames.ColorsUnit(kind), EditStep.Composites, 20 + kind) { k = kind; }
 
         public override void Apply(EditContext x)
         {
@@ -245,7 +245,7 @@ namespace HS2Next.Chara.Edit.Units
                 }
                 var col = coli.Creator; var gls = glsi.Creator;
                 col.Main = main; coli.Ref("Main", e, "MainAB", mainKeys[j]);
-                gls.Main = EditContext.Opaque(main.width, main.height);
+                gls.Main = EditContext.Opaque();
                 col.Mat.SetTexture("_ColorMask", mask); gls.Mat.SetTexture("_ColorMask", mask);
                 coli.Ref("_ColorMask", e, "MainAB", maskKeys[j]); glsi.Ref("_ColorMask", e, "MainAB", maskKeys[j]);
                 string[] cprop = { "_Color", "_Color2", "_Color3" }, pprop = { "_Color1_2", "_Color2_2", "_Color3_2" };
@@ -294,7 +294,7 @@ namespace HS2Next.Chara.Edit.Units
     public sealed class ClothesBreakUnit : UnitBase
     {
         readonly int k;
-        public ClothesBreakUnit(int kind) : base(ClothesNames.BreakUnit(kind), EditStep.Materials, 30 + kind, "clothes." + UnitMap.ClothesKinds[kind] + ".breakRate") { k = kind; }
+        public ClothesBreakUnit(int kind) : base(ClothesNames.BreakUnit(kind), EditStep.Materials, 30 + kind) { k = kind; }
 
         public override void Apply(EditContext x)
         {
@@ -367,6 +367,8 @@ namespace HS2Next.Chara.Edit.Units
             const int topState = 0, botState = 0;   // clothesState (fully dressed)
 
             var defs = x.MaskTexDefaults;
+            // entries of materials destroyed with a swapped part are never matched again: drop them
+            foreach (var deadKey in defs.Keys.Where(mk => !mk.Item1).ToList()) defs.Remove(deadKey);
             var bodyW = new MaskWrites("body", new[] { x.Ctx.BodyDraw }, defs);
             var braW = new MaskWrites("mask_braA", x.Mats(bra), defs);
             var tbW = new MaskWrites("mask_innerTB", x.Mats(innerTB), defs);
@@ -422,6 +424,7 @@ namespace HS2Next.Chara.Edit.Units
                 if (objs[k] && !r) x.MaskMissing.Add(ClothesNames.Objects[k] + "/" + name);
             x.Log.Add("masks: " + string.Join("; ", rep));
             if (x.Report != null) x.Report.MasksChanged = true;
+            HS2Next.Scenes.Runtime.ClothMasks.Reapply(x.Ctx.Root);   // the cloth's body masks over the game's (a character without them: nothing)
         }
 
         /// <summary>Writes mask properties to a set of materials (only where the property exists) and records them.</summary>

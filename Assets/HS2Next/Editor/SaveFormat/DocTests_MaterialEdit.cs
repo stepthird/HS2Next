@@ -490,6 +490,7 @@ namespace HS2Next.Save.Tests
             var now = FixtureScene().ToBytes(MaterialsOptions());
             foreach (var e in ContainerReader.Read(fixture).Entries)
                 t.Check(Same(e.Data, EntryBytes(now, e.Name)), "MF5: the fixture's " + e.Name + " is what this writer writes for it");
+            t.Equal(string.Join(",", ContainerReader.Read(fixture).Entries.Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal)), string.Join(",", ContainerReader.Read(now).Entries.Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal)), "MF5: this writer writes the fixture's entries and no others");
             t.Check(FormatOf(fixture) == 4 && (int)Entry(fixture, "manifest.json")["minReaderVersion"] == 1, "MF5: the fixture is revision 4, minReaderVersion 1");
             var sj = Entry(fixture, "scene.json");
             t.Check(sj.Property("timeline") == null && !sj["nodes"].Any(n => n["chara"] != null), "MF5: and has no Timeline and no character");
@@ -584,7 +585,6 @@ namespace HS2Next.Save.Tests
 
             // Hand-edited: a name with no bytes is reported as every res reference is, the array kept.
             item.MaterialOverrides = new List<MaterialOverride> { new MeTexture { Material = "m", Property = "a", Image = Name(99) } };
-            var sf = new FindingList();
             var saved = s.Save(System.IO.Path.Combine(t.TempDir, "mf7_dangling.hs2nscene"), Opts());
             t.Check(saved.Ok && saved.Findings.Has("res.dangling"), "MF7: a name with no bytes is res.dangling at save (" + saved.Findings + ")");
             item.MaterialOverrides = new List<MaterialOverride>();

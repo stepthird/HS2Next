@@ -49,6 +49,19 @@ namespace HS2Next.Scenes
         /// <summary>The C# type of the value at a path (for <see cref="FieldJson.FromJson"/>); throws as <see cref="Get"/>.</summary>
         public static Type LeafType(SceneModel m, string nodeId, string path) => Resolve(m, nodeId, ParsePath(path)).Type;
 
+        /// <summary>A value for a set of <paramref name="path"/> from JSON text (<see cref="FieldJson"/> form). The
+        /// destination decides absent values: a clothes part starts as a part of its slot's kind, a pushUp object from
+        /// the set of its part's kind (Bra for the inner top), as a coord.json load does. Throws as <see cref="Get"/> and
+        /// <see cref="FieldJson.FromText(string, Type)"/>.</summary>
+        public static object FromJsonText(SceneModel m, string nodeId, string path, string json)
+        {
+            var slot = Resolve(m, nodeId, ParsePath(path));
+            DocObject start = null;
+            if (slot.Type == typeof(ClothesPart) && slot.Step.Kind == StepKind.ClothesPart) start = new ClothesPart((ClothesKind)slot.Step.Index);
+            else if (slot.Type == typeof(PushUpSettings) && slot.Owner is ClothesPart cp) start = PushUpSettings.DefaultsFor(cp.Kind);
+            return FieldJson.FromText(json, slot.Type, start);
+        }
+
         /// <summary>Canonical JSON text of the value at a path ("null" for null and for a missing map key).</summary>
         public static string GetJson(SceneModel m, string nodeId, string path) => FieldJson.ToText(Get(m, nodeId, path));
 
@@ -396,7 +409,7 @@ namespace HS2Next.Scenes
             if (string.IsNullOrEmpty(name)) return null;
             string fn = char.ToUpperInvariant(name[0]) + name.Substring(1);
             var f = t.GetField(fn, BindingFlags.Public | BindingFlags.Instance);
-            if (f == null || f.IsInitOnly && f.DeclaringType == typeof(IkTargets)) return null;
+            if (f == null) return null;
             if (f.DeclaringType == typeof(DocObject)) return null;   // Unknown
             if (f.FieldType == typeof(JsonLeftovers) || f.FieldType == typeof(ExtInline)) return null;
             if (t == typeof(SceneNode) && !nodeRoots.Contains(name)) return null;
@@ -416,9 +429,6 @@ namespace HS2Next.Scenes
             public Type Type => Step.Type;
             public MemberRule Rule => Step.Rule;
             public string PathText => Plan.Path.Text;
-            public bool IsMapKey => Step.Kind == StepKind.MapKey;
-
-            public bool Exists => Step.Kind != StepKind.MapKey || ((IDictionary)Owner).Contains(Step.Key);
 
             public object Get()
             {

@@ -41,13 +41,15 @@ namespace HS2Next.Scenes.Runtime
         public static ICharaPoseDriver Driven = DrivenPoseDriver.Instance;
         /// <summary>A character's ragdoll: only its suspend is called from here.</summary>
         public static ICharaPoseDriver Ragdoll = RagdollDriver.Instance;
+        /// <summary>A character's cloth and hair physics: only its suspend is called from here (source meshes drawn, chains back to DynamicBone).</summary>
+        public static ICharaPoseDriver Cloth = ClothDriver.Instance;
 
         /// <summary>Suspends every registered driver on <paramref name="charaRoot"/>; null when none had anything to suspend.</summary>
         public static IDisposable SuspendAll(GameObject charaRoot)
         {
             List<IDisposable> handles = null;
             // the corrections come off first, then the driven bones under them, then the body: the other drivers' writes and latches never see any of them
-            foreach (var d in new[] { AdvancedPose, Driven, Ragdoll, Ik, Fk })
+            foreach (var d in new[] { Cloth, AdvancedPose, Driven, Ragdoll, Ik, Fk })
             {
                 var h = d?.Suspend(charaRoot);
                 if (h != null) (handles ??= new List<IDisposable>()).Add(h);

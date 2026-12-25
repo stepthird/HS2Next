@@ -266,7 +266,7 @@ public static partial class AdvancedPoseTest
             foreach (var (dir, sex) in new[] { (targets.cards.female, "female"), (targets.cards.male, "male") })
             {
                 var abs = Path.Combine(user, dir);
-                if (!Directory.Exists(abs)) continue;
+                if (!Directory.Exists(abs)) { o.AppendLine($"card folder missing: UserData/{dir} ({sex})"); continue; }
                 foreach (var f in Directory.GetFiles(abs, "*.png", SearchOption.AllDirectories).OrderBy(x => x, StringComparer.Ordinal))
                 {
                     byte[] bytes;

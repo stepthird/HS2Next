@@ -1,9 +1,9 @@
 // App options of the UI (U32): P's OptionLayers (command line > options.json > the
 // settings file's `ui` block > defaults) with the file <UserData>/config/options.json read at start and written on
-// change (debounced 1 s, and at quit). Command line: -uiLanguage <en|ja|zh-Hans>, -uiScale <75–200>, -uiPreset
-// <default|hs2studio>, -uiOption <key>=<value> (repeatable). Set(key, value) writes the file layer; a command-line value
-// keeps winning for the session (as the precedence says). Changed(key) is raised for every Set (the shell, camera
-// controller, gizmos and panels re-read what they use).
+// change (debounced 1 s, and at quit). Command line: -uiLanguage <en|ja|zh-Hans> (locale forms such as ja-JP or zh-CN
+// are accepted), -uiScale <75–200>, -uiPreset <default|hs2studio>, -uiOption <key>=<value> (repeatable). Set(key, value)
+// writes the file layer; a command-line value keeps winning for the session (as the precedence says). Changed(key) is
+// raised for every Set (the shell, camera controller, gizmos and panels re-read what they use).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -59,7 +59,12 @@ namespace HS2Next.UI
             OptionsDocument d = null;
             try { d = OptionsDocument.Parse(File.ReadAllText(FilePath, Encoding.UTF8), problems); }
             catch (Exception e) { problems.Add(e.Message); }
-            if (d != null) Layers.File = d;
+            // an unreadable file is a warning (all defaults); an unreadable value (ignored) or a newer file version is only logged and the rest of the file is used
+            if (d != null)
+            {
+                Layers.File = d;
+                if (problems.Count > 0) Debug.LogWarning("[ui] options.json: " + string.Join("; ", problems) + " (unreadable values are ignored, the rest of the file is used)");
+            }
             else ctx.Findings.Warning("ui.optionsInvalid", null, ctx.L10n.Get("msg.optionsInvalid") + " (" + string.Join("; ", problems) + ")");
         }
 
@@ -75,7 +80,7 @@ namespace HS2Next.UI
         {
             Layers.File.Set(key, value);
             saveAt = Time.realtimeSinceStartup + 1f;
-            UiContext.Guard(() => Changed?.Invoke(key));
+            UiContext.Guard(Changed, key);
             ctx.RaiseView("options");
         }
 
@@ -97,8 +102,7 @@ namespace HS2Next.UI
             saveAt = -1;
             try
             {
-                Directory.CreateDirectory(ConfigDir);
-                File.WriteAllText(FilePath, Layers.File.ToJson(), new UTF8Encoding(false));
+                HS2Next.App.Setup.SettingsFile.WriteAtomic(FilePath, Layers.File.ToJson());
             }
             catch (Exception e) { Debug.LogWarning("[ui] options.json not written: " + e.Message); }
         }
@@ -120,6 +124,7 @@ namespace HS2Next.UI
         /// is not in the option table, so -uiKeyboard us|jis overrides the detection).</summary>
         public KeyboardLayout Layout { get; set; }
         public event Action Changed;
+        readonly HashSet<string> reportedInvalid = new HashSet<string>(StringComparer.Ordinal);
 
         internal UiKeymap(UiContext ctx)
         {
@@ -140,7 +145,8 @@ namespace HS2Next.UI
             foreach (var p in problems) ctx.Findings.Warning("ui.keymapInvalid", null, "keymap.json: " + p);
         }
 
-        /// <summary>Loads a preset (Resources/UI/Keymaps/&lt;name&gt;.json) with the user's overrides; reports conflicts as `ui.keymapConflict`.</summary>
+        /// <summary>Loads a preset (Resources/UI/Keymaps/&lt;name&gt;.json) with the user's overrides; reports conflicts as
+        /// `ui.keymapConflict` and problems of the overridden map as `ui.keymapInvalid`.</summary>
         public void Use(string presetName)
         {
             if (!Keymap.PresetNames.Contains(presetName)) presetName = Keymap.DefaultPreset;
@@ -151,22 +157,28 @@ namespace HS2Next.UI
             k.Name = presetName;
             Preset = k;
             Map = Overrides != null && (Overrides.Preset == null || Overrides.Preset == presetName) ? k.WithOverrides(Overrides) : k;
+            // the user's bindings are checked like the presets (unknown action ids, chords the action's kind cannot take);
+            // warning only, each problem once per session (Use runs again on every preset switch and override edit)
+            if (!ReferenceEquals(Map, Preset))
+                foreach (var p in Map.Validate())
+                    if (reportedInvalid.Add(p)) ctx.Findings.Warning("ui.keymapInvalid", null, "keymap.json: " + p);
             foreach (var c in Map.Conflicts())
                 ctx.Findings.Warning("ui.keymapConflict", null, ctx.L10n.Format("msg.keymapConflict", c.ActionA, c.ActionB, c.Chord.ToString(), c.Scope.ToString()));
             Resolver = new ShortcutResolver(Map);
-            UiContext.Guard(() => Changed?.Invoke());
+            UiContext.Guard(Changed);
             ctx.RaiseView("preset");
         }
 
         /// <summary>Replaces the user's overrides (the key overlay's edits) and writes keymap.json.</summary>
         public void SetOverrides(KeymapOverrides o)
         {
+            var previous = Overrides;
             Overrides = o ?? new KeymapOverrides();
+            Overrides.KeepUnknownOf(previous);
             Overrides.Preset = PresetName;
             try
             {
-                Directory.CreateDirectory(ctx.Options.ConfigDir);
-                File.WriteAllText(FilePath, Overrides.ToJson(), new UTF8Encoding(false));
+                HS2Next.App.Setup.SettingsFile.WriteAtomic(FilePath, Overrides.ToJson());
             }
             catch (Exception e) { Debug.LogWarning("[ui] keymap.json not written: " + e.Message); }
             Use(PresetName);

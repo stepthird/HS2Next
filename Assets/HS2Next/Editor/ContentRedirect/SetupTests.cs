@@ -145,7 +145,8 @@ namespace HS2Next.Content.Tests
                 "a key holding other values only gives none");
             t.Check(InstallSuggestions.ParseRegOutput("    INSTALLDIRX    REG_SZ    " + SetupFixtures.Abs('G', "x") + "\r\n    INSTALLDIR    REG_SZ    \r\n") == null, "a longer name or an empty value is not taken");
             Environment.SetEnvironmentVariable("HS2N_SETUP_TEST_ROOT", SetupFixtures.Abs('G', "Root"));
-            t.Check(InstallSuggestions.ParseRegOutput("    INSTALLDIR    REG_EXPAND_SZ    %HS2N_SETUP_TEST_ROOT%\\HS2\r\n") == SetupFixtures.Abs('G', "Root\\HS2"), "REG_EXPAND_SZ is expanded");
+            try { t.Check(InstallSuggestions.ParseRegOutput("    INSTALLDIR    REG_EXPAND_SZ    %HS2N_SETUP_TEST_ROOT%\\HS2\r\n") == SetupFixtures.Abs('G', "Root\\HS2"), "REG_EXPAND_SZ is expanded"); }
+            finally { Environment.SetEnvironmentVariable("HS2N_SETUP_TEST_ROOT", null); }
             string reg = null;
             try { reg = InstallSuggestions.QueryRegistry(1500); } catch (Exception e) { t.Info("reg.exe query threw " + e.GetType().Name); }
             t.Info("the registry value on this machine: " + (reg == null ? "absent" : "present"));
@@ -250,10 +251,9 @@ namespace HS2Next.Content.Tests
             t.Check(File.ReadAllText(f) == "{ broken", "the broken file keeps its bytes");
 
             // the key table and its types (the settings stage's rules)
-            var all = SettingsSchema.All.Select(d => d.Key).ToList();
             var missingRows = SettingsKeys.All.Where(k => !SettingsSchema.Rows.Any(r => r.Key == k)).ToList();
             t.Check(missingRows.Count == 0, "every key the runtime reads has a row in the key table" + (missingRows.Count > 0 ? ": " + string.Join(", ", missingRows) : ""));
-            t.Check(SettingsSchema.All.All(d => d.Section == null || SettingsSchema.Sections.Contains(d.Section)), "rows are in the four sections or none");
+            t.Check(SettingsSchema.All.All(d => d.Section == null || SettingsSchema.Sections.Contains(d.Section)), "rows are in the five sections or none");
             t.Info("settings page rows: " + string.Join(", ", SettingsSchema.Sections.Select(s => s + " " + SettingsSchema.InSection(s).Count())));
             SettingDef D(string k) { SettingsSchema.TryGet(k, out var d); return d; }
             bool Bad(string k, JToken v) { try { SettingsSchema.Validate(D(k), v); return false; } catch (FormatException) { return true; } }
@@ -264,8 +264,9 @@ namespace HS2Next.Content.Tests
             t.Check(Bad("modsFolders", SetupFixtures.Abs('G', "mods")) && Bad("modsFolders", new JArray(1)) && !Bad("modsFolders", new JArray(SetupFixtures.Abs('G', "mods"))), "modsFolders: an array of strings");
             t.Check(SettingsSchema.Validate(D("cacheDir"), "") == null && SettingsSchema.Validate(D("modsFolders"), new JArray()) == null, "an empty path or list removes the member (the default)");
             t.Check(Bad("render.aa", "msaa") && !Bad("render.aa", "fxaa") && Bad("render.shadowDistance", 5) && !Bad("content.unloadUnusedMinSec", 12.5), "choices and number ranges");
-            t.Check(SettingsSchema.All.Where(d => d.Key != "plugins.disabled").All(d => d.Restart) && !D("plugins.disabled").Restart,
-                "every key applies after a restart (the file is read at start), except plugins.disabled, which the Options toggles apply at once (Phase 6.1)");
+            t.Check(SettingsSchema.All.Where(d => d.Key != "plugins.disabled" && !d.Key.StartsWith("kinematics.", StringComparison.Ordinal)).All(d => d.Restart) && !D("plugins.disabled").Restart
+                && SettingsSchema.InSection("kinematics").Count() == 4 && SettingsSchema.InSection("kinematics").All(d => !d.Restart),
+                "every key applies after a restart (the file is read at start), except plugins.disabled and the kinematics keys, which the Options panel applies at once");
             t.Check(SettingsSchema.FromCommandLine(D("bridge.port"), new[] { "x", "-bridgePort", "17400" }) && !SettingsSchema.FromCommandLine(D("bridge.port"), new[] { "x" }), "a command-line flag locks its key");
 
             // unknown keys with the nearest known key

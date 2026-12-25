@@ -312,20 +312,37 @@ namespace HS2Next.UI.Core.Tests
         }
 
         /// <summary>The mirror equals StudioOps.Labels (package B's constants, read from the source text: the mono suite does
-        /// not compile the Unity-side operations layer).</summary>
+        /// not compile the Unity-side operations layer). A constant that aliases an edit command's constant
+        /// (<c>= WetEditCommand.LabelKeep;</c>) is resolved from that command's source in Scene/Commands, following
+        /// further aliases up to three steps; one that cannot be resolved shows as <c>&lt;unresolved Type.Const&gt;</c>.</summary>
         static void OpsLabelParity(TestRunner t)
         {
             string src = System.IO.Path.GetFullPath(System.IO.Path.Combine(UiKit.ResourcesUi(t), "..", "..", "Runtime", "Scene", "Runtime", "Ops", "StudioOps.Labels.cs"));
             if (!System.IO.File.Exists(src)) { t.Info("parity: StudioOps.Labels.cs not found (skipped)"); return; }
+            string commands = System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(src), "..", "..", "Commands"));
             var ops = new SortedDictionary<string, string>(StringComparer.Ordinal);
-            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(System.IO.File.ReadAllText(src), "const string (\\w+) = \"([^\"]*)\""))
-                ops[m.Groups[1].Value] = m.Groups[2].Value;
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(System.IO.File.ReadAllText(src), ConstPattern("\\w+")))
+                ops[m.Groups[1].Value] = m.Groups[2].Success ? m.Groups[2].Value : ResolveLabelAlias(commands, m.Groups[3].Value, m.Groups[4].Value, 3);
             var mine = new SortedDictionary<string, string>(StringComparer.Ordinal);
             foreach (var f in typeof(OpLabels).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
                 if (f.IsLiteral && f.FieldType == typeof(string)) mine[f.Name] = (string)f.GetRawConstantValue();
             var diff = ops.Keys.Union(mine.Keys).Where(k => !ops.TryGetValue(k, out var a) || !mine.TryGetValue(k, out var b) || a != b)
                 .Select(k => k + ": ops " + (ops.TryGetValue(k, out var a2) ? "\"" + a2 + "\"" : "—") + ", core " + (mine.TryGetValue(k, out var b2) ? "\"" + b2 + "\"" : "—")).ToList();
             t.Check(ops.Count > 0 && diff.Count == 0, "parity: OpLabels = StudioOps.Labels (" + ops.Count + " constants; " + string.Join("; ", diff) + ")");
+        }
+
+        // `const string <name> = "literal"` (group 2) or `const string <name> = Type.Const;` (groups 3 and 4).
+        static string ConstPattern(string name) => "const string (" + name + ") = (?:\"([^\"]*)\"|(\\w+)\\.(\\w+)\\s*;)";
+
+        static string ResolveLabelAlias(string commands, string type, string name, int hops)
+        {
+            string unresolved = "<unresolved " + type + "." + name + ">";
+            string file = System.IO.Path.Combine(commands, type + ".cs");
+            if (!System.IO.File.Exists(file)) return unresolved;
+            var m = System.Text.RegularExpressions.Regex.Match(System.IO.File.ReadAllText(file), ConstPattern(System.Text.RegularExpressions.Regex.Escape(name)));
+            if (!m.Success) return unresolved;
+            if (m.Groups[2].Success) return m.Groups[2].Value;
+            return hops > 1 ? ResolveLabelAlias(commands, m.Groups[3].Value, m.Groups[4].Value, hops - 1) : unresolved;
         }
 
         /// <summary>Group ids that are not section ids (sub-groups inside a section: state.clothes, kinematics.fk, …).</summary>

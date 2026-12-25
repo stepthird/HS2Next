@@ -84,6 +84,9 @@ namespace HS2Next.Scenes.Runtime
             var nodes = OfKind(new[] { id }, NodeKind.Camera, "camera", "key", out var fail);
             if (nodes == null) return fail;
             if (!CurrentView(out var pos, out var rot, out float fov)) return OpResult.Unavailable("no view camera", "view", "NoView");
+            // the view looks through this camera (and no override slot places it): the camera is already there
+            var view = rt.GetPart<SceneViewCamera>();
+            if (view != null && view.ActiveCameraId == id && !view.Overridden) return OpResult.NothingToDo();
             var holder = rt.Find(id)?.Holder;
             ToLocal(holder ? holder.parent : rt.NodesRoot, ref pos, ref rot);
             var tx = Open(Labels.Camera, o, out fail);

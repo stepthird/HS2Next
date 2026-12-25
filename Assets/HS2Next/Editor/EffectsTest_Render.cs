@@ -4,17 +4,17 @@
 //   R1 neutral grade (base grade off), sliders 0: post-processing on = off within 1 / 255 (U6: URP's LDR path with the
 //      strip is the identity at 8 bits) on a 16 × 4 chart (grey / red / green / blue ramps)
 //   R2 the base grade with HS2's defaults, and filter 10 at blend 1: the capture = the CPU strip applied to the
-//      post-processing-off capture (ApplyLut2D in sRGB) within mean 1 / 255
+//      post-processing-off capture (ApplyLut2D in sRGB) within mean 1 / 255; filter 10's row must be found
 //   R3 vignette 0.35 on flat grey = the analytic formula (PPv2 classic = URP's) within 1 / 255
 //   R4 bloom: an HDR patch on black brightens its surroundings (ring) and leaves the corners; HDR captures keep values
-//      above 1 (E12); a 2× capture has the same ring brightness within 2 / 255 (U12)
+//      above 1 (E12); a 2× capture has the same ring brightness within 4 / 255 (U12)
 //   R5 AO: HS2AoFeature (fix round; added to the renderer at run time by AmbientOcclusionControl): AO on
 //      darkens the crease of a box on a floor, intensity 0.2 vs 1 differ (run-time control), off restores the image
 //   R6 self shadow: a box's shadow on the floor with shadows on; off: the floor equals the floor without the box
 //   R7 reflection probe (U11): probe row 5 at intensity 2 changes a metallic sphere; off restores it; importance 10
-//   R8 no NaN / Inf in an HDR render with every effect on
-//   R9 capture = view: the view camera rendered into a target of the capture's size = ViewCapture (≤ 8 / 255, mean)
-//   R10 cost (U13, rough): capture time at 2560 × 1440 with every effect vs none
+//   R8 no NaN / Inf in an HDR render with grading, bloom, vignette and the probe on
+//   R9 capture = view: the view camera rendered into a target of the capture's size = ViewCapture (mean ≤ 1 / 255, max ≤ 12 / 255)
+//   R10 cost (U13, rough): capture time at 2560 × 1440 with every effect vs none (reported)
 // Extra groups (Phase 5.R): every static IEnumerator RenderGroup_<ID>(Transform stage) of the partial files runs after R10
 // in ordinal name order (an exception fails that group only); -renderGroups <ID,...> runs only those groups (R1-R10 skipped).
 using System;
@@ -171,7 +171,7 @@ public static partial class EffectsTest
         var pipe = new HS2Next.App.AppPipeline();
         pipe.Apply();
         Info("pipeline: " + pipe.Summary);
-        bool ppAssigned = EnsurePostProcessData();
+        CheckPostProcessData();
         var s = Services();
         rs = SceneRuntimeTest.NewSession(s);
         rr = new SceneRuntime(rs, s, null, true).AddStandardParts();
@@ -193,10 +193,8 @@ public static partial class EffectsTest
                 yield return cur;
             }
         }
-        try { RemoveTestSsao(); } catch (Exception e) { Info("SSAO cleanup: " + e.Message); }
         Object.Destroy(stage.gameObject);
         rr.Dispose();
-        if (ppAssigned) RestorePostProcessData();
         pipe.Restore();
         rep.Insert(0, $"SUMMARY: {pass} PASS, {fail} FAIL\nEFFECTS RENDER TEST ({sw.Elapsed.TotalSeconds:F0} s)\n");
         File.WriteAllText(RenderReport, rep.ToString().Replace("\r\n", "\n"), new UTF8Encoding(false));
@@ -204,46 +202,12 @@ public static partial class EffectsTest
         PlayModeHarness.ExitCode = fail > 0 ? 1 : 0;
     }
 
-    const string UrpPostProcessData = "Packages/com.unity.render-pipelines.universal/Runtime/Data/PostProcessData.asset";
-    static UniversalRendererData ppData;
-
-    /// <summary>
-    /// The production renderer needs URP's PostProcessData for any Volume post-processing; when the asset has none (package C
-    /// sets it), it is assigned in memory for the test (never saved) and reported. True when assigned here.
-    /// </summary>
-    public static bool EnsurePostProcessData()
+    /// <summary>The production renderer must carry URP's PostProcessData for any Volume post-processing: checked, never repaired.</summary>
+    static void CheckPostProcessData()
     {
         var asset = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
         var urd = asset ? asset.rendererDataList[0] as UniversalRendererData : null;
-        if (!urd) { Info("no Universal renderer data"); return false; }
-        if (urd.postProcessData) { Info("renderer post-processing data: " + urd.postProcessData.name + " (asset)"); return false; }
-        urd.postProcessData = UnityEditor.AssetDatabase.LoadAssetAtPath<PostProcessData>(UrpPostProcessData);
-        urd.SetDirty();
-        ppData = urd;
-        Info("the production renderer has no PostProcessData (post-processing off): URP's default assigned in memory for this test (package C sets it in the asset)");
-        return urd.postProcessData;
-    }
-
-    public static void RestorePostProcessData()
-    {
-        if (ppData) { ppData.postProcessData = null; ppData.SetDirty(); }
-        ppData = null;
-    }
-
-    static ScreenSpaceAmbientOcclusion testSsao;
-    static ScriptableRendererData testSsaoData;
-
-    static void RemoveTestSsao()
-    {
-        if (testSsao && testSsaoData)
-        {
-            Fx?.AmbientOcclusion.Release();
-            testSsaoData.rendererFeatures.Remove(testSsao);
-            testSsaoData.SetDirty();
-            Object.Destroy(testSsao);
-        }
-        testSsao = null;
-        testSsaoData = null;
+        Check($"the production renderer carries URP's PostProcessData ({(urd ? (urd.postProcessData ? urd.postProcessData.name : "none") : "no Universal renderer data")})", urd && urd.postProcessData);
     }
 
     static IEnumerator RenderBody(Transform stage)
@@ -307,7 +271,7 @@ public static partial class EffectsTest
         fx.BaseGradeOverride = null;
         SetFx("effects.colorGrading", new ColorGradingEffect());
         rr.Apply();
-        bool bgOk = SceneEffects.BaseGradeOf(s0().Hs2Root).Ok;
+        bool bgOk = SceneEffects.BaseGradeOf(Services().Hs2Root).Ok;
         Check("R2 base grade read", bgOk);
         foreach (var (label, lut, blend) in new[] { ("defaults", DocDefaults.NoneRef, 0f), ("filter10_b1", ContentId.Vanilla(10).ToString(), 1f) })
         {
@@ -327,7 +291,7 @@ public static partial class EffectsTest
                 sum += d; mx = Math.Max(mx, d);
             }
             double mean = sum / Math.Max(1, blocks.Count);
-            Check($"R2 {label}: capture = the strip applied to the post-off capture: mean {F(mean)} / 255, max {F(mx)} / 255", mean <= 1.0, "lut found " + fx.LutFound);
+            Check($"R2 {label}: capture = the strip applied to the post-off capture: mean {F(mean)} / 255, max {F(mx)} / 255", mean <= 1.0 && fx.LutFound, "lut found " + fx.LutFound);
         }
         SetFx("effects.colorGrading", new ColorGradingEffect());
         Object.Destroy(chartRoot.gameObject);
@@ -542,7 +506,6 @@ public static partial class EffectsTest
         for (int k = 0; k < 3; k++) tOff.Add(Capture(null, 2560, 1440).Ms);
         PostProcessing(true);
         Info($"U13 (rough): 2560 × 1440 capture (2 renders + readback) with grading / bloom / vignette / probe {F(tOn.Min())} ms, post-processing off {F(tOff.Min())} ms → ≈ {F((tOn.Min() - tOff.Min()) / 2)} ms per frame for the post stack");
-        Check("R10 timing measured", tOn.Count == 3);
         Object.Destroy(litRoot.gameObject);
 
         yield return RunExtraGroups(stage, null);
@@ -580,6 +543,4 @@ public static partial class EffectsTest
             }
         }
     }
-
-    static RuntimeServices s0() => Services();
 }

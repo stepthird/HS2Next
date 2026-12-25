@@ -33,6 +33,8 @@ namespace HS2Next.Scenes
         public ICollection<string> Enum;
         public int FixedLength = -1;
         public bool ElementsNullable;
+        /// <summary>The rule of each element of a collection member, or null (<see cref="ElementsNullable"/> decides).</summary>
+        public MemberRule Element;
         /// <summary>Readable through paths, never written (route point ids).</summary>
         public bool ReadOnly;
         /// <summary>The route point list: non-empty, unique valid ids.</summary>
@@ -110,6 +112,30 @@ namespace HS2Next.Scenes
             R(typeof(SkyEffect), nameof(SkyEffect.Pattern), refN);
             R(typeof(DepthOfFieldEffect), nameof(DepthOfFieldEffect.Focus), idN);
             R(typeof(SunShaftsEffect), nameof(SunShaftsEffect.Caster), idN);
+            // Revision 4-6 members the writer validates (ids, resource names, refs): a field set cannot store what a save refuses.
+            var idReq = new MemberRule { IdForm = true };
+            var resReq = new MemberRule { Res = true };
+            var resN = new MemberRule { Res = true, Nullable = true };
+            var resList = new MemberRule { Element = resReq };
+            var idList = new MemberRule { Element = idReq };
+            R(typeof(ItemBake), nameof(ItemBake.Id), idReq);
+            R(typeof(ItemBake), nameof(ItemBake.Main), resReq);
+            R(typeof(ItemBake), nameof(ItemBake.Data), resList);
+            R(typeof(CutSource), nameof(CutSource.Id), idReq);
+            R(typeof(CutSource), nameof(CutSource.Main), resReq);
+            R(typeof(CutSource), nameof(CutSource.Data), resList);
+            R(typeof(ClothPartEntry), nameof(ClothPartEntry.Ref), refReq);
+            R(typeof(ClothPartEntry), nameof(ClothPartEntry.Def), resN);
+            R(typeof(ClothPartEntry), nameof(ClothPartEntry.Drape), resN);
+            R(typeof(ClothChainEntry), nameof(ClothChainEntry.Ref), refReq);
+            R(typeof(ClothLookEntry), nameof(ClothLookEntry.Ref), refReq);
+            R(typeof(ClothPoint), nameof(ClothPoint.Key), idReq);
+            R(typeof(ClothObstacle), nameof(ClothObstacle.Node), idReq);
+            R(typeof(RagdollPusher), nameof(RagdollPusher.Key), idReq);
+            R(typeof(SceneRagdollWorld), nameof(SceneRagdollWorld.Obstacles), idList);
+            R(typeof(WetMapEntry), nameof(WetMapEntry.Res), resReq);
+            R(typeof(ConstraintEnd), nameof(ConstraintEnd.Node), idReq);
+            R(typeof(ConstraintEntry), nameof(ConstraintEntry.Id), idReq);
             AppearanceRules(R);
             return d;
         }
@@ -226,7 +252,7 @@ namespace HS2Next.Scenes
 
         /// <summary>The rule of an element of a collection member.</summary>
         public static MemberRule ElementRule(MemberRule collection) =>
-            collection != null && collection.ElementsNullable ? ElementNullable : MemberRule.Default;
+            collection?.Element ?? (collection != null && collection.ElementsNullable ? ElementNullable : MemberRule.Default);
 
         static readonly MemberRule ElementNullable = new MemberRule { Nullable = true };
 
@@ -236,7 +262,6 @@ namespace HS2Next.Scenes
         internal sealed class Context
         {
             public SceneModel Model;
-            public TreeNode Node;
             public string Path;
         }
 
@@ -307,7 +332,7 @@ namespace HS2Next.Scenes
                 var er = ElementRule(rule);
                 var r = (IList)Activator.CreateInstance(t);
                 foreach (var e in src) r.Add(Coerce(et, er, e, c));
-                if (rule.RoutePoints) CheckRoutePoints(c, r, -1);
+                if (rule.RoutePoints) CheckRoutePoints(c, r);
                 if (rule.AccessoryIds) CheckAccessoryIds(c, r, null);
                 if (rule.WriteOrder != null)
                 {
@@ -329,7 +354,7 @@ namespace HS2Next.Scenes
                 if (doc is OpaqueNode || doc is SceneNode) throw Bad(c, "a " + Name(t) + " is not a field value");
                 var findings = new FindingList();
                 DocObject copy;
-                try { copy = rule.Blank != null ? DocClone.CloneInto(doc, rule.Blank(), findings) : DocClone.Clone(doc, out _, findings); }
+                try { copy = rule.Blank != null ? DocClone.CloneInto(doc, rule.Blank(), findings) : DocClone.Clone(doc, findings); }
                 catch (Exception e) { throw Bad(c, "the value cannot be saved: " + e.Message); }
                 // Character documents carry plugin data whose enum strings may be newer than this build (MaterialEditor item
                 // types, bone-mod locations): a copy keeps them as read, like a load. So does an
@@ -362,15 +387,14 @@ namespace HS2Next.Scenes
         {
             switch (d)
             {
-                case SceneSettings s: CheckDocRefs(c, s.Effects); break;
                 case ScreenEffects e: CheckDocRefs(c, e.DepthOfField); CheckDocRefs(c, e.SunShafts); break;
                 case DepthOfFieldEffect f: if (f.Focus != null) CheckNodeRef(c, f.Focus); break;
                 case SunShaftsEffect s: if (s.Caster != null) CheckNodeRef(c, s.Caster); break;
             }
         }
 
-        /// <summary>Route point list rules: at least one point, every id valid and unique (<paramref name="skip"/> = an index whose id is replaced).</summary>
-        public static void CheckRoutePoints(Context c, IList points, int skip)
+        /// <summary>Route point list rules: at least one point, every id valid and unique.</summary>
+        public static void CheckRoutePoints(Context c, IList points)
         {
             if (points.Count == 0) throw Bad(c, "a route keeps at least its start point");
             var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -412,7 +436,7 @@ namespace HS2Next.Scenes
             {
                 case null: return null;
                 case string _: return v;
-                case DocObject d: return DocClone.Clone(d, out _, null);
+                case DocObject d: return DocClone.Clone(d, null);
                 case Array a:
                 {
                     var r = Array.CreateInstance(a.GetType().GetElementType(), a.Length);

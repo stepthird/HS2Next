@@ -1,7 +1,8 @@
 // The history probe (CC0-1.0): a test plugin of the Api 1.1 host points - the request helpers, the plugin's undo entries
 // (both forms, merges, a throwing callback, a record refused inside an event handler or an undo callback), a frame action
-// scheduled ahead, the capture events (counted; one of its own objects hidden for the render), a no-op build hook, an ext
-// block of the scene and the lifecycle of runtime disable / enable (instances, loads, SceneLoaded, AppReady, IsActive).
+// scheduled ahead (through the plugin's context or through a command's context, with an AfterReply action), the capture
+// events (counted; one of its own objects hidden for the render), a no-op build hook, an ext block of the scene and the
+// lifecycle of runtime disable / enable (instances, loads, SceneLoaded, AppReady, IsActive).
 // Every reply is ids and numbers.
 using System;
 using System.Collections.Generic;
@@ -23,6 +24,7 @@ namespace Stp3.Test.HistoryProbe
         IPluginContext ctx;
         readonly int instance;
         int value, loads, unloads, appReady, frameRuns, hookRuns, extReads, extWrites;
+        int cmdFrameRuns, afterReplyRuns;
         int capStarting, capRendered, capFinished, capOrder;
         string capSequence = "";
         CaptureResultInfo lastResult;
@@ -51,7 +53,8 @@ namespace Stp3.Test.HistoryProbe
             c.Register(new CommandSpec("historyprobe.arm", "Arms one test action: recordInEvent, recordInUndo, requestInCapture.")
                 .Arg("what", ArgTypes.String, "the action", required: true), Arm);
             c.Register(new CommandSpec("historyprobe.schedule", "Schedules a frame action that counts when it runs.")
-                .Arg("frames", ArgTypes.Int, "frames ahead", defaultValue: 5), Schedule);
+                .Arg("frames", ArgTypes.Int, "frames ahead", defaultValue: 5)
+                .Arg("via", ArgTypes.Enum("plugin", "command"), "plugin: IPluginContext.Frames; command: the command's ICommandContext (Frames and AfterReply)", defaultValue: "plugin"), Schedule);
             c.Register(new CommandSpec("historyprobe.self", "Calls plugin.disable on the probe itself from its own command."), Self);
             ctx.Events.AppReady += () => appReady++;
             ctx.Events.NodesAdded += OnNodesAdded;
@@ -144,7 +147,14 @@ namespace Stp3.Test.HistoryProbe
 
         object Schedule(ICommandContext c)
         {
-            ctx.Frames.AtUpdate(Math.Max(1, c.Args.Get("frames", 5)), () => frameRuns++);
+            int frames = c.Args.Get("frames", 5);
+            if (c.Args.Get("via", "plugin") == "command")
+            {
+                c.Frames.AtUpdate(Math.Max(1, frames), () => cmdFrameRuns++);
+                c.AfterReply(() => afterReplyRuns++);
+            }
+            else
+                ctx.Frames.AtUpdate(Math.Max(1, frames), () => frameRuns++);
             return new BridgeReply().With("scheduled", true);
         }
 
@@ -202,7 +212,8 @@ namespace Stp3.Test.HistoryProbe
             public void Read(IExtReadContext c)
             {
                 p.extReads++;
-                if (c.Json != null) p.value = ParseValue(c.Json);
+                // a scene without the block (scene.new, or saved with value 0) gives 0, not the previous scene's value
+                p.value = c.Json != null ? ParseValue(c.Json) : 0;
             }
 
             public void Write(IExtWriteContext c)

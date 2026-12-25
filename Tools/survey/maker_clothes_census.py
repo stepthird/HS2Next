@@ -1,8 +1,8 @@
 # Maker clothes census (Phase 4.4): data facts the clothes pages and Sideloader's per-asset
 # redirect need, read-only.
 #   1. zipmods as Sideloader 21.1.4 loads them (behaviour only): one zipmod per manifest GUID (case-sensitive GUID; the
-#      highest manifest version, then the longer file name; without versions the newest file), GUIDs in the catalog's load
-#      order (lower-case ordinal, StudioCsv.LoadOrder), zipmods whose manifest names games without HS2 skipped
+#      highest manifest version, then the longer file name; without versions the newest file), GUIDs in lower-case ordinal
+#      order (StudioCsv.LoadOrder; where it differs from Sideloader's order see low_ord), zipmods whose manifest names games without HS2 skipped
 #      (hs2 / honeyselect2 / honey select 2); compared with HS2Next's catalog (the last file of the scan per GUID, case-insensitive,
 #      no game filter);
 #   2. the redirect table: every bundle path (zip entry minus its first folder, exact case) that a loaded zipmod ships and
@@ -52,7 +52,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(HERE, '..'))
 from maker_core_census import vanilla_lists                                  # noqa: E402
-from maker_hair_census import (BundleView, pid, tt, material_info, renderer_materials, tex_header, col, vec,  # noqa: E402
+from maker_hair_census import (BundleView, pid, material_info, renderer_materials, tex_header, col, vec,  # noqa: E402
                                unpack_any, plugin_data, empty, f)
 from shadowed_bundle_census import studio_rows, container_names, area        # noqa: E402
 from hs2card import load_card, resolver_info, _str                            # noqa: E402
@@ -85,7 +85,11 @@ def utf8():
     sys.stderr.reconfigure(encoding='utf-8')
 
 
-def low_ord(s): return (s or '').lower()   # StudioCsv.LoadOrder: string.CompareOrdinal of the lower-invariant strings
+# StudioCsv.LoadOrder: string.CompareOrdinal of the lower-invariant strings. Sideloader orders the zipmod GUIDs in the
+# invariant culture's order (StudioCsv.GuidOrder), which differs where punctuation meets digits ("[Hanmen]sss.skin"
+# before "2155x.map.hangar"); the committed census files carry that order on the one redirectable path where the two
+# differ (abdata.unity3d), so a rerun must be checked against them there.
+def low_ord(s): return (s or '').lower()
 
 
 def version_tokens(v):
@@ -1204,7 +1208,7 @@ def main():
                 if x is None: stat[c]['no texture'] += 1; continue
                 if x[3] < 1:
                     stat[c]['mip < 1'] += 1
-                    zg = next((z['guid'] for z in loaded if z['path'] == zp), None) if zp else None
+                    zg = next((z['guid'] for z in zs if z['path'] == zp), None) if zp else None
                     source = f'{zg}:{ab}' if zp else f'abdata:{ab}'
                     if (source.lower(), tex) in guard: stat[c]['mip < 1, already in the guard list'] += 1
                     bad.append((c, ref, source, tex, x, f'{zp}!{ab}' if zp else None))
@@ -1230,12 +1234,6 @@ def main():
     w(f'(census time {time.time() - t0:.0f} s)')
     with open(os.path.join(a.out, 'report.txt'), 'w', encoding='utf-8', newline='\n') as fh: fh.write('\n'.join(lines) + '\n')
     print('\n'.join(lines))
-
-
-def serve_paths(serve, cache={}):
-    k = id(serve)
-    if k not in cache: cache[k] = {p for p, _ in serve}
-    return cache[k]
 
 
 def n_case(bv, n):

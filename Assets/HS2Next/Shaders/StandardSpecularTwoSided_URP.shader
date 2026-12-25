@@ -92,6 +92,7 @@ Shader "HS2Next/Standard (Specular setup)(Two Sided)"
             #pragma fragment StdShadowFrag
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #pragma dynamic_branch_local _ALPHATEST_ON
+            #pragma dynamic_branch_local _PARALLAXMAP
             #pragma dynamic_branch_local _ALPHABLEND_ON
             #pragma dynamic_branch_local _ALPHAPREMULTIPLY_ON
             #pragma dynamic_branch_local _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A
@@ -110,6 +111,7 @@ Shader "HS2Next/Standard (Specular setup)(Two Sided)"
             #pragma vertex StdVert
             #pragma fragment StdDepthFrag
             #pragma dynamic_branch_local _ALPHATEST_ON
+            #pragma dynamic_branch_local _PARALLAXMAP
             #pragma dynamic_branch_local _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A
             #define HS2_STD_DEPTH
             #define HS2_STD_SPECULAR
@@ -126,6 +128,7 @@ Shader "HS2Next/Standard (Specular setup)(Two Sided)"
             #pragma vertex HS2MotionVert
             #pragma fragment HS2MotionFrag
             #pragma dynamic_branch_local _ALPHATEST_ON
+            #pragma dynamic_branch_local _PARALLAXMAP
             #pragma dynamic_branch_local _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A
             #define HS2_STD_DEPTH
             #define HS2_STD_SPECULAR
@@ -153,6 +156,7 @@ Shader "HS2Next/Standard (Specular setup)(Two Sided)"
             #pragma dynamic_branch_local _SPECGLOSSMAP
             #define HS2_PASS_WANTS_SMOOTHNESS
             #pragma dynamic_branch_local _ALPHATEST_ON
+            #pragma dynamic_branch_local _PARALLAXMAP
             #pragma dynamic_branch_local _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A
             #define HS2_STD_DEPTH
             #define HS2_STD_SPECULAR

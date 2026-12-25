@@ -14,10 +14,13 @@
 //       (scale classes measured, no exception, body shift ≤ 0.2 for all-groups files, time per file); U5: the files
 //       applied one after another to one BR-Chan and solved: |Spine01 − the file's Body target|
 //   I7  the 8 comparison poses and the 2 HS2Next-only poses applied: report fields, hs2.pose.ik scale /
-//       bodyShift, targets = file × factor (Body: − bodyShift), both-modes Body FK off, IK-only FK off, one entry
+//       bodyShift, targets = file × factor (Body: − bodyShift), both-modes Body FK off, IK-only FK off, one entry;
+//       a missing comparison pose is a FAIL, a missing ~Duck pose (a separate pack) a counted WARN
 //   I8  ik.copy from:"import" (KinematicCopies.IkFromImport) on a 2.3-style node = the import's targets bit for bit
+//       (a missing pose file is a FAIL)
 // Pose files are read from <HS2>/UserData/studio/pose (read-only); nothing is rendered. Report:
-// Spike/out/pose/pose_import_report.txt, first line "SUMMARY: N PASS, M FAIL"; EditorApplication.Exit(1) on any FAIL.
+// Spike/out/pose/pose_import_report.txt, first line "SUMMARY: N PASS, M FAIL, K WARN"; EditorApplication.Exit(1) on any
+// FAIL.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -40,10 +43,11 @@ public static class PoseImportTest
 {
     static string OutDir => Path.Combine(ContentSettings.ProjectRoot, "Spike", "out", "pose");
     static StringBuilder rep;
-    static int passes, fails;
+    static int passes, fails, warns;
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perTest = new Dictionary<string, (int, int)>();
-    static string[] only, skip;
+    static TestOnly only;
+    static string[] skip;
     static RuntimeServices services;
     static string femaleCard, maleCard, poseRoot;
     static JObject table;
@@ -57,6 +61,7 @@ public static class PoseImportTest
 
     static void Section(string id, string title) { current = id; rep.AppendLine(); rep.AppendLine($"== {id} {title}"); }
     static void Info(string s) => rep.AppendLine("   " + s);
+    static void Warn(string s) { warns++; rep.AppendLine($"WARN  [{current}] {s}"); }
     static void Check(string name, bool ok, string detail = "")
     {
         rep.AppendLine($"{(ok ? "PASS" : "FAIL")}  [{current}] {name}{(string.IsNullOrEmpty(detail) ? "" : "  " + detail)}");
@@ -76,9 +81,9 @@ public static class PoseImportTest
 
     public static void Run()
     {
-        rep = new StringBuilder(); passes = fails = 0; perTest.Clear(); ikMeasurements.Clear();
+        rep = new StringBuilder(); passes = fails = warns = 0; perTest.Clear(); ikMeasurements.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         var k = Arg("-skip");
         skip = k == null ? null : k.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
         Directory.CreateDirectory(OutDir);
@@ -107,14 +112,15 @@ public static class PoseImportTest
         }
         catch (Exception e) { current = "run"; Check("run (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
         finally { CharaPoseDrivers.Fk = oldFk; }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
-        sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({sw.Elapsed.TotalSeconds:F0} s)");
+        sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL, {warns} WARN ({sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
         if (ikMeasurements.Count > 0) { sum.AppendLine("measurements:"); foreach (var m in ikMeasurements) sum.AppendLine("  " + m); }
         rep.Insert(0, sum.ToString());
         File.WriteAllText(Path.Combine(OutDir, "pose_import_report.txt"), rep.ToString());
         services?.Catalog?.UnloadAll();
-        Debug.Log($"POSE IMPORT TEST DONE: {passes} PASS, {fails} FAIL");
+        Debug.Log($"POSE IMPORT TEST DONE: {passes} PASS, {fails} FAIL, {warns} WARN");
         if (fails > 0) TestExit.Exit(1);
     }
 
@@ -400,25 +406,33 @@ public static class PoseImportTest
 
     // ================================================================ I4 single files
 
-    static string FindPose(Func<PoseLibraryEntry, PoseFile, bool> pick)
+    // One scan of the library; for each predicate, the first file (in scan order) that matches it.
+    static string[] FindPoses(params Func<PoseLibraryEntry, PoseFile, bool>[] picks)
     {
-        string found = null;
-        PoseLibrary.Scan(poseRoot, (entry, bytes, pose) => { if (found == null && pose != null && pick(entry, pose)) found = entry.FullPath; });
+        var found = new string[picks.Length];
+        PoseLibrary.Scan(poseRoot, (entry, bytes, pose) =>
+        {
+            if (pose == null) return;
+            for (int i = 0; i < picks.Length; i++)
+                if (found[i] == null && picks[i](entry, pose)) found[i] = entry.FullPath;
+        });
         return found;
     }
 
     static void I4()
     {
         Section("I4", "single files");
-        string ai = FindPose((en, p) => p.FK.Any(x => x.Key == 326) && p.Sex == 1 && p.EnableFK && !p.EnableIK);
-        string ikOnly = FindPose((en, p) => p.EnableIK && !p.EnableFK);
-        string both = FindPose((en, p) => p.EnableIK && p.EnableFK);
-        string png = FindPose((en, p) => en.Kind == PoseContainerKind.Png);
-        string male = FindPose((en, p) => p.Sex == 0 && p.EnableFK && !p.EnableIK && p.Trailer == null && p.FK.Count == 67);
-        string toes = FindPose((en, p) => p.FK.Any(x => x.Key == 10000) && p.Sex == 1);
-        string tools = FindPose((en, p) => p.PoseTools != null && p.PoseTools.SkirtFK == null && p.ActiveFK[(int)FkGroup.Skirt] == false);
-        string skirtNoData = FindPose((en, p) => p.ActiveFK[(int)FkGroup.Skirt] && p.EnableFK && !p.EnableIK && (p.PoseTools == null || p.PoseTools.SkirtFK == null));
-        string skirt = FindPose((en, p) => p.PoseTools?.SkirtFK != null);
+        var picked = FindPoses(
+            (en, p) => p.FK.Any(x => x.Key == 326) && p.Sex == 1 && p.EnableFK && !p.EnableIK,
+            (en, p) => p.EnableIK && !p.EnableFK,
+            (en, p) => p.EnableIK && p.EnableFK,
+            (en, p) => en.Kind == PoseContainerKind.Png,
+            (en, p) => p.Sex == 0 && p.EnableFK && !p.EnableIK && p.Trailer == null && p.FK.Count == 67,
+            (en, p) => p.FK.Any(x => x.Key == 10000) && p.Sex == 1,
+            (en, p) => p.PoseTools != null && p.PoseTools.SkirtFK == null && p.ActiveFK[(int)FkGroup.Skirt] == false,
+            (en, p) => p.ActiveFK[(int)FkGroup.Skirt] && p.EnableFK && !p.EnableIK && (p.PoseTools == null || p.PoseTools.SkirtFK == null),
+            (en, p) => p.PoseTools?.SkirtFK != null);
+        string ai = picked[0], ikOnly = picked[1], both = picked[2], png = picked[3], male = picked[4], toes = picked[5], tools = picked[6], skirtNoData = picked[7], skirt = picked[8];
         foreach (var (k, v) in new[] { ("AI", ai), ("IK only", ikOnly), ("both modes", both), ("PNG", png), ("male", male), ("node keys", toes), ("PoseToolsData", tools), ("Skirt on without data", skirtNoData), ("SkirtFKData", skirt) })
             Info($"{k}: {(v != null ? Rel(v) : "not found")}");
         using (var e = new Env())
@@ -687,7 +701,12 @@ public static class PoseImportTest
         foreach (var rel in IkComparePoses.Concat(IkTenthPoses))
         {
             var path = PosePath(rel);
-            if (!File.Exists(path)) { Info("missing: " + rel); continue; }
+            if (!File.Exists(path))
+            {
+                if (IkTenthPoses.Contains(rel)) Warn("missing (the ~Duck pack is optional here): " + rel);
+                else Check($"{rel}: file present", false, path);
+                continue;
+            }
             using (var e = new Env())
             {
                 var id = e.Add(femaleCard);
@@ -727,7 +746,7 @@ public static class PoseImportTest
     {
         Section("I8", "ik.copy from:import on a 2.3-style node = the import's targets");
         var path = PosePath(IkComparePoses[1]);
-        if (!File.Exists(path)) { Info("missing " + IkComparePoses[1]); return; }
+        if (!File.Exists(path)) { Check($"{IkComparePoses[1]}: file present", false, path); return; }
         using (var e = new Env())
         {
             var id = e.Add(femaleCard);

@@ -116,7 +116,12 @@ namespace HS2Next.Api.Bridge
             foreach (var i in t.GetInterfaces())
                 if (i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IDictionary<,>)) return Object;
             foreach (var i in t.GetInterfaces())
-                if (i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>)) return ArrayOf(Infer(i.GetGenericArguments()[0]));
+                if (i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+                {
+                    var e = i.GetGenericArguments()[0];
+                    // A type that enumerates values of its own type (a JSON token) is any JSON value.
+                    return e == t ? Any : ArrayOf(Infer(e));
+                }
             return Object;
         }
     }
@@ -176,8 +181,8 @@ namespace HS2Next.Api.Bridge
     /// <summary>The self-description of one command; registered together with its handler.</summary>
     public sealed class CommandSpec
     {
-        static readonly Regex NameRx = new Regex(@"^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*$", RegexOptions.CultureInvariant);
-        static readonly Regex ArgRx = new Regex(@"^[A-Za-z][A-Za-z0-9_]*$", RegexOptions.CultureInvariant);
+        static readonly Regex NameRx = new Regex(@"^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*\z", RegexOptions.CultureInvariant);
+        static readonly Regex ArgRx = new Regex(@"^[A-Za-z][A-Za-z0-9_]*\z", RegexOptions.CultureInvariant);
 
         readonly List<FieldSpec> args = new List<FieldSpec>();
         readonly List<FieldSpec> returns = new List<FieldSpec>();

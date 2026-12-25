@@ -36,6 +36,8 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>The helper objects (null until built).</summary>
         public LightHelpers Helpers { get; private set; }
 
+        readonly List<Material> urpCopies = new List<Material>();
+
         LightNodeState St => Node.State as LightNodeState;
 
         /// <summary>HS2's target rule (AddObjectLight): Chara → mask ^ (Map | MapNoShadow), Map → mask ^ Chara, All → mask.</summary>
@@ -76,6 +78,10 @@ namespace HS2Next.Scenes.Runtime
             go.transform.localScale = Vector3.one;
             Instance = go;
             ShaderMap.ApplyUrp(go);
+            // ApplyUrp put copies on every renderer of the prefab: they are owned here and destroyed with the content.
+            foreach (var r in go.GetComponentsInChildren<Renderer>(true))
+                foreach (var m in r.sharedMaterials)
+                    if (m && !urpCopies.Contains(m)) urpCopies.Add(m);
             Light = go.GetComponentInChildren<Light>(true);
             if (Light)
             {
@@ -86,7 +92,7 @@ namespace HS2Next.Scenes.Runtime
                 data.usePipelineSettings = true;
                 // URP refuses this setter outside play mode (InvalidOperationException in edit-mode batch tests)
                 if (Application.isPlaying) data.additionalLightsShadowResolutionTier = UniversalAdditionalLightData.AdditionalLightsShadowResolutionTierHigh;
-                if (!Light.TryGetComponent<BundleLightOriginal>(out var o)) { o = Light.gameObject.AddComponent<BundleLightOriginal>(); o.Light = Light; }
+                if (!Light.TryGetComponent<BundleLightOriginal>(out var o)) o = Light.gameObject.AddComponent<BundleLightOriginal>();
                 Helpers = new LightHelpers(this);
             }
             State = RealizationState.Built;
@@ -126,8 +132,24 @@ namespace HS2Next.Scenes.Runtime
             Helpers?.Dispose();
             Helpers = null;
             if (Instance) UnityObjects.Destroy(Instance);
+            DestroyUrpCopies();
             Instance = null; Light = null; Row = null;
             StudioLights.Changed(Runtime);
+        }
+
+        /// <summary>Disposes the helpers (their material and their entry in the helper set) and destroys the URP material
+        /// copies before the holder goes (scene clear, delete for good, dispose).</summary>
+        protected internal override void ReleaseContent()
+        {
+            Helpers?.Dispose();
+            Helpers = null;
+            DestroyUrpCopies();
+        }
+
+        void DestroyUrpCopies()
+        {
+            foreach (var m in urpCopies) if (m) UnityObjects.Destroy(m);
+            urpCopies.Clear();
         }
 
         protected internal override void ApplyChanges(IReadOnlyCollection<string> paths)

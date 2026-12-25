@@ -50,6 +50,7 @@ namespace HS2Next.UI.Panels
             var b = new VisualElement { name = id };
             b.AddToClassList("hs-scripts__dialog");
             ScriptsUiModule.Style(b);
+            PanelKit.Style(b);   // the problem line's hs-hint is the browsers' sheet's (before 73f it applied only after a drag)
             return b;
         }
 
@@ -153,6 +154,7 @@ namespace HS2Next.UI.Panels
         /// <summary>Why a recording cannot start now, or null.</summary>
         public static string Refusal(UiContext ctx)
         {
+            FrameRecorder.ReleaseStale();
             if (FrameRecorder.IsBusy) return L10n.Get("timeline.export.busy");
             if (!CaptureService.Available) return L10n.Get("timeline.export.noDevice");
             var view = ctx.Runtime?.GetPart<SceneViewCamera>()?.Camera;

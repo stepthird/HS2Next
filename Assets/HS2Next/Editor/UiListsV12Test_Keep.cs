@@ -3,7 +3,8 @@
 // selection and scroll across an add and «キャラ変更». The character is the SFW female target; outfit cards are counted and
 // chosen by file name (the base game's «ジャージ» when the install has it), never looked at.
 //   M6 the Costume tab across «読込» (and a double click), then the coordinate dialog
-//   CB the character browser across an add and a change of character
+//   CB the character browser across an add and a change of character; a sort change keeps the selected card, a search that
+//      hides it clears the selection with SelectionChanged(null)
 using System;
 using System.Collections;
 using System.IO;
@@ -178,9 +179,26 @@ public static partial class UiListsV12Test
         var r2 = cb.ChangeTo(cb.SelectedEntry);
         yield return PlayModeHarness.WaitUntil(() => c.App.Runtime.FindChara(added)?.State == RealizationState.Built, 90, ok);
         yield return Frames(10);
-        c.Check(r2 != null && r2.Ok && cb.Index.Indices.SequenceEqual(order) && cb.Grid.SelectedPos == pos && Math.Abs(sv.scrollOffset.y - off) < 1f,
+        c.Check(r2 != null && r2.Ok && cb.Index.Indices.SequenceEqual(order) && cb.Grid.SelectedPos == pos && sv != null && Math.Abs(sv.scrollOffset.y - off) < 1f,
             $"«キャラ変更»: order, selection and scroll kept (scroll {off:0.#} → {sv?.scrollOffset.y:0.#})");
+        // a sort change keeps the selected card (at its new position); a search that hides it clears the selection with an event
+        var chosen = cb.Grid.Selected;
+        int nullEvents = 0;
+        Action<CardEntry> onSelection = e => { if (e == null) nullEvents++; };
+        cb.Grid.SelectionChanged += onSelection;
         sort.value = "name";
+        yield return Frames(2);
+        int at = cb.Grid.PositionOf(e => ReferenceEquals(e, chosen));
+        c.Check(chosen != null && ReferenceEquals(cb.Grid.Selected, chosen) && cb.Grid.SelectedPos == at && at >= 0,
+            $"sort change keeps the selected card, not its position (selected {cb.Grid.SelectedPos}, the card at {at}, before {pos})");
+        cb.Index.SetQuery("zz-no-such-card-zz");
+        cb.Refresh();
+        yield return Frames(2);
+        c.Check(cb.Grid.Selected == null && cb.Grid.SelectedPos == -1 && nullEvents == 1,
+            $"a search that hides the selected card clears the selection with one SelectionChanged(null) ({nullEvents})");
+        cb.Index.SetQuery("");
+        cb.Refresh();
+        cb.Grid.SelectionChanged -= onSelection;
         yield return Frames(2);
     }
 }

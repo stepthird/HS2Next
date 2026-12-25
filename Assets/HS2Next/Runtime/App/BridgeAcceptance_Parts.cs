@@ -168,25 +168,39 @@ namespace HS2Next.App
             }
         }
 
-        /// <summary>Runs a part, flattening nested enumerators; an exception inside it is a FAIL of that part, the run goes on.</summary>
+        /// <summary>Runs a part, flattening nested enumerators; an exception inside it is a FAIL of that part, the run goes on.
+        /// The enumerators still on the stack when the part stops early (an exception, or this guard disposed) are disposed
+        /// innermost first, so their finally blocks (restores of global state) run.</summary>
         public static IEnumerator Guard(AcceptanceCtx c, string id, IEnumerator part)
         {
             var stack = new Stack<IEnumerator>();
             stack.Push(part);
-            while (stack.Count > 0)
+            try
             {
-                var top = stack.Peek();
-                bool more;
-                try { more = top.MoveNext(); }
-                catch (Exception e)
+                while (stack.Count > 0)
                 {
-                    c.Id = id;
-                    c.Check(false, "exception", e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace);
-                    yield break;
+                    var top = stack.Peek();
+                    bool more;
+                    try { more = top.MoveNext(); }
+                    catch (Exception e)
+                    {
+                        c.Id = id;
+                        c.Check(false, "exception", e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace);
+                        yield break;
+                    }
+                    if (!more) { stack.Pop(); continue; }
+                    if (top.Current is IEnumerator nested) { stack.Push(nested); continue; }
+                    yield return top.Current;
                 }
-                if (!more) { stack.Pop(); continue; }
-                if (top.Current is IEnumerator nested) { stack.Push(nested); continue; }
-                yield return top.Current;
+            }
+            finally
+            {
+                while (stack.Count > 0)
+                {
+                    var left = stack.Pop();
+                    try { (left as IDisposable)?.Dispose(); }
+                    catch (Exception de) { Debug.LogWarning("acceptance: clean-up of " + id + " threw: " + de.GetType().Name + ": " + de.Message); }
+                }
             }
         }
 

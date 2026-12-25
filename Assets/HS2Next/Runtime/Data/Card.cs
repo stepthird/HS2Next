@@ -84,13 +84,13 @@ namespace HS2Next.Data
                 c.UserID = br.ReadString();
                 c.DataID = br.ReadString();
                 int hlen = br.ReadInt32();
-                var header = MsgPack.Read(br.ReadBytes(hlen));
+                var header = MsgPack.Read(br.ReadBytes(Clamp(br, hlen)));
                 br.ReadInt64();
                 long basePos = br.BaseStream.Position;
                 foreach (var bi in header.Get("lstInfo").Items())
                 {
                     br.BaseStream.Position = basePos + Convert.ToInt64(bi.Get("pos"));
-                    var raw = br.ReadBytes(bi.Get("size").Int());
+                    var raw = br.ReadBytes(Clamp(br, bi.Get("size").Int()));
                     string name = bi.Get("name").Str();
                     if (name == "KKEx") { c.KKExRaw = raw; c.KKExVersion = bi.Get("version").Str(); }
                     switch (name)
@@ -112,6 +112,14 @@ namespace HS2Next.Data
             }
         }
 
+        // A declared length larger than the bytes left reads the short rest, as BinaryReader.ReadBytes does, but without
+        // allocating the declared count first. Negative counts are passed on (ReadBytes rejects them).
+        static int Clamp(BinaryReader br, int count)
+        {
+            long left = Math.Max(0L, br.BaseStream.Length - br.BaseStream.Position);
+            return count < 0 ? count : (int)Math.Min(count, left);
+        }
+
         static List<object> Chunks(byte[] raw)
         {
             var list = new List<object>();
@@ -119,6 +127,7 @@ namespace HS2Next.Data
             while (p + 4 <= raw.Length)
             {
                 int n = BitConverter.ToInt32(raw, p); p += 4;
+                if (n < 0) throw new InvalidDataException("card block: negative chunk length");
                 int q = p;
                 list.Add(MsgPack.Read(raw, ref q));
                 p += n;
@@ -169,11 +178,8 @@ namespace HS2Next.Data
                 }
             }
             int i = IndexOf(d, Encoding.ASCII.GetBytes("IEND"));
-            return i < 0 ? -1 : i + 8;
+            return i < 0 || i + 8 > d.Length ? -1 : i + 8;
         }
-
-        /// <summary>Plugin data block by ID (ExtensibleSaveFormat): returns the data dictionary or null.</summary>
-        public object Ext(string id) => KKEx.Get(id).At(1);
 
         /// <summary>Find the resolver entry for a card property (e.g. "outfit.ChaFileClothes.ClothesTop").</summary>
         public ResolveInfo FindResolve(string property, int category)

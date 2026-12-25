@@ -8,7 +8,6 @@
 // disable can refuse while the plugin's code runs.
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 
 namespace HS2Next.App.Plugins
 {
@@ -133,14 +132,6 @@ namespace HS2Next.App.Plugins
             ring[next] = (float)ms;
             next = (next + 1) % ring.Length;
             if (count < ring.Length) count++;
-        }
-
-        /// <summary>Times <paramref name="action"/> and adds the milliseconds.</summary>
-        public void Time(Action action)
-        {
-            long t0 = Stopwatch.GetTimestamp();
-            try { action(); }
-            finally { Add((Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency); }
         }
 
         public double Median

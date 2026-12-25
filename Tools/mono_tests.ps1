@@ -11,16 +11,16 @@
                 Core.dll (Runtime\Save\** without Unity\, Runtime\Scene\{Model,Commands,Events,Document,Routes,Clock}\** and,
                 since Phase 5.R, Runtime\Scene\Runtime\Effects\{FogMath,SunShaftMath}.cs when present, since Phase 6.2
                 Runtime\Scene\{Timeline,Overrides}\**, since Phase 6.3 Runtime\Scene\AdvancedPose\**, since Phase 6.4 Runtime\Scene\Materials\**, since Phase 6.5 Runtime\Scene\Constraints\**, since Phase 6.6 Runtime\Scene\Wet\**, since Phase 6.7 Runtime\Scene\Ragdoll\**, since Phase 6.8 Runtime\Scene\Bake\{BakeFormat,BakeStore}.cs and since Phase 6.9
-                Runtime\Scene\Scripts\{ScriptFormat,ScriptStore,ScriptSubst,ScriptCompiler,ScriptRoles}.cs when present (the ui suite's
-                Core.dll likewise); the
+                Runtime\Scene\Scripts\{ScriptFormat,ScriptStore,ScriptSubst,ScriptCompiler,ScriptRoles}.cs when present and since Phase 7.1
+                Runtime\Scene\Cloth\** (the ui suite's Core.dll likewise); the
                 Unity-free part of Assembly-CSharp: a successful build proves that it needs no UnityEngine) and
                 SceneTests.exe (Editor\SaveFormat\TestRunner.cs, Editor\SaveFormat\DocTests_Fuzz.cs, Editor\SceneModel\**,
                 Tools\mono_tests\TestMain.cs; like Assembly-CSharp-Editor it sees only the public surface of Core).
                 Runs the groups of namespace HS2Next.Scenes.Tests with fixtures from Tests\.
   -Suite save   the Phase 2.1 harness from the repository files: Runtime\Save\** (without Unity\), Api\**,
                 Editor\SaveFormat\** and, since Phase 6.8, Runtime\Scene\Bake\{BakeFormat,BakeStore}.cs and, since Phase 6.9,
-                Runtime\Scene\Scripts\ScriptStore.cs when present in one SaveTests.exe; runs the groups of HS2Next.Save.Tests with
-                fixtures from Tests\SaveFormat\.
+                Runtime\Scene\Scripts\ScriptStore.cs when present and, since Phase 7.1, Runtime\Scene\Cloth\** (the cloth blobs, the garment
+                store, the values, the edits) in one SaveTests.exe; runs the groups of HS2Next.Save.Tests with fixtures from Tests\SaveFormat\.
   -Suite pose   HS2 pose files: HS2Next.Pose.dll (Runtime\Import\Pose\**
                 alone with System references only: a successful build proves it needs neither UnityEngine nor other
                 project code), SaveCore.dll (Runtime\Save\** without Unity\ + Api\**, for the shared TestRunner) and
@@ -45,7 +45,8 @@
                 with System references and Api only: a successful build proves the lists need no UnityEngine) and
                 MakerTests.exe (Editor\SaveFormat\TestRunner.cs, Editor\MakerLists\**, Tools\mono_tests\TestMain.cs). Runs the
                 groups of HS2Next.Content.Maker.Tests with the project root as fixtures: the zipmod cache
-                Cache\modlists-hs2-install-*.tsv, the vanilla list fixture Cache\maker\vanilla_lists.tsv (MakerListsDump.Run
+                Cache\modlists-hs2-install-*.tsv (exactly one; with several the install groups skip with the file names unless
+                HS2N_MAKER_MODCACHE names one), the vanilla list fixture Cache\maker\vanilla_lists.tsv (MakerListTest.Run
                 writes it) and the zipmod manifests (cached in Cache\makerinfo-*.tsv); the install groups skip without them.
                 -SrcDir / -TestsDir: staged copies of Runtime\Content\Maker / Editor\MakerLists.
   -Suite content the zipmod scan, the per-asset redirect and the settings keys (Phase 4.4): HS2Next.Api.dll, HS2Next.SaveCore.dll
@@ -65,7 +66,8 @@
                 Samples\Sequencer\src\{Sequence,Playback}.cs and its tests Samples\Sequencer.Tests\** when present,
                 Tools\mono_tests\TestMain.cs). Runs the groups of HS2Next.App.Plugins.Tests (PL1-PL4: manifest, order, versions,
                 folder switches, and the host parts that need no engine), then those of Stp3.Samples.Sequencer.Tests; the exit
-                code is the sum. Fixtures are written to the run's temp folder. -SrcDir / -TestsDir: staged copies of
+                code is the sum; a namespace with no group fails unless -Groups filtered it, and a run in which no namespace
+                ran a group exits 101. Fixtures are written to the run's temp folder. -SrcDir / -TestsDir: staged copies of
                 Runtime\App\Plugins\Core / Tests\Plugins\LoaderTests.
 
 .EXAMPLE
@@ -84,7 +86,8 @@
   & Tools\mono_tests.ps1 -Suite scene -Full     # the Maker model fuzz at 10,000 seeds x 300 operations
 
 .NOTES
-  Exit code: 0 = all passed; 1 = build failed; otherwise the number of failed checks (capped at 100).
+  Exit code: 0 = all passed; 1 = build failed; 101 = no test group ran (a -Groups filter that matches no group);
+  otherwise the number of failed checks (capped at 100).
 #>
 [CmdletBinding()]
 param(
@@ -163,6 +166,28 @@ $bakeSrc = @(@('BakeFormat.cs', 'BakeStore.cs') | ForEach-Object { Join-Path $As
 # for the save suite (it needs only the save layer); with the format (it needs the Timeline engine), substitution, compile and roles for Core.dll
 $scriptStoreSrc = @(@('ScriptStore.cs') | ForEach-Object { Join-Path $Assets "Runtime\Scene\Scripts\$_" } | Where-Object { Test-Path -LiteralPath $_ })
 $scriptSrc = @(@('ScriptFormat.cs', 'ScriptStore.cs', 'ScriptSubst.cs', 'ScriptCompiler.cs', 'ScriptRoles.cs') | ForEach-Object { Join-Path $Assets "Runtime\Scene\Scripts\$_" } | Where-Object { Test-Path -LiteralPath $_ })
+# Phase 7.1: the Unity-free folder of cloth (blobs, garment store, values, edits); Unity-free by the folder's rule (a folder not written yet joins when it exists)
+$clothSrc = @(Get-Sources @((Join-Path $Assets 'Runtime\Scene\Cloth')))
+# The sources of HS2Next.Core.dll (the save layer and the Unity-free scene folders), shared by the suites scene and ui
+function Get-CoreSources {
+    $scene = Join-Path $Assets 'Runtime\Scene'
+    $s = Get-Sources @($save) @($saveUnity)
+    $s += Get-Sources @((Join-Path $scene 'Model'), (Join-Path $scene 'Commands'), (Join-Path $scene 'Events'), (Join-Path $scene 'Document'),
+        (Join-Path $scene 'Routes'), (Join-Path $scene 'Clock'))
+    # Phase 5.R: the Unity-free effect arithmetic of the scene runtime (a file not written yet joins when it exists)
+    $s += @('FogMath.cs', 'SunShaftMath.cs') | ForEach-Object { Join-Path $scene "Runtime\Effects\$_" } | Where-Object { Test-Path -LiteralPath $_ }
+    # Phase 6.2: the Unity-free Timeline engine and the override layer's core (a folder not written yet joins when it exists)
+    $s += Get-Sources @((Join-Path $scene 'Timeline'), (Join-Path $scene 'Overrides'))
+    # Phase 6.3: the Unity-free part of advanced pose (addresses, edits); Phase 6.4: of material edits (keys, edits); Phase 6.6: of stains (arithmetic)
+    $s += Get-Sources @((Join-Path $scene 'AdvancedPose'), (Join-Path $scene 'Materials'), (Join-Path $scene 'Constraints'), (Join-Path $scene 'Wet'), (Join-Path $scene 'Ragdoll'))
+    # Phase 6.8: the Unity-free files of bakes, by name (the folder also holds Unity files): the blob format and the store
+    $s += $bakeSrc
+    # Phase 6.9: the Unity-free files of scene scripts, by name
+    $s += $scriptSrc
+    # Phase 7.1: the Unity-free folder of cloth
+    $s += $clothSrc
+    return $s
+}
 $t0 = Get-Date
 
 if ($Suite -eq 'scene') {
@@ -170,26 +195,12 @@ if ($Suite -eq 'scene') {
     $coreDll = Join-Path $OutDir 'HS2Next.Core.dll'
     $exe = Join-Path $OutDir 'SceneTests.exe'
     Invoke-Csc $apiDll 'library' @() (Get-Sources @($api))
-    $scene = Join-Path $Assets 'Runtime\Scene'
-    $coreSrc = Get-Sources @($save) @($saveUnity)
-    $coreSrc += Get-Sources @((Join-Path $scene 'Model'), (Join-Path $scene 'Commands'), (Join-Path $scene 'Events'), (Join-Path $scene 'Document'),
-        (Join-Path $scene 'Routes'), (Join-Path $scene 'Clock'))
-    # Phase 5.R: the Unity-free effect arithmetic of the scene runtime (a file not written yet joins when it exists)
-    $coreSrc += @('FogMath.cs', 'SunShaftMath.cs') | ForEach-Object { Join-Path $scene "Runtime\Effects\$_" } | Where-Object { Test-Path -LiteralPath $_ }
-    # Phase 6.2: the Unity-free Timeline engine and the override layer's core (a folder not written yet joins when it exists)
-    $coreSrc += Get-Sources @((Join-Path $scene 'Timeline'), (Join-Path $scene 'Overrides'))
-    # Phase 6.3: the Unity-free part of advanced pose (addresses, edits); Phase 6.4: of material edits (keys, edits); Phase 6.6: of stains (arithmetic)
-    $coreSrc += Get-Sources @((Join-Path $scene 'AdvancedPose'), (Join-Path $scene 'Materials'), (Join-Path $scene 'Constraints'), (Join-Path $scene 'Wet'), (Join-Path $scene 'Ragdoll'))
-    # Phase 6.8: the Unity-free files of bakes, by name (the folder also holds Unity files): the blob format and the store
-    $coreSrc += $bakeSrc
-    # Phase 6.9: the Unity-free files of scene scripts, by name
-    $coreSrc += $scriptSrc
+    $coreSrc = Get-CoreSources
     Invoke-Csc $coreDll 'library' @($nj, $apiDll) $coreSrc
     $testSrc = Get-Sources @((Join-Path $Assets 'Editor\SaveFormat\TestRunner.cs'), (Join-Path $Assets 'Editor\SaveFormat\DocTests_Fuzz.cs'),
         $(if ($TestsDir) { $TestsDir } else { Join-Path $Assets 'Editor\SceneModel' }), $testMain)
     Invoke-Csc $exe 'exe' @($nj, $apiDll, $coreDll) $testSrc
     $runArgs = @('--ns', 'HS2Next.Scenes.Tests', '--fixtures', (Join-Path $Project 'Tests'))
-    if ($Full) { $env:HS2N_APPEARANCE_FUZZ = 'full' }
 } elseif ($Suite -eq 'pose') {
     $poseDll = Join-Path $OutDir 'HS2Next.Pose.dll'
     $saveDll = Join-Path $OutDir 'HS2Next.SaveCore.dll'
@@ -220,20 +231,7 @@ if ($Suite -eq 'scene') {
     $exe = Join-Path $OutDir 'UiTests.exe'
     Invoke-Csc $uiDll 'library' @($nj) (Get-Sources @($(if ($SrcDir) { $SrcDir } else { Join-Path $Assets 'Runtime\UI\Core' })))
     Invoke-Csc $apiDll 'library' @() (Get-Sources @($api))
-    $scene = Join-Path $Assets 'Runtime\Scene'
-    $coreSrc = Get-Sources @($save) @($saveUnity)
-    $coreSrc += Get-Sources @((Join-Path $scene 'Model'), (Join-Path $scene 'Commands'), (Join-Path $scene 'Events'), (Join-Path $scene 'Document'),
-        (Join-Path $scene 'Routes'), (Join-Path $scene 'Clock'))
-    # Phase 5.R: the Unity-free effect arithmetic of the scene runtime (a file not written yet joins when it exists)
-    $coreSrc += @('FogMath.cs', 'SunShaftMath.cs') | ForEach-Object { Join-Path $scene "Runtime\Effects\$_" } | Where-Object { Test-Path -LiteralPath $_ }
-    # Phase 6.2: the Unity-free Timeline engine and the override layer's core (a folder not written yet joins when it exists)
-    $coreSrc += Get-Sources @((Join-Path $scene 'Timeline'), (Join-Path $scene 'Overrides'))
-    # Phase 6.3: the Unity-free part of advanced pose (addresses, edits); Phase 6.4: of material edits (keys, edits); Phase 6.6: of stains (arithmetic)
-    $coreSrc += Get-Sources @((Join-Path $scene 'AdvancedPose'), (Join-Path $scene 'Materials'), (Join-Path $scene 'Constraints'), (Join-Path $scene 'Wet'), (Join-Path $scene 'Ragdoll'))
-    # Phase 6.8: the Unity-free files of bakes, by name (the folder also holds Unity files): the blob format and the store
-    $coreSrc += $bakeSrc
-    # Phase 6.9: the Unity-free files of scene scripts, by name
-    $coreSrc += $scriptSrc
+    $coreSrc = Get-CoreSources
     Invoke-Csc $coreDll 'library' @($nj, $apiDll) $coreSrc
     $testSrc = Get-Sources @((Join-Path $Assets 'Editor\SaveFormat\TestRunner.cs'),
         $(if ($TestsDir) { $TestsDir } else { Join-Path $Assets 'Editor\UiCore' }), $testMain)
@@ -297,7 +295,7 @@ if ($Suite -eq 'scene') {
     $runArgs = @('--fixtures', $Project)
 } else {
     $exe = Join-Path $OutDir 'SaveTests.exe'
-    $src = (Get-Sources @($save) @($saveUnity)) + (Get-Sources @($api, (Join-Path $Assets 'Editor\SaveFormat'), $testMain)) + $bakeSrc + $scriptStoreSrc
+    $src = (Get-Sources @($save) @($saveUnity)) + (Get-Sources @($api, (Join-Path $Assets 'Editor\SaveFormat'), $testMain)) + $bakeSrc + $scriptStoreSrc + $clothSrc
     Invoke-Csc $exe 'exe' @($nj) $src
     $runArgs = @('--ns', 'HS2Next.Save.Tests', '--fixtures', (Join-Path $Project 'Tests\SaveFormat'))
 }
@@ -305,13 +303,32 @@ Write-Host ("[mono_tests] {0} built in {1:N1} s -> {2}" -f $Suite, ((Get-Date) -
 if ($NoRun) { exit 0 }
 $Groups = @($Groups | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if ($Suite -eq 'plugins') {
-    # one run per test namespace (the loader's, then the sample's); the exit code is the sum, capped as TestMain caps it
+    # one run per test namespace (the loader's, then the sample's); the exit code is the sum, capped as TestMain caps it.
+    # TestMain exits 101 when no group of its namespace ran: with -Groups that namespace counts 0 (one filter serves both
+    # namespaces), without it the namespace fails; a run in which no namespace ran a group exits 101.
     $sum = 0
+    $empty = 0
     foreach ($ns in $pluginNs) {
         & $mono --debug $exe --ns $ns @runArgs @Groups
-        $sum += $LASTEXITCODE
+        $c = $LASTEXITCODE
+        if ($c -eq 101) {
+            $empty++
+            if ($Groups.Count -eq 0) { Write-Host "[mono_tests] FAIL: namespace $ns has no test group"; $sum += 1 }
+        } else { $sum += $c }
     }
+    if ($empty -eq $pluginNs.Count) { exit 101 }
     exit ([Math]::Min($sum, 100))
 }
-& $mono --debug $exe @runArgs @Groups
-exit $LASTEXITCODE
+# -Full on suite scene: the Maker model fuzz at full size for this run only (the caller's value comes back afterwards)
+$setAppFuzz = $Suite -eq 'scene' -and $Full
+$keepAppFuzz = $env:HS2N_APPEARANCE_FUZZ
+if ($setAppFuzz) { $env:HS2N_APPEARANCE_FUZZ = 'full' }
+try {
+    & $mono --debug $exe @runArgs @Groups
+    $code = $LASTEXITCODE
+} finally {
+    if ($setAppFuzz) {
+        if ($null -eq $keepAppFuzz) { Remove-Item Env:HS2N_APPEARANCE_FUZZ -ErrorAction SilentlyContinue } else { $env:HS2N_APPEARANCE_FUZZ = $keepAppFuzz }
+    }
+}
+exit $code

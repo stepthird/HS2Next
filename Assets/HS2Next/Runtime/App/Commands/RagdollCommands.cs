@@ -369,17 +369,16 @@ namespace HS2Next.App.Commands
             var away = CommandKit.OptionalNode(c, "away");
             int given = (impulse != null ? 1 : 0) + (local != null ? 1 : 0) + (away != null ? 1 : 0);
             if (given != 1) throw CommandKit.BadArgs("impulse", "one of impulse, local and away", "a push takes one of impulse, local and away");
-            var r = c.Runtime.FindChara(n.Id);
             Vector3 j;
             if (impulse != null) j = Vector(impulse, "impulse");
             else if (local != null)
             {
-                r = CommandKit.Built(c, n);
+                var r = CommandKit.Built(c, n);
                 j = r.Root.transform.rotation * Vector(local, "local");
             }
             else
             {
-                r = CommandKit.Built(c, n);
+                var r = CommandKit.Built(c, n);
                 float strength = WetCommands.Number(c, "strength") ?? DefaultPush, lift = WetCommands.Number(c, "lift") ?? 0f;
                 string name = CommandKit.OptString(c, "bone") ?? DefaultTargetBone;
                 var bone = AdvancedPoseResolver.Resolve(r, name);
@@ -504,8 +503,8 @@ namespace HS2Next.App.Commands
                 if (!(given is JObject o)) throw CommandKit.BadArgs("ray", "{origin, dir}");
                 foreach (var m in o.Properties())
                     if (m.Name != "origin" && m.Name != "dir") WetCommands.UnknownMember(c, "ray", m.Name, "origin or dir");
-                if (o["origin"] == null) throw new BridgeException(BridgeError.Missing("ray.origin", ArgTypes.Vec3));
-                if (o["dir"] == null) throw new BridgeException(BridgeError.Missing("ray.dir", ArgTypes.Vec3));
+                if (o["origin"] == null || o["origin"].Type == JTokenType.Null) throw new BridgeException(BridgeError.Missing("ray.origin", ArgTypes.Vec3));
+                if (o["dir"] == null || o["dir"].Type == JTokenType.Null) throw new BridgeException(BridgeError.Missing("ray.dir", ArgTypes.Vec3));
                 var d = Vector(o["dir"], "ray.dir");
                 if (!(d.sqrMagnitude > 1e-10f)) throw CommandKit.BadArgs("ray.dir", "a direction", "ray.dir has no length");
                 ray = new Ray(Vector(o["origin"], "ray.origin"), d);

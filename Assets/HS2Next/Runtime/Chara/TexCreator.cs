@@ -68,11 +68,14 @@ namespace HS2Next.Chara
             bool srgb = GL.sRGBWrite;
             GL.sRGBWrite = true;
             var prev = RenderTexture.active;
-            RenderTexture.active = rt; GL.Clear(true, true, new Color(0, 0, 0, 0)); RenderTexture.active = prev;
-            LayersDrawn = 0;
-            if (Under.Count > 0 || Over.Count > 0) LayersDrawn = OverlayCompositor.Rebuild(Main, rt, Mat, Under, Over);
-            else Graphics.Blit(Main, rt, Mat, 0);
-            GL.sRGBWrite = srgb;
+            try
+            {
+                RenderTexture.active = rt; GL.Clear(true, true, new Color(0, 0, 0, 0)); RenderTexture.active = prev;
+                LayersDrawn = 0;
+                if (Under.Count > 0 || Over.Count > 0) LayersDrawn = OverlayCompositor.Rebuild(Main, rt, Mat, Under, Over);
+                else Graphics.Blit(Main, rt, Mat, 0);
+            }
+            finally { GL.sRGBWrite = srgb; }
             if (DebugDir != null)
             {
                 var small = RenderTexture.GetTemporary(512, 512 * rt.height / rt.width, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
@@ -82,6 +85,7 @@ namespace HS2Next.Chara
                 t.ReadPixels(new Rect(0, 0, small.width, small.height), 0, 0); t.Apply();
                 RenderTexture.active = prev;
                 System.IO.File.WriteAllBytes(System.IO.Path.Combine(DebugDir, $"rt_{rt.name}_{System.DateTime.Now.Ticks % 100000}.png"), t.EncodeToPNG());
+                Object.DestroyImmediate(t);
                 RenderTexture.ReleaseTemporary(small);
                 if (Main is Texture2D m2 && m2.isReadable == false)
                 {
@@ -90,6 +94,7 @@ namespace HS2Next.Chara
                     var t2 = new Texture2D(512, 512, TextureFormat.RGBA32, false); t2.ReadPixels(new Rect(0, 0, 512, 512), 0, 0); t2.Apply();
                     RenderTexture.active = prev;
                     System.IO.File.WriteAllBytes(System.IO.Path.Combine(DebugDir, $"src_{rt.name}_{Main.name}.png"), t2.EncodeToPNG());
+                    Object.DestroyImmediate(t2);
                     RenderTexture.ReleaseTemporary(tmp);
                 }
             }

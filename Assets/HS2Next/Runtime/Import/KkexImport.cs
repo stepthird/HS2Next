@@ -1,6 +1,7 @@
 // Raw plugin copies: every non-nil KKEx entry and every non-nil per-object
 // ExtendedSaveData entry is copied byte for byte into `ext/hs2.kkex/` of its scope (role `source` when a typed section
-// holds it, `opaque` otherwise); three ids are dropped; a KKEx block of another version is kept whole.
+// holds it, `opaque` otherwise); three ids are dropped; a KKEx block of another version is kept whole, and so is version 3
+// KKEx data that is not a readable map (with error kkex.noRawBytes).
 using System;
 using System.Collections.Generic;
 using HS2Next.Data.Ext;
@@ -52,7 +53,7 @@ namespace HS2Next.Import
             var nil = new HashSet<string>(ext.NilIds, StringComparer.Ordinal);
             if (ext.Spans.Count == 0 && ext.Versions.Count > 0)
             {
-                x.Report.Error("kkex.noRawBytes", "ext/hs2.kkex", "the KKEx map could not be scanned; plugin data not copied");
+                CopyUnreadable(x, ext.KKExRaw, form, charaStore);
                 return;
             }
             foreach (var kv in ext.Spans)
@@ -78,7 +79,11 @@ namespace HS2Next.Import
                 string role = isOpaque ? "opaque" : "source";
                 string reason = isOpaque ? (oe != null ? Reason(oe.Reason) : "malformed") : null;
                 var store = form == "chara" && CoordScoped.Contains(id) ? coordStore : charaStore;
-                store.Add(id, "kkex", null, version, form, role, reason, bytes);
+                if (store.Add(id, "kkex", null, version, form, role, reason, bytes) == null)
+                {
+                    x.Report.Warning("kkex.nameTooLong", id, "plugin data id too long for a file name; not copied");
+                    continue;
+                }
                 x.Report.Count(isOpaque ? "kkex.opaque" : "kkex.source");
                 if (isOpaque) x.Report.Info("plugin.opaque", id, $"kept as raw data only ({reason})");
             }
@@ -90,6 +95,21 @@ namespace HS2Next.Import
             store.Add("KKEx", "block", null, null, form, "opaque", "blockVersion", block);
             x.Report.Warning("plugin.blockVersion", "ext/hs2.kkex/block.KKEx.bin", $"KKEx block version \"{store.BlockVersion}\" is not read by ExtensibleSaveFormat; kept whole");
             x.Report.Count("kkex.opaque");
+        }
+
+        /// <summary>Version 3 KKEx data that is not a readable MessagePack map, or whose entries cannot be located:
+        /// error `kkex.noRawBytes`, the bytes kept whole as `block.KKEx.bin` (reason `malformed`). A null
+        /// <paramref name="block"/> is a coordinate trailer cut short: the error only.</summary>
+        public static void CopyUnreadable(ImportContext x, byte[] block, string form, KkexStore store)
+        {
+            if (block == null)
+            {
+                x.Report.Error("kkex.noRawBytes", "ext/hs2.kkex", "the KKEx trailer is cut short; plugin data lost");
+                return;
+            }
+            store.Add("KKEx", "block", null, null, form, "opaque", "malformed", block);
+            x.Report.Count("kkex.opaque");
+            x.Report.Error("kkex.noRawBytes", "ext/hs2.kkex/block.KKEx.bin", "the KKEx data is not a readable MessagePack map; plugin data not decoded, the bytes kept whole");
         }
 
         /// <summary>Per-object ExtendedSaveData of one vanilla object tree (any depth: `ChaFileFace.makeup`, `ChaFileHair.parts.0` …).</summary>
@@ -145,7 +165,11 @@ namespace HS2Next.Import
                 }
                 catch (Exception) { }
                 bool source = id == SideloaderObjectId;
-                store.Add(id, "object", objectName, version, form, source ? "source" : "opaque", source ? null : "noDecoder", bytes);
+                if (store.Add(id, "object", objectName, version, form, source ? "source" : "opaque", source ? null : "noDecoder", bytes) == null)
+                {
+                    x.Report.Warning("kkex.nameTooLong", objectName + ":" + id, "plugin data id or object name too long for a file name; not copied");
+                    continue;
+                }
                 x.Report.Count(source ? "kkex.source" : "kkex.opaque");
                 if (!source) x.Report.Info("plugin.opaque", objectName + ":" + id, "kept as raw data only (noDecoder)");
             }

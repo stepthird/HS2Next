@@ -7,7 +7,8 @@
 // Data: key table = int32 bone count; per bone a .NET string name, int32 key count, per key int32 index,
 // 3 x float position, 3 x float rotation (Euler degrees), 3 x float scale. Category list rows: category id,
 // bone name, nine use flags (tab separated); category 0 = left hand, 1 = right hand. Pattern count = key count
-// of the table's first bone. Selection: pattern p != 0 uses key p - 1 (rotation only); p = 0 writes nothing.
+// of the table's first bone. Selection: pattern p != 0 uses key p - 1 (rotation only); p = 0 writes nothing;
+// a key beyond any bone's table aborts the whole selection (no change). A bone never selected holds identity.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -108,7 +109,7 @@ namespace HS2Next.Motion.Animation
                 var names = data.Bones[h];
                 bones[h] = new Transform[names.Count];
                 target[h] = new Quaternion[names.Count];
-                for (int i = 0; i < names.Count; i++) bones[h][i] = resolve(names[i]);
+                for (int i = 0; i < names.Count; i++) { bones[h][i] = resolve(names[i]); target[h][i] = Quaternion.identity; }
                 Select(h, 0);          // body construction: key 0 selected, hand disabled
                 active[h] = false;
             }
@@ -130,16 +131,20 @@ namespace HS2Next.Motion.Animation
             active[hand] = p != 0;
         }
 
+        /// <summary>Selects key `key` on every bone of the hand, or nothing when a bone's table has no such key.</summary>
         void Select(int hand, int key)
         {
             var e = Data.Euler[hand];
+            if (key < 0) return;
             for (int i = 0; i < e.Count; i++)
-                if (key < e[i].Length) target[hand][i] = Quaternion.Euler(e[i][key]);
+                if (key >= e[i].Length) return;
+            for (int i = 0; i < e.Count; i++) target[hand][i] = Quaternion.Euler(e[i][key]);
         }
 
-        /// <summary>The rotation pattern p writes on finger i of a hand (for tests / UI previews).</summary>
+        /// <summary>The rotation pattern p writes on finger i of a hand (for tests / UI previews); identity when the bone has no such key.</summary>
         public Quaternion PatternRotation(int hand, int finger, int p) =>
-            p >= 1 && p <= Data.PatternCount && finger < Data.Euler[hand].Count ? Quaternion.Euler(Data.Euler[hand][finger][p - 1]) : Quaternion.identity;
+            p >= 1 && p <= Data.PatternCount && finger >= 0 && finger < Data.Euler[hand].Count && p - 1 < Data.Euler[hand][finger].Length
+                ? Quaternion.Euler(Data.Euler[hand][finger][p - 1]) : Quaternion.identity;
 
         public void Step(in MotionFrame frame) => Apply();
 

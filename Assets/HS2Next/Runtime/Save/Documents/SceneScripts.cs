@@ -180,18 +180,16 @@ namespace HS2Next.Save
         public static bool IsScriptCommand(string cmd) => cmd != null && cmd.StartsWith("script.", StringComparison.Ordinal);
 
         /// <summary>True for a command that replaces or edits the Timeline (the player owns the Timeline while it plays).</summary>
-        public static bool IsTimelineEdit(string cmd) =>
-            cmd == "timeline.build" || cmd == "timeline.set" || cmd == "timeline.events" || cmd == "timeline.clear" ||
-            (cmd != null && (cmd.StartsWith("timeline.track.", StringComparison.Ordinal) || cmd.StartsWith("timeline.key.", StringComparison.Ordinal)));
+        public static bool IsTimelineEdit(string cmd) => TimelineEvent.IsTimelineEdit(cmd);
 
         /// <summary>
         /// Why a step may never be sent, or null: not an object; a request without a command (a non-empty string), with an <c>id</c> member, of the group
-        /// <c>script</c> or editing the Timeline; a wait where waits are not allowed. The wait's range is <see cref="WaitProblem"/>.
+        /// <c>script</c> or editing the Timeline. The wait's range is <see cref="WaitProblem"/>.
         /// </summary>
-        public static string Refusal(JObject step, bool allowWait = true)
+        public static string Refusal(JObject step)
         {
             if (step == null) return "no step object";
-            if (IsWait(step)) return allowWait ? null : "a wait is a set-up or preparation step";
+            if (IsWait(step)) return null;
             var cmd = step["cmd"];
             if (cmd == null || cmd.Type != JTokenType.String || ((string)cmd).Length == 0) return "the step has no cmd (and no wait)";
             if (step.Property("id") != null) return "the request carries an id member";
@@ -220,25 +218,6 @@ namespace HS2Next.Save
             return s > 0 && s <= ScriptLimits.MaxWait ? null : "wait " + s.ToString("R", CultureInfo.InvariantCulture) + " s outside (0, " + Fs(ScriptLimits.MaxWait) + "] s";
         }
 
-        /// <summary>A copy of <paramref name="step"/> with every member named <c>note</c> removed at any depth (what is sent).</summary>
-        public static JObject WithoutNotes(JObject step)
-        {
-            if (step == null) return null;
-            var c = (JObject)step.DeepClone();
-            Strip(c);
-            return c;
-        }
-
-        static void Strip(JToken t)
-        {
-            if (t is JObject o)
-            {
-                o.Remove("note");
-                foreach (var p in o.Properties()) Strip(p.Value);
-            }
-            else if (t is JArray a) foreach (var e in a) Strip(e);
-        }
-
         internal static string Fs(float v) => v.ToString("R", CultureInfo.InvariantCulture);
     }
 
@@ -261,8 +240,6 @@ namespace HS2Next.Save
 
         public ScriptMap() { }
         public ScriptMap(string mapRef, string name) { Ref = mapRef; Name = name; }
-
-        public ScriptMap Clone() => new ScriptMap(Ref, Name) { Unknown = Unknown?.Clone() };
 
         internal override void ReadMembers(DocReader r)
         {
@@ -287,8 +264,6 @@ namespace HS2Next.Save
         public ScriptHint() { }
         public ScriptHint(string name, string card = null) { Name = name; Card = card; }
 
-        public ScriptHint Clone() => new ScriptHint(Name, Card) { Unknown = Unknown?.Clone() };
-
         internal override void ReadMembers(DocReader r)
         {
             Name = r.StrN("name");
@@ -311,8 +286,6 @@ namespace HS2Next.Save
 
         public ScriptRoleParent() { }
         public ScriptRoleParent(string role, string point = null) { Role = role; Point = point; }
-
-        public ScriptRoleParent Clone() => new ScriptRoleParent(Role, Point) { Unknown = Unknown?.Clone() };
 
         internal override void ReadMembers(DocReader r)
         {
@@ -339,7 +312,6 @@ namespace HS2Next.Save
 
         static readonly string[] kinds = { KindChara, KindItem };
         static readonly string[] sexes = { SexFemale, SexMale };
-        public static IReadOnlyList<string> Kinds => kinds;
 
         /// <summary>The role name ([A-Za-z_][A-Za-z0-9_]{0,31}), unique in the script. Required.</summary>
         public string Role;
@@ -367,12 +339,6 @@ namespace HS2Next.Save
 
         public bool IsChara => Kind == KindChara;
         public bool IsItem => Kind == KindItem;
-
-        public ScriptRole Clone() => new ScriptRole
-        {
-            Role = Role, Kind = Kind, Sex = Sex, Ref = Ref, Group = Group, Category = Category, Parent = Parent?.Clone(), Pos = Pos, Rot = Rot, Scale = Scale,
-            Hint = Hint?.Clone(), Label = Label, Unknown = Unknown?.Clone(),
-        };
 
         /// <summary>Why the role breaks a rule as the result of an edit, or null: the name's pattern, a known kind, a known sex, a ref's form, the label's
         /// length, a parent naming a role.</summary>
@@ -494,7 +460,8 @@ namespace HS2Next.Save
 
         // ---------- copies and conversions ----------
 
-        /// <summary>A deep copy (a canonical write → read round trip of the scene form: unknown members kept, nothing shared).</summary>
+        /// <summary>A deep copy (a canonical write → read round trip of the scene form: unknown members kept except those named cast,
+        /// prepared or store, which the scene form writes as known members; nothing shared).</summary>
         public SceneScript Clone()
         {
             var b = CanonicalJsonWriter.ToDocumentBytes(SceneScriptList.MemberName, w => WriteAs(w, true));
@@ -512,20 +479,13 @@ namespace HS2Next.Save
         }
 
         /// <summary>A copy as a scene script: no cast, never prepared, <paramref name="store"/> as its store number; unknown members named like the scene
-        /// members are dropped.</summary>
+        /// members are dropped (<see cref="Clone"/> writes the scene form, whose known members take those names).</summary>
         public SceneScript ToScene(int? store = null)
         {
             var c = Clone();
             c.Cast.Clear();
             c.Prepared = null;
             c.Store = store;
-            if (c.Unknown != null)
-            {
-                c.Unknown.Remove("cast");
-                c.Unknown.Remove("prepared");
-                c.Unknown.Remove("store");
-                if (c.Unknown.IsEmpty) c.Unknown = null;
-            }
             return c;
         }
 
@@ -591,7 +551,8 @@ namespace HS2Next.Save
         /// description of at most 2,048; at most 32 roles, each valid, names distinct, a parent naming a character role of the script; at most 256 steps,
         /// each one that may be sent, a wait in (0, 10] s; a Timeline with role keys within its own rules, no timed command that may not fire; cast entries
         /// naming roles by a valid name and nodes by id; a preparation mark of 16 hex. What <paramref name="before"/> (the same script before the edit)
-        /// already held is not the edit's doing: a file's roles or steps over a limit may shrink, a step or event it was refused with may stay.
+        /// already held is not the edit's doing: a file's roles or steps over a limit may shrink, a step or event it was refused with may stay, and so may a
+        /// role's own problem or its parent's (as the role of the same name had it) and a cast entry it held unchanged.
         /// An opaque script has no rule (it is never edited).
         /// </summary>
         public string Problem(SceneScript before = null)
@@ -612,15 +573,15 @@ namespace HS2Next.Save
                 var r = Roles[i];
                 if (r == null) return "roles[" + i + "] is null";
                 string p = r.Problem();
-                if (p != null) return p;
+                if (p != null && p != before?.FindRole(r.Role)?.Problem()) return p;
                 if (!names.Add(r.Role)) return "the role name " + r.Role + " is used twice";
             }
             foreach (var r in Roles)
             {
-                if (r.Parent == null) continue;
-                var pr = FindRole(r.Parent.Role);
-                if (pr == null) return "role " + r.Role + ": the parent role " + r.Parent.Role + " is not a role of the script";
-                if (!pr.IsChara) return "role " + r.Role + ": the parent role " + r.Parent.Role + " is not a character role";
+                string pp = ParentProblem(r);
+                if (pp == null) continue;
+                var br = before?.FindRole(r.Role);
+                if (br == null || before.ParentProblem(br) != pp) return pp;
             }
             if (Setup == null) return "setup is null";
             if (Prepare == null) return "prepare is null";
@@ -645,11 +606,22 @@ namespace HS2Next.Save
             if (Cast == null) return "cast is null";
             foreach (var kv in Cast)
             {
+                if (before?.Cast != null && before.Cast.TryGetValue(kv.Key, out var bv) && bv == kv.Value) continue;
                 if (!ScriptText.IsRoleName(kv.Key)) return "cast: \"" + kv.Key + "\" is not a role name";
                 if (kv.Value != null && !JsonText.IsId(kv.Value)) return "cast " + kv.Key + ": \"" + kv.Value + "\" is not a node id";
                 if (kv.Value == null) return "cast " + kv.Key + ": the node is null (leave the role out to uncast it)";
             }
             if (Prepared != null && !ScriptText.IsHash16(Prepared)) return "prepared \"" + Prepared + "\" is not 16 hex digits";
+            return null;
+        }
+
+        // Why the parent of role r breaks a rule in this script (it names no role of the script, or not a character role), or null.
+        string ParentProblem(ScriptRole r)
+        {
+            if (r.Parent == null) return null;
+            var pr = FindRole(r.Parent.Role);
+            if (pr == null) return "role " + r.Role + ": the parent role " + r.Parent.Role + " is not a role of the script";
+            if (!pr.IsChara) return "role " + r.Role + ": the parent role " + r.Parent.Role + " is not a character role";
             return null;
         }
 
@@ -888,7 +860,7 @@ namespace HS2Next.Save
                     if (!(w > 0) || w > ScriptLimits.MaxWait)
                     {
                         float c = w > ScriptLimits.MaxWait ? ScriptLimits.MaxWait : ScriptLimits.MinWait;
-                        s["wait"] = c;
+                        s["wait"] = double.Parse(JsonText.F32(c), NumberStyles.Float, CultureInfo.InvariantCulture);   // the float's own text: a clamped 0.001 is written 0.001
                         r.Context.Findings.Warning(ScriptFindings.Limit, r.Context.Where(at + ".wait"),
                             "wait " + w.ToString("R", CultureInfo.InvariantCulture) + " s outside (0, " + ScriptSteps.Fs(ScriptLimits.MaxWait) + "] s; " + ScriptSteps.Fs(c) + " s used");
                     }
@@ -1059,26 +1031,30 @@ namespace HS2Next.Save
 
         /// <summary>
         /// The first rule this list breaks as the result of an edit, or null: at most <see cref="ScriptLimits.MaxScripts"/> scripts, ids valid and
-        /// distinct, and every script's own rules (<see cref="SceneScript.Problem"/>). What <paramref name="before"/> already held is not the edit's
-        /// doing: a file's list over the limit may shrink, and a script keeps a problem it came with while other scripts are edited.
+        /// distinct (a kept opaque script's id included), and every script's own rules (<see cref="SceneScript.Problem"/>). What <paramref name="before"/>
+        /// already held is not the edit's doing: a file's list over the limit may shrink, and a script keeps the problems it came with
+        /// (<see cref="SceneScript.Problem"/> excuses them against its before) while it or other scripts are edited; a new violation of any rule is refused.
         /// </summary>
         public string Problem(SceneScriptList before = null)
         {
             if (Scripts == null) return "scripts is null";
             if (Scripts.Count > ScriptLimits.MaxScripts && Scripts.Count > (before?.Count ?? 0)) return ScriptFindings.Limit + ": a scene holds at most " + ScriptLimits.MaxScripts + " scripts";
             var ids = new HashSet<string>(StringComparer.Ordinal);
+            // A script kept as read (another format, a newer version) is never edited: one that was there (the same object or a copy of it) stays, whatever its id.
+            bool Kept(SceneScript x) => x != null && x.IsOpaque && before?.Scripts != null && before.Scripts.Exists(b => b != null && b.IsOpaque && (ReferenceEquals(b, x) || b.ToJson() == x.ToJson()));
+            // Its id stays taken, wherever it stands in the list: another script may not use it.
+            foreach (var x in Scripts) if (Kept(x) && x.Id != null) ids.Add(x.Id);
             for (int i = 0; i < Scripts.Count; i++)
             {
                 var s = Scripts[i];
                 if (s == null) return "script " + i + " is null";
-                // A script kept as read (another format, a newer version) is never edited: one that was there (the same object or a copy of it) stays, whatever its id.
-                if (s.IsOpaque && before?.Scripts != null && before.Scripts.Exists(b => b != null && b.IsOpaque && (ReferenceEquals(b, s) || b.ToJson() == s.ToJson()))) continue;
+                if (Kept(s)) continue;
                 if (!JsonText.IsId(s.Id)) return "script " + i + " has no valid id";
                 if (!ids.Add(s.Id)) return "the script id " + s.Id + " is used twice";
                 var old = before?.Find(s.Id);
                 if (ReferenceEquals(old, s)) continue;
                 string p = s.Problem(old);
-                if (p != null && p != old?.Problem()) return "script " + (s.Name ?? s.Id) + ": " + p;
+                if (p != null) return "script " + (s.Name ?? s.Id) + ": " + p;
             }
             return null;
         }

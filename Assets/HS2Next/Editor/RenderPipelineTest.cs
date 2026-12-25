@@ -248,12 +248,12 @@ public static class RenderPipelineTest
         var sub = data.GetSubshader(0);
         for (int p = 0; p < sub.PassCount; p++)
         {
-            var pass = sub.GetPass(p);
-            if (pass.Name != "ForwardLit" && pass.Name != "FORWARD" && pass.Name != "Forward" && !pass.Name.Contains("Forward")) continue;
+            var sp = sub.GetPass(p);
+            if (sp.Name != "FORWARD" && !sp.Name.Contains("Forward")) continue;
             foreach (var st in new[] { ShaderType.Vertex, ShaderType.Fragment })
             {
-                var r = pass.CompileVariant(st, kw, ShaderCompilerPlatform.D3D, BuildTarget.StandaloneWindows64);
-                if (!r.Success) return $"{pass.Name} {st}: " + string.Join("; ", r.Messages.Where(m => m.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error).Select(m => m.message).Take(2));
+                var r = sp.CompileVariant(st, kw, ShaderCompilerPlatform.D3D, BuildTarget.StandaloneWindows64);
+                if (!r.Success) return $"{sp.Name} {st}: " + string.Join("; ", r.Messages.Where(m => m.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error).Select(m => m.message).Take(2));
             }
             return null;
         }
@@ -500,8 +500,13 @@ public static class RenderPipelineTest
         Check("P6.route", moved == 1 && after[0] == std && after[1] != ms2 && after[1].shader.name == "Universal Render Pipeline/Lit" && ms2.shader.name == "HS2Next/AIT main standard2 studio",
             $"RouteLightmapped: {moved} slot moved; slot 0 {after[0].shader.name} (kept), slot 1 {after[1].shader.name} (own copy: {after[1] != ms2}), the shared material stays {ms2.shader.name}");
         foreach (var mm in after) if (mm && mm != std) Keep(mm);
+        // the same routable slots on a renderer without a lightmap (the lightmap array still holds one entry)
+        r.sharedMaterials = new[] { std, ms2 };
         r.lightmapIndex = -1;
-        Check("P6.routeNone", ShaderMap.RouteLightmapped(r) == 0, "a renderer without a lightmap is not routed");
+        int movedNone = ShaderMap.RouteLightmapped(r);
+        var afterNone = r.sharedMaterials;
+        Check("P6.routeNone", movedNone == 0 && afterNone[0] == std && afterNone[1] == ms2,
+            $"a renderer without a lightmap is not routed: {movedNone} slots moved, slot 1 {afterNone[1].shader.name} (still the shared material: {afterNone[1] == ms2})");
     }
 
     // ------------------------------------------------------------------ P7 reflection probes
@@ -577,33 +582,6 @@ public static class RenderPipelineTest
             if (label == "production") Check("P7.box", d > 0.01, txt + " (production: box projection applied)");
             else Info(txt + " (Spike: box projection off in the asset)");
         }
-    }
-
-    // Diagnostics: are Custom probes used only after editor updates? Logs the sphere's colour per update (then exits).
-    public static void ProbeDiag()
-    {
-        ShaderUtil.allowAsyncCompilation = false;
-        var prod = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(AppPipeline.EditorAssetPath);
-        SetPipeline(prod);
-        DarkEnvironment(Color.black);
-        RenderSettings.reflectionIntensity = 1;
-        var chrome = Mat("HS2Next/Standard", m => { m.SetColor("_Color", Color.white); m.SetFloat("_Glossiness", 1); m.SetFloat("_Metallic", 1); });
-        var sphere = Prim(PrimitiveType.Sphere, Vector3.zero, 0.6f, chrome, 0);
-        var cam = NewCamera(new Vector3(0, 0, -3), Vector3.zero, 20);
-        var pa = Probe(new Vector3(-1, 0, 0), new Vector3(4, 4, 4), SolidCube(new Color(1, 0, 0, 1)), 2, false);
-        var pb = Probe(new Vector3(1, 0, 0), new Vector3(4, 4, 4), SolidCube(new Color(0, 0, 1, 1)), 2, false);
-        int frame = 0;
-        void Tick()
-        {
-            var c = Mean(Capture(cam, 64, 64), 64, 64, 0.45f, 0.55f, 0.45f, 0.55f);
-            Debug.Log($"PROBEDIAG update {frame}: {V(c)}");
-            if (++frame < 6) return;
-            EditorApplication.update -= Tick;
-            Cleanup();
-            EditorApplication.Exit(0);
-        }
-        Debug.Log($"PROBEDIAG sync: {V(Mean(Capture(cam, 64, 64), 64, 64, 0.45f, 0.55f, 0.45f, 0.55f))}");
-        EditorApplication.update += Tick;
     }
 
     // ------------------------------------------------------------------ P3 / P4 character

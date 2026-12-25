@@ -110,7 +110,7 @@ namespace HS2Next.Chara.Edit.Units
             return false;
         }
 
-        public BustNormalsUnit() : base(UnitMap.BustNormals, EditStep.Shapes, 20, "body.shape") { }
+        public BustNormalsUnit() : base(UnitMap.BustNormals, EditStep.Shapes, 20) { }
 
         /// <summary>HS2's rate: 1 for size ≥ 0.5, else InverseLerp(0, 0.5, size) (clamped to 0..1).</summary>
         public static float RateOf(float size) => size >= 0.5f ? 1f : Mathf.InverseLerp(0f, 0.5f, size);

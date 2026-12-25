@@ -409,7 +409,7 @@ namespace HS2Next.Scenes.Tests
             t.Check(n != null && !ReferenceEquals(n.Appearance.Stored, file.Subtree), "the subtree is a copy of the file's");
             t.Check(s.Model.File.Res.Contains(res), "the referenced resource is copied into Model.File.Res");
             t.Equal(undo0 + 1, s.Commands.UndoList.Count, "one history entry");
-            t.Equal("Add character", s.Commands.UndoList.Count > 0 ? s.Commands.UndoList[s.Commands.UndoList.Count - 1].Label : null, "history label");
+            t.Equal("Add character", s.Commands.UndoList.Count > 0 ? s.Commands.UndoList[0].Label : null, "history label");
             var map = n == null ? null : ((CharaNodeState)n.State).State.Accessories;
             t.Check(map != null && map.Count == 2 && map.ContainsKey(Kit.GoldenItem), "state.accessories normalised from the stored coordinate");
             var stored = n?.Appearance.Stored;

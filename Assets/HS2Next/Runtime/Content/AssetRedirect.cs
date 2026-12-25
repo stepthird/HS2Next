@@ -332,6 +332,8 @@ namespace HS2Next.Content
         /// <summary>Redirected loads (served copy ≠ today's copy) per path, and the loads per (path, asset) of this session.</summary>
         public readonly Dictionary<string, int> Stats = new Dictionary<string, int>(StringComparer.Ordinal);
         readonly List<(string path, string asset, string served, string today)> recent = new List<(string, string, string, string)>();
+        // Only tests drain the recent loads (per build); the app never does, so the list keeps the newest entries only.
+        const int RecentMax = 4096;
 
         /// <summary>
         /// Builds the index from the loaded zipmods in load order and the abdata predicate (true when a source's own store has the
@@ -402,7 +404,7 @@ namespace HS2Next.Content
             return r;
         }
 
-        /// <summary>Names read on demand this session (an LZMA copy read through Unity), for the names cache.</summary>
+        /// <summary>Names read on demand this session (an LZMA copy read through Unity); a test hook (the catalog stores the names it reads itself, ContentCatalog.UnityNames).</summary>
         public IEnumerable<(string zip, string path, BundleNames names)> LateNames => late.Select(kv => (kv.Key.zip, kv.Key.path, kv.Value));
 
         /// <summary>
@@ -430,11 +432,18 @@ namespace HS2Next.Content
             var e = Exact(path) ?? path;
             bool first = !Stats.ContainsKey(e);
             Stats[e] = (first ? 0 : Stats[e]) + 1;
-            lock (recent) recent.Add((e, asset, served.Describe(), today.Describe()));
+            lock (recent)
+            {
+                if (recent.Count >= RecentMax) recent.RemoveRange(0, recent.Count - RecentMax + 1);
+                recent.Add((e, asset, served.Describe(), today.Describe()));
+            }
             return first;
         }
 
-        /// <summary>The redirected loads since the last call (path, asset, served, today), oldest first.</summary>
+        /// <summary>
+        /// The redirected loads since the last call (path, asset, served, today), oldest first; at most <see cref="RecentMax"/>,
+        /// the oldest dropped first.
+        /// </summary>
         public List<(string path, string asset, string served, string today)> TakeRecent()
         {
             lock (recent)
@@ -531,7 +540,7 @@ namespace HS2Next.Content
     ///   P zip-path stamp bundle-path status compression serialized-files resource-files externals name name ...
     /// (status Ok: the names follow; otherwise the error follows)
     /// and a last line "#end &lt;count&gt;" (a file without it, or with another count, is discarded: a cold read). Written to
-    /// &lt;file&gt;.tmp and moved over the old file.
+    /// a per-process temporary file and moved over the old file.
     /// </summary>
     public static class BundleNamesCache
     {
@@ -614,13 +623,21 @@ namespace HS2Next.Content
             catch (Exception e) { return "names cache " + file + " not written: " + e.Message; }
         }
 
-        /// <summary>Writes <paramref name="text"/> to &lt;file&gt;.tmp and moves it over <paramref name="file"/> (UTF-8, no BOM).</summary>
+        /// <summary>Writes <paramref name="text"/> to a per-process temporary file (&lt;file&gt;.tmp-&lt;pid&gt;, removed when the
+        /// write or the replace fails) and moves it over <paramref name="file"/> (UTF-8, no BOM). Errors propagate.</summary>
         public static void ReplaceFile(string file, string text)
         {
-            var tmp = file + ".tmp";
-            File.WriteAllText(tmp, text, new UTF8Encoding(false));
-            if (File.Exists(file)) File.Replace(tmp, file, null);
-            else File.Move(tmp, file);
+            var tmp = file + ".tmp-" + System.Diagnostics.Process.GetCurrentProcess().Id;
+            try
+            {
+                File.WriteAllText(tmp, text, new UTF8Encoding(false));
+                if (File.Exists(file)) File.Replace(tmp, file, null);
+                else File.Move(tmp, file);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { }
+            }
         }
 
         static bool Bad(string s) => s == null || s.IndexOf('\t') >= 0 || s.IndexOf('\n') >= 0 || s.IndexOf('\r') >= 0;

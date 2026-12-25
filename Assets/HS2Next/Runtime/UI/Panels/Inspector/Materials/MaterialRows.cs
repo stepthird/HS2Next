@@ -426,9 +426,6 @@ namespace HS2Next.UI.Panels
             Add(Mark);
         }
 
-        /// <summary>The note a stored item on this row carries.</summary>
-        public bool NoteShown => note.style.display != DisplayStyle.None;
-
         internal override void Show(MaterialSelection s, MaterialOverride item)
         {
             if (type == ShaderPropertyType.Vector)

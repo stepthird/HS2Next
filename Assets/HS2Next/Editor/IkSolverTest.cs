@@ -4,9 +4,10 @@
 // visual female of Tools/targets.json) built through SceneOps.AddCharaFromCard into a session + runtime. The IK stage is
 // installed by the test on the character's CharaMotion (the scene driver CharaPoseDrivers.Ik is switched off while the
 // test runs, so the stage under test is the only one); the FK driver is the default one (FK through the model).
-// -measure adds the measurements that belong to package A (info only, no gate): U4 / U6 (the IK-mode pose
-// files of the library solved on BR-Chan), U8 (the FK compare poses' Body values as the base of IK legs) and U9 (solved
-// bones without curves in the vanilla non-H clips; bindings read as data, nothing is played or rendered).
+// -measure adds the measurements that belong to package A (reported as measurements; U4 and U8 also gate
+// with checks): U4 / U6 (the IK-mode pose files of the library solved on BR-Chan), U8 (the FK compare poses' Body values
+// as the base of IK legs) and U9 (solved bones without curves in the vanilla non-H clips; bindings read as data, nothing
+// is played or rendered).
 // Report: Spike/out/pose/ik_solver_report.txt, first line "SUMMARY: N PASS, M FAIL"; EditorApplication.Exit(1) on any FAIL.
 using System;
 using System.Collections.Generic;
@@ -37,7 +38,7 @@ public static partial class IkSolverTest
     static int passes, fails, warns;
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perTest = new Dictionary<string, (int, int)>();
-    static string[] only;
+    static TestOnly only;
     static RuntimeServices services;
     static string femaleCard;
     static readonly AnimeRef Idle = new AnimeRef(ContentIds.Vanilla, 19, 0, 0);
@@ -80,7 +81,7 @@ public static partial class IkSolverTest
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perTest.Clear(); s1Ends.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
         var sw = Stopwatch.StartNew();
         var oldIk = CharaPoseDrivers.Ik;
@@ -102,7 +103,7 @@ public static partial class IkSolverTest
             Guard("S15", S15);
             Guard("S17", S17);
             Guard("S18", S18);
-            bool needChara = only == null || only.Any(x => x == "S8" || x == "S9" || x == "S10" || x == "S11" || x == "S13" || x == "S14" || x == "S16") || Has("-measure") || Has("-fix");
+            bool needChara = only == null || only.Any(x => x == "S8" || x == "S9" || x == "S10" || x == "S11" || x == "S13" || x == "S14" || x == "S16") || Has("-measure");
             if (needChara)
             {
                 services = SceneRuntimeTest.NewServices(head);
@@ -121,12 +122,6 @@ public static partial class IkSolverTest
                     Guard("U8", U8);
                     Guard("U9", U9);
                 }
-                if (Has("-fix"))
-                {
-                    CharaPoseDrivers.Ik = oldIk;
-                    try { Guard("R8", R8); Guard("R2", R2); Guard("RC", RC); }
-                    finally { CharaPoseDrivers.Ik = null; }
-                }
             }
         }
         catch (Exception e) { current = "run"; Check("run (exception)", false, e.GetType().Name + ": " + e.Message + "\n" + e.StackTrace); }
@@ -136,6 +131,7 @@ public static partial class IkSolverTest
             CharaPoseDrivers.Fk = oldFk;
             if (probe) Object.DestroyImmediate(probe.gameObject);
         }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL{(warns > 0 ? $", {warns} WARN" : "")} ({sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key.Length).ThenBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -563,7 +559,7 @@ public static partial class IkSolverTest
             foreach (var g in new[] { IkGroup.LeftArm, IkGroup.RightLeg })
             {
                 var l = syn.B.Limb(g);
-                float worstPlane = 0, worstRes = 0; int wrongSide = 0, n = 0;
+                float worstPlane = 0, worstRes = 0; int wrongSide = 0;
                 for (int i = 0; i < 500; i++)
                 {
                     syn.Rest.Restore();
@@ -581,7 +577,6 @@ public static partial class IkSolverTest
                     worstPlane = Mathf.Max(worstPlane, Mathf.Abs(90f - AngleV(hinge, nrm)));
                     if (Vector3.Dot(hinge, Reject(pole - a, u)) <= 0) wrongSide++;
                     worstRes = Mathf.Max(worstRes, (l.End.position - goal).magnitude);
-                    n++;
                 }
                 Check($"{g}: hinge in the bend plane ≤ 0.01° (500 random input rolls, goals, poles)", worstPlane <= 0.01f, G(worstPlane) + "°");
                 Check($"{g}: hinge on the pole side", wrongSide == 0, wrongSide.ToString());
@@ -930,9 +925,10 @@ public static partial class IkSolverTest
             }
             snap.Restore();
             Info("torso residual over 40 target frames 5°..45° from the clip: " + Dist(res));
-            foreach (int passes in new[] { 1, 2, 4 })
+            int tp0 = IkSolver.TorsoPasses;
+            foreach (int np in new[] { 1, 2, 4 })
             {
-                IkSolver.TorsoPasses = passes;
+                IkSolver.TorsoPasses = np;
                 var rp = new List<float>(); var r2 = new System.Random(9);
                 try
                 {
@@ -948,8 +944,8 @@ public static partial class IkSolverTest
                         rp.Add(info.TorsoResidual);
                     }
                 }
-                finally { IkSolver.TorsoPasses = 3; }
-                Info($"   (measurement) {passes} pass{(passes > 1 ? "es" : "")}: " + Dist(rp) + "; ≤ 25°: " + Dist(rp.Take(20).ToList()));
+                finally { IkSolver.TorsoPasses = tp0; }
+                Info($"   (measurement) {np} pass{(np > 1 ? "es" : "")}: " + Dist(rp) + "; ≤ 25°: " + Dist(rp.Take(20).ToList()));
             }
             snap.Restore();
             var upTo25 = res.Take(20).ToList();
@@ -1120,13 +1116,13 @@ public static partial class IkSolverTest
         return d;
     }
 
-    static List<string> DiffBody(CharaRealization a, CharaRealization b, bool positions = true)
+    static List<string> DiffBody(CharaRealization a, CharaRealization b)
     {
         var l = new List<string>();
         foreach (var kv in a.Context.BodyBones)
         {
             if (!kv.Value || !b.Context.BodyBones.TryGetValue(kv.Key, out var o) || !o) continue;
-            if (!Bits(kv.Value.localRotation, o.localRotation) || (positions && !Bits(kv.Value.localPosition, o.localPosition))) l.Add(kv.Key);
+            if (!Bits(kv.Value.localRotation, o.localRotation) || !Bits(kv.Value.localPosition, o.localPosition)) l.Add(kv.Key);
         }
         return l;
     }

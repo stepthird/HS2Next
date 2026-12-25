@@ -44,7 +44,7 @@ namespace HS2Next.UI
     public sealed class UiShell
     {
         readonly UiContext ctx;
-        public VisualElement Root { get; }
+        public VisualElement Root { get; private set; }
         public VisualElement Main { get; private set; }
         public VisualElement Overlay { get; private set; }
         public VisualElement DialogLayer { get; private set; }
@@ -63,6 +63,13 @@ namespace HS2Next.UI
         public string LayoutFile => Path.Combine(ctx.Options.ConfigDir, LayoutDocument.FileName);
         float saveAt = -1;
         bool applying;
+        int rebuilding;
+        bool released;
+
+        /// <summary>True while the shell rebuilds its splits, re-applies the layout or moves to a new panel root: the panels are
+        /// detached and re-attached at once (a region collapsed or opened, a window resize, a panel moved, a panel registered);
+        /// a panel keeps its running tool and work then.</summary>
+        public bool Rebuilding => rebuilding > 0;
 
         public UiShell(UiContext ctx, VisualElement root)
         {
@@ -108,6 +115,7 @@ namespace HS2Next.UI
             toastStack = new VisualElement { name = "toasts" };
             Overlay.Add(toastStack);
             ctx.Toasts = new Toasts(toastStack);
+            ctx.Messages.Follow(ctx.Toasts);   // 7.4a: every toast also goes to the «Messages» panel's log
             Menus = new PopupMenus(Overlay);
             Tooltips = new Tooltips(Root, Overlay);
             DialogLayer = new VisualElement { name = "dialogs" };
@@ -121,6 +129,49 @@ namespace HS2Next.UI
             ApplyLayout();
             ctx.Registry.Panels.Registered += OnPanelRegistered;
             ctx.Registry.Panels.Unregistered += OnPanelUnregistered;
+        }
+
+        /// <summary>
+        /// Moves the built shell to a new panel root (a later PanelRenderer version): the content, the root class and the root
+        /// callbacks move; panels and subscriptions are kept, nothing is rebuilt.
+        /// </summary>
+        public void Reattach(VisualElement newRoot)
+        {
+            if (newRoot == null || newRoot == Root) return;
+            rebuilding++;
+            try
+            {
+                var old = Root;
+                old.UnregisterCallback<ChangeEvent<string>>(StopLabelChange, TrickleDown.TrickleDown);
+                newRoot.Clear();
+                foreach (var ch in old.Children().ToList()) newRoot.Add(ch);
+                newRoot.AddToClassList("hs-root");
+                newRoot.style.flexGrow = 1;
+                newRoot.RegisterCallback<ChangeEvent<string>>(StopLabelChange, TrickleDown.TrickleDown);
+                Root = newRoot;
+                Tooltips?.MoveTo(newRoot);
+            }
+            finally { rebuilding--; }
+        }
+
+        /// <summary>
+        /// The shell is dropped (the UI torn down; tests): it stops following the panel registry and disposes every built panel
+        /// content that is IDisposable (the browsers free their thumbnails and stop their workers). Runs once.
+        /// </summary>
+        public void Release()
+        {
+            if (released) return;
+            released = true;
+            ctx.Registry.Panels.Registered -= OnPanelRegistered;
+            ctx.Registry.Panels.Unregistered -= OnPanelUnregistered;
+            foreach (var kv in PanelRoots.ToList())
+                foreach (var child in kv.Value.Children().ToList())
+                    if (child is IDisposable d)
+                    {
+                        try { d.Dispose(); }
+                        catch (Exception e) { Debug.LogError("[ui] panel " + kv.Key + " release: " + e); }
+                    }
+            PanelRoots.Clear();
         }
 
         UiRegion Region(string name)
@@ -180,6 +231,7 @@ namespace HS2Next.UI
         public void ApplyLayout()
         {
             applying = true;
+            rebuilding++;
             try
             {
                 foreach (var r in Regions.Values) { r.Panels.Clear(); r.Strip.Clear(); }
@@ -190,13 +242,16 @@ namespace HS2Next.UI
                     foreach (var id in lr.Panels)
                         if (ctx.Registry.Panels.TryGet(id, out _) && !Layout.Hidden.Contains(id)) reg.Panels.Add(id);
                     foreach (var id in reg.Panels) reg.Strip.Add(TabButton(reg, id));
+                    string keep = lr.Active;
                     string active = lr.Active != null && reg.Panels.Contains(lr.Active) ? lr.Active : reg.Panels.FirstOrDefault();
                     Activate(reg, active, save: false);
+                    // not registered (yet / any more): the layout keeps it as the shown tab for its registration
+                    if (keep != null && !ctx.Registry.Panels.TryGet(keep, out _)) lr.Active = keep;
                     reg.Collapsed = lr.Collapsed || reg.Panels.Count == 0;
                 }
                 RebuildSplits(capture: false);
             }
-            finally { applying = false; }
+            finally { applying = false; rebuilding--; }
         }
 
         /// <summary>
@@ -207,6 +262,13 @@ namespace HS2Next.UI
         /// are reused (their inline split styles reset); the user's dragged sizes are captured first.
         /// </summary>
         void RebuildSplits(bool capture = true)
+        {
+            rebuilding++;
+            try { RebuildSplitsInner(capture); }
+            finally { rebuilding--; }
+        }
+
+        void RebuildSplitsInner(bool capture)
         {
             if (capture) CaptureSizes();
             var left = Regions[LayoutRegions.Left];
@@ -379,7 +441,8 @@ namespace HS2Next.UI
         /// <summary>A panel's root element: class hs-panel, name panel-&lt;id&gt;, userData = the PanelDef (also used off-panel by UiCoreTest).</summary>
         public static VisualElement BuildPanel(UiContext ctx, PanelDef def)
         {
-            var root = new VisualElement { name = "panel-" + def.Id, userData = def };
+            // focusable so that FocusPanel can enter the panel's shortcut scope when its content takes no focus
+            var root = new VisualElement { name = "panel-" + def.Id, userData = def, focusable = true };
             root.AddToClassList("hs-panel");
             try
             {
@@ -400,6 +463,8 @@ namespace HS2Next.UI
         {
             Layout.Move(id, region);
             Layout.Hidden.Remove(id);
+            var lr = Layout.Region(region);
+            if (lr != null) lr.Collapsed = false;   // the destination opens (also when it was collapsed with panels in it)
             ApplyLayout();
             ScheduleSave();
             ctx.RaiseView("layout");
@@ -414,12 +479,23 @@ namespace HS2Next.UI
             ctx.RaiseView("layout");
         }
 
-        /// <summary>Shows and focuses a panel (ui.panel focus, "open the animation browser from the inspector").</summary>
+        /// <summary>Shows a panel and moves the keyboard focus into it (its content when focusable, else the panel itself), entering
+        /// its shortcut scope (ui.panel focus, "open the animation browser from the inspector").</summary>
         public bool FocusPanel(string id)
         {
             if (!ShowPanel(id)) return false;
-            PanelRoot(id)?.Focus();
+            var root = PanelRoot(id);
+            // a panel shown just now is not displayed before the next style update: it takes the focus a frame later
+            if (root != null && !FocusInto(root)) UiDefer.Frames(1, () => { if (root.panel != null) FocusInto(root); });
             return true;
+        }
+
+        static bool FocusInto(VisualElement root)
+        {
+            var content = root.childCount > 0 ? root[0] : null;
+            var target = content != null && content.canGrabFocus ? content : root.canGrabFocus ? root : null;
+            target?.Focus();
+            return target != null;
         }
 
         /// <summary>Shows a panel (unhides it, opens its collapsed region, makes it the region's shown tab) without moving the
@@ -544,6 +620,7 @@ namespace HS2Next.UI
 
         public void Tick()
         {
+            ctx.Files?.FlushPendingSave();
             OnScreenSize();
             if (saveAt >= 0 && Time.realtimeSinceStartup >= saveAt) SaveLayout();
             Tooltips?.Tick();
@@ -559,8 +636,7 @@ namespace HS2Next.UI
             CaptureSizes();
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(LayoutFile));
-                File.WriteAllText(LayoutFile, Layout.ToJson(), new UTF8Encoding(false));
+                HS2Next.App.Setup.SettingsFile.WriteAtomic(LayoutFile, Layout.ToJson());
             }
             catch (Exception e) { Debug.LogWarning("[ui] layout.json not written: " + e.Message); }
         }

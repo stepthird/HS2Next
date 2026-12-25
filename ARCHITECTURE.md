@@ -114,8 +114,9 @@ with `Step(dt)` in tests and while paused). The order is the `MotionPhase` value
 | 800 `DynamicBone` | dynamic bones of hair, clothes and accessories |
 | 900 `Final` | what must see the final pose (measurements) |
 
-The stages without a name in `MotionPhase` exist only while a character needs them (heel data, a bone modifier, a body, a
-driven bone, a correction, a blend-shape override). The corrections, the driven bones and the body take their writes off
+The stages without a name in `MotionPhase` exist only while a character needs them (a bone modifier, a body, a driven
+bone, a correction, a blend-shape override); the two heel stages (110, 210) are attached to every character and idle
+without heel data. The corrections, the driven bones and the body take their writes off
 again at the start of the next step (phases -100 to -98), so the pose sources start from their own values; they and the bone
 modifiers read what the frame shows after every other stage (950 to 960). A plugin can add motion stages to a scene
 character; they come back after every rebuild.

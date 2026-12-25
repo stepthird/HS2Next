@@ -40,9 +40,13 @@ namespace HS2Next.App.Commands
         {
             if (string.IsNullOrWhiteSpace(text)) throw CommandKit.BadArgs(arg, ArgTypes.Path, "empty path");
             string full;
-            if (Path.IsPathRooted(text) && !text.StartsWith("\\", StringComparison.Ordinal) && !text.StartsWith("/", StringComparison.Ordinal))
+            if (IsAbsolute(text))
             {
-                full = Path.GetFullPath(text);
+                try { full = Path.GetFullPath(text); }
+                catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException)
+                {
+                    throw new BridgeException(BridgeError.IoDenied("not a file path: " + e.Message, arg));
+                }
                 if (!HasExt(full, exts)) throw new BridgeException(BridgeError.IoDenied("absolute paths are accepted only for " + string.Join(" / ", exts) + " files", arg));
             }
             else
@@ -58,6 +62,14 @@ namespace HS2Next.App.Commands
             if (!File.Exists(full)) throw new BridgeException(BridgeError.NotFound("file not found: " + full, arg));
             return full;
         }
+
+        /// <summary>
+        /// Whether a read argument is an absolute path (rooted, not starting with a separator). Never throws: a text with
+        /// characters a path cannot hold counts as relative, and the relative guard refuses it as io_denied.
+        /// </summary>
+        public static bool IsAbsolute(string text) =>
+            text.IndexOfAny(Path.GetInvalidPathChars()) < 0 && Path.IsPathRooted(text)
+            && !text.StartsWith("\\", StringComparison.Ordinal) && !text.StartsWith("/", StringComparison.Ordinal);
 
         /// <summary>The one of <paramref name="a"/> / <paramref name="b"/> that is given (bad_args for none or both).</summary>
         public static string OneOf(CoreContext c, string a, string b)

@@ -43,9 +43,6 @@ namespace HS2Next.Bridge
 
     sealed class Job
     {
-        static long nextSeq;
-
-        internal readonly long Seq = Interlocked.Increment(ref nextSeq);
         internal readonly object Lock = new object();
         internal readonly JObject Request;
         internal readonly bool IsBatch;
@@ -63,6 +60,9 @@ namespace HS2Next.Bridge
         internal bool StopOnError = true, Stopped, Begun, Finalized, Inline, RunNow;
         internal int FailedAt = -1;
         internal int HoldUntil = int.MinValue;
+        /// <summary>The batch's own envelope, validated at submission (BridgeServer.BuildBatch).</summary>
+        internal int BatchWaitFrames;
+        internal bool BatchStrict, BatchUndo = true;
         internal string FinalJson;
         internal BatchScope Scope;
         internal readonly Dictionary<string, JObject> Named = new Dictionary<string, JObject>(StringComparer.Ordinal);
@@ -231,6 +231,7 @@ namespace HS2Next.Bridge
         internal void StartReaper()
         {
             shutDown = false;
+            reaper?.Dispose();
             reaper = new Timer(_ => Reap(), null, Options.ReaperIntervalMs, Options.ReaperIntervalMs);
         }
 
@@ -312,7 +313,7 @@ namespace HS2Next.Bridge
         {
             mainThreadId = Thread.CurrentThread.ManagedThreadId;
             Server.Frames.BeginFrame(frame);
-            var sw = Stopwatch.StartNew();
+            long start = Stopwatch.GetTimestamp();
             while (!shutDown)
             {
                 var head = current;   // Shutdown from another thread may clear the field
@@ -321,7 +322,7 @@ namespace HS2Next.Bridge
                     if (!Advance(head, frame)) break;
                     Retire(head);
                     current = null;
-                    if (sw.Elapsed.TotalMilliseconds >= Options.PumpBudgetMs) break;
+                    if ((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency >= Options.PumpBudgetMs) break;
                     continue;
                 }
                 Job next = null;
@@ -443,14 +444,9 @@ namespace HS2Next.Bridge
                         job.Finalized = true;
                         EndBatch(job);   // the scope closes right after the last member, before a reply hold
                         job.FinalJson = job.IsBatch ? BridgeJson.Write(BatchReply(job)) : BridgeJson.Write(job.Members[0].Reply);
-                        if (job.IsBatch)
-                        {
-                            int wf = EnvInt(job.Request, EnvelopeFields.WaitFrames, 0, out _);
-                            if (wf > 0) job.HoldUntil = frame + wf;
-                        }
+                        if (job.IsBatch && job.BatchWaitFrames > 0) job.HoldUntil = frame + job.BatchWaitFrames;
                     }
                     if (frame < job.HoldUntil) return false;
-                    EndBatch(job);
                     job.TryReply(200, job.FinalJson);
                     return true;
                 }
@@ -532,8 +528,8 @@ namespace HS2Next.Bridge
             }
             // envelope
             int waitFrames = EnvInt(req, EnvelopeFields.WaitFrames, -1, out var wfErr);
-            bool strict = EnvBool(req, EnvelopeFields.Strict, job.IsBatch && EnvBool(job.Request, EnvelopeFields.Strict, false, out _), out var stErr);
-            bool undo = EnvBool(req, EnvelopeFields.Undo, !job.IsBatch || EnvBool(job.Request, EnvelopeFields.Undo, true, out _), out var unErr);
+            bool strict = EnvBool(req, EnvelopeFields.Strict, job.IsBatch && job.BatchStrict, out var stErr);
+            bool undo = EnvBool(req, EnvelopeFields.Undo, !job.IsBatch || job.BatchUndo, out var unErr);
             var envErr = wfErr ?? stErr ?? unErr;
             if (envErr != null) { SetOutcome(job, m, null, envErr); return; }
             if (waitFrames > 100000) { SetOutcome(job, m, null, BridgeError.BadArgs(EnvelopeFields.WaitFrames, "int (0..100000)")); return; }
@@ -653,9 +649,13 @@ namespace HS2Next.Bridge
                 new BridgeErrorDetail { Candidates = candidates != null && candidates.Count > 0 ? candidates : null, Extra = extra });
         }
 
-        /// <summary>Records a member's outcome. On the single-command fast path (completion outside the pump) it also replies.</summary>
+        /// <summary>
+        /// Records a member's outcome. On the single-command fast path (completion outside the pump) it also replies,
+        /// after leaving the job's lock, so a slow client or an awaiting continuation never holds up the pump.
+        /// </summary>
         internal void SetOutcome(Job job, Member m, object result, BridgeError error, bool fromCompleter = false)
         {
+            bool replyNow = false;
             lock (job.Lock)
             {
                 if (m.HasOutcome) return;
@@ -672,10 +672,15 @@ namespace HS2Next.Bridge
                         m.State = MemberState.Done;
                         job.Finalized = true;
                         job.FinalJson = BridgeJson.Write(m.Reply);
-                        job.TryReply(200, job.FinalJson);
-                        Retire(job);
+                        replyNow = true;
                     }
                 }
+            }
+            // outside the lock; if the pump reaches the finished job first it sends the same text (TryReply sends once)
+            if (replyNow)
+            {
+                job.TryReply(200, job.FinalJson);
+                Retire(job);
             }
         }
 

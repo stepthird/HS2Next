@@ -6,7 +6,8 @@
 //      own pose (the step's, else the previous step's, else the run's), so posing a piece and cutting it again never moves an
 //      earlier cut. A piece's nodes hold the pose of its last step (it shows as the cut saw it).
 //   2. Whole meshes: a renderer all of whose points lie on one side of a plane, inside a box or beyond one of its faces, or
-//      outside an opening's box, each widened by 2 × amplitude + 0.02, goes whole to that side with its mesh unchanged.
+//      outside an opening's box, each widened by 2 × amplitude + 0.02, goes whole to that side with its mesh unchanged. An
+//      opening with a zero X or Z size is empty: every renderer goes whole to "open".
 //      "Clothes only": a renderer that is not a garment, and every member, goes whole to the side its bounds' centre is on
 //      (an opening leaves it as it is); a source with no garment ignores the switch.
 //   3. Refine (ragged cuts and openings), 4. clip, 5. vertices no triangle uses dropped; a renderer left with no triangle is
@@ -102,8 +103,6 @@ namespace HS2Next.Scenes.Cut
         public CutVec RootPos = CutVec.Zero;
         public CutQuat RootRot = CutQuat.Identity;
         public bool ReRooted;
-        /// <summary>The index of the source's root among the piece's nodes (1 when re-rooted, else 0).</summary>
-        public int SourceRoot;
         /// <summary>Source renderer indices the procedure changed (logged, V16).</summary>
         public List<int> CutRenderers = new List<int>();
         public float[] SectionColor;
@@ -159,7 +158,8 @@ namespace HS2Next.Scenes.Cut
             return result;
         }
 
-        /// <summary>The nodes a kept renderer moves with: the bones its mesh's vertices weigh on (weights > 0), or its node.</summary>
+        /// <summary>The nodes a kept renderer moves with: the bones its mesh's vertices weigh on (weights > 0), or its node.
+        /// skinnedOnly: only the weighted bones (a piece's own list, V20).</summary>
         public static void UsedNodes(CutRenderer r, CutMesh mesh, HashSet<int> into, bool skinnedOnly = false)
         {
             if (r.Skinned && mesh != null && mesh.HasWeights)
@@ -348,7 +348,7 @@ namespace HS2Next.Scenes.Cut
                     bool worked = false;
                     if (mesh == null)
                     {
-                        if (!run.Findings.Contains("cut.meshMissing")) run.Findings.Add("cut.meshMissing");
+                        if (!run.Findings.Contains("cut.meshMissing")) run.Findings.Add("cut.meshMissing");   // BakeFindings.CutMeshMissing
                         outs[0] = outs[1] = Outcome.Unchanged;
                     }
                     else
@@ -422,6 +422,7 @@ namespace HS2Next.Scenes.Cut
                     Origin = src.Origin,
                 };
                 var used = new HashSet<int>();
+                bool ownList = src.Fk == null || src.Fk.Count == 0;
                 for (int i = 0; i < nr; i++)
                 {
                     var o = lastOut[p][i];
@@ -435,14 +436,13 @@ namespace HS2Next.Scenes.Cut
                         piece.CutRenderers.Add(i);
                         if (!r.Member) pr.Renderer.Inside = CutInside.Section;
                     }
-                    CutRules.UsedNodes(r, finalMesh ?? SourceMesh(r.Mesh), used);
+                    CutRules.UsedNodes(r, finalMesh ?? SourceMesh(r.Mesh), used, skinnedOnly: ownList);
                     piece.Renderers.Add(pr);
                 }
                 piece.Fk = CutRules.PruneFk(src.Nodes, src.Fk, used, 0);
                 if (rootStep != null)
                 {
                     piece.ReRooted = true;
-                    piece.SourceRoot = 1;
                     piece.RootPos = rootStep.Pos;
                     piece.RootRot = rootStep.Rot.Normalized;
                     piece.RootOffset = CutXf.TRS(piece.RootPos, piece.RootRot, new CutVec(1, 1, 1));
@@ -486,6 +486,7 @@ namespace HS2Next.Scenes.Cut
         {
             int n = v.Source.VertexCount;
             if (n == 0) return s.IsPlane ? 0 : 1;
+            if (s.IsEmptyOpening) return 1;
             double m = s.Margin;
             if (s.IsPlane)
             {

@@ -14,6 +14,8 @@ namespace HS2Next.UI.Widgets
         public string Id;
         public string Text;
         public string Shortcut;
+        /// <summary>The row's tooltip (null = none).</summary>
+        public string Tooltip;
         public bool Checked, Disabled, Separator;
         public Action Run;
         public List<MenuItem> Submenu;
@@ -65,6 +67,7 @@ namespace HS2Next.UI.Widgets
                 var row = new VisualElement { name = "menu-item-" + (it.Id ?? it.Text) };
                 row.AddToClassList("hs-menu__item");
                 if (it.Disabled) row.AddToClassList("hs-menu__item--disabled");
+                if (!string.IsNullOrEmpty(it.Tooltip)) row.tooltip = it.Tooltip;
                 var check = new Label(it.Checked ? "✓" : "");
                 check.AddToClassList("hs-menu__check");
                 var text = new Label(it.Text);
@@ -115,7 +118,7 @@ namespace HS2Next.UI.Widgets
             foreach (var b in open) b.RemoveFromHierarchy();
             open.Clear();
             blocker.style.display = DisplayStyle.None;
-            if (was) UiContext.Guard(() => Closed?.Invoke());
+            if (was) UiContext.Guard(Closed);
         }
     }
 }

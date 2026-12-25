@@ -11,7 +11,7 @@
 // D3D11 access violation); those cards are counted under "texture mip assertions". In a graphics run,
 // each card's relative path is first written to Spike/out/chara/import_current.txt; after a crash,
 // append that line to a skip file (one relative path per line) and rerun with -skip <file>: those
-// cards are reported as "native crash (skipped)".
+// cards are reported as "native crash (skipped)" (a named file that does not exist stops the run with exit 1).
 // Card plugin data (Runtime/Chara/Ext): per card an "ext:" line when a module did something (extra slots, ABMX,
 // build hooks, AAC, DBE, InvisibleBody, pushUp; texture stage: skin layers composited by type and source, KCOX entries,
 // MaterialEditor items applied / skipped with reasons, unknown shaders) and its MISSING-content records; totals in the
@@ -22,15 +22,17 @@
 // fallback and listed per card as "MISSING content texture.badmip"; summary line "cards with the texture guard engaged".
 // -source document (A4): every card is imported, saved, reloaded and built from the
 // documents (Runtime/Chara/Documents/DocumentRoundTrip); same verdict rules. Per card a "doc:" line gives the round-trip
-// times and the part-key rows that differ from the card path with their P1 classes (CharaDocBuildTest.RowSummary);
+// times and the part-key rows that differ from the S1 baselines with their P1 classes (CharaDocBuildTest.RowSummary);
 // missing parts of a document build are Context.Missing records (part.missingMod, part.missing, part.unresolved).
-// -source card (default) is the Phase 1 card path.
+// -source card (default) imports each card in memory and builds from the documents (asm.BuildFromDocuments, TestCharaBuild),
+// without the save / load round trip.
 // Motion (Runtime/Motion): per card one "motion:" line with the attached stages in step order (a disabled stage is marked
 // "(off)"), the steps run with -step N (and the time per step), the stage exceptions CharaMotion caught and the non-finite
 // values after the steps (body bones; other transforms under the character; blend-shape weights); details of a failure
 // on "MOTION ERROR" lines. Summary: stages attached and by name, setup failures, steps run, stage exceptions, cards with
 // step errors, with non-finite bones and with other non-finite values, and the non-finite values in total.
-// -list <file>: only the cards listed (relative paths, one per line); -noguard: guard off; -norepair: do not open
+// -list <file>: only the cards listed (relative paths, one per line; a named file that does not exist stops the run with
+// exit 1); -noguard: guard off; -norepair: do not open
 // bundles from their repaired copies (Cache/texguard); -guardverbose: list every texture of an asserted load under
 // "texture guard notes".
 // -render: the three views of every card (CharaRenderTest's full / full34 / face, Built-in) are rendered and read back in
@@ -73,11 +75,20 @@ public static class CardImportTest
         // count stage exceptions and non-finite bone transforms (a dynamics regression over every card).
         int steps = Math.Max(0, int.Parse(Arg("-step", "0")));
         bool render = Environment.GetCommandLineArgs().Contains("-render");
+        string outDir = CardResolveTest.OutDir;
+        Directory.CreateDirectory(outDir);
+        // a named -list / -skip file that does not exist stops the run instead of running another set of cards
+        foreach (var opt in new[] { "-list", "-skip" })
+            if (Arg(opt, null) is string p && !File.Exists(p))
+            {
+                File.WriteAllText(Path.Combine(outDir, "import_report.txt"), $"ERROR: the {opt} file does not exist: {Path.GetFileName(p)}\n");
+                Debug.LogError($"CardImportTest: the {opt} file does not exist: {p}");
+                if (Application.isBatchMode) TestExit.Exit(1);
+                return;
+            }
         // Phase 4.4 (the per-asset redirect's record of every card's composites): -rtRecord <dir> / -rtCompare <dir>
         // [-rtProof N: the first card's RTs read N more times, the shared GPU memory before / after]
         var rtHashes = CreatorRtHashes.Begin(Arg("-rtRecord", null), Arg("-rtCompare", null), dir, int.Parse(Arg("-rtProof", "0")));
-        string outDir = CardResolveTest.OutDir;
-        Directory.CreateDirectory(outDir);
         if (render) ShaderUtil.allowAsyncCompilation = false;
         int renderViews = 0, renderEmpty = 0;
 
@@ -93,7 +104,7 @@ public static class CardImportTest
         var files = Directory.GetFiles(dir, "*.png", SearchOption.AllDirectories)
             .Select(f => f.Substring(dir.Length).TrimStart('\\', '/').Replace('\\', '/'))
             .OrderBy(f => f, StringComparer.Ordinal).Take(limit).ToArray();
-        if (Arg("-list", null) is string lf && File.Exists(lf))
+        if (Arg("-list", null) is string lf)
         {
             var only = new HashSet<string>(File.ReadAllLines(lf).Select(l => l.Trim()).Where(l => l.Length > 0), StringComparer.Ordinal);
             files = files.Where(only.Contains).ToArray();
@@ -102,7 +113,7 @@ public static class CardImportTest
         if (Environment.GetCommandLineArgs().Contains("-guardverbose")) TextureGuard.Verbose = true;
         if (Environment.GetCommandLineArgs().Contains("-norepair")) TextureGuard.UseRepairedBundles = false;
         int withGuard = 0;
-        var skip = Arg("-skip", null) is string sf && File.Exists(sf)
+        var skip = Arg("-skip", null) is string sf
             ? new HashSet<string>(File.ReadAllLines(sf).Select(l => l.Trim()).Where(l => l.Length > 0), StringComparer.Ordinal)
             : new HashSet<string>();
         string currentFile = Path.Combine(outDir, "import_current.txt");
@@ -130,6 +141,18 @@ public static class CardImportTest
         ExtTextures.ResetStats();
         long peakTexLive = 0;
 
+        // Every -batch cards (and after the last one, skipped cards included): release the bundles and log the progress.
+        void BatchBoundary(int idx)
+        {
+            if ((idx + 1) % batch == 0 || idx == files.Length - 1)
+            {
+                gd.UnloadAll();
+                EditorUtility.UnloadUnusedAssetsImmediate(true);
+                GC.Collect();
+                Debug.Log($"CardImportTest: {idx + 1}/{files.Length} cards, {total.Elapsed.TotalSeconds:F0} s");
+            }
+        }
+
         for (int i = 0; i < files.Length; i++)
         {
             string rel = files[i], file = Path.Combine(dir, rel);
@@ -138,6 +161,7 @@ public static class CardImportTest
                 const string sk = "native crash (skipped)";
                 failures[sk] = failures.TryGetValue(sk, out var sn) ? sn + 1 : 1;
                 body.AppendLine($"== {rel}  -  FAILED {sk}");
+                BatchBoundary(i);
                 continue;
             }
             File.WriteAllText(currentFile, rel + "\n");
@@ -257,9 +281,10 @@ public static class CardImportTest
                     if (steps > 0 && fail == null)
                     {
                         int errBefore = ctx.Motion.Errors;
+                        bool stepError = false;
                         var swm = Stopwatch.StartNew();
                         try { for (int k = 0; k < steps; k++) { ctx.Motion.Step(1f / 60f); ran++; } }
-                        catch (Exception e) { body.AppendLine("   MOTION ERROR step threw " + Describe(e)); withStepErrors++; }
+                        catch (Exception e) { body.AppendLine("   MOTION ERROR step threw " + Describe(e)); stepError = true; }
                         stepMs = swm.Elapsed.TotalMilliseconds;
                         errs = ctx.Motion.Errors - errBefore;
                         foreach (var t in ctx.BodyBones.Values)
@@ -270,7 +295,8 @@ public static class CardImportTest
                                 !float.IsFinite(rot.x) || !float.IsFinite(rot.y) || !float.IsFinite(rot.z) || !float.IsFinite(rot.w)) bad++;
                         }
                         NonFinite(chara, ctx.BodyBones.Values, out badOther, out badWeights);
-                        if (errs > 0) { withStepErrors++; foreach (var l in asm.Log.Where(l => l.StartsWith("motion:") && !motionFail.Contains(l))) body.AppendLine("   MOTION ERROR " + l); }
+                        if (errs > 0) { stepError = true; foreach (var l in asm.Log.Where(l => l.StartsWith("motion:") && !motionFail.Contains(l))) body.AppendLine("   MOTION ERROR " + l); }
+                        if (stepError) withStepErrors++;
                         if (bad > 0) { withNaN++; body.AppendLine($"   MOTION ERROR {bad} body bones non-finite after {steps} steps"); }
                         if (badOther + badWeights > 0) { withNaNValues++; body.AppendLine($"   MOTION ERROR {badOther} other transforms, {badWeights} blend-shape weights non-finite after {steps} steps"); }
                         stepsRun += ran; stepMsTotal += stepMs; stageExceptions += errs;
@@ -288,13 +314,7 @@ public static class CardImportTest
             peakAlloc = Math.Max(peakAlloc, Profiler.GetTotalAllocatedMemoryLong());
             peakGc = Math.Max(peakGc, GC.GetTotalMemory(false));
             peakRetained = Math.Max(peakRetained, GC.GetTotalMemory(true));   // collect per card: bundle byte[] from zipmods are large
-            if ((i + 1) % batch == 0 || i == files.Length - 1)
-            {
-                gd.UnloadAll();
-                EditorUtility.UnloadUnusedAssetsImmediate(true);
-                GC.Collect();
-                Debug.Log($"CardImportTest: {i + 1}/{files.Length} cards, {total.Elapsed.TotalSeconds:F0} s");
-            }
+            BatchBoundary(i);
         }
 
         const double MB = 1024.0 * 1024.0;
@@ -331,7 +351,7 @@ public static class CardImportTest
         if (docSource)
         {
             var sorted = docMs.OrderBy(x => x).ToList();
-            sb.AppendLine($"  {"document: cards with rows ≠ card path",-34} {docRowCards,8}  (P1 classes on each card's doc: line)");
+            sb.AppendLine($"  {"document: cards with rows ≠ baseline",-34} {docRowCards,8}  (P1 classes on each card's doc: line)");
             sb.AppendLine($"  {"document: unclassified row diffs",-34} {docUnclassified,8}");
             sb.AppendLine($"  {"document: adapter median (ms)",-34} {(sorted.Count > 0 ? sorted[sorted.Count / 2] : 0),8:F2}");
         }
@@ -607,8 +627,6 @@ public static class CardImportTest
             foreach (var rt in rts) { rt.Release(); Object.DestroyImmediate(rt); }
         }
     }
-
-    static string Safe(string s) => string.Concat(s.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
 
     // Creator RT hashes per card (Phase 4.4): the record of every card's composites that the snapshot tests lack (they hold
     // no read-back of the render textures). -rtRecord <dir>: after each build, the SHA-256 of mip 0 of every creator's RT

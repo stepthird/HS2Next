@@ -4,7 +4,7 @@
 // notification); several targets with different values give mixed = true. The BindingHub dirties a binding when a
 // SceneChangeBatch touches one of its targets and its path (preview batches included, so inspectors follow drags), on
 // every selection change for selector-bound bindings, and on Loaded / Cleared (all). No reflection property bags (works
-// on Mono and IL2CPP). NodeBindingSource / SceneBindingSource are thin dataSource objects for code that wants one.
+// on Mono and IL2CPP).
 using System;
 using System.Collections.Generic;
 using HS2Next.Scenes;
@@ -81,7 +81,6 @@ namespace HS2Next.UI.Binding
         /// <summary>Writes the value(s) into the widget without notification.</summary>
         public Action<VisualElement, BoundValues> Apply;
         internal UiContext Ctx;
-        internal VisualElement Element;
         /// <summary>Update calls so far (tests).</summary>
         public int Updates { get; private set; }
 
@@ -128,19 +127,6 @@ namespace HS2Next.UI.Binding
         }
     }
 
-    /// <summary>A dataSource carrying a node target (for elements that bind through dataSource).</summary>
-    public sealed class NodeBindingSource
-    {
-        public string NodeId;
-        public NodeBindingSource(string id) { NodeId = id; }
-    }
-
-    /// <summary>A dataSource meaning "the scene settings".</summary>
-    public sealed class SceneBindingSource
-    {
-        public static readonly SceneBindingSource Instance = new SceneBindingSource();
-    }
-
     /// <summary>
     /// The registry of live field bindings. Bind(element, binding) sets the binding on the element (binding id "value")
     /// and tracks it while the element is attached to a panel.
@@ -150,7 +136,6 @@ namespace HS2Next.UI.Binding
         readonly UiContext ctx;
         readonly HashSet<FieldBinding> live = new HashSet<FieldBinding>();
         readonly List<FieldBinding> scratch = new List<FieldBinding>();
-        public int LiveCount => live.Count;
         /// <summary>Bindings dirtied so far (tests).</summary>
         public int Dirtied { get; private set; }
 
@@ -162,7 +147,6 @@ namespace HS2Next.UI.Binding
         public FieldBinding Bind(VisualElement el, FieldBinding b, string property = PropertyName)
         {
             b.Ctx = ctx;
-            b.Element = el;
             el.SetBinding(property, b);
             if (el.panel != null) live.Add(b);
             el.RegisterCallback<AttachToPanelEvent>(_ => { live.Add(b); b.MarkDirty(); });

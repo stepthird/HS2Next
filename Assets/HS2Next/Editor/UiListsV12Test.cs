@@ -80,7 +80,7 @@ public static partial class UiListsV12Test
         public readonly StringBuilder Rep = new StringBuilder();
         public int Pass, Fail, Warn;
         public string Group = "";
-        public HashSet<string> Only;
+        public TestOnly Only;
         public UiHost Host;
         public UiContext Ui => Host.Context;
         public AppCore App;
@@ -115,7 +115,7 @@ public static partial class UiListsV12Test
     {
         var c = new Ctx();
         string only = Arg("-only");
-        if (only != null) c.Only = new HashSet<string>(only.Split('+'));
+        if (only != null) c.Only = TestOnly.Of(only.Split('+'));
         c.Rep.AppendLine($"UiListsV12Test.play (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType}, screen {Screen.width}x{Screen.height}, sandbox {Sandbox})");
         var ok = new bool[1];
         yield return PlayModeHarness.WaitUntil(() => AppCore.Current != null && AppCore.Current.Stage != AppStage.Starting, 240, ok);
@@ -154,11 +154,13 @@ public static partial class UiListsV12Test
             CloseAll(c);
             RecycleBin.TestUnavailable = null;
             ZipmodDates.TestProvider = null;
+            CharaBrowser.TestFolders = null;
         }
         }
         finally
         {
             BrowserFiles.TestSandbox = null;
+            CharaBrowser.TestFolders = null;
             ListMenus.TestReveal = null;
             RecycleBin.TestUnavailable = null;
             ZipmodDates.TestProvider = null;
@@ -166,6 +168,7 @@ public static partial class UiListsV12Test
             c.Info("deleted to the recycle bin by this run: " + recycled.Count + (recycled.Count > 0 ? " (" + string.Join(" | ", recycled) + ")" : ""));
             BinEnd(c, others);
         }
+        if (c.Only?.Unknown.Count > 0) { c.Group = "-only"; c.Check(false, TestOnly.CheckName + ": " + c.Only.UnknownText); }
         Finish(c);
     }
 
@@ -315,6 +318,22 @@ public static partial class UiListsV12Test
             "an unreadable file: kept as .bak, the store starts empty, the problem said (" + s4.Problem + ")");
         s4.SetRow(FavoriteStore.Maps, "illusion.hs2#1", true);
         c.Check(File.Exists(f) && FavoriteStore.Load(f).IsRow(FavoriteStore.Maps, "illusion.hs2#1") && File.ReadAllText(f + ".bak") == "{ not json", "after it: a new file; the .bak keeps the old text");
+        // a file that cannot be opened at the load (locked): it stays, and the first change reads it again and merges it
+        File.WriteAllText(f, "{ \"version\": 1, \"rows\": { \"items\": [\"illusion.hs2#5\"] } }");
+        FavoriteStore s5;
+        bool lockedEmpty;
+        using (new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            s5 = FavoriteStore.Load(f);
+            lockedEmpty = s5.RowsOf(FavoriteStore.Items).Count == 0;
+        }
+        c.Check(s5.Problem != null && s5.BackupPath == null && File.Exists(f) && lockedEmpty,
+            "a locked file: it stays, the store starts empty, the problem said (" + s5.Problem + ")");
+        s5.SetRow(FavoriteStore.Maps, "illusion.hs2#2", true);
+        var s6 = FavoriteStore.Load(f);
+        c.Check(s6.IsRow(FavoriteStore.Items, "illusion.hs2#5") && s6.IsRow(FavoriteStore.Maps, "illusion.hs2#2") && s5.IsRow(FavoriteStore.Items, "illusion.hs2#5")
+                && Directory.GetFiles(dir, "*.tmp").Length == 0,
+            "the first change after it: the file's favourites are merged, not lost (" + File.ReadAllText(f).Replace("\n", " ") + ")");
         // the app's store: an unreadable favorites.json in the UserData config folder is reported once as a toast
         string appFile = Path.Combine(c.Ui.Options.ConfigDir, FavoriteStore.FileName);
         File.WriteAllText(appFile, "[1,2");
@@ -346,7 +365,8 @@ public static partial class UiListsV12Test
         string outside = Path.Combine(Path.GetDirectoryName(Sandbox), "v12_not_in_sandbox.png");
         err = BrowserFiles.Delete(c.Ui, new BrowserFile { FullPath = outside, Kind = BrowserFileKind.Chara, RootId = "x", RelPath = "x" });
         c.Check(err == "outside the test sandbox", "a path outside the sandbox: refused before anything (" + err + ")");
-        c.Check(RecycleBin.Unavailable(@"\\server\share\x.png") != null, "a network path has no recycle bin");
+        string net = RecycleBin.Unavailable(@"\\server\share\x.png");
+        c.Check(net == "no recycle bin for a network folder", "a network path has no recycle bin (" + net + ")");
         yield break;
     }
 
@@ -363,7 +383,7 @@ public static partial class UiListsV12Test
         if (File.Exists(fixture)) File.Copy(fixture, ownFile, true);
         c.Check(copies.Count == 6 && File.Exists(ownFile), "sandbox poses: " + copies.Count + " HS2 copies + the fixture");
         if (copies.Count < 6) yield break;
-        // creation times: newest = b's second file, then the own file, … (set on the sandbox copies only)
+        // creation times: newest = a's fourth file, then a's second file, then the own file, … (set on the sandbox copies only)
         var all = copies.Concat(new[] { ownFile }).ToList();
         var t0 = new DateTime(2026, 10, 1, 12, 0, 0, DateTimeKind.Utc);
         int[] order = { 3, 5, 0, 6, 2, 1, 4 };   // rank of each file: 0 = oldest

@@ -13,7 +13,7 @@
 //      (RenderingLayers.ApplyToLight), so the Forward+ / rendering-layer pipeline filters as HS2's culling masks do.
 //   Shadows, range, spot angle, cookies, culling masks and enabled state stay as the prefab says (the main-light rule is
 //   Phase 3.3).
-// Items fold (3.1); maps only get the light data until 3.2 switches them to folding too (T11).
+// Items fold (3.1, ItemRealization) and maps fold (3.2, MapLighting.Apply / MapScripts; T11).
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
 
@@ -48,7 +48,6 @@ namespace HS2Next
                 RenderingLayers.ApplyToLight(l);
                 if (!fold || l.TryGetComponent<BundleLightOriginal>(out _)) continue;
                 var o = l.gameObject.AddComponent<BundleLightOriginal>();
-                o.Light = l;
                 o.Color = l.color;
                 o.Intensity = l.intensity;
                 l.color = Folded(o.Color, o.Intensity);

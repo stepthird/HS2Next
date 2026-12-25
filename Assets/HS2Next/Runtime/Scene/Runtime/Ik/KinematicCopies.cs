@@ -1,9 +1,12 @@
 // The copies between animation, FK and IK and "bake IK to FK" (Phase
 // 3.4 package B). One history entry each; a copy never switches a mode or a group (HS2) unless `enable` asks for it, which
-// then also applies the exclusive preset (IkOptions.Exclusive). A character that is not built fails ("unsupported",
-// message "unavailable…", with ik.copyUnavailable / fk.captureUnavailable) and nothing is written.
+// then also applies the exclusive preset (IkOptions.Exclusive). With `enable` (and in the bake) the FK groups that become
+// applied get their missing values captured in the same entry, as FkOps.SetEnabled does;
+// the bones the operation writes itself are not captured. The IK copies switch IK on raw (the stage snapshots missing
+// targets). A character that is not built fails ("unsupported", message "unavailable…", with ik.copyUnavailable /
+// fk.captureUnavailable) and nothing is written.
 //   FkFromAnimation  probe before IkPrepare (clip + hand patterns): Body / Neck / RightHand / LeftHand only   "FK from animation"
-//   FkFromCurrent    the current final local rotations (HS2 "IK → FK"; FkOps.CaptureGroups), default 353      "FK from pose"
+//   FkFromCurrent    the current final local rotations (HS2 "IK → FK"; as FkOps.CurrentValues), default 353   "FK from pose"
 //   IkFromAnimation  probe before IkPrepare: the source bones of the groups' targets                         "IK from animation"
 //   IkFromCurrent    the current final pose (HS2 "FK → IK")                                                   "IK from pose"
 //   IkFromImport     the node's hs2.pose IK block (2.3 imports) converted as the import does (PoseImport.PlanIk) "Convert IK"
@@ -104,13 +107,34 @@ namespace HS2Next.Scenes.Runtime
 
         KinematicResult FkWrite(string id, CharaNodeState st, Dictionary<string, Vec3> values, List<FkGroup> groups, bool enable, string label, ExecuteOptions o)
         {
+            // With enable: the groups that become applied (every flagged group plus the copied ones when FK was off, else
+            // the copied groups not flagged yet) get the values of their bones without one from the visible pose, as
+            // FkOps.SetEnabled / SetGroup do; the copied bones are excluded.
+            Dictionary<string, Vec3> add = null;
+            if (enable)
+            {
+                var cap = new List<FkGroup>();
+                for (int g = 0; g < FkGroupInfo.Count; g++)
+                {
+                    var x = (FkGroup)g;
+                    bool flagged = FkFlag(st.Fk.Groups, x), on = groups.Contains(x);
+                    if (!st.Fk.Enabled ? (flagged || on) : (on && !flagged)) cap.Add(x);
+                }
+                if (cap.Count > 0)
+                {
+                    var have = new Dictionary<string, Vec3>(st.Fk.Bones, StringComparer.Ordinal);
+                    foreach (var kv in values) have[kv.Key] = kv.Value;
+                    add = new FkOps(rt).MissingValueSets(id, cap, have);
+                }
+            }
             CommandResult res = null;
             using (var tx = Session.Commands.BeginOrJoin(label, o))
             {
                 if (!tx.IsOpen) return Fail(tx.Failure);
-                if (values.Count > 0)
+                if (values.Count > 0 || (add != null && add.Count > 0))
                 {
                     var map = new SortedDictionary<string, Vec3>(st.Fk.Bones, StringComparer.Ordinal);
+                    if (add != null) foreach (var kv in add) map[kv.Key] = kv.Value;
                     foreach (var kv in values) map[kv.Key] = kv.Value;
                     res = tx.Set(id, "chara.fk.bones", map);
                 }
@@ -213,6 +237,7 @@ namespace HS2Next.Scenes.Runtime
             PoseImport.SetIkConversion(prov.Ik, ik);
             var label = o.Label ?? "Convert IK";
             var res = Write(id, sets, label, o, new SetNodeExtCommand(id, PoseImport.ProvenanceNamespace, prov.ToJson(), label));
+            if (!res.Ok) return new KinematicResult { Command = res };
             var rep = new PoseImportReport();
             PoseImport.ReportIk(rep, ik);
             foreach (var f in rep.Findings) rt.Report(f.Severity, f.Code, id, f.Message);
@@ -224,7 +249,8 @@ namespace HS2Next.Scenes.Runtime
         /// <summary>
         /// "Bake IK": fk.bones := the current final local Euler of every Body-group FK bone with a transform (merged into the
         /// map), fk.hipsPosition := cf_J_Hips' local position, fk.hipsOffset := 0, fk.enabled and fk.groups.body on,
-        /// ik.enabled off (groups and targets kept); one entry.
+        /// ik.enabled off (groups and targets kept); when FK was off, the other flagged groups' bones without a value are
+        /// captured from the visible pose; one entry.
         /// </summary>
         public KinematicResult Bake(string id, ExecuteOptions o = default)
         {
@@ -250,6 +276,18 @@ namespace HS2Next.Scenes.Runtime
                 }
                 hp = hips.localPosition;
             });
+            // The groups that become applied (every flagged group and Body when FK was off, else Body when not flagged) get
+            // the values of their bones without one from the same visible pose, as FkOps.SetEnabled does; the map already
+            // holds every Body bone, so only the other groups are captured.
+            var cap = new List<FkGroup>();
+            for (int g = 0; g < FkGroupInfo.Count; g++)
+            {
+                var x = (FkGroup)g;
+                bool flagged = FkFlag(st.Fk.Groups, x) || x == FkGroup.Body;
+                if (!st.Fk.Enabled ? flagged : (x == FkGroup.Body && !st.Fk.Groups.Body)) cap.Add(x);
+            }
+            if (cap.Count > 0)
+                foreach (var kv in new FkOps(rt).MissingValueSets(id, cap, map)) map[kv.Key] = kv.Value;
             var sets = new List<(string, object)>
             {
                 ("chara.ik.enabled", false),

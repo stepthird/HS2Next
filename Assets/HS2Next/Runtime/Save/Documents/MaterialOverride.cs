@@ -77,11 +77,11 @@ namespace HS2Next.Save
         internal abstract void WriteItem(CanonicalJsonWriter w);
 
         // A member that holds a number or a string (renderer/float values as MaterialEditor stored them).
-        internal static void ReadNumberOrText(DocValue v, bool allowNull, Func<DocValue, bool> setNumber, Action<string> setText)
+        internal static void ReadNumberOrText(DocValue v, bool allowNull, Action<DocValue> setNumber, Action<string> setText)
         {
             if (v.Type == JTokenType.String) { setText(v.AsStr()); return; }
             if (allowNull && v.IsNull) return;
-            if (!setNumber(v)) throw v.Error(allowNull ? "a number, a string or null" : "a number or a string");
+            setNumber(v);
         }
     }
 
@@ -212,8 +212,8 @@ namespace HS2Next.Save
             Renderer = r.Str("renderer");
             Property = r.EnumStr("property", null, DocEnum.NamesOf<MeRendererProperty>());
             if (Property == null) r.ValueReq("property");
-            ReadNumberOrText(r.ValueReq("value"), false, v => { Value = v.AsInt(); return true; }, s => ValueText = s);
-            ReadNumberOrText(r.ValueReq("original"), true, v => { Original = v.AsInt(); return true; }, s => OriginalText = s);
+            ReadNumberOrText(r.ValueReq("value"), false, v => Value = v.AsInt(), s => ValueText = s);
+            ReadNumberOrText(r.ValueReq("original"), true, v => Original = v.AsInt(), s => OriginalText = s);
         }
 
         internal override void WriteItem(CanonicalJsonWriter w)
@@ -241,8 +241,8 @@ namespace HS2Next.Save
         {
             r.Consume("type");
             ReadTarget(r);
-            ReadNumberOrText(r.ValueReq("value"), false, v => { Value = v.AsF32(); return true; }, s => ValueText = s);
-            ReadNumberOrText(r.ValueReq("original"), true, v => { Original = v.AsF32(); return true; }, s => OriginalText = s);
+            ReadNumberOrText(r.ValueReq("value"), false, v => Value = v.AsF32(), s => ValueText = s);
+            ReadNumberOrText(r.ValueReq("original"), true, v => Original = v.AsF32(), s => OriginalText = s);
         }
 
         internal override void WriteItem(CanonicalJsonWriter w)

@@ -206,6 +206,13 @@ namespace HS2Next.UI.Core.Tests
             t.Equal("{\"color\":[1.0,0.0,0.0,1.0],\"intensity\":2.0}", FormValues.Hdr(1, 0, 0, 1, 2).ToString(Newtonsoft.Json.Formatting.None), "an HDR colour value");
             t.Check(FormValues.Same(JToken.Parse("1"), JToken.Parse("1.0")) && FormValues.Same(null, JToken.Parse("null")) && !FormValues.Same(JToken.Parse("[1,2]"), JToken.Parse("[1,3]")),
                 "Same: numbers by value, null = absent, arrays by content");
+            t.Check(FormValues.Same(JToken.Parse("[1,0,0,1]"), FormValues.Array(1, 0, 0, 1))
+                    && FormValues.Same(JToken.Parse("0.3"), new JValue((double)0.3f))
+                    && FormValues.Same(JToken.Parse("{\"color\":[1,1,1,1],\"intensity\":1}"), FormValues.Hdr(1, 1, 1, 1, 1))
+                    && FormValues.Same(JToken.Parse("[0.3,0.5]"), FormValues.Array((double)0.3f, 0.5))
+                    && !FormValues.Same(JToken.Parse("[0.3]"), JToken.Parse("[0.31]"))
+                    && !FormValues.Same(JToken.Parse("16777217"), JToken.Parse("16777216")),
+                "Same: integer and float tokens and float32 rounding inside arrays and objects, whole numbers exact");
         }
 
         static void Envelopes(TestRunner t)

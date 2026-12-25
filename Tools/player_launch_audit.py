@@ -12,7 +12,8 @@ Tools/**/*.ps1 (text only, nothing is run) and lists every process start whose a
   - a list that holds only the exe (a bare start).
 
 Each start passes when its arguments hold -userData, when they hold -noApp or -smoke (no app starts, so no UserData), or when
-HS2NEXT_DATA_ROOT is set in the same function (the bare-exe rows point it into their output). Otherwise it is listed as
+the same function sets HS2NEXT_DATA_ROOT (an assignment; removing it with env.pop does not count) or refuses to start without
+it (`if not env.get("HS2NEXT_DATA_ROOT"): raise`); the bare-exe rows point it into their output. Otherwise it is listed as
 MISSING. A start whose argument list is a function parameter is plumbing when the table PLUMBING names it (its callers are
 checked instead), else UNRESOLVED (a failure: name it there or pass a literal list).
 
@@ -26,9 +27,11 @@ import os
 import re
 import sys
 
-# functions whose start call receives its argument list as a parameter; their call sites are audited instead
+# functions whose start call receives its argument list as a parameter; their call sites are audited instead (the runner's
+# Invoke-Process rows) or checked by hand when the file changes (the Python helpers)
 PLUMBING = {
     ("run_tests.ps1", "Invoke-Process"): "the runner's process helper; its player calls pass $AppExe / $SmokeExe with a literal list",
+    ("script_player_check.py", "popen"): "the check's process helper; its callers start() and run_job() add -userData to the list of base_args()",
 }
 # files that start a program that is not HS2Next by name (checked by hand when the file changes)
 NOT_PLAYER_FILES = {
@@ -39,6 +42,10 @@ SYSTEM_TOOLS = {"tasklist", "netstat", "git", "nvidia-smi", "taskkill", "netsh",
 PLAYER_FLAGS = ("-bridgePort", "-bridgeAccept", "-smoke", "-noApp", "-screen-width", "-texturePrescanQuit", "-bridgeAllowQuit")
 EDITOR_FLAGS = ("-projectPath", "-executeMethod", "-createProject")
 NO_APP_FLAGS = ("-noApp", "-smoke")
+# HS2NEXT_DATA_ROOT assigned in a start's function: env[...] = / os.environ[...] = / $env:HS2NEXT_DATA_ROOT =
+DATA_ROOT_SET = re.compile(r"\[\s*[\"']HS2NEXT_DATA_ROOT[\"']\s*\]\s*=(?!=)|\$env:HS2NEXT_DATA_ROOT\s*=(?!=)", re.I)
+# a start function that refuses to start without it
+DATA_ROOT_REQUIRED = re.compile(r"if\s+not\s+[\w.]+\.get\(\s*[\"']HS2NEXT_DATA_ROOT[\"']\s*\)\s*:\s*\n?\s*raise\b")
 QUOTES = "\"'"
 
 
@@ -156,12 +163,13 @@ def enclosing_function(lines, idx, lang):
     return None, 0, len(lines) - 1
 
 
-def resolve_var(text, lines, call_line, var, lang):
-    """The assignment of var nearest above call_line (0-based) and the later additions to it, as one text; None if absent."""
+def resolve_var(text, lines, call_line, var, lang, first=0):
+    """The assignment of var nearest above call_line (0-based) and not above line first (the start of the enclosing function)
+    and the later additions to it, as one text; None if absent (a parameter of the function)."""
     name = re.escape("$" + var) if lang == "ps1" else re.escape(var)
     assign = re.compile(r"^\s*" + name + r"\s*=(?!=)\s*")
     add = re.compile(name + r"\s*(\+=|\.append|\.extend|\.insert)")
-    for j in range(call_line, max(-1, call_line - 60), -1):
+    for j in range(call_line, max(first - 1, call_line - 60), -1):
         m = assign.match(lines[j])
         if not m:
             continue
@@ -194,7 +202,7 @@ def find_starts(path, text, rel):
             else:
                 vm = re.match(r"([A-Za-z_]\w*)", inner)
                 if vm:
-                    argv = resolve_var(text, lines, line, vm.group(1), lang)
+                    argv = resolve_var(text, lines, line, vm.group(1), lang, f0)
                     if argv is None:
                         argv = "<unresolved " + vm.group(1) + ">"
         elif m.group(0).lower().startswith("invoke-process"):
@@ -218,16 +226,16 @@ def find_starts(path, text, rel):
             if exe.strip(QUOTES).lower() in SYSTEM_TOOLS:
                 continue
             if al and al.group(1).startswith("$"):
-                r = resolve_var(text, lines, line, al.group(1)[1:], lang)
+                r = resolve_var(text, lines, line, al.group(1)[1:], lang, f0)
                 argv = "<unresolved " + al.group(1) + ">" if r is None else exe + " " + r
             elif al:
                 expr = balanced(seg, al.end() - 1, "(", ")") or ""
                 if re.search("[" + QUOTES + "]-", expr) is None:
-                    # an expression over variables only: the first one assigned in this file, else a parameter (plumbing)
+                    # an expression over variables only: the first one assigned in this function, else a parameter (plumbing)
                     for v in re.findall(r"\$(\w+)", expr):
                         if v.lower() in ("_", "null", "true", "false"):
                             continue
-                        r = resolve_var(text, lines, line, v, lang)
+                        r = resolve_var(text, lines, line, v, lang, f0)
                         if r is not None:
                             argv = exe + " " + r
                             break
@@ -250,7 +258,7 @@ def find_starts(path, text, rel):
             verdict = "userData"
         elif any(has_flag(argv, f) for f in NO_APP_FLAGS):
             verdict = "noApp"
-        elif "HS2NEXT_DATA_ROOT" in body:
+        elif DATA_ROOT_SET.search(body) or DATA_ROOT_REQUIRED.search(body):
             verdict = "dataRoot"
         else:
             verdict = "MISSING"
@@ -312,6 +320,18 @@ def bare(exe, root):
 def bare(exe):
     p = subprocess.Popen([exe])
 ''', ["MISSING"]),
+    ("py env.pop without -userData", "py", '''
+def start(exe, lf):
+    env = dict(os.environ)
+    env.pop("HS2NEXT_DATA_ROOT", None)
+    subprocess.Popen([exe, "-batchmode", "-bridgePort", "17601", "-logFile", lf], env=env)
+''', ["MISSING"]),
+    ("py bare exe refusing without HS2NEXT_DATA_ROOT", "py", '''
+def start(exe, env):
+    if not env.get("HS2NEXT_DATA_ROOT"):
+        raise RuntimeError("no data root")
+    return subprocess.Popen([exe], env=env)
+''', ["dataRoot"]),
     ("py -noApp spike player", "py", '''
 def launch(a):
     args = [a.exe, "-noApp", "-screen-width", "100", "-logFile", "p.log"]
@@ -340,6 +360,10 @@ $args2 = @('-batchmode', '-nographics', '-texturePrescanQuit')
 $args2 += @('-userData', $UserData)
 $p = Start-Process -FilePath $exe -ArgumentList $args2 -PassThru
 ''', ["userData"]),
+    ("ps1 bare exe with $env:HS2NEXT_DATA_ROOT", "ps1", '''
+$env:HS2NEXT_DATA_ROOT = $root
+$p = Start-Process -FilePath $exe -PassThru
+''', ["dataRoot"]),
     ("ps1 runner rows", "ps1", '''
 function Invoke-Process([string]$name, [string]$exe, [string[]]$argv, [double]$timeoutMin) {
     $p = Start-Process -FilePath $exe -ArgumentList ((@($argv | ForEach-Object { Quote-Arg $_ })) -join ' ') -PassThru

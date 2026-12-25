@@ -96,6 +96,9 @@ namespace HS2Next.Scenes
         /// <summary>The scene's scripts (scene.json member <c>scripts</c>); null = the scene has none, never an empty list. Replaced only by
         /// <see cref="ScriptEditCommand"/>, a list is not changed in place; readers do not change it.</summary>
         public SceneScriptList Scripts { get; internal set; }
+        /// <summary>The scene's cloth block (scene.json member <c>cloth</c>); null = the scene has none, never an empty block. Replaced only by
+        /// <see cref="ClothWorldEditCommand"/>, a block is not changed in place; readers do not change it.</summary>
+        public SceneClothWorld Cloth { get; internal set; }
         /// <summary>Unknown top-level members of the read scene.json (kept, written back).</summary>
         public JsonLeftovers RootUnknown { get; internal set; }
         /// <summary>Scene title (manifest.title).</summary>
@@ -184,13 +187,11 @@ namespace HS2Next.Scenes
             Constraints = null;
             Ragdoll = null;
             Scripts = null;
+            Cloth = null;
             RootUnknown = null;
             Title = "";
             File = file ?? new SceneContainer();
         }
-
-        internal void TreeChanged() => preOrder = null;
-        internal Dictionary<string, TreeNode> Index => byId;
 
         /// <summary>The group (parent, point); created in canonical position when <paramref name="create"/>.</summary>
         internal ChildGroup FindGroup(TreeNode parent, string point, bool create) => GroupIn(parent, point, create, RootGroup);

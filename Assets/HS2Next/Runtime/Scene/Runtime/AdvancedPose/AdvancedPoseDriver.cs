@@ -39,8 +39,8 @@ namespace HS2Next.Scenes.Runtime
         internal BoneApplyStage ApplyStage;
         internal BoneEndStage EndStage;
         internal Action<CharaAnimation> BeforeBindHandler;
-        internal readonly HashSet<string> Reported = new HashSet<string>(StringComparer.Ordinal);
         internal HS2Next.Scenes.SceneFinding StaleFinding;
+        internal HS2Next.Scenes.SceneFinding ProtectedFinding;
 
         internal AdvancedPoseCharacter(CharaRealization r)
         {
@@ -59,10 +59,6 @@ namespace HS2Next.Scenes.Runtime
     public sealed partial class AdvancedPoseDriver : ICharaPoseDriver
     {
         public static readonly AdvancedPoseDriver Instance = new AdvancedPoseDriver();
-
-        /// <summary>The block's path in the character's node.</summary>
-        public const string BlockPath = "chara.advancedPose";
-        const string BonesPath = BlockPath + ".bones", ChainsPath = BlockPath + ".chains", BustPath = BlockPath + ".bust", BlendPath = BlockPath + ".blendShapes";
 
         static readonly ConditionalWeakTable<GameObject, AdvancedPoseCharacter> states = new ConditionalWeakTable<GameObject, AdvancedPoseCharacter>();
 
@@ -100,10 +96,10 @@ namespace HS2Next.Scenes.Runtime
             if (r == null || r.State != RealizationState.Built) return;
             var c = Of(r);
             if (c == null) { Apply(r, r.Node?.State as CharaNodeState, PoseApplyReason.Changed); return; }
-            if (FieldPath.Overlaps(path, BonesPath)) ReadBones(c);
-            if (FieldPath.Overlaps(path, ChainsPath)) ReadChains(c);
-            if (FieldPath.Overlaps(path, BustPath)) ReadBust(c);
-            if (FieldPath.Overlaps(path, BlendPath)) ReadBlend(c);
+            if (FieldPath.Overlaps(path, AdvancedPosePaths.Bones)) ReadBones(c);
+            if (FieldPath.Overlaps(path, AdvancedPosePaths.Chains)) ReadChains(c);
+            if (FieldPath.Overlaps(path, AdvancedPosePaths.Bust)) ReadBust(c);
+            if (FieldPath.Overlaps(path, AdvancedPosePaths.BlendShapes)) ReadBlend(c);
             DropIfUnused(c);
         }
 
@@ -226,6 +222,7 @@ namespace HS2Next.Scenes.Runtime
             HashSet<Transform> chain = null;
             if (ap != null)
             {
+                var ik = IkDriver.Of(r);
                 // an entry that does not act (not an address, identity) is simply not here; the limit counts the entries that act
                 foreach (var kv in ap.AppliedBones())
                 {
@@ -255,6 +252,11 @@ namespace HS2Next.Scenes.Runtime
                     if (e.HasRot && eyes?.Eyes != null)
                         foreach (var x in eyes.Eyes)
                             if (x != null && x.Transform == t) { e.EyeStage = eyes; break; }
+                    // a restore that gives IK its value back relatches it (BoneCorrections.RestoreEntry)
+                    e.Ik = null; e.IkSlot = -1;
+                    if (ik?.Bones != null)
+                        for (int s = 0; s < ik.Bones.Slots.Length; s++)
+                            if (ik.Bones.Slots[s] == t) { e.Ik = ik.Stage; e.IkSlot = s; break; }
                     next.Add(e);
                 }
                 // a key that is no address is kept in the file and does nothing
@@ -263,12 +265,12 @@ namespace HS2Next.Scenes.Runtime
                 c.StaleBones.Sort(StringComparer.Ordinal);
             }
             // the chain bones' base is their rest pose, not the last write-back
-            if (newChainBone && r.Motion) r.Motion.Get<DynamicBoneStage>()?.ResetBeforeUpdate();
+            if (newChainBone && r.Motion) { r.Motion.Get<DynamicBoneStage>()?.ResetBeforeUpdate(); ChainInstance.RestoreFor(r.Root); }   // 7.4: and the hair physics' bones
             set.Replace(next);
             if (next.Count > 0) EnsureStages(c); else RemoveStages(c);
             if (next.Count > 0) set.Apply();
             NoteStale(c);
-            Note(c, FindingSeverity.Warning, AdvancedPoseFindings.MosaicProtected, c.ProtectedBones, "bone correction");
+            NoteProtected(c);
         }
 
         /// <summary>The one stale finding of a node and build: it names every list that has an entry, and its count is their sum. A later read of another
@@ -309,42 +311,58 @@ namespace HS2Next.Scenes.Runtime
             c.StaleFinding.Count = n;
         }
 
-        /// <summary>One finding per node and build for a non-empty list; <paramref name="what"/> names the kind of entry.</summary>
-        internal static void Note(AdvancedPoseCharacter c, FindingSeverity severity, string code, IReadOnlyList<string> list, string what)
+        /// <summary>The one mosaicProtected finding of a node and build: it names each kind that has an entry, its count is their sum; a later
+        /// read updates it. A read that leaves no entry leaves it as it stands until the next build.</summary>
+        internal static void NoteProtected(AdvancedPoseCharacter c)
         {
-            if (list == null || list.Count == 0 || !c.Reported.Add(code)) return;
+            int n = c.ProtectedBones.Count + c.ProtectedRenderers.Count;
+            if (n == 0) return;
             var sb = new StringBuilder();
-            sb.Append(list.Count).Append(' ').Append(what).Append(list.Count == 1 ? " is" : "s are");
-            sb.Append(" kept and not applied (a part that keeps the mosaic in place): ");
-            for (int i = 0; i < list.Count && i < 8; i++) sb.Append(i > 0 ? ", " : "").Append(list[i]);
-            if (list.Count > 8) sb.Append(", ...");
+            sb.Append(n).Append(n == 1 ? " entry is" : " entries are").Append(" kept and not applied (a part that keeps the mosaic in place):");
+            void Part(string what, List<string> list)
+            {
+                int k = list.Count;
+                if (k == 0) return;
+                sb.Append(' ').Append(k).Append(' ').Append(what).Append(k == 1 ? ": " : "s: ");
+                for (int i = 0; i < k && i < 8; i++) sb.Append(i > 0 ? ", " : "").Append(list[i]);
+                if (k > 8) sb.Append(", ...");
+                sb.Append(';');
+            }
+            Part("bone correction", c.ProtectedBones);
+            Part("blend override", c.ProtectedRenderers);
             var r = c.Realization;
-            var f = r.Runtime.Findings.Add(severity, code, r.NodeId, sb.ToString());
-            f.Count = list.Count;
+            var findings = r.Runtime.Findings;
+            if (c.ProtectedFinding == null || !findings.Has(AdvancedPoseFindings.MosaicProtected, r.NodeId))
+                c.ProtectedFinding = findings.Add(FindingSeverity.Warning, AdvancedPoseFindings.MosaicProtected, r.NodeId, sb.ToString());
+            c.ProtectedFinding.Message = sb.ToString();
+            c.ProtectedFinding.Count = n;
         }
 
         // ------------------------------------------------------------ one-line calls of the other classes (no state: nothing happens)
 
-        /// <summary>The changed paths of one apply: every changed section re-read once, and a FK or IK change shows at once under the
+        /// <summary>The changed paths of one apply: a changed section re-read once (several changed sections: the whole block re-read
+        /// once, so the state is dropped only after every section is read), and a FK or IK change shows at once under the
         /// corrections, so a dump in the same request sees it.</summary>
         public static void AfterChanges(CharaRealization r, IReadOnlyCollection<string> paths)
         {
             bool bones = false, chains = false, bust = false, blend = false, pose = false;
             foreach (var p in paths)
             {
-                if (FieldPath.Overlaps(p, BonesPath)) bones = true;
-                if (FieldPath.Overlaps(p, ChainsPath)) chains = true;
-                if (FieldPath.Overlaps(p, BustPath)) bust = true;
-                if (FieldPath.Overlaps(p, BlendPath)) blend = true;
+                if (FieldPath.Overlaps(p, AdvancedPosePaths.Bones)) bones = true;
+                if (FieldPath.Overlaps(p, AdvancedPosePaths.Chains)) chains = true;
+                if (FieldPath.Overlaps(p, AdvancedPosePaths.Bust)) bust = true;
+                if (FieldPath.Overlaps(p, AdvancedPosePaths.BlendShapes)) blend = true;
                 if (FieldPath.Overlaps(p, "chara.fk") || FieldPath.Overlaps(p, "chara.ik")) pose = true;
             }
             var d = CharaPoseDrivers.AdvancedPose;
             if (d != null)
             {
-                if (bones) d.OnChanged(r, BonesPath);
-                if (chains) d.OnChanged(r, ChainsPath);
-                if (bust) d.OnChanged(r, BustPath);
-                if (blend) d.OnChanged(r, BlendPath);
+                int k = (bones ? 1 : 0) + (chains ? 1 : 0) + (bust ? 1 : 0) + (blend ? 1 : 0);
+                if (k > 1) d.OnChanged(r, AdvancedPosePaths.Root);
+                else if (bones) d.OnChanged(r, AdvancedPosePaths.Bones);
+                else if (chains) d.OnChanged(r, AdvancedPosePaths.Chains);
+                else if (bust) d.OnChanged(r, AdvancedPosePaths.Bust);
+                else if (blend) d.OnChanged(r, AdvancedPosePaths.BlendShapes);
             }
             if (pose && !bones) RefreshNow(r);
             ApplyIfRestored(r);   // a controller bound in this apply took the corrections off

@@ -72,6 +72,7 @@ public static class ExpressionTest
         Directory.CreateDirectory(OutDir);
         var head = new StringBuilder();
         ContentCatalog gd = null;
+        Chara f = null, m = null;
         try
         {
             bool render = TestArgs.Get().Contains("-render");
@@ -86,7 +87,7 @@ public static class ExpressionTest
                 : null);
 
             FaceSetup.Seed = 12345;
-            var f = Build(gd, femalePath, "female");
+            f = Build(gd, femalePath, "female");
             Section("1. data (female)");
             DataChecks(f);
             Section($"2. worked examples (female head {f.HeadId})");
@@ -109,15 +110,13 @@ public static class ExpressionTest
             }
             else if (malePath != null)
             {
-                var m = Build(gd, malePath, "male");
+                m = Build(gd, malePath, "male");
                 Section("1. data (male)");
                 DataChecks(m);
                 Section("3. UI mapping (male)");
                 UiMapping(m);
-                Object.DestroyImmediate(m.Go);
             }
             else Check("male card", false, "no male card found");
-            Object.DestroyImmediate(f.Go);
         }
         catch (Exception e)
         {
@@ -125,6 +124,8 @@ public static class ExpressionTest
         }
         finally
         {
+            if (m != null && m.Go) Object.DestroyImmediate(m.Go);
+            if (f != null && f.Go) Object.DestroyImmediate(f.Go);
             FaceSetup.Seed = null;
             GraphicsSettings.defaultRenderPipeline = null; QualitySettings.renderPipeline = null;
         }
@@ -517,7 +518,14 @@ public static class ExpressionTest
         Check("seeded run: eye weights = trunc(openness × 100) every frame", weightBad == 0, weightBad == 0 ? "" : $"{weightBad} frames, first {firstBad}");
 
         // Blinking off mid-blink: frozen, eyes forced open; on again resumes.
-        while (st.Blink.Mode != BlinkControl.Closing) c.Step(F60);
+        // bounded: the longest legal idle wait is 0.2 s x 29 (348 frames)
+        int guard = 0;
+        while (st.Blink.Mode != BlinkControl.Closing && guard++ < 600) c.Step(F60);
+        if (st.Blink.Mode != BlinkControl.Closing)
+        {
+            Check("blink off mid-blink: a closing sweep starts within 600 frames", false, $"mode {st.Blink.Mode}");
+            return;
+        }
         c.Step(F60);
         var mode = st.Blink.Mode; var bt = st.Blink.BlinkTime;
         ex.Blink = false;
@@ -606,13 +614,16 @@ public static class ExpressionTest
         Check("highlight shown → _Smoothness 1", m.EyeMaterial(0).GetFloat(FaceMaterials.HighlightProperty) == 1f);
         // Per-character instances: a second build of the same card has its own materials.
         var c2 = Build(gd, path, "female copy");
-        c2.Ex.Tears = 0.25f; c2.Ex.Cheek = 0.1f;
-        ex.Tears = 0.75f;
-        Check("materials are per character (second build independent)",
-            c2.Ex.Materials.TearsMaterial != m.TearsMaterial && c2.Ex.Materials.TearsMaterial.GetFloat(FaceMaterials.TearsProperty) == 0.25f
-            && m.TearsMaterial.GetFloat(FaceMaterials.TearsProperty) == 0.75f && c2.Ex.Materials.FaceMaterial != m.FaceMaterial
-            && c2.Ex.Materials.EyeMaterial(0) != m.EyeMaterial(0));
-        Object.DestroyImmediate(c2.Go);
+        try
+        {
+            c2.Ex.Tears = 0.25f; c2.Ex.Cheek = 0.1f;
+            ex.Tears = 0.75f;
+            Check("materials are per character (second build independent)",
+                c2.Ex.Materials.TearsMaterial != m.TearsMaterial && c2.Ex.Materials.TearsMaterial.GetFloat(FaceMaterials.TearsProperty) == 0.25f
+                && m.TearsMaterial.GetFloat(FaceMaterials.TearsProperty) == 0.75f && c2.Ex.Materials.FaceMaterial != m.FaceMaterial
+                && c2.Ex.Materials.EyeMaterial(0) != m.EyeMaterial(0));
+        }
+        finally { Object.DestroyImmediate(c2.Go); }
         ex.Tears = 0f; ex.Cheek = 0f;
     }
 

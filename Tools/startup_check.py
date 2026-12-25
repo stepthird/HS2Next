@@ -67,6 +67,10 @@ MARKERS = [
     ("setup", "[setup] ready"),
 ]
 TARGETS = {"SU1.batch": 3.0, "SU1.ui": 3.5, "SU2": 10.5, "SU3": 2.2, "SU5": 1.5}
+# a start's time after its readiness: the UI wait (10 s), app.quit (30 s), the exit wait (20 s) and the log reader (5 s) - so that no start
+# runs past --timeout-min (Phase 7.4a; the row's own limit in run_tests.ps1 is 20 min against the default 15)
+START_TAIL_S = 10 + 30 + 20 + 5
+MIN_READY_S = 60
 
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
@@ -249,12 +253,19 @@ class Run:
 
     # ------------------------------------------------------------ one start
 
+    def left_s(self):
+        """Seconds left of --timeout-min. Phase 7.4a: a start or a fresh copy begins only when it can end inside the limit, and a start's
+        readiness wait is cut to what is left, so the run writes its report before the runner's own limit for the row stops it."""
+        return self.a.timeout_min * 60 - (time.time() - self.t_begin)
+
     def start(self, label, exe, ui, note):
         a = self.a
         if M.running_processes(self.gate):
             raise GateAbort("the game runs")
-        if time.time() - self.t_begin > a.timeout_min * 60:
-            raise SetupError("the run's time limit passed")
+        ready_s = min(a.ready_timeout_s, self.left_s() - START_TAIL_S)
+        if ready_s < MIN_READY_S:
+            raise SetupError("the run's time limit leaves %.0f s: a start needs %d s for its readiness and %d s for the UI wait and the quit"
+                             % (self.left_s(), MIN_READY_S, START_TAIL_S))
         od = os.path.join(self.out, label)
         os.makedirs(od, exist_ok=True)
         ud, bo, pl = os.path.join(od, "userdata"), os.path.join(od, "bridge_out"), os.path.join(od, "player.log")
@@ -278,7 +289,7 @@ class Run:
         t_ep = t_ready = None
         reply = None
         try:
-            while time.perf_counter() - t0 < a.ready_timeout_s:
+            while time.perf_counter() - t0 < ready_s:
                 if proc.poll() is not None:
                     raise StartError("the player exited with %s before it was ready" % proc.returncode)
                 if t_ep is None:
@@ -297,7 +308,7 @@ class Run:
                     pass
                 time.sleep(0.02)
             if t_ready is None:
-                raise StartError("not ready in %d s" % a.ready_timeout_s)
+                raise StartError("not ready in %d s%s" % (ready_s, " (the wait was cut to the run's time limit)" if ready_s < a.ready_timeout_s else ""))
             cpu = process_cpu_s(proc.pid)
             av1 = antivirus_cpu()
             rec.update({"readyS": round(t_ready, 3), "endpointS": round(t_ep, 3), "rtss": reply.get("realtime"),
@@ -349,8 +360,12 @@ class Run:
         dst = os.path.join(self.out, "copy%d_%s" % (n, datetime.now().strftime("%H%M%S")))
         a = ["robocopy", src, dst, "/E", "/XJ", "/XD", os.path.join(src, "UserData"), os.path.join(src, "Plugins"),
              "/R:0", "/W:0", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"]
+        # the copy and the start after it end inside the run's time limit (Phase 7.4a)
+        budget = min(600, self.left_s() - START_TAIL_S - MIN_READY_S)
+        if budget < 30:
+            raise SetupError("the run's time limit leaves %.0f s: no time for a fresh copy and its start" % self.left_s())
         t = time.perf_counter()
-        r = subprocess.run(a, capture_output=True, timeout=600, creationflags=M.CREATE_NO_WINDOW)
+        r = subprocess.run(a, capture_output=True, timeout=budget, creationflags=M.CREATE_NO_WINDOW)
         if r.returncode >= 8:
             raise SetupError("robocopy failed (%d)" % r.returncode)
         self.log("fresh copy %s in %.1f s" % (dst, time.perf_counter() - t))
@@ -365,6 +380,8 @@ class Run:
                     self.log("kept %s: it holds a link (%s)" % (path, q))
                     return
         shutil.rmtree(path, ignore_errors=True)
+        if os.path.exists(path):
+            self.log("could not remove %s (remove it by hand)" % path)
 
     # ------------------------------------------------------------ the measurements
 

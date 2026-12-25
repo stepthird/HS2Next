@@ -1,6 +1,6 @@
 // Registration of the built-in Core commands: the 30 of Phase 2.4 and 15 cheap 2.4+
-// ones, owner "core", Since 0.2.0, and the Phase 3.1 item commands (also Since
-// 0.2.0, the API is unreleased). Each command file registers its group; package W1's files (scene, map and item,
+// ones, owner "core", Since 1.0.0 (CommandKit.Since), and the Phase 3.1 item commands (
+// also Since 1.0.0). Each command file registers its group; package W1's files (scene, map and item,
 // camera and capture, app) are called directly, package W2's (characters, FK and poses, motion, dumps) through the
 // partial methods below, which W2 implements in its files; Phase 3.1's ItemCommands (package A) and
 // ItemMotionCommands (package B) directly, and Phase 3.2's MapCommands (package A). Names is the 2.4 contract, Phase31Names the 3.1 additions: the lists the
@@ -10,7 +10,9 @@
 // Phase 6.3 registers the group "advanced pose" (AdvancedPoseCommands), Since 1.2.0. Phase 6.4 registers the group "materials"
 // (MaterialCommands), Since 1.2.0. Phase 6.6 registers the group "wet" (WetCommands), Since 1.3.0. Phase 6.7 registers the group "ragdoll" (RagdollCommands), Since 1.3.0.
 // Phase 6.8 registers the groups "bake" (BakeCommands) and "cut" (CutCommands), Since 1.3.0. Phase 6.9 registers the group "script" (ScriptCommands and
-// the generic commands of scripts, ScriptedCommands), Since 1.3.0.
+// the generic commands of scripts, ScriptedCommands), Since 1.3.0. Phase 7.1 registers the groups "cloth" and "hair" (ClothCommands), Since 1.4.0. Phase 7.2 adds
+// the drape tools' commands to the group "cloth" (DrapeCommands), Since 1.4.0. Phase 7.3 adds undressing's, tearing's and grabbing's commands to the group
+// "cloth" (UndressCommands), Since 1.4.0. Phase 7.3a adds the tear look's commands to the group "cloth" (TearLookCommands), Since 1.4.0.
 using System.Collections.Generic;
 using HS2Next.Api.Bridge;
 
@@ -32,75 +34,75 @@ namespace HS2Next.App.Commands
         };
 
         /// <summary>
-        /// Commands added in Phase 3.1, owner core, Since 0.2.0 (ApiVersion 0.2.0 is still unreleased):
+        /// Commands added in Phase 3.1, owner core, Since 1.0.0:
         /// package A's ItemCommands (item.state, item.set, item.materials, obj.visible) and package B's ItemMotionCommands
         /// (item.anime, item.motion). <see cref="Names"/> stays the 2.4 contract.
         /// </summary>
-        public static readonly IReadOnlyList<string> Phase31Names = new[] { "item.state", "item.set", "item.materials", "obj.visible", "item.anime", "item.motion" };
+        public static readonly IReadOnlyList<string> Phase31Names = Lists(ItemCommands.Names, ItemMotionCommands.Names);
 
         /// <summary>
-        /// Commands added in Phase 3.2, owner core, Since 0.2.0: package A's MapCommands
+        /// Commands added in Phase 3.2, owner core, Since 1.0.0: package A's MapCommands
         /// (map.state, map.set, map.renderers).
         /// </summary>
-        public static readonly IReadOnlyList<string> Phase32Names = new[] { "map.state", "map.set", "map.renderers" };
+        public static readonly IReadOnlyList<string> Phase32Names = MapCommands.Names;
 
         /// <summary>
-        /// Commands added in Phase 3.3 by package A, owner core, Since 0.2.0:
+        /// Commands added in Phase 3.3 by package A, owner core, Since 1.0.0:
         /// LightCameraCommands (light.*, charaLight.set, camera.slots / slot / add / activate, sound.*).
         /// </summary>
         public static readonly IReadOnlyList<string> Phase33LightNames = LightCameraCommands.Names;
 
         /// <summary>
-        /// Commands added in Phase 3.3 by package B, owner core, Since 0.2.0:
+        /// Commands added in Phase 3.3 by package B, owner core, Since 1.0.0:
         /// EffectCommands (effects.state, effects.set, effects.reset).
         /// </summary>
         public static readonly IReadOnlyList<string> Phase33EffectNames = EffectCommands.Names;
 
         /// <summary>
-        /// Commands added in Phase 3.4 by package C, owner core, Since 0.2.0, in FkPoseCommands:
+        /// Commands added in Phase 3.4 by package C, owner core, Since 1.0.0, in FkPoseCommands:
         /// ik.list, ik.set, ik.copy, fk.copy (also on HS2's bridge), ik.bake, pose.save (HS2Next only). The extended 2.4 commands
         /// (ik.enable groups, fk.set / fk.list hipsPosition, pose.load parts / ik, pose.list source, app.options kinematics) stay in Names.
         /// </summary>
         public static readonly IReadOnlyList<string> Phase34Names = new[] { "ik.list", "ik.set", "ik.copy", "fk.copy", "ik.bake", "pose.save" };
 
-        /// <summary>Commands added in Phase 3.5 by package B, owner core, Since 0.2.0: UiSceneCommands.</summary>
+        /// <summary>Commands added in Phase 3.5 by package B, owner core, Since 1.0.0: UiSceneCommands.</summary>
         public static readonly IReadOnlyList<string> Phase35Names = UiSceneCommands.Names;
 
         /// <summary>Commands added in Phase 3.6 (group "routes / time / capture"), owner core,
-        /// Since 0.2.0: package C's CaptureCommands (screenshot, scene.images); packages K and R append their lists here.</summary>
+        /// Since 1.0.0: package C's CaptureCommands (screenshot, scene.images); packages K and R append their lists here.</summary>
         public static readonly IReadOnlyList<string> Phase36Names = Lists(CaptureCommands.Names, TimeCommands.Names /* package K */, RouteCommands.Names /* package R */);
 
         /// <summary>Commands added in Phase 4.0 by package E (group "chara edit"), owner core, Since
-        /// 0.2.0: CharaEditCommands (chara.edit.*, HS2's shape.info / shape.set).</summary>
+        /// 1.0.0: CharaEditCommands (chara.edit.*, HS2's shape.info / shape.set).</summary>
         public static readonly IReadOnlyList<string> Phase40Names = CharaEditCommands.Names;
 
         /// <summary>Commands added in Phase 4.1 by package E (group "chara edit"), owner core, Since
-        /// 0.2.0: CharaEditCommands.Phase41Names (chara.edit.layout, .reset, .materials, .rtstats, .digest).</summary>
+        /// 1.0.0: CharaEditCommands.Phase41Names (chara.edit.layout, .reset, .materials, .rtstats, .digest).</summary>
         public static readonly IReadOnlyList<string> Phase41Names = CharaEditCommands.Phase41Names;
 
         /// <summary>Commands added in Phase 4.2 by package E (group "chara edit"), owner core, Since
-        /// 0.2.0: CharaEditCommands.Phase42Names (chara.edit.swatch, .bust).</summary>
+        /// 1.0.0: CharaEditCommands.Phase42Names (chara.edit.swatch, .bust).</summary>
         public static readonly IReadOnlyList<string> Phase42Names = CharaEditCommands.Phase42Names;
 
         /// <summary>Commands added in Phase 4.3 by package E (group "chara edit"), owner core, Since
-        /// 0.2.0: CharaEditCommands.Phase43Names (chara.edit.hairBundle, .hairSkin, .hair).</summary>
+        /// 1.0.0: CharaEditCommands.Phase43Names (chara.edit.hairBundle, .hairSkin, .hair).</summary>
         public static readonly IReadOnlyList<string> Phase43Names = CharaEditCommands.Phase43Names;
 
-        /// <summary>Commands added in Phase 4.4 by package E (the clothes pages), owner core, Since 0.2.0:
+        /// <summary>Commands added in Phase 4.4 by package E (the clothes pages), owner core, Since 1.0.0:
         /// CharaEditCommands.Phase44Names (chara.edit.clothes, .clothesDefaults, .coordinate; group "chara edit") and
         /// ContentCommands.Names (content.redirect, content.zipmods; group "content").</summary>
         public static readonly IReadOnlyList<string> Phase44Names = Lists(CharaEditCommands.Phase44Names, ContentCommands.Names);
 
         /// <summary>Commands added in Phase 4.5 by package E (group "chara edit"), owner core,
-        /// Since 0.2.0: CharaEditCommands.Phase45Names (chara.edit.accessories, .accessoryDefaults, .accessoryHairColour).</summary>
+        /// Since 1.0.0: CharaEditCommands.Phase45Names (chara.edit.accessories, .accessoryDefaults, .accessoryHairColour).</summary>
         public static readonly IReadOnlyList<string> Phase45Names = CharaEditCommands.Phase45Names;
 
-        /// <summary>Commands added in Phase 4.6 by package E (the File node), owner core, Since 0.2.0: CharaEditCommands.Phase46Names
+        /// <summary>Commands added in Phase 4.6 by package E (the File node), owner core, Since 1.0.0: CharaEditCommands.Phase46Names
         /// (chara.edit.load; group "chara edit") and CharaCommands.Phase46Names (coord.save; group "chara"). Extended in 4.6 without a
         /// new name: chara.save (thumb "view", clock), chara.edit.get (the pseudo path "import"), app.options (maker).</summary>
         public static readonly IReadOnlyList<string> Phase46Names = Lists(CharaEditCommands.Phase46Names, CharaCommands.Phase46Names);
 
-        /// <summary>Commands added in Phase 5.M (group "chara"), owner core, Since 0.2.0: CharaCommands.Phase5MNames (package N:
+        /// <summary>Commands added in Phase 5.M (group "chara"), owner core, Since 1.0.0: CharaCommands.Phase5MNames (package N:
         /// chara.animeState, chara.yure; package R appends chara.mosaic there).</summary>
         public static readonly IReadOnlyList<string> Phase5MNames = CharaCommands.Phase5MNames;
 
@@ -149,8 +151,20 @@ namespace HS2Next.App.Commands
         /// <summary>The commands of Phase 6.9 (scene scripts: the script commands and the generic commands of scripts), Since 1.3.0, all experimental.</summary>
         public static readonly IReadOnlyList<string> Phase69Names = Lists(ScriptCommands.Names, ScriptedCommands.Names);
 
+        /// <summary>The commands of Phase 7.1 (cloth and hair physics: cloth.*, hair.*), Since 1.4.0, all experimental.</summary>
+        public static readonly IReadOnlyList<string> Phase71Names = ClothCommands.Names;
+
+        /// <summary>The commands of Phase 7.2 (the drape tools: cloth.drag, cloth.stroke, ...; group "cloth"), Since 1.4.0, all experimental.</summary>
+        public static readonly IReadOnlyList<string> Phase72Names = DrapeCommands.Names;
+
+        /// <summary>The commands of Phase 7.3 (undressing, tearing and grabbing: cloth.openings, cloth.slide, cloth.takeoff, ...; group "cloth"), Since 1.4.0, all experimental.</summary>
+        public static readonly IReadOnlyList<string> Phase73Names = UndressCommands.Names;
+
+        /// <summary>The commands of Phase 7.3a (the look of torn clothes: cloth.look, cloth.damage, cloth.holes, cloth.mend; group "cloth"), Since 1.4.0, all experimental.</summary>
+        public static readonly IReadOnlyList<string> Phase73aNames = TearLookCommands.Names;
+
         /// <summary>
-        /// The Core commands that keep HS2 Studio's automation vocabulary (107 names HS2's own bridge also answers): never renamed
+        /// The Core commands that keep HS2 Studio's automation vocabulary (111 names HS2's own bridge also answers): never renamed
         /// or aliased away, with HS2's argument names, defaults, reply members and number forms. BridgeCoreTest checks that each
         /// is registered under its own name; the help dump lists them and Reference/COMMANDS.md marks them. A new HS2Next-only
         /// command follows the naming convention of Reference/COMMANDS.md instead.
@@ -182,8 +196,8 @@ namespace HS2Next.App.Commands
             return l.ToArray();
         }
 
-        /// <summary>Every Core command: <see cref="Names"/>, <see cref="Phase31Names"/>, <see cref="Phase32Names"/>,
-        /// <see cref="Phase33LightNames"/>, <see cref="Phase33EffectNames"/>, <see cref="Phase34Names"/>, <see cref="Phase35Names"/>.</summary>
+        /// <summary>Every Core command: <see cref="Names"/>, then every Phase list above in phase order, then the UI commands
+        /// (UiCommands.Names).</summary>
         public static IEnumerable<string> AllNames
         {
             get
@@ -216,17 +230,13 @@ namespace HS2Next.App.Commands
                 foreach (var n in Phase67Names) yield return n;   // Phase 6.7 (ragdoll: ragdoll.*, fx.shoot; Since 1.3.0)
                 foreach (var n in Phase68Names) yield return n;   // Phase 6.8 (bake: bake.*; cut: cut.*; Since 1.3.0)
                 foreach (var n in Phase69Names) yield return n;   // Phase 6.9 (script: script.*, obj.moveTo, camera.follow, dof, chara.accessoryAxis; Since 1.3.0)
+                foreach (var n in Phase71Names) yield return n;   // Phase 7.1 (cloth: cloth.*; hair: hair.*; Since 1.4.0)
+                foreach (var n in Phase72Names) yield return n;   // Phase 7.2 (cloth: the drape tools' cloth.*; Since 1.4.0)
+                foreach (var n in Phase73Names) yield return n;   // Phase 7.3 (cloth: undressing's, tearing's and grabbing's cloth.*; Since 1.4.0)
+                foreach (var n in Phase73aNames) yield return n;   // Phase 7.3a (cloth: the tear look's cloth.*; Since 1.4.0)
                 foreach (var n in HS2Next.UI.Bridge.UiCommands.Names) yield return n;   // Phase 3.5 package A: ui.* (unavailable without the UI)
             }
         }
-
-        /// <summary>The commands of package W1's files (the rest of <see cref="Names"/> is package W2's).</summary>
-        public static readonly IReadOnlyList<string> W1Names = new[]
-        {
-            "scene", "scene.doc", "scene.new", "scene.save", "scene.load", "scene.list", "delete", "obj.transform",
-            "undo", "redo", "history", "maps", "map.load", "item.search", "item.add", "item.parent",
-            "camera.get", "camera.set", "camera.frame", "camera.state", "capture", "scene.lights", "app.options", "app.quit",
-        };
 
         /// <summary>
         /// Registers every Core command into <paramref name="r"/>; the handlers work on <paramref name="app"/>. A group
@@ -269,6 +279,8 @@ namespace HS2Next.App.Commands
             Group(BakeCommands.GroupName, () => BakeCommands.Register(r, app));   // Phase 6.8 package C (bake.*)
             Group(CutCommands.GroupName, () => CutCommands.Register(r, app));   // Phase 6.8 package C (cut.*)
             Group(ScriptCommands.GroupName, () => { ScriptCommands.Register(r, app); ScriptedCommands.Register(r, app); });   // Phase 6.9 packages C (script.*) and G (obj.moveTo, camera.follow, dof, chara.accessoryAxis)
+            Group(ClothCommands.GroupName, () => { ClothCommands.Register(r, app); DrapeCommands.Register(r, app); UndressCommands.Register(r, app); TearLookCommands.Register(r, app); });   // Phase 7.1 package C (cloth.*); Phase 7.2 package C (the drape tools' cloth.*); Phase 7.3 package C (undressing's, tearing's and grabbing's cloth.*); Phase 7.3a package C (the tear look's cloth.*)
+            Group(ClothCommands.HairGroupName, () => ClothCommands.RegisterHair(r, app));   // Phase 7.1 package C (hair.*)
         }
 
         /// <summary>"&lt;group&gt;: &lt;exception&gt;" of the groups whose last registration threw, and "&lt;group&gt;: &lt;command&gt;
@@ -282,7 +294,7 @@ namespace HS2Next.App.Commands
             "scene", "map/item", "camera", "app", "chara", "fk/pose", "motion", "dumps", "items", "item motion", "maps",
             "lights/cameras/sound", "effects", "ui scene", "ui", "capture", "time", "routes", "chara edit", "content", "plugin",
             "timeline", "record", AdvancedPoseCommands.GroupName, MaterialCommands.GroupName, ConstraintCommands.GroupName, WetCommands.GroupName, RagdollCommands.GroupName,
-            BakeCommands.GroupName, CutCommands.GroupName, ScriptCommands.GroupName,
+            BakeCommands.GroupName, CutCommands.GroupName, ScriptCommands.GroupName, ClothCommands.GroupName, ClothCommands.HairGroupName,
         };
 
         static void Group(string name, System.Action register)

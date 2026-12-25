@@ -11,8 +11,9 @@
 //  Depth fade       d = saturate(|sceneEyeDepth - eyeDepth| / 1): fades within 1 unit of the opaque surface behind
 //                   the glow (a soft-particle fade read from _CameraDepthTexture; measured with a depth-writing backdrop
 //                   0.05-1.5 units behind the probe). Applied here only when the global _HS2NextSceneDepthValid is 1,
-//                   because the project's URP renderer has no depth texture during the transparent queues (depth
-//                   texture off, copy depth after transparents) and an unset _CameraDepthTexture is undefined.
+//                   which SceneTextures sets only when the camera has the depth texture before the transparents (the
+//                   production renderer does; the measurement asset of the fits does not); an unset
+//                   _CameraDepthTexture is undefined.
 //                   Without it d = 1, which is also what the Built-in reference renders show: they have no depth
 //                   texture either and read Unity's grey default (raw 0.216, i.e. eye depth about 4.6 x the near
 //                   plane), so the original only fades there within about 1 unit of that depth, next to the camera.

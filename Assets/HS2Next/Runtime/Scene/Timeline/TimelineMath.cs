@@ -178,11 +178,5 @@ namespace HS2Next.Scenes.Timeline
     {
         /// <summary>The shortest round-trip text of a double (invariant culture).</summary>
         public static string Text(double v) => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
-
-        /// <summary>The time a stored key or event time stands for: the float widened to double.</summary>
-        public static double Time(float t) => t;
-
-        /// <summary>Two times are one key time when they are equal as floats (the stored precision).</summary>
-        public static bool SameTime(double a, double b) => (float)a == (float)b;
     }
 }

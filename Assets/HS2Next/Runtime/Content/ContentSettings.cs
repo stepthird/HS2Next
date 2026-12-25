@@ -58,10 +58,6 @@ namespace HS2Next.Content
             public bool texturePrescan = true;
         }
 
-        /// <summary>The members of the settings file this class reads (SettingsKeys.Content; Config/settings.example.json names
-        /// each with its comment line).</summary>
-        public static IReadOnlyList<string> KnownKeys => SettingsKeys.Content;
-
         /// <summary>The Unity project root (parent of Assets) in the Editor, the folder of the exe in a player (plugin code, the
         /// build description, the portable marker). Main thread only.</summary>
         public static string ProjectRoot => Path.GetFullPath(Path.Combine(Application.dataPath, ".."));

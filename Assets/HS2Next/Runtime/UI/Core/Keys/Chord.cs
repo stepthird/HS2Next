@@ -83,12 +83,15 @@ namespace HS2Next.UI.Core
         }
 
         // Strokes are separated by whitespace; the aliases written with a space ("Wheel Up", "Num 5") are joined first.
+        // "Num +" (the display label of KeypadPlus) becomes the key name itself, because a joined "Num+" would split at the '+'.
         static readonly System.Text.RegularExpressions.Regex spacedAlias = new System.Text.RegularExpressions.Regex(
             @"\b(Wheel|Num|Numpad|Page)\s+(Up|Down|Dn|[0-9.*/+-]|Enter)(?![A-Za-z0-9])", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         static List<string> SplitStrokes(string s)
         {
-            s = spacedAlias.Replace(s, m => m.Groups[1].Value + m.Groups[2].Value);
+            s = spacedAlias.Replace(s, m => m.Groups[2].Value == "+"
+                && (m.Groups[1].Value.Equals("Num", StringComparison.OrdinalIgnoreCase) || m.Groups[1].Value.Equals("Numpad", StringComparison.OrdinalIgnoreCase))
+                ? "KeypadPlus" : m.Groups[1].Value + m.Groups[2].Value);
             var l = new List<string>();
             foreach (var p in s.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)) l.Add(p);
             return l;
@@ -127,7 +130,6 @@ namespace HS2Next.UI.Core
                 if (key != null) { error = "two keys in one stroke: " + key + ", " + p; return false; }
                 string c = p == "+" ? "Plus" : KeyNames.Canonical(p);
                 if (c == null) { error = "unknown key \"" + p + "\""; return false; }
-                if (KeyNames.ModifierKeys.Contains(c)) { error = "a modifier key is not a chord key: " + c; return false; }
                 key = c;
             }
             if (key == null && mods == KeyMods.None) { error = "empty stroke"; return false; }
@@ -169,18 +171,6 @@ namespace HS2Next.UI.Core
             if ((s.Mods & KeyMods.Alt) != 0) M("Alt");
             if (s.Key != null) M(display ? KeyNames.Display(s.Key, layout) : s.Key);
             return sb.ToString();
-        }
-
-        /// <summary>Modifiers of a KeyCode name of a modifier key (LeftShift → Shift …), else None.</summary>
-        public static KeyMods ModOfKey(string keyCodeName)
-        {
-            switch (keyCodeName)
-            {
-                case "LeftShift": case "RightShift": return KeyMods.Shift;
-                case "LeftControl": case "RightControl": return KeyMods.Ctrl;
-                case "LeftAlt": case "RightAlt": case "AltGr": return KeyMods.Alt;
-                default: return KeyMods.None;
-            }
         }
     }
 }

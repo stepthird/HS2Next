@@ -15,8 +15,6 @@ namespace HS2Next.Scenes.Runtime
         {
             /// <summary>The removed subtree's top realization.</summary>
             public NodeRealization Top;
-            /// <summary>Realizations under the top holder when it was buried (top included).</summary>
-            public readonly List<NodeRealization> Members = new List<NodeRealization>();
             public int Charas, Nodes;
         }
 
@@ -29,7 +27,6 @@ namespace HS2Next.Scenes.Runtime
         public int EntryCount => entries.Count;
         public int CharaCount { get { int n = 0; foreach (var e in entries) n += e.Charas; return n; } }
         public int NodeCount { get { int n = 0; foreach (var e in entries) n += e.Nodes; return n; } }
-        public IEnumerable<Entry> Entries => entries;
 
         /// <summary>Moves a removed subtree's top holder under the graveyard (world pose kept).</summary>
         internal Entry Bury(NodeRealization top, IReadOnlyDictionary<string, NodeRealization> reals)
@@ -38,19 +35,11 @@ namespace HS2Next.Scenes.Runtime
             foreach (var h in top.Holder.GetComponentsInChildren<SceneNodeHolder>(true))
                 if (h.NodeId != null && reals.TryGetValue(h.NodeId, out var r) && r.Holder == h.transform)
                 {
-                    e.Members.Add(r);
                     if (r.Kind == NodeKind.Chara) e.Charas++; else e.Nodes++;
                 }
             top.Holder.SetParent(Root, true);
             entries.AddLast(e);
             return e;
-        }
-
-        /// <summary>The entry whose top is <paramref name="r"/> leaves the graveyard (revived).</summary>
-        internal void Unbury(NodeRealization r)
-        {
-            for (var n = entries.First; n != null; n = n.Next)
-                if (n.Value.Top == r) { entries.Remove(n); return; }
         }
 
         /// <summary>The oldest entries while the limits are exceeded (the caller destroys them).</summary>
@@ -68,7 +57,7 @@ namespace HS2Next.Scenes.Runtime
             return l;
         }
 
-        /// <summary>Removes and returns the entries that contain <paramref name="r"/> as their top.</summary>
+        /// <summary>Removes and returns the entry whose top is <paramref name="r"/>, or null.</summary>
         internal Entry TakeTop(NodeRealization r)
         {
             for (var n = entries.First; n != null; n = n.Next)

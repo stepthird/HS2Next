@@ -15,7 +15,7 @@ namespace HS2Next.UI.Panels
 
         public void Register(UiContext ctx)
         {
-            var files = new SceneFiles(ctx);
+            var files = ctx.Files = new SceneFiles(ctx);
             var a = ctx.Registry.Actions;
             a.Register(ActionIds.FileNew, call =>
             {
@@ -34,11 +34,11 @@ namespace HS2Next.UI.Panels
             {
                 if (call.Arg("name") is string n && n.Length > 0)
                 {
-                    string full = SceneLibrary.ResolveSaveName(files.SceneDir, n, out var why);
-                    if (full == null) return "bad name: " + why;
+                    string full = SceneLibrary.ResolveSaveName(files.SceneDir, n, out var why, out int extra);
+                    if (full == null) return "bad name: " + why + (extra > 0 ? " (shorten by " + extra + ")" : "");
                     bool overwrite = call.Arg("overwrite") is bool o && o;
-                    if (File.Exists(full) && !overwrite && !string.Equals(full, files.CurrentPath, StringComparison.OrdinalIgnoreCase)) return "exists";
-                    return files.SaveTo(full, call.Arg("title") as string) ? full : files.LastOutcome;
+                    if (File.Exists(full) && !overwrite) return "exists";
+                    return files.SaveTo(full, call.Arg("title") as string, overwrite ? HS2Next.Save.SaveCollision.Replace : HS2Next.Save.SaveCollision.Refuse) ? full : files.LastOutcome;
                 }
                 files.SaveAs();
                 return null;
@@ -62,18 +62,11 @@ namespace HS2Next.UI.Panels
         }
 
         /// <summary>
-        /// File ▸ Recent: the toolbar's static hook `UiToolbar.RecentItems` (Func&lt;List&lt;MenuItem&gt;&gt;, requested from package A in
-        /// the questions file), set by reflection so this compiles before and after the hook exists.
+        /// File ▸ Recent: sets the toolbar's static hook `UiToolbar.RecentItems` (Func&lt;List&lt;MenuItem&gt;&gt;).
         /// </summary>
         static void HookRecentMenu(SceneFiles files)
         {
-            const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;
-            Func<System.Collections.Generic.List<MenuItem>> provider = files.RecentMenu;
-            var t = typeof(UiToolbar);
-            var field = t.GetField("RecentItems", F);
-            if (field != null && field.FieldType.IsAssignableFrom(provider.GetType())) { field.SetValue(null, provider); return; }
-            var prop = t.GetProperty("RecentItems", F);
-            if (prop != null && prop.CanWrite && prop.PropertyType.IsAssignableFrom(provider.GetType())) prop.SetValue(null, provider);
+            UiToolbar.RecentItems = files.RecentMenu;
         }
 
         /// <summary>A path argument: absolute, or relative to &lt;UserData&gt;/scene (extension appended when missing).</summary>

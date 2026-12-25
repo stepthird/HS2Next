@@ -1,18 +1,16 @@
 // C41: the runtime overrides of plugins (Phase 6.2 package O) in an edit-mode test host with
-// the plugin folder of C37 (Spike/out/plugins/core; the override probe stp3.test.overrideprobe staged there by C37Stage, or
-// by this check when an older staging lacks it). Parts (each with its own host): TX4 the probe's slots on an item's
-// transform.pos, an FK bone and the camera against a Timeline slot of the same channels (priority -1 yields, 0 acquired
-// later wins, 1 wins whatever the order), IsWinning, List, ReleaseAll, the refusals; plugin.list overrides; plugin.disable
-// releases the probe's slots (reply overrides) and the model shows in the same frame; plugin.enable acquires them again (the
-// probe's Load); TX3 Set(x, y, z) of an item's position: median <= 5 us over 10,000 calls, no collection. The Timeline's
-// slots are played by timeline.build / timeline.play when those commands exist, else laid by the core owner "timeline" through
-// the layer directly (the same owner and priority). CX the post stage on the real host, through
-// PluginHost.RunScenePost: plugin.list's scenePostMs only on a plugin with the interface, the frame the plugin gets, 10 faults
-// and plugin_fault, an enable and a disable, BoneWritten's answers. -c41 TX4 runs one part. Content: the clothed SFW female
-// target; numbers.
+// the plugin folder of C37 (Spike/out/plugins/core; the override probe stp3.test.overrideprobe staged there by C37Stage).
+// Parts (each with its own host): TX4 the probe's slots on an item's transform.pos, an FK bone and the camera against a
+// Timeline slot of the same channels (priority -1 yields, 0 acquired later wins, 1 wins whatever the order), IsWinning,
+// List, ReleaseAll, the refusals; plugin.list overrides; plugin.disable releases the probe's slots (reply overrides) and
+// the model shows in the same frame; plugin.enable acquires them again (the probe's Load); TX3 Set(x, y, z) of an item's
+// position: median <= 5 us over 10,000 calls, no collection. The Timeline's slots are laid by the core owner "timeline"
+// through the layer directly (the Timeline's owner and priority). CX the post stage on the
+// real host, through PluginHost.RunScenePost: plugin.list's scenePostMs only on a plugin with the interface, the frame the
+// plugin gets, 10 faults and plugin_fault, an enable and a disable, BoneWritten's answers. -c41 TX4 runs one part. Content:
+// the clothed SFW female target; numbers.
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using HS2Next.App;
@@ -41,30 +39,12 @@ public static partial class BridgeCoreTest
         var parts = C41Parts();
         bool Want(string id) => parts == null || parts.Contains(id, StringComparer.OrdinalIgnoreCase);
         if (!C37Stage(c)) return;
-        if (!File.Exists(Path.Combine(C37Dir, OpGuid, "manifest.json")) && !C41StageProbe(c)) return;
         foreach (var (id, run) in new (string, Action<Ctx>)[] { ("TX4", C41Tx4), ("TX3", C41Tx3), ("CX", C41Cx) })
         {
             if (!Want(id)) continue;
             try { run(c); }
             catch (Exception e) { c.Check(false, id + " ran without an exception", e.ToString()); }
             finally { c.Dispose(c.App); }
-        }
-    }
-
-    /// <summary>Builds and stages the override probe alone into the C37 folder (a folder staged before the probe existed).</summary>
-    static bool C41StageProbe(Ctx c)
-    {
-        string tool = Path.Combine(ContentSettings.ProjectRoot, "Tools", "plugins.ps1");
-        var psi = new ProcessStartInfo("pwsh", "-NoProfile -File \"" + tool + "\" -Build \"" + Path.Combine("Tests", "Plugins", "OverrideProbe") + "\" -Stage \"" + C37Dir + "\"")
-        {
-            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true, WorkingDirectory = ContentSettings.ProjectRoot,
-        };
-        using (var p = Process.Start(psi))
-        {
-            string o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
-            bool exited = p.WaitForExit(300000);
-            c.Info("staged the override probe: plugins.ps1 exit " + (exited ? p.ExitCode.ToString() : "timeout"));
-            return c.Check(exited && p.ExitCode == 0, "the override probe staged", Ctx.Short(o));
         }
     }
 
@@ -78,7 +58,7 @@ public static partial class BridgeCoreTest
     static JObject C41Plugin(Ctx c, string guid) =>
         (c.Call(new { cmd = "plugin.list" })["plugins"] as JArray)?.OfType<JObject>().FirstOrDefault(x => (string)x["guid"] == guid);
 
-    /// <summary>The Timeline's slot of (node, path) with a value: timeline.build + play when registered, else the core owner directly.</summary>
+    /// <summary>The Timeline's slot of (node, path) with a value, laid by the core owner "timeline" through the layer directly.</summary>
     static OverrideSlot C41TimelineSlot(Ctx c, string node, string path, double[] values)
     {
         var layer = c.App.Runtime.Overrides;
@@ -213,14 +193,10 @@ public static partial class BridgeCoreTest
         var owners = list?.OfType<JObject>().Select(x => (string)x["owner"] + ":" + (string)x["path"] + ":" + ((bool)x["winning"] ? "w" : "-")).ToList() ?? new List<string>();
         c.Check(list != null && list.Count == 5 && owners.Contains("timeline:camera:-") && owners.Contains(OpGuid + ":camera:w") && owners.Contains("timeline:transform.pos:-") && owners.Contains(OpGuid + ":transform.pos:w") &&
                 (string)list[0]["path"] == "camera", "TX4: List gives every owner's slots with a value, the scene channels first, winning marked", string.Join(", ", owners));
-        if (W1Has(c, "overrides.list"))
-        {
-            var ol = c.Ok(new { cmd = "overrides.list" }, "TX4: overrides.list");
-            var arr = ol["overrides"] as JArray;
-            c.Check(arr?.Count == 5 && arr.OfType<JObject>().Count(x => (bool)x["winning"]) == 3 && (string)arr[0]["path"] == "camera",
-                "TX4: overrides.list lists the same five slots (three winning: the probe's; the camera first)", Ctx.Short(c.LastText));
-        }
-        else c.Warn("TX4: overrides.list is not registered yet (the timeline group's registration): skipped");
+        var ol = c.Ok(new { cmd = "overrides.list" }, "TX4: overrides.list");
+        var arr = ol["overrides"] as JArray;
+        c.Check(arr?.Count == 5 && arr.OfType<JObject>().Count(x => (bool)x["winning"]) == 3 && (string)arr[0]["path"] == "camera",
+            "TX4: overrides.list lists the same five slots (three winning: the probe's; the camera first)", Ctx.Short(c.LastText));
         // plugin.list overrides
         var pl = C41Plugin(c, OpGuid);
         c.Check((pl?["overrides"] as JArray)?.Count == 3 && (pl["overrides"] as JArray).OfType<JObject>().All(x => (bool)x["hasValue"]), "TX4: plugin.list overrides: the probe's three slots", Ctx.Short(pl?["overrides"]?.ToString(Newtonsoft.Json.Formatting.None)));
@@ -266,7 +242,7 @@ public static partial class BridgeCoreTest
         var b = c.Ok(new { cmd = "overrideprobe.bench", name = "bench", n = 10000 }, "TX3: 10,000 Set(x, y, z)");
         double med = (double?)b["medianUs"] ?? double.NaN;
         c.Check(med <= 5 && (int?)b["collections"] == 0, "TX3: Set(x, y, z) median <= 5 us, no collection (no managed allocation)",
-            $"median {med} us, p95 {b["p95Us"]} us, max {b["maxUs"]} us, collections {b["collections"]}, allocated {b["allocatedBytes"]} B");
+            $"median {med} us, p95 {b["p95Us"]} us, max {b["maxUs"]} us, collections {b["collections"]}, heap rise {b["heapRiseBytes"]} B");
         c.Info($"TX3: Set(x, y, z) median {med} us, p95 {b["p95Us"]} us over 10,000 calls (the item's holder written each call)");
         var holder = app.Runtime.HolderOf(item);
         c.Check((holder.localPosition - new Vector3(1 + 9999 * 1e-4f, 0.25f, -1 - 9999 * 1e-4f)).magnitude < 1e-4, "TX3: the last value shows", holder.localPosition.ToString("F4"));

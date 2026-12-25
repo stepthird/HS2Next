@@ -1,7 +1,7 @@
 // JSON forms of UnityEngine value types for bridge arguments and replies:
 // vectors [x, y(, z(, w))], quaternions [x, y, z, w], colours [r, g, b, a] in 0–1 (three numbers mean a = 1),
 // Color32 as four integers 0–255, Vector2Int / Vector3Int as integers. Floats are written in round-trip form.
-// Installed into BridgeJson by BridgeRuntime (and by the Editor tests).
+// Installed into BridgeJson by BridgeHost (and by the Editor tests).
 using System;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;

@@ -13,8 +13,8 @@
 //   T5  IK: every file with enableIK: posed; for a converted file each applied limb's end lands on its target (unless the
 //       import reports it unreachable); the hands of IK files move away from the rest pose
 //   T6  the generator (PoseStickThumbs): requests → textures (256²) through Provide, PNGs in the disk cache, a second
-//       generator finds them (CachedFile) without drawing; main-thread time per frame within the 4 ms budget; a missing
-//       file falls back (Withdraw, counted once)
+//       generator finds them (CachedFile; served without drawing through the loader: T8); main-thread time per frame
+//       within the 4 ms budget; a missing file falls back (Withdraw, counted once)
 //   T7  (-all) every file without an image: total time, failures, managed memory
 //   T8  through a ThumbnailLoader (the browser's path): figures drawn into its LRU (256² = 256 KB each), then a second
 //       loader and generator (the next session) read every one from the disk cache without drawing; a pose that cannot be
@@ -49,7 +49,7 @@ public static class PoseThumbTest
     static string current = "";
     static readonly Dictionary<string, (int pass, int fail)> perTest = new Dictionary<string, (int, int)>();
     static readonly List<string> measurements = new List<string>();
-    static string[] only;
+    static TestOnly only;
     static RuntimeServices services;
     static string cacheDir, poseRoot;
     static List<PoseEntry> drawable;
@@ -83,9 +83,9 @@ public static class PoseThumbTest
 
     public static void Run()
     {
-        rep = new StringBuilder(); passes = fails = 0; perTest.Clear(); measurements.Clear(); deferred = null;
+        rep = new StringBuilder(); passes = fails = 0; perTest.Clear(); measurements.Clear(); deferred = null; Array.Clear(main, 0, main.Length);
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         Directory.CreateDirectory(OutDir);
         var sw = Stopwatch.StartNew();
         var head = new StringBuilder();
@@ -101,6 +101,13 @@ public static class PoseThumbTest
             var files = PoseFiles.Scan(poseRoot, null, null);
             drawable = files.Entries.Where(e => e.Status == PoseEntryStatus.Pose && !e.HasImage && !e.IsHs2n).ToList();
             Info($"library: {files.Entries.Count} files, {files.ListedCount} listed, {drawable.Count} without an image (drawn), scan {scan.Elapsed.TotalSeconds:0.0} s");
+            // T1 not selected: build the rigs that T2, T4, T5 and T7 pose and draw with
+            if (only != null && !only.Contains("T1"))
+                for (int s = 0; s < 2; s++)
+                {
+                    main[s] = NewRig(s, cacheDir, out var pr);
+                    if (main[s] == null) Info($"rig {(s == 0 ? "male" : "female")} not built: {pr}");
+                }
             Guard("T1", T1);
             Guard("T2", T2);
             Guard("T3", T3);
@@ -140,6 +147,7 @@ public static class PoseThumbTest
     {
         foreach (var r in rigs) r?.Dispose(); rigs.Clear(); PoseStickThumbs.DisposeShared();
         var sw = clock;
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -194,7 +202,7 @@ public static class PoseThumbTest
             if (r == null) continue;
             main[sex] = r;
             Check($"{label}: rest data read from the install", r.Source == "install", $"source {r.Source}, {r.Rest.Count} transforms, {r.BuildMs:0.0} ms");
-            Check($"{label}: rig cache written", File.Exists(PoseStickRig.RigFile(cacheDir, sex)), PoseStickRig.RigFile(cacheDir, sex) != null ? "" : "no file");
+            Check($"{label}: rig cache written", File.Exists(PoseStickRig.RigFile(cacheDir, sex)), PoseStickRig.RigFile(cacheDir, sex) ?? "no cache folder");
             var st = r.Fk.Stats;
             Info($"{label}: FK {st}");
             Check($"{label}: FK groups found (Neck 2, Body, both hands 15)", st.Found[(int)FkGroup.Neck] == 2 && st.Found[(int)FkGroup.Body] >= 22 && st.Found[(int)FkGroup.RightHand] == 15 && st.Found[(int)FkGroup.LeftHand] == 15,
@@ -499,25 +507,28 @@ public static class PoseThumbTest
             measurements.Add("T6 request → texture ms: " + Stats(gen.TotalMs));
             measurements.Add("T6 read / pose / draw / encode ms medians: " + string.Join(" / ", new[] { gen.ReadMs, gen.PoseMs, gen.DrawMs, gen.EncodeMs }.Select(l => l.Count == 0 ? "-" : l.OrderBy(x => x).ElementAt(l.Count / 2).ToString("0.###", CultureInfo.InvariantCulture))));
             measurements.Add($"T6 rigs built in {gen.RigBuildMs:0.0} ms (from the cache)");
-            // a second generator (another session): the cached files are found, nothing is drawn
+            // a second generator (another session): the cached files are found (served without drawing: T8)
             var gen2 = new PoseStickThumbs(() => services.Catalog, () => services.Db, () => cacheDir) { Provide = (k, tx) => UnityEngine.Object.DestroyImmediate(tx) };
-            int hits = sample.Count(e => gen2.CachedFile(gen2.KeyOf(e)) != null);
-            Check("a second generator finds every cached figure without drawing", hits == sample.Count && gen2.Generated == 0, $"{hits} hits");
-            // the cached PNG is the drawn image
             var first = sample[0];
-            var png = File.ReadAllBytes(gen2.CachedFile(gen2.KeyOf(first)));
-            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
             try
             {
-                tex.LoadImage(png, false);
-                var img = StickDrawing.Draw(RigFor(first).Apply(PoseFile.ReadFile(first.FullPath), out _), PoseStickThumbs.Size, PoseStickThumbs.Size);
-                var back = tex.GetPixels32();
-                int differ = 0;
-                for (int i = 0; i < back.Length; i++) if (back[i].a != img.Pixels[i * 4 + 3] || back[i].r != img.Pixels[i * 4]) differ++;
-                Check("the cached PNG holds the drawn figure", differ == 0, $"{differ} pixels differ");
+                int hits = sample.Count(e => gen2.CachedFile(gen2.KeyOf(e)) != null);
+                Check("a second generator finds every cached figure (CachedFile)", hits == sample.Count, $"{hits} hits");
+                // the cached PNG is the drawn image
+                var png = File.ReadAllBytes(gen2.CachedFile(gen2.KeyOf(first)));
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                try
+                {
+                    tex.LoadImage(png, false);
+                    var img = StickDrawing.Draw(RigFor(first).Apply(PoseFile.ReadFile(first.FullPath), out _), PoseStickThumbs.Size, PoseStickThumbs.Size);
+                    var back = tex.GetPixels32();
+                    int differ = 0;
+                    for (int i = 0; i < back.Length; i++) if (back[i].a != img.Pixels[i * 4 + 3] || back[i].r != img.Pixels[i * 4]) differ++;
+                    Check("the cached PNG holds the drawn figure", differ == 0, $"{differ} pixels differ");
+                }
+                finally { UnityEngine.Object.DestroyImmediate(tex); }
             }
-            finally { UnityEngine.Object.DestroyImmediate(tex); }
-            gen2.Dispose();
+            finally { gen2.Dispose(); }
             // the key changes with the file's time (another drawing)
             var moved = new PoseEntry { FullPath = first.FullPath, Sex = first.Sex, Size = first.Size, ModifiedUtc = first.ModifiedUtc.AddSeconds(1), Status = PoseEntryStatus.Pose };
             Check("another modification time → another cache file", gen.CacheFileOf(moved) != gen.CacheFileOf(first));

@@ -126,7 +126,8 @@ namespace HS2Next.Motion.Fk
         public float Offset;
         /// <summary>fk.hipsPosition (cf_N_height frame) or null: when set, replaces the input as the written base.</summary>
         public Vector3? Position;
-        /// <summary>FkOptions.HipsOffset AND fk.enabled AND fk.groups.body AND Offset ≠ 0 (set by the driver through SetActive).</summary>
+        /// <summary>fk.enabled AND fk.groups.body AND (fk.hipsPosition set OR the offset applies: FkOptions.HipsOffset AND
+        /// Offset ≠ 0); set by the driver through SetActive.</summary>
         public bool Active { get; private set; }
         public bool Suspended { get; private set; }
 

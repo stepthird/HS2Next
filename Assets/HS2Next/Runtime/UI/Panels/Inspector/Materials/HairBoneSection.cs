@@ -171,15 +171,19 @@ namespace HS2Next.UI.Panels
             var cc = Real?.Context;
             if (cc == null) return;
             var array = Array;
-            var names = HairBones.Names(cc);
-            var body = AbmxApplier.BodyDictionary(cc);
+            // one walk of the hair class per show: the first bone of each name, as HairBones.Find gives it
+            var names = new Dictionary<string, Transform>(StringComparer.Ordinal);
+            foreach (var t in HairBones.Of(cc)) if (!names.ContainsKey(t.name)) names[t.name] = t;
+            // the body's bones only when an entry is not a hair bone
+            Dictionary<string, Transform> body = null;
             var want = new List<string>();
             var lost = new List<string>();
             Dictionary<string, Transform> onAccessories = null;
             foreach (var m in array)
             {
                 if (m.Bone == null) continue;
-                if (names.Contains(m.Bone)) { if (!want.Contains(m.Bone)) want.Add(m.Bone); continue; }
+                if (names.ContainsKey(m.Bone)) { if (!want.Contains(m.Bone)) want.Add(m.Bone); continue; }
+                body = body ?? AbmxApplier.BodyDictionary(cc);
                 if (AbmxApplier.Find(body, m.Bone)) continue;
                 // an entry without a location goes on to the accessories when the body lacks the bone: it acts there
                 if (m.Location != BodyBoneMod.LocationBodyTop)
@@ -189,7 +193,7 @@ namespace HS2Next.UI.Panels
                 }
                 if (!lost.Contains(m.Bone)) lost.Add(m.Bone);
             }
-            foreach (var b in added) if (names.Contains(b) && !want.Contains(b)) want.Add(b);
+            foreach (var b in added) if (names.ContainsKey(b) && !want.Contains(b)) want.Add(b);
             string key = string.Join("\n", want);
             if (key != shownKey)
             {
@@ -207,7 +211,7 @@ namespace HS2Next.UI.Panels
             foreach (var row in rowList)
             {
                 int i = BoneModEdits.LastIndex(array, row.Bone);
-                var t = HairBones.Find(cc, row.Bone);
+                var t = names.TryGetValue(row.Bone, out var found) ? found : null;
                 row.Show(i >= 0 ? array[i] : null, t && MosaicSet.GuardsBone(cc, t));
             }
             stale.Set(lost);

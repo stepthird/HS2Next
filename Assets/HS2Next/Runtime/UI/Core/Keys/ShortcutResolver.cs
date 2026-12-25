@@ -9,7 +9,9 @@
 //      Global; the first scope with a match wins;
 //   4. exact modifier match (Ctrl+Z ≠ Z) in both presets;
 //   5. key repeat triggers only Repeatable / Held actions;
-//   6. two-stroke chords: a first stroke returns Pending (the caller passes it back as KeyInput.Pending with the next key).
+//   6. two-stroke chords: a first stroke returns Pending (the caller passes it back as KeyInput.Pending with the next key);
+//      while a chord waits, a modifier key press or a key repeat returns Pending with the same stroke (the modifiers need
+//      not be held between the strokes).
 // Held actions (camera keys) are not run by the key event: ResolveHeld lists the held actions for the keys currently down
 // (polled each frame), allowing Shift (×5) and Ctrl (×0.2) as speed modifiers when no exact binding of that key with
 // those modifiers exists in the active scopes. Modifier actions are queried with IsModifierHeld.
@@ -80,8 +82,6 @@ namespace HS2Next.UI.Core
         /// <summary>Why nothing ran ("ime", "modal", "text", "repeat", "unbound", "no key", "pending-miss").</summary>
         public string Reason;
 
-        public bool Consumed => Outcome != ShortcutOutcome.None;
-
         public override string ToString() => Outcome + (ActionId != null ? " " + ActionId : "") + (Reason != null ? " (" + Reason + ")" : "");
 
         internal static ShortcutResult Nothing(string reason) => new ShortcutResult { Outcome = ShortcutOutcome.None, Reason = reason };
@@ -145,11 +145,14 @@ namespace HS2Next.UI.Core
             return l;
         }
 
+        static ShortcutResult KeepPending(KeyStroke p) => new ShortcutResult { Outcome = ShortcutOutcome.Pending, Stroke = p };
+
         public ShortcutResult Resolve(KeyInput e)
         {
             if (e.ImeComposing) return ShortcutResult.Nothing("ime");
             if (string.IsNullOrEmpty(e.Key)) return ShortcutResult.Nothing("no key");
-            if (KeyNames.ModifierKeys.Contains(e.Key)) return ShortcutResult.Nothing("modifier key");
+            // A modifier key press between the two strokes of a chord keeps the chord waiting (an open modal drops it).
+            if (KeyNames.ModifierKeys.Contains(e.Key)) return e.Pending.IsEmpty || e.ModalOpen ? ShortcutResult.Nothing("modifier key") : KeepPending(e.Pending);
             if (e.ModalOpen)
             {
                 if (e.Repeat) return ShortcutResult.Block("modal");
@@ -167,6 +170,8 @@ namespace HS2Next.UI.Core
             // second stroke of a pending chord
             if (!e.Pending.IsEmpty)
             {
+                // a held key's auto-repeat keeps the chord waiting; the second stroke is always a fresh key press
+                if (e.Repeat) return KeepPending(e.Pending);
                 foreach (var s in scopes)
                 {
                     if (!byScope.TryGetValue(s, out var d) || !d.TryGetValue(e.Pending, out var l)) continue;

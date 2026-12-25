@@ -3,7 +3,7 @@
 //   ragdollprobe.tick     RagdollPart.Tick over frames of 1/60 s with the clock paused: time, substeps, awake parts
 //   ragdollprobe.heap     the heap over a run of ticks, against a known allocation
 //   ragdollprobe.gc       the collections and the heap now, for a stretch of real frames
-//   ragdollprobe.body     a body as the world holds it: state, parts, lowest point, floor, patch, build time
+//   ragdollprobe.body     a body as the world holds it: state, parts (parent, centre of mass in full floats, the gap at the joint to the parent), lowest point, floor, patch, build time
 //   ragdollprobe.hash     the bits of every part of a body
 //   ragdollprobe.startwatch, .start  the same bits where physics starts: at the first tick of the world with time in it, before its first substep
 //   ragdollprobe.settled  a body's settled buffer, as bits
@@ -12,6 +12,10 @@
 //   ragdollprobe.bullet   bullets through a body
 //   ragdollprobe.pick     RagdollWorld.Pick on rays through a body
 //   ragdollprobe.memory   the managed and native meters, with a known allocation as control
+//   ragdollprobe.allocmeter what this player's allocation meters can see (Tests/ProbeKit: the build kind, the recorder's self-test)
+//   ragdollprobe.allocs   the managed allocations of the main thread counted by the profiler's recorder (Tests/ProbeKit) over steps
+//                         doing nothing, over the part's calls with no body, over ticks with every body woken; the control and the self-test
+//   ragdollprobe.allocframes  the same counter per real frame of the main thread: start (with a control of n arrays a frame) and read
 //   ragdollprobe.obstacle what an obstacle became on this player
 //   ragdollprobe.item     what an item draws here: its bounds, its renderers and how many of their meshes this player can read
 //   ragdollprobe.shaders  the shaders of the effects and the props
@@ -81,6 +85,14 @@ namespace Stp3.Test.RagdollProbe
                 a => Tick(a.Args.Get("frames", 300), a.Args.Get("warm", 60), a.Args.Get("wake", true)));
             c.Register(new CommandSpec("ragdollprobe.heap", "The heap over a run of ticks, against a known allocation.").Arg("frames", ArgTypes.Int, "frames").Arg("bytes", ArgTypes.Int, "the control's size a frame"),
                 a => Heap(a.Args.Get("frames", 2000), a.Args.Get("bytes", 256)));
+            c.Register(new CommandSpec("ragdollprobe.allocmeter", "What this player's allocation meters can see: the build kind, the recorder's self-test, the release candidates.").Arg("steps", ArgTypes.Int, "steps a window"),
+                a => Stp3.Test.ProbeKit.ProbeAllocMeter.Survey(a.Args.Get("steps", 1000)));
+            c.Register(new CommandSpec("ragdollprobe.allocs", "Allocations counted over steps: nothing, the part with no body, ticks with every body woken.")
+                    .Arg("steps", ArgTypes.Int, "steps a window").Arg("warm", ArgTypes.Int, "ticks before"),
+                a => Allocs(a.Args.Get("steps", 1000), a.Args.Get("warm", 300)));
+            c.Register(new CommandSpec("ragdollprobe.allocframes", "Allocations of the main thread per real frame: op start (capacity, control arrays a frame) or read.")
+                    .Arg("op", ArgTypes.String, "start or read", required: true).Arg("capacity", ArgTypes.Int, "frames kept").Arg("control", ArgTypes.Int, "16-byte arrays a frame"),
+                a => Stp3.Test.ProbeKit.ProbeAllocMeter.Frames(a.Args.Require<string>("op"), a.Args.Get("capacity", 600), a.Args.Get("control", 0)));
             c.Register(new CommandSpec("ragdollprobe.gc", "The collections and the heap now.").WithFlags(CommandFlags.ReadOnly), _ => new Dictionary<string, object>
             {
                 ["gen0"] = GC.CollectionCount(0), ["gen1"] = GC.CollectionCount(1), ["heap"] = GC.GetTotalMemory(false), ["frame"] = Time.frameCount,
@@ -152,7 +164,6 @@ namespace Stp3.Test.RagdollProbe
             {
                 ["frames"] = n, ["usPerFrame"] = Round(ms * 1000.0 / n), ["bytes"] = alloc, ["collections"] = collections, ["emptyLoopUs"] = Round(nothing * 1000.0 / n), ["allocationControl"] = control,
                 ["controlCollections"] = controlCollections, ["rigidbodies"] = Object.FindObjectsByType<Rigidbody>(FindObjectsInactive.Include, FindObjectsSortMode.None).Length,
-                ["colliders"] = Object.FindObjectsByType<Rigidbody>(FindObjectsInactive.Include, FindObjectsSortMode.None).Sum(r => r.GetComponentsInChildren<Collider>(true).Length),
                 ["scenes"] = WorldScenes(), ["shots"] = RagdollShots.Of(Rt) != null, ["world"] = part.World != null,
             };
         }
@@ -248,6 +259,42 @@ namespace Stp3.Test.RagdollProbe
             };
         }
 
+        /// <summary>
+        /// RW7 on the allocation counter (Phase 7.4a): the main thread's allocations over <paramref name="steps"/> steps that do nothing (what
+        /// the build itself allocates in a window), over the part's frame calls with no body (Apply, Tick, LateApply; RW6's work) when the scene
+        /// has no world, and over ticks with every body woken (the heap window's work) when it has one. Each reading carries its control; a reading
+        /// that is not live judges nothing.
+        /// </summary>
+        object Allocs(int steps, int warm)
+        {
+            var part = Part;
+            var w = part.World;
+            var r = new Dictionary<string, object> { ["steps"] = steps, ["debugBuild"] = Debug.isDebugBuild, ["world"] = w != null };
+            Action<int> nothing = i => { };
+            r["nothing"] = Stp3.Test.ProbeKit.ProbeAllocMeter.Measure(steps, nothing).Row();
+            if (w == null)
+            {
+                for (int i = 0; i < warm; i++) { part.Apply(); part.Tick(Dt); part.LateApply(); }
+                Action<int> idle = i => { part.Apply(); part.Tick(Dt); part.LateApply(); };
+                r["idle"] = Stp3.Test.ProbeKit.ProbeAllocMeter.Measure(steps, idle).Row();
+            }
+            else
+            {
+                for (int i = 0; i < warm; i++) { foreach (var b in w.Bodies) b.WakeAll(); part.Tick(Dt); }
+                Action<int> tick = i =>
+                {
+                    var bodies = w.Bodies;
+                    for (int k = 0; k < bodies.Count; k++) bodies[k].WakeAll();
+                    part.Tick(Dt);
+                };
+                r["ticks"] = Stp3.Test.ProbeKit.ProbeAllocMeter.Measure(steps, tick).Row();
+                r["bodies"] = w.Bodies.Count;
+                r["substeps"] = w.LastSubsteps;
+            }
+            r["selfTest"] = Stp3.Test.ProbeKit.ProbeAllocMeter.SelfTest(steps).row;
+            return r;
+        }
+
         // ------------------------------------------------------------ a body
 
         object BodyRow(string key)
@@ -262,7 +309,9 @@ namespace Stp3.Test.RagdollProbe
                 var c = p.Rb.worldCenterOfMass;
                 speed = Math.Max(speed, p.Rb.linearVelocity.magnitude);
                 if (!p.Rb.IsSleeping()) awake++;
-                parts.Add(new Dictionary<string, object> { ["key"] = p.Key, ["pos"] = Three(c), ["lowest"] = Round(RagdollBody.LowestOf(p)), ["finite"] = float.IsFinite(c.x + c.y + c.z) });
+                // gap: where the part stands minus its parent's joint point (the parent's place plus its rotation times the joint anchor), in world space; zero for the pelvis
+                var gap = p.Parent != null ? p.Tr.position - (p.Parent.Tr.position + p.Parent.Tr.rotation * p.JointAnchor) : Vector3.zero;
+                parts.Add(new Dictionary<string, object> { ["key"] = p.Key, ["parent"] = p.Parent?.Key, ["pos"] = Three(c), ["gap"] = Three(gap), ["lowest"] = Round(RagdollBody.LowestOf(p)), ["finite"] = float.IsFinite(c.x + c.y + c.z) });
             }
             var patch = w.Floor?.PatchOf(b);
             var row = new Dictionary<string, object>
@@ -647,15 +696,20 @@ namespace Stp3.Test.RagdollProbe
                 }
                 var off = HideCharacter(key);
                 Color32[] empty;
+                try
                 {
                     var r = CaptureService.RenderSync(Rt, view, req);
+                    if (!r.Ok || r.Png == null) throw new InvalidOperationException("the capture failed: " + r.Error);
                     var t = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                    ImageConversion.LoadImage(t, r.Png, false);
-                    empty = t.GetPixels32();
-                    Object.Destroy(t);
+                    try
+                    {
+                        ImageConversion.LoadImage(t, r.Png, false);
+                        empty = t.GetPixels32();
+                    }
+                    finally { Object.Destroy(t); }
                     r.Png = null;
                 }
-                foreach (var x in off) x.forceRenderingOff = false;
+                finally { foreach (var x in off) x.forceRenderingOff = false; }
                 int chara = 0, d12 = 0, d23 = 0, on12 = 0;
                 for (int i = 0; i < px[0].Length; i++)
                 {
@@ -672,8 +726,9 @@ namespace Stp3.Test.RagdollProbe
                 var b = cam.Render();
                 var c = cam.Render();
                 var off = HideCharacter(key);
-                var e = cam.Render();
-                foreach (var x in off) x.forceRenderingOff = false;
+                ushort[] e;
+                try { e = cam.Render(); }
+                finally { foreach (var x in off) x.forceRenderingOff = false; }
                 // the character's pixels: a channel more than 1/255 apart from the render without it
                 var chara = new bool[w * h];
                 int count = 0;

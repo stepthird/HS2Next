@@ -191,7 +191,20 @@ namespace HS2Next.UI.Panels
             row.Add(mark); row.Add(label); row.Add(fov); row.Add(view); row.Add(update); row.Add(del);
             view.clicked += () => { if (row.userData is string id) View(id); };
             update.clicked += () => { if (row.userData is string id) ctx.ShowResult(ctx.Ops.UpdateCameraFromView(id, UiContext.User())); };
-            del.clicked += () => { if (row.userData is string id) ctx.ShowResult(ctx.Ops.Delete(new[] { id }, UiContext.User())); };
+            del.clicked += () =>
+            {
+                // The row can be rebound, and the selection can be a different camera.
+                if (!(row.userData is string id)) return;
+                var camera = ctx.Model.Find(id);
+                if (camera == null) return;
+                void Delete()
+                {
+                    if (ctx.Model.Find(id) == camera) ctx.ShowResult(ctx.Ops.Delete(new[] { id }, UiContext.User()));
+                }
+                if (ctx.Options.Bool(OptionDefs.ConfirmDelete) && ctx.Dialogs != null)
+                    ctx.Dialogs.Confirm("dialog.delete.title", "dialog.deleteCamera.message", ok => { if (ok) Delete(); }, camera.Label);
+                else Delete();
+            };
             return row;
         }
 

@@ -36,10 +36,6 @@ namespace HS2Next.UI.Panels
         public const string UssClass = "hs-part-selector", NoneClass = "hs-part-selector__button--none", WrapClass = "hs-segmented--wrap",
             DisabledClass = "hs-part-selector__button--disabled";
 
-        /// <summary>The hair part the Hair page shows; use <see cref="PartSelectorState.Hair"/>.</summary>
-        [Obsolete("PartSelectorState.Hair.Part")]
-        public static int Part { get => PartSelectorState.Hair.Part; set => PartSelectorState.Hair.Part = value; }
-
         readonly string[] labelKeys;
         readonly string noneTooltipKey;
         readonly bool[] none, enabled, shown;
@@ -52,10 +48,6 @@ namespace HS2Next.UI.Panels
         public int Selected => State.Part;
         /// <summary>Raised after the part changed (the page swaps its part group).</summary>
         public event Action<int> PartChanged;
-
-        /// <summary>The Hair page's selector (its state is <see cref="PartSelectorState.Hair"/>).</summary>
-        public PartSelector(IReadOnlyList<string> labelKeys, IReadOnlyList<string> names, string noneTooltipKey = null, string elementName = "hair-parts")
-            : this(PartSelectorState.Hair, labelKeys, names, noneTooltipKey, elementName, false) { }
 
         /// <param name="state">The view state (one object per use).</param>
         /// <param name="labelKeys">One label key per part.</param>

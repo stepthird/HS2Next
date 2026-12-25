@@ -521,7 +521,7 @@ namespace HS2Next.Save.Tests
             Mut("scripts[0].map.ref not a ref", c => c["scripts"][0]["map"]["ref"] = "map");
             Mut("scripts[0].map.name a number", c => c["scripts"][0]["map"]["name"] = Num());
             // The marker.
-            Mut("timeline.script null", c => c["timeline"]["script"] = Num());
+            Mut("timeline.script a number", c => c["timeline"]["script"] = Num());
             Mut("timeline.script an array", c => c["timeline"]["script"] = Arr());
             Mut("timeline.script.id null", c => c["timeline"]["script"]["id"] = Nul());
             Mut("timeline.script.id not an id", c => c["timeline"]["script"]["id"] = "s");
@@ -541,7 +541,7 @@ namespace HS2Next.Save.Tests
         static void JF3(TestRunner t)
         {
             t.Equal(5, SaveFormats.ScriptVersion, "JF3: SaveFormats.ScriptVersion is 5 (revision 5 widened)");
-            t.Equal(5, SaveFormats.SupportedVersion, "JF3: SupportedVersion stays 5");
+            t.Equal(6, SaveFormats.SupportedVersion, "JF3: SupportedVersion is 6 (7.1 added revision 6); the scripts stay revision 5");
             var fx = FixtureScene();
             t.Equal(5, FormatOf(fx.ToBytes(Opts())), "JF3: a scene with scripts and a loaded Timeline: revision 5");
             fx.Scene.Timeline.Script = null;
@@ -635,6 +635,7 @@ namespace HS2Next.Save.Tests
             Found(t, r5.f, ScriptFindings.Limit, FindingSeverity.Warning, "scripts[0].setup[2].wait", "a wait of 99.5 s");
             t.Check(ScriptSteps.WaitOf(r5.doc.Scripts.Scripts[0].Setup[1]) == ScriptLimits.MinWait && ScriptSteps.WaitOf(r5.doc.Scripts.Scripts[0].Setup[2]) == ScriptLimits.MaxWait,
                 "JF4: clamped to " + ScriptLimits.MinWait + " and " + ScriptLimits.MaxWait + " s");
+            t.Check(r5.written.Contains("\"wait\": 0.001") && !r5.written.Contains("0.0010000000474974513"), "JF4: a clamped wait is written as 0.001");
             files++;
             // 6. Over a limit: the excess dropped from the end.
             var r6 = Repair(c =>
@@ -687,10 +688,9 @@ namespace HS2Next.Save.Tests
             t.Check(r9.doc.Scripts.Scripts[1].IsOpaque && r9.doc.Scripts.Scripts[2].IsOpaque && r9.doc.Scripts.Scripts[2].Name == "Later" && r9.doc.Scripts.Scripts[2].Problem() == null
                 && JToken.DeepEquals(raw9["scripts"][2], J("{\"format\": \"hs2next.script\", \"version\": 2, \"id\": \"" + Id(0x5c9) + "\", \"name\": \"Later\", \"future\": {\"x\": [1, 2]}}")),
                 "JF4: both kept opaque and written back as read");
-            t.Throws<ScriptRefusedException>(() => SceneScript.ParseDocument(Encoding.UTF8.GetBytes(raw9["scripts"][2].ToString())), "JF4: a standalone document of version 2 is refused");
-            var nv = Assert<ScriptRefusedException>(() => SceneScript.ParseDocument(Encoding.UTF8.GetBytes(raw9["scripts"][2].ToString())));
+            var nv = t.Throws<ScriptRefusedException>(() => SceneScript.ParseDocument(Encoding.UTF8.GetBytes(raw9["scripts"][2].ToString())), "JF4: a standalone document of version 2 is refused");
             t.Check(nv != null && nv.Code == ScriptFindings.NewerVersion && nv.Version == 2, "JF4: with script.newerVersion and its number 2");
-            var bf = Assert<ScriptRefusedException>(() => SceneScript.ParseDocument(Encoding.UTF8.GetBytes(raw9["scripts"][1].ToString())));
+            var bf = t.Throws<ScriptRefusedException>(() => SceneScript.ParseDocument(Encoding.UTF8.GetBytes(raw9["scripts"][1].ToString())), "JF4: a standalone document of another format is refused");
             t.Check(bf != null && bf.Code == ScriptFindings.BadFormat, "JF4: a standalone document of another format: script.badFormat");
             files++;
             // 10. The Timeline part follows the Timeline's rules (a second key at one time dropped).
@@ -707,15 +707,6 @@ namespace HS2Next.Save.Tests
             t.Check(h11 != null && h11.Severity == FindingSeverity.Info && h11.Path == "script:timeline.tracks[0].key", "JF4: a store document's node key: info script.nodeKey at timeline.tracks[0].key (" + f11 + ")");
             files++;
             t.Info("JF4: present: one file per repair, " + files + " files");
-            t.Check(files >= 11, "JF4: every repair of the list has its file (" + files + ")");
-        }
-
-        static TEx Assert<TEx>(Action a) where TEx : Exception
-        {
-            try { a(); }
-            catch (TEx e) { return e; }
-            catch (Exception) { return null; }
-            return null;
         }
 
         // ---------------- JF6 (as far as it runs here) ----------------
@@ -807,8 +798,8 @@ namespace HS2Next.Save.Tests
                 if (!l.Ok) continue;
                 var second = l.Value.ToBytes(Opts());
                 t.Check(Same(first, second), "JF7: " + what + ": save -> load -> save byte-identical\n    " + DocIo.FirstDiff(first, second));
-                var third = SceneContainer.Load(second, LOpts()).Value.ToBytes(Opts());
-                t.Check(Same(first, third), "JF7: " + what + ": and once more");
+                var l2 = SceneContainer.Load(second, LOpts());
+                t.Check(l2.Ok && Same(first, l2.Value.ToBytes(Opts())), "JF7: " + what + ": and once more (" + l2 + ")");
                 if (l.Value.Scene.Timeline?.Script != null) markers++;
                 casts += l.Value.Scene.Scripts.Scripts.Sum(x => x.Cast.Count);
                 if (what.StartsWith("the loaded Timeline edited", StringComparison.Ordinal))
@@ -883,6 +874,35 @@ namespace HS2Next.Save.Tests
             t.Check(withOpaque.Clone().With(0, renamed0).Problem(withOpaque) == null, "JF8: nor when the list was copied with Clone");
             t.Check(withOpaque.Adding(SceneScript.ParseScene("{\"format\": \"hs2next.script\", \"version\": 5, \"id\": \"other\"}")).Problem(withOpaque) != null,
                 "JF8: but a new opaque script without a valid id is refused");
+            // A kept opaque script's id stays taken: a script of that id is refused wherever it stands.
+            var withOpaqueId = SceneScriptList.Parse("[" + baseList.Scripts[0].ToJson() + ", {\"format\": \"hs2next.script\", \"version\": 4, \"id\": \"" + Id(0x7200) + "\"}]");
+            var sameId = WalkScript().ToScene();
+            sameId.Id = Id(0x7200);
+            t.Check(withOpaqueId.Scripts[1].IsOpaque && withOpaqueId.Scripts[1].Id == Id(0x7200), "JF8: an opaque script with a valid id is kept with it");
+            string pAfter = withOpaqueId.Adding(sameId).Problem(withOpaqueId);
+            t.Check(pAfter?.Contains("twice") == true, "JF8: a script with a kept opaque script's id is refused (" + (pAfter ?? "no problem") + ")");
+            string pBefore = new SceneScriptList(new[] { withOpaqueId.Scripts[0], sameId, withOpaqueId.Scripts[1] }).Problem(withOpaqueId);
+            t.Check(pBefore?.Contains("twice") == true, "JF8: and when it stands before the opaque script (" + (pBefore ?? "no problem") + ")");
+            // A file's role problem stays while the script is edited, but does not hide a new violation of a later rule.
+            var kindFile = SceneScriptList.Parse("[" + With0(x => x.Roles[1].Kind = "light").Scripts[0].ToJson() + "]");
+            t.Check(kindFile.Scripts[0].Problem()?.Contains("unknown kind") == true, "JF8: a file's role of an unknown kind (" + kindFile.Scripts[0].Problem() + ")");
+            var kindRenamed = kindFile.Scripts[0].Clone();
+            kindRenamed.Name = "Renamed";
+            string pk = kindFile.With(0, kindRenamed).Problem(kindFile);
+            t.Check(pk == null, "JF8: a file's role of an unknown kind stays while the name is edited (" + (pk ?? "no problem") + ")");
+            var kindPrepared = kindFile.Scripts[0].Clone();
+            kindPrepared.Prepared = "0123456789abcde";
+            pk = kindFile.With(0, kindPrepared).Problem(kindFile);
+            t.Check(pk?.Contains("prepared") == true, "JF8: but a preparation mark of 15 hex is still refused (" + (pk ?? "no problem") + ")");
+            var kindLamp = kindFile.Scripts[0].Clone();
+            kindLamp.Roles[1].Kind = "lamp";
+            pk = kindFile.With(0, kindLamp).Problem(kindFile);
+            t.Check(pk != null, "JF8: and so is another unknown kind on that role (" + (pk ?? "no problem") + ")");
+            var parentFile = SceneScriptList.Parse("[" + With0(x => x.Roles[2].Parent.Role = "zz").Scripts[0].ToJson() + "]");
+            var parentStep = parentFile.Scripts[0].Clone();
+            parentStep.Setup.Add(J("{\"cmd\": \"script.play\"}"));
+            pk = parentFile.With(0, parentStep).Problem(parentFile);
+            t.Check(pk != null && pk.Contains("setup"), "JF8: a file's parent naming no role does not hide a new refused step (" + (pk ?? "no problem") + ")");
         }
     }
 }

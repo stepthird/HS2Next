@@ -47,7 +47,7 @@ public static class MeReportTest
     static StringBuilder rep;
     static int passes, fails, warns;
     static string current = "";
-    static string[] only;
+    static TestOnly only;
     static readonly Dictionary<string, (int pass, int fail)> perTest = new Dictionary<string, (int, int)>();
 
     public static void RunPlay()
@@ -95,7 +95,7 @@ public static class MeReportTest
     {
         rep = new StringBuilder(); passes = fails = warns = 0; perTest.Clear();
         var o = Arg("-only");
-        only = o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+        only = TestOnly.Of(o == null ? null : o.Split(',', '+').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray());
         var sw = System.Diagnostics.Stopwatch.StartNew();
         rep.AppendLine($"MeReportTest.play (Unity {Application.unityVersion}, graphics {SystemInfo.graphicsDeviceType})");
         IEnumerator body = null;
@@ -107,6 +107,7 @@ public static class MeReportTest
             catch (Exception e) { Check("play body ran without an exception", false, e.ToString()); break; }
             yield return cur;
         }
+        if (only?.Unknown.Count > 0) { current = "-only"; Check(TestOnly.CheckName, false, only.UnknownText); }
         var sum = new StringBuilder();
         sum.AppendLine($"SUMMARY: {passes} PASS, {fails} FAIL ({warns} WARN, {sw.Elapsed.TotalSeconds:F0} s)");
         foreach (var kv in perTest.OrderBy(k => k.Key, StringComparer.Ordinal)) sum.AppendLine($"  {kv.Key}: {kv.Value.pass} pass, {kv.Value.fail} fail");
@@ -153,13 +154,19 @@ public static class MeReportTest
         return root as HS2Next.UI.Panels.InspectorPanel ?? root?.Q<HS2Next.UI.Panels.InspectorPanel>();
     }
 
+    // The inspector's findings badge: 0 when the header has no badge (the node has no warning), -1 when there is no header or the badge
+    // does not read as a number.
     static int BadgeCount()
     {
-        var b = Inspector()?.Q<VisualElement>("inspector-header")?.Q<Label>("findings");
-        return b != null && int.TryParse(b.text, out int n) ? n : 0;
+        var h = Inspector()?.Q<VisualElement>("inspector-header");
+        if (h == null) return -1;
+        var b = h.Q<Label>("findings");
+        return b == null ? 0 : int.TryParse(b.text, out int n) ? n : -1;
     }
 
     static Label MeLine() => Inspector()?.Q<Label>("me-shader-unavailable");
+
+    static bool InspectorShowsNode(string id) { var i = Inspector(); return i != null && i.Q<Label>("node-id")?.text == id; }
 
     static string InspectorShows() { var i = Inspector(); return i == null ? "no inspector panel" : "node " + (i.Q<Label>("node-id")?.text ?? "-") + ", chara section " + (i.Q<HS2Next.UI.Panels.CharaInspector>() != null); }
 
@@ -207,6 +214,8 @@ public static class MeReportTest
         yield return PlayModeHarness.WaitFrames(5);
         int badge0 = BadgeCount();
         Info("inspector badge before: " + badge0 + "; " + InspectorShows());
+        Check("the inspector shows the character", InspectorShowsNode(id), InspectorShows());
+        Check("the inspector badge is readable before", badge0 >= 0, badge0.ToString());
         Check("no MaterialEditor shader line before", MeLine() == null);
 
         // ---- NG1 Next-Gen face and body
@@ -250,8 +259,10 @@ public static class MeReportTest
             yield return PlayModeHarness.WaitFrames(5);
             yield return PlayModeHarness.WaitRealtime(0.7);   // the inspector also refreshes on a 500 ms schedule
             Check("the finding is cleared", MeFindings(app, id).Count == 0);
+            Check("the inspector shows the character after the rebuild", InspectorShowsNode(id), InspectorShows());
             Check("the line is gone", MeLine() == null);
-            Check("the badge is back", BadgeCount() == badge0, BadgeCount().ToString());
+            int badge2 = BadgeCount();
+            Check("the badge is back", badge2 >= 0 && badge2 == badge0, badge0 + " -> " + badge2);
         }
 
         // ---- NG3 a fitted name
@@ -268,6 +279,7 @@ public static class MeReportTest
             yield return Bridge(app, new { cmd = "select", key = id });
             yield return PlayModeHarness.WaitFrames(5);
             yield return PlayModeHarness.WaitRealtime(0.7);   // the inspector also refreshes on a 500 ms schedule
+            Check("the inspector shows the character", InspectorShowsNode(id), InspectorShows());
             Check("no line", MeLine() == null);
         }
 

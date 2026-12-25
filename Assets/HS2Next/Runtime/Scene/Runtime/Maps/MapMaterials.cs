@@ -3,7 +3,6 @@
 //             per material, not per renderer: UVScroll's shared-material write then scrolls all its users, HS2 quirk Q-k),
 //             then ShaderMap.ApplyUrp(root, copy: false) swaps the copies to their URP replacements (and gives the renderers
 //             their rendering layers, RenderingLayers.ApplyToRenderers).
-//   Adopt     materials other steps put on a renderer (ShaderMap.RouteLightmapped's URP/Lit copies) become tracked too.
 //   Copy / Track  for the sea, the map scripts and package B (mirror copies, terrain templates, render targets).
 //   Skybox    RenderSettings.skybox (a bundle material) → a tracked copy swapped through ShaderMap.Fitted when an entry
 //             exists for its shader (package B's Skybox/* entries); called once the map scene is active.
@@ -39,11 +38,6 @@ namespace HS2Next.Scenes.Runtime
         public event Action Releasing;
         /// <summary>Distinct bundle materials copied by <see cref="Apply"/>.</summary>
         public int Copied { get; private set; }
-        /// <summary>Copies ShaderMap swapped (fitted or the URP/Lit fallback).</summary>
-        public int Mapped { get; private set; }
-        /// <summary>The skybox copy (null when the map scene has none or no ShaderMap entry exists for it).</summary>
-        public Material Skybox { get; private set; }
-        public string SkyboxShaderOriginal { get; private set; }
 
         public bool IsOwned(Object o) => o && ownedSet.Contains(o);
 
@@ -110,7 +104,6 @@ namespace HS2Next.Scenes.Runtime
             int n = 0;
             foreach (var root in roots)
                 if (root) n += ShaderMap.ApplyUrp(root, copy: false);
-            Mapped += n;
             return n;
         }
 
@@ -133,22 +126,6 @@ namespace HS2Next.Scenes.Runtime
             return n;
         }
 
-        /// <summary>Tracks the materials on <paramref name="r"/> that are not tracked yet (copies made by other steps).
-        /// Returns how many were adopted.</summary>
-        public int Adopt(Renderer r)
-        {
-            if (!r) return 0;
-            int n = 0;
-            foreach (var m in r.sharedMaterials)
-            {
-                if (!m || ownedSet.Contains(m) || copyOf.ContainsKey(m)) continue;
-                // a material that is no bundle material: a copy another step made from one of ours
-                Track(m);
-                n++;
-            }
-            return n;
-        }
-
         /// <summary>
         /// RenderSettings.skybox of the active (map) scene → a tracked copy swapped through ShaderMap.Fitted, when an entry
         /// exists for its shader; otherwise the skybox stays as the scene brings it (reported by its shader name).
@@ -156,15 +133,14 @@ namespace HS2Next.Scenes.Runtime
         public void ApplySkybox()
         {
             var sk = RenderSettings.skybox;
-            SkyboxShaderOriginal = sk && sk.shader ? sk.shader.name : null;
+            string orig = sk && sk.shader ? sk.shader.name : null;
             if (!sk || ownedSet.Contains(sk)) return;
-            if (SkyboxShaderOriginal == null || !ShaderMap.TryResolve(sk.shader, out var target)) return;
+            if (orig == null || !ShaderMap.TryResolve(sk.shader, out var target)) return;
             var s = Shader.Find(target);
             if (!s) return;
             var c = Copy(sk);
             ShaderMap.Swap(c, s);
             RenderSettings.skybox = c;
-            Skybox = c;
         }
 
         /// <summary>True when the slot still renders with the bundle's own (Built-in) shader: the copy was not swapped.</summary>
@@ -192,8 +168,7 @@ namespace HS2Next.Scenes.Runtime
             ownedSet.Clear();
             copyOf.Clear();
             origins.Clear();
-            Skybox = null;
-            Copied = Mapped = 0;
+            Copied = 0;
         }
     }
 }

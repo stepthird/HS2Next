@@ -68,8 +68,6 @@ namespace HS2Next.UI.Panels
         public event Action<PoseEntry> Failed;
         /// <summary>Asks whether a cell still wants a key (null = always).</summary>
         public Func<string, bool> Wanted;
-        /// <summary>Write the PNGs to the disk cache (tests may switch it off).</summary>
-        public bool WriteDiskCache = true;
 
         // statistics
         public int Generated { get; private set; }
@@ -191,6 +189,7 @@ namespace HS2Next.UI.Panels
         {
             busy.Remove(j.Path);
             Skipped++;
+            Withdraw?.Invoke(j.Key);   // the loader stops waiting; a cell that shows the key again asks again
         }
 
         void PoseOne(Job j)
@@ -207,7 +206,7 @@ namespace HS2Next.UI.Panels
             j.Pose = null;
             if (!pose.Finite) { Fail(j, "pose: not finite"); return; }
             Interlocked.Increment(ref drawing);
-            bool write = WriteDiskCache && j.CacheFile != null;
+            bool write = j.CacheFile != null;
             Task.Run(() =>
             {
                 try
@@ -290,6 +289,7 @@ namespace HS2Next.UI.Panels
         public PoseStickRig RigOf(int sex)
         {
             sex = sex == 0 ? 0 : 1;
+            if (rigs[sex] != null && !rigs[sex].Root) rigs[sex] = null;   // the shared rig was disposed: take or build a live one
             if (rigs[sex] != null || rigProblem[sex] != null) return rigs[sex];
             var t = Stopwatch.StartNew();
             try

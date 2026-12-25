@@ -15,10 +15,9 @@
 // model is valid and the state (scene bytes + both documents of every character, the coordinate's ext data
 // fingerprint with coord.json) is the recorded one of its history position;
 // undo all gives the initial bytes, redo all the final ones, a random walk meets the recorded states. Default 2,000 seeds
-// × 200 operations; HS2N_APPEARANCE_FUZZ=full (mono_tests.ps1 -Full) runs 10,000 × 300, =smoke 100 × 100 (the Unity
-// SceneModelTest row of run_tests.ps1 -Quick, which runs the default size under plain Mono beside it), a number sets the
-// seed count, HS2N_APPEARANCE_FUZZ_SEED=n runs seed n alone, =off leaves it out (the Unity row of -Quick while the plain-Mono
-// job runs the default size beside it).
+// × 200 operations; HS2N_APPEARANCE_FUZZ=full (mono_tests.ps1 -Full) runs 10,000 × 300, =smoke 100 × 100 (a manual
+// quick size), a number sets the seed count, HS2N_APPEARANCE_FUZZ_SEED=n runs seed n alone, =off leaves it out (the Unity
+// row of -Quick while the plain-Mono job runs the default size beside it).
 // A failure prints the seed, the operation and the minimal failing prefix.
 using System;
 using System.Collections;
@@ -196,8 +195,12 @@ namespace HS2Next.Scenes.Tests
             return true;
         }
 
-        public bool TryHairAccessoryColors(int category, string itemRef, out Color4[] colors)
+        /// <summary>The sex of the last <see cref="TryHairAccessoryColors"/> call (-1 before one); the values do not depend on it.</summary>
+        public int LastHairColorsSex = -1;
+
+        public bool TryHairAccessoryColors(int category, string itemRef, int sex, out Color4[] colors)
         {
+            LastHairColorsSex = sex;
             int h = Hash(itemRef);
             colors = null;
             if (h % 8 == 2) return false;
@@ -350,11 +353,14 @@ namespace HS2Next.Scenes.Tests
             var data = new FakeMakerData();
             var hair = st.Chara.Hair;
             t.Check(hair.Back.Bundles.Count > 0, "hair: the golden back hair has bundles");
-            string item = FakeMakerData.Pool(300).First(r => data.TryHairAccessoryColors(300, r, out _));
-            data.TryHairAccessoryColors(300, item, out var acs);
+            int sex = st.Chara.Profile.Sex;
+            string item = FakeMakerData.Pool(300).First(r => data.TryHairAccessoryColors(300, r, sex, out _));
+            data.TryHairAccessoryColors(300, item, sex, out var acs);
             var mesh = FieldJson.ToText(hair.Back.Mesh);
             var rep = new MakerEditReport();
+            data.LastHairColorsSex = -1;
             Kit.Ok(t, Edit(s, id, Opts(s, data), rep, "Change item", (P("hair.back.item"), item)), "hair item change");
+            t.Check(data.LastHairColorsSex == sex, "hair item: decoration defaults read for the character's sex");
             t.Check(hair.Back.Bundles.Count == 0, "hair item: bundles cleared");
             t.Check(hair.Back.AccessoryColors.SequenceEqual(acs), "hair item: decoration colours ← the prefab defaults");
             t.Check(hair.Back.MaterialOverrides.Count == 0, "hair item: MaterialEditor items cleared");
@@ -366,7 +372,7 @@ namespace HS2Next.Scenes.Tests
             t.Check(hair.Back.AccessoryColors[2].G == 0f, "hair item: keep colours keeps the decoration colours");
             s.Commands.Undo();
             // unavailable defaults
-            string noDef = FakeMakerData.Pool(300).First(r => !data.TryHairAccessoryColors(300, r, out _));
+            string noDef = FakeMakerData.Pool(300).First(r => !data.TryHairAccessoryColors(300, r, sex, out _));
             rep = new MakerEditReport();
             Kit.Ok(t, Edit(s, id, Opts(s, data), rep, "Change item", (P("hair.back.item"), noDef)), "hair item without defaults");
             t.Check(rep.Warnings.Any(w => w.StartsWith("edit.defaultsUnavailable", StringComparison.Ordinal)) && hair.Back.AccessoryColors[2].G == 0f, "hair item: no defaults → colours unchanged + warning");
@@ -590,6 +596,8 @@ namespace HS2Next.Scenes.Tests
             var m = coord.FindAccessory(a1).Moves[1];
             t.Check(r.Ok && m.Rotation.Y == 270f && m.Rotation.Z == 360f && m.Position.Y == -0.5f, "copy move set 2 mirrored: rotation.y 90 → 270, the rest as copied (" + FieldJson.ToText(m) + ")");
             t.Check(MakerEdits.Mirrored(new AccessoryMove { Rotation = new Vec3(350, 0, 0) }, MirrorAxis.UpDown).Rotation.X == 170f, "up-down mirror: x + 180 mod 360");
+            float wrapped = MakerEdits.Mirrored(new AccessoryMove { Rotation = new Vec3(0f, -180.00001f, 0f) }, MirrorAxis.LeftRight).Rotation.Y;
+            t.Check(wrapped == 0f, "mirror: a hair below -180 wraps to 0, not 360 (" + wrapped.ToString("R", CultureInfo.InvariantCulture) + ")");
             t.Equal("N_Hand_L", MakerEdits.MirrorParent("N_Hand_R"), "MirrorParent _R → _L");
             t.Equal("N_Neck", MakerEdits.MirrorParent("N_Neck"), "MirrorParent keeps unpaired keys");
             // copy the whole slot into another slot keeps the destination id
@@ -730,7 +738,7 @@ namespace HS2Next.Scenes.Tests
             if (string.Equals(env, "off", StringComparison.OrdinalIgnoreCase)) { t.Info("appearance fuzz: off (HS2N_APPEARANCE_FUZZ=off; the plain-Mono job runs it)"); return; }
             int seeds = DefaultSeeds, ops = DefaultOps;
             if (string.Equals(env, "full", StringComparison.OrdinalIgnoreCase)) { seeds = FullSeeds; ops = FullOps; }
-            // smoke: the Unity SceneModelTest row of run_tests.ps1 -Quick; the default size runs beside it under plain Mono
+            // smoke: a manual quick size (100 × 100); the -Quick Unity row uses =off
             else if (string.Equals(env, "smoke", StringComparison.OrdinalIgnoreCase)) { seeds = SmokeSeeds; ops = SmokeOps; }
             else if (int.TryParse(env, out int n) && n > 0) seeds = n;
             var golden = Kit.GoldenContainer(t, true).Charas[Kit.GoldenChara];
@@ -740,6 +748,8 @@ namespace HS2Next.Scenes.Tests
             long done = 0, errors = 0, entries = 0, consequences = 0;
             int first = 1;
             if (int.TryParse(Environment.GetEnvironmentVariable("HS2N_APPEARANCE_FUZZ_SEED"), out int one) && one > 0) { first = one; seeds = one; }   // one seed (debugging)
+            FuzzRun.TimeOp = FuzzRun.TimeValidate = FuzzRun.TimeHash = 0;
+            FuzzRun.ByKind.Clear();
             for (int seed = first; seed <= seeds; seed++)
             {
                 var run = new FuzzRun(t, seed, ops, golden, templates, true);
@@ -968,7 +978,7 @@ namespace HS2Next.Scenes.Tests
                 var swOp = Stopwatch.StartNew();
                 try { r = Op(k, ref merge); }
                 catch (Exception e) { Fail("threw " + e); return; }
-                finally { TimeOp += swOp.Elapsed.TotalMilliseconds; string kk = lastOp.Split(' ')[0]; ByKind.TryGetValue(kk, out var tv); ByKind[kk] = (tv.Item1 + swOp.Elapsed.TotalMilliseconds, tv.Item2 + 1); }
+                finally { if (report) { TimeOp += swOp.Elapsed.TotalMilliseconds; string kk = lastOp.Split(' ')[0]; ByKind.TryGetValue(kk, out var tv); ByKind[kk] = (tv.Item1 + swOp.Elapsed.TotalMilliseconds, tv.Item2 + 1); } }
                 log.Add(lastOp + " → " + (r == null ? "null" : r.Status + (r.Code != null ? " " + r.Code : "")));
                 if (r != null && r.Status == CommandStatus.Error)
                 {
@@ -978,12 +988,12 @@ namespace HS2Next.Scenes.Tests
                 var swV = Stopwatch.StartNew();
                 try { s.Model.Validate(); }
                 catch (Exception e) { Fail(e.Message); return; }
-                TimeValidate += swV.Elapsed.TotalMilliseconds;
+                if (report) TimeValidate += swV.Elapsed.TotalMilliseconds;
                 if (s.Commands.ActiveTransaction != null) { Fail("a transaction was left open"); return; }
                 var swH = Stopwatch.StartNew();
                 var after = State();
                 if (OpsDone % 50 == 0 && !Same(after, FullState())) { Fail("a document or scene change without a matching change event (cached state differs from the full one)"); return; }
-                TimeHash += swH.Elapsed.TotalMilliseconds;
+                if (report) TimeHash += swH.Elapsed.TotalMilliseconds;
                 int nd = s.Commands.UndoList.Count;
                 if (nd == depth + 1)
                 {

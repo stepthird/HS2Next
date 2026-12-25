@@ -374,6 +374,23 @@ namespace HS2Next.Save.Tests
             d = TimelineDocument.Parse(Doc(TrackJson(1, "pos", ItemA, ", \"label\": \"" + longText + "\""), "{\"id\": \"" + Id(2) + "\", \"t\": 0, \"do\": {\"cmd\": \"chara.face\"}, \"note\": \"" + longText + "\"}"), f);
             t.Check(d.Tracks[0].Label.Length == TimelineLimits.MaxText && d.Events[0].Note.Length == TimelineLimits.MaxText && f.CountOf(TimelineFindings.Limit) == 2,
                 "TS7: a label and a note over 256 characters shortened, timeline.limit");
+            f = new FindingList();
+            string pairText = new string('n', TimelineLimits.MaxText - 1) + "\U0001F600" + new string('n', 50);
+            d = TimelineDocument.Parse(Doc(TrackJson(1, "pos", ItemA, ", \"label\": \"" + pairText + "\""), "{\"id\": \"" + Id(2) + "\", \"t\": 0, \"do\": {\"cmd\": \"chara.face\"}, \"note\": \"" + pairText + "\"}"), f);
+            t.Check(d.Tracks[0].Label.Length == TimelineLimits.MaxText - 1 && !char.IsHighSurrogate(d.Tracks[0].Label[d.Tracks[0].Label.Length - 1]) &&
+                    d.Events[0].Note.Length == TimelineLimits.MaxText - 1 && !char.IsHighSurrogate(d.Events[0].Note[d.Events[0].Note.Length - 1]) && f.CountOf(TimelineFindings.Limit) == 2,
+                "TS7: a label and a note are not cut inside a surrogate pair (255 characters kept)");
+
+            // a colour track's slot outside 0–3 → null (timeline.limit); the slot of another type is kept and ignored by edits
+            f = new FindingList();
+            d = TimelineDocument.Parse(Doc(TrackJson(1, "color", ItemA, ", \"slot\": 7")), f);
+            t.Check(d.Tracks[0].Slot == null && f.Has(TimelineFindings.Limit) && d.Problem() == null, "TS7: a colour slot 7 in a file reads as null, timeline.limit (" + f + ")");
+            f = new FindingList();
+            d = TimelineDocument.Parse(Doc(TrackJson(1, "pos", ItemA, ", \"slot\": 7")), f);
+            var withOther = d.Clone();
+            withOther.Tracks.Add(new TimelineTrack(Id(2), TimelineTypes.Pos, ItemB));
+            t.Check(d.Tracks[0].Slot == 7 && !f.Has(TimelineFindings.Limit) && d.Problem() == null && withOther.Problem(d) == null,
+                "TS7: a pos track's slot 7 is kept as stored and does not block an edit (" + f + "; " + withOther.Problem(d) + ")");
 
             foreach (var (dur, expect) in new[] { (4000f, 3600f), (0f, 10f), (-2f, 10f), (3600f, 3600f), (0.01f, 0.01f) })
             {
@@ -426,8 +443,7 @@ namespace HS2Next.Save.Tests
 
         // ---------------- the revision-4 fixture ----------------
 
-        /// <summary>The folder under the save-format fixtures root (Tests/SaveFormat/) and the file.</summary>
-        public const string R4Folder = "fixtures/timeline";
+        /// <summary>The fixture's file name.</summary>
         public const string R4File = "scene_r4.hs2nscene";
         public const string R4Title = "Timeline fixture scene";
         public static readonly DateTime R4Clock = new DateTime(2026, 11, 3, 0, 0, 0, DateTimeKind.Utc);

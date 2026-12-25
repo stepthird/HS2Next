@@ -383,8 +383,7 @@ namespace HS2Next.App.Commands
                 throw CommandKit.NotFound("no animation " + described, c.Args.Has(RefArg) ? RefArg : "no",
                     CommandKit.AnimeCandidates(c.Db, c.Args.Get("group", 0), c.Args.Get("category", 0), c.Args.Get("no", 0)));
             var warnings = new List<string>();
-            var bad = StudioOps.CheckAnimeRow(row, described, warnings);   // hidden rows warned (before the numbers)
-            if (bad != null) throw CommandKit.Unsupported(bad.Message);
+            StudioOps.CheckAnimeRow(row, described, warnings);   // hidden rows warned (before the numbers); a null row was answered above
             foreach (var w in warnings) c.Warn(w);
             float time = Float(c, "time") ?? 0f;
             float? speed = Float(c, "speed", 0f);
@@ -605,9 +604,6 @@ namespace HS2Next.App.Commands
             if (app.Runtime != null) return StudioOps.For(app.Runtime).ListsOf(n);
             return ExpressionLists.For(app.Services?.Catalog, SexOf(n) == 0);
         }
-
-        /// <summary>HS2's UiToId: the id at a UI position clamped to the list (the position itself for an empty list).</summary>
-        internal static int UiToId(int[] keys, int ui) => StudioOps.UiToId(keys, ui);
 
         static object CharaFace(CoreContext c)
         {

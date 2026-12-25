@@ -1,7 +1,7 @@
 // The scene browser: a modal dialog with a grid of the .hs2nscene thumbnails (5:7)
 // under <UserData>/scene recursively, sort newest first (default) or by name, search over title and file name, and a
 // preview pane (title, file, date, characters, size; the findings of the last load). Buttons: Load (prompt if dirty),
-// Import (merge), Delete (confirmation; recycle bin when available), Reveal in Explorer, Close. File ▸ Import opens the
+// Import (merge), Delete (confirmation; recycle bin only), Reveal in Explorer, Close. File ▸ Import opens the
 // same browser with Import as the default button. The scan runs off the main thread.
 using System;
 using System.Collections.Generic;
@@ -26,7 +26,8 @@ namespace HS2Next.UI.Panels
         readonly Label preview, status;
         readonly DropdownField sort;
         ListIndex<SceneFileEntry> index;
-        Task<List<SceneFileEntry>> scan;
+        Task<(List<SceneFileEntry> rows, List<string> problems)> scan;
+        readonly Label scanWarning = new Label { name = "scene-scan-warning" };
         string query = "";
 
         public static SceneBrowser Open { get; private set; }
@@ -68,6 +69,7 @@ namespace HS2Next.UI.Panels
             status = new Label { name = "scene-status" };
             status.AddToClassList("hs-status-text");
             Add(status);
+            Add(scanWarning);
             PanelKit.EveryFrame(this, Tick);
             Rescan();
         }
@@ -132,10 +134,24 @@ namespace HS2Next.UI.Panels
             ctx.Dialogs.Press(id);
         }
 
+        internal static void ShowScanProblems(Label label, List<string> problems)
+        {
+            bool show = problems != null && problems.Count != 0;
+            label.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            label.style.whiteSpace = WhiteSpace.Normal;
+            label.text = show ? L10n.Format("browser.skippedFolders", problems.Count, problems[0]) : "";
+            label.tooltip = show ? string.Join("\n", problems) : "";
+        }
+
         public void Rescan()
         {
             string dir = files?.SceneDir;
-            scan = Task.Run(() => SceneLibrary.Scan(dir));
+            ShowScanProblems(scanWarning, null);
+            scan = Task.Run(() =>
+            {
+                var problems = new List<string>();
+                return (SceneLibrary.Scan(dir, problems), problems);
+            });
             status.text = L10n.Get("browser.scanning");
         }
 
@@ -149,7 +165,8 @@ namespace HS2Next.UI.Panels
             var t = scan;
             scan = null;
             if (t.IsFaulted) { status.text = t.Exception?.GetBaseException().Message; return; }
-            index = new ListIndex<SceneFileEntry>(t.Result, e => e.SearchText);
+            ShowScanProblems(scanWarning, t.Result.problems);
+            index = new ListIndex<SceneFileEntry>(t.Result.rows, e => e.SearchText);
             index.AddSort("date", (a, b) => a.When.CompareTo(b.When));
             index.AddSort("name", (a, b) => ListSorts.CompareJa(a.DisplayName, b.DisplayName));
             index.SetQuery(query);
@@ -212,12 +229,16 @@ namespace HS2Next.UI.Panels
             Add(confirmBar);
         }
 
-        /// <summary>Deletes a scene file (recycle bin when available) and rescans.</summary>
+        /// <summary>Only remove the entry after the recycle bin has accepted the file.</summary>
         public string DeleteNow(SceneFileEntry e)
         {
-            string err = RecycleBin.Delete(e.FullPath);
-            if (err != null) ctx.Toasts?.Show(err, ToastKind.Error);
-            else files?.Recent.Remove(e.FullPath);
+            string err = RecycleBin.Recycle(e.FullPath);
+            if (err != null)
+            {
+                ctx.Toasts?.Show(L10n.Format("files.recycleFailed", err), ToastKind.Error);
+                return err;
+            }
+            files?.Recent.Remove(e.FullPath);
             loader.Forget(e.FullPath);
             Rescan();
             return err;

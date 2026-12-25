@@ -248,8 +248,6 @@ public static partial class BridgeCoreTest
 
     // ================================================================ helpers
 
-    static bool W2Has(Ctx c, string cmd) => c.App?.BridgeServices?.Commands?.Find(cmd) != null;
-
     static string W2AddedKey(JObject r) => (string)r?["added"]?[0]?["key"];
 
     /// <summary>Loads the female target (relative path, sex female) and returns its node id (FAIL and null when it does not build).</summary>
@@ -264,8 +262,6 @@ public static partial class BridgeCoreTest
     static CharaRealization W2Real(Ctx c, string id) => c.App.Runtime.FindChara(id);
 
     static double W2D(JToken t) => t == null || t.Type == JTokenType.Null ? double.NaN : t.Value<double>();
-
-    static float W2Angle(Quaternion a, Quaternion b) => Quaternion.Angle(a, b);
 
     static Quaternion W2Q(JToken lq) => new Quaternion((float)W2D(lq[0]), (float)W2D(lq[1]), (float)W2D(lq[2]), (float)W2D(lq[3]));
 
@@ -373,25 +369,9 @@ public static partial class BridgeCoreTest
         c.Check(lid != null && (string)l["added"][0]["state"] == "Built" && (bool?)l["imported"] == true && (int?)l["added"][0]["sex"] == 1,
             "the reloaded character is built, imported, sex 1", Ctx.Short(c.LastText));
         if (lid == null) return;
-        string fc, fo, lc, lo;
-        if (W2Has(c, "scene.doc"))
-        {
-            var d1 = c.Ok(new { cmd = "scene.doc", key = fid }, "scene.doc {key} of the original");
-            var d2 = c.Ok(new { cmd = "scene.doc", key = lid }, "scene.doc {key} of the reloaded character");
-            fc = (string)d1["chara"]; fo = (string)d1["coord"]; lc = (string)d2["chara"]; lo = (string)d2["coord"];
-        }
-        else
-        {
-            c.Warn("scene.doc is not registered yet (package W1): the documents are compared through the session");
-            string Doc(string id, bool chara)
-            {
-                var t = c.App.Session.Model.Find(id)?.Appearance?.Stored;
-                if (t == null) return null;
-                var b = chara ? CanonicalJsonWriter.ToBytes(CharaDocument.EntryName, t.Chara.Write) : CanonicalJsonWriter.ToBytes(CoordDocument.EntryName, t.Coord.Write);
-                return Encoding.UTF8.GetString(b);
-            }
-            fc = Doc(fid, true); fo = Doc(fid, false); lc = Doc(lid, true); lo = Doc(lid, false);
-        }
+        var d1 = c.Ok(new { cmd = "scene.doc", key = fid }, "scene.doc {key} of the original");
+        var d2 = c.Ok(new { cmd = "scene.doc", key = lid }, "scene.doc {key} of the reloaded character");
+        string fc = (string)d1["chara"], fo = (string)d1["coord"], lc = (string)d2["chara"], lo = (string)d2["coord"];
         c.Check(fc != null && fc == lc, "chara.json of the reloaded character = the original's", fc == null ? "no document" : fc.Length + " / " + (lc?.Length ?? -1) + " chars");
         c.Check(fo != null && fo == lo, "coord.json of the reloaded character = the original's", fo == null ? "no document" : fo.Length + " / " + (lo?.Length ?? -1) + " chars");
         c.Fails(new { cmd = "chara.save", key = fid, name = "w2_c10_female", overwrite = true, thumb = "keep" }, "bad_args", "chara.save thumb \"keep\" → bad_args");
@@ -545,15 +525,11 @@ public static partial class BridgeCoreTest
         c.Ok(new { cmd = "app.options", render = new { mosaicWide = wide0 } }, "app.options {render: {mosaicWide}} back");
 
         // the mouth open of a document build (scene load) reaches the face as well
-        if (W2Has(c, "scene.save") && W2Has(c, "scene.load"))
-        {
-            c.Ok(new { cmd = "scene.save", name = "f_c11_face", overwrite = true, thumb = "placeholder" }, "scene.save (mouth open 0.5)");
-            c.Ok(new { cmd = "scene.new" }, "scene.new");
-            c.Ok(new { cmd = "scene.load", name = "f_c11_face" }, "scene.load");
-            c.Frames(20);
-            FMouthOpenShown(c, id, 0.5f, 3, "after scene.save → scene.load");
-        }
-        else c.Warn("scene.save / scene.load are not registered: the mouth open after a scene load is not checked");
+        c.Ok(new { cmd = "scene.save", name = "f_c11_face", overwrite = true, thumb = "placeholder" }, "scene.save (mouth open 0.5)");
+        c.Ok(new { cmd = "scene.new" }, "scene.new");
+        c.Ok(new { cmd = "scene.load", name = "f_c11_face" }, "scene.load");
+        c.Frames(20);
+        FMouthOpenShown(c, id, 0.5f, 3, "after scene.save → scene.load");
     }
 
     /// <summary>
@@ -646,13 +622,7 @@ public static partial class BridgeCoreTest
         // overrides survive a rebuild of the same node id and are cleared by scene.new
         W2MotionCall(c, new { cmd = "chara.motion", key = id, paused = true }, "chara.motion {paused true}");
         var motionBefore = W2Real(c, id) != null ? W2Real(c, id).Motion : null;
-        if (W2Has(c, "app.options")) c.Ok(new { cmd = "app.options", rebuild = true }, "app.options {rebuild: true}");
-        else
-        {
-            c.Warn("app.options is not registered yet (package W1): rebuilt through Runtime.RealizeAll");
-            c.App.Runtime.RealizeAll();
-            c.App.Runtime.ApplyNow();
-        }
+        c.Ok(new { cmd = "app.options", rebuild = true }, "app.options {rebuild: true}");
         var rb = W2MotionCall(c, new { cmd = "chara.motion", key = id }, "chara.motion after the rebuild");
         var motionAfter = W2Real(c, id) != null ? W2Real(c, id).Motion : null;
         c.Check(motionAfter != null && motionAfter != motionBefore, "the character was rebuilt (a new CharaMotion)");
@@ -660,8 +630,7 @@ public static partial class BridgeCoreTest
             "the overrides survive the rebuild (paused, autoStep false, physics and look off)", Ctx.Short(c.LastText));
         var ov = MotionOverrides.For(c.App.Runtime);
         c.Check(ov.Get(id) != null, "the node has an override record", ov.ToString());
-        if (W2Has(c, "scene.new")) c.Ok(new { cmd = "scene.new" }, "scene.new");
-        else { c.Warn("scene.new is not registered yet (package W1): Session.NewScene"); c.App.Session.NewScene(); }
+        c.Ok(new { cmd = "scene.new" }, "scene.new");
         c.Check(ov.Count == 0, "scene.new clears the overrides", ov.ToString());
 
         FChainsWithoutHistory(c);
@@ -823,8 +792,7 @@ public static partial class BridgeCoreTest
         c.Check(has && ang <= 1e-4f, "the model rot of cf_J_Spine01 = its localEulerAngles before the call ± 1e-4°", has ? $"({v.X}, {v.Y}, {v.Z}) vs {le0}, {ang:G3}°" : "no value");
         c.Check(c.App.Session.Commands.UndoList.Count == undo0 + 1 && c.App.Session.Commands.UndoList[0].Label == "FK", "one history entry \"FK\"",
             string.Join(", ", c.App.Session.Commands.UndoList.Take(3).Select(x => x.Label)));
-        if (W2Has(c, "undo")) c.Ok(new { cmd = "undo" }, "undo");
-        else { c.Warn("undo is not registered yet (package W1): Session.Commands.Undo"); c.App.Session.Commands.Undo(); c.App.Runtime.ApplyNow(); }
+        c.Ok(new { cmd = "undo" }, "undo");
         st = (CharaNodeState)c.App.Session.Model.Find(id).State;
         c.Check(!st.Fk.Enabled && !st.Fk.Bones.ContainsKey("cf_J_Spine01"), "undo removes the captured values and FK again", st.Fk.Bones.Count + " values");
 
@@ -854,7 +822,8 @@ public static partial class BridgeCoreTest
 
         // pose.load of compare case 1
         string poseFull = Path.Combine(PoseRoot, PoseCase1.Replace('/', Path.DirectorySeparatorChar));
-        if (!File.Exists(poseFull)) { c.Warn("pose file of compare case 1 not found: " + PoseCase1); return; }
+        // a FAIL like C15 and C16, which load the same file unguarded: it is part of the game install, not a recording (review T085#14)
+        if (!File.Exists(poseFull)) { c.Check(false, "pose file of compare case 1 found in the game install", PoseCase1); return; }
         int undo1 = c.App.Session.Commands.UndoList.Count;
         var pl = c.Ok(new { cmd = "pose.load", key = id, path = PoseCase1 }, "pose.load compare case 1");
         c.Check((bool?)pl["loaded"] == true && (bool?)pl["sexMatches"] == true && (string)pl["name"] == "Pose 1" && pl["object"] is JObject && (int?)pl["keys"] == 64,
@@ -885,35 +854,19 @@ public static partial class BridgeCoreTest
 
     static void W2PoseBlockRoundTrip(Ctx c, string id)
     {
-        string nodeBefore, nodeAfter;
-        if (W2Has(c, "scene.doc") && W2Has(c, "scene.save") && W2Has(c, "scene.load"))
+        var d1 = c.Ok(new { cmd = "scene.doc" }, "scene.doc");
+        string nodeBefore = (string)c.Ok(new { cmd = "scene.doc", key = id }, "scene.doc {key}")["node"];
+        c.Check(((string)d1["scene"])?.Contains("hs2.pose") == true, "the hs2.pose block is in the scene.doc text");
+        c.Ok(new { cmd = "scene.save", name = "w2_c14_pose", overwrite = true, thumb = "placeholder" }, "scene.save");
+        // scene.load drops the motion overrides: the still pose is switched on again in the same pump (node ids are kept)
+        c.Ok(new
         {
-            var d1 = c.Ok(new { cmd = "scene.doc" }, "scene.doc");
-            nodeBefore = (string)c.Ok(new { cmd = "scene.doc", key = id }, "scene.doc {key}")["node"];
-            c.Check(((string)d1["scene"])?.Contains("hs2.pose") == true, "the hs2.pose block is in the scene.doc text");
-            c.Ok(new { cmd = "scene.save", name = "w2_c14_pose", overwrite = true, thumb = "placeholder" }, "scene.save");
-            // scene.load drops the motion overrides: the still pose is switched on again in the same pump (node ids are kept)
-            c.Ok(new
-            {
-                cmd = "batch",
-                cmds = new object[] { new { cmd = "scene.load", name = "w2_c14_pose" }, new { cmd = "chara.motion", key = id, autoStep = false } },
-            }, "batch [scene.load, chara.motion {autoStep false}]");
-            nodeAfter = (string)c.Ok(new { cmd = "scene.doc", key = id }, "scene.doc {key} after the reload")["node"];
-            c.Check(nodeBefore != null && nodeBefore == nodeAfter, "the whole node document is identical after save → load (still pose)",
-                (nodeBefore?.Length ?? -1) + " / " + (nodeAfter?.Length ?? -1) + " chars");
-        }
-        else
-        {
-            c.Warn("scene.doc / scene.save / scene.load are not registered yet (package W1): the hs2.pose round trip goes through the session");
-            nodeBefore = c.App.Session.NodeJson(id);
-            string file = Path.Combine(c.UserDataDir, "scene", "w2_c14_pose.hs2nscene");
-            Directory.CreateDirectory(Path.GetDirectoryName(file));
-            var sr = c.App.Runtime.Ops.Save(file, new SaveOptions { Thumbnail = ThumbnailMode.Placeholder });
-            c.Check(sr.Ok, "session save", sr.ToString());
-            var lr = c.App.Runtime.Ops.Load(file);
-            c.Check(lr.Ok, "session load", lr.Error?.Message ?? "");
-            nodeAfter = c.App.Session.NodeJson(id);
-        }
+            cmd = "batch",
+            cmds = new object[] { new { cmd = "scene.load", name = "w2_c14_pose" }, new { cmd = "chara.motion", key = id, autoStep = false } },
+        }, "batch [scene.load, chara.motion {autoStep false}]");
+        string nodeAfter = (string)c.Ok(new { cmd = "scene.doc", key = id }, "scene.doc {key} after the reload")["node"];
+        c.Check(nodeBefore != null && nodeBefore == nodeAfter, "the whole node document is identical after save → load (still pose)",
+            (nodeBefore?.Length ?? -1) + " / " + (nodeAfter?.Length ?? -1) + " chars");
         string b1 = W2PoseBlock(nodeBefore), b2 = W2PoseBlock(nodeAfter);
         c.Check(b1 != null, "the node's document holds the hs2.pose block", b1 == null ? Ctx.Short(nodeBefore) : b1.Length + " chars");
         c.Check(b1 != null && b1 == b2, "the hs2.pose block is identical after save → load", (b1?.Length ?? -1) + " / " + (b2?.Length ?? -1) + " chars");
@@ -961,22 +914,14 @@ public static partial class BridgeCoreTest
         diffs = new List<string>();
         ShapeFk(diffs, recPose["fk"] as JObject, Result(c.Ok(new { cmd = "fk.list", key = id, exact = true }, "fk.list exact")));
         W2ReportShape(c, "fk.list exact: HS2's members, order and kinds", diffs);
-        if (W2Has(c, "camera.state"))
-        {
-            diffs = new List<string>();
-            ShapeCamera(diffs, recRest["visual"]?["face"]?["camera"] as JObject, c.Ok(new { cmd = "camera.state" }, "camera.state")["camera"] as JObject);
-            W2ReportShape(c, "camera.state: HS2's members, order and kinds", diffs);
-        }
-        else c.Warn("camera.state is not registered yet (package W1): skipped");
-        if (W2Has(c, "scene"))
-        {
-            var sc = c.Ok(new { cmd = "scene" }, "scene");
-            var o = (sc["objects"] as JArray)?.OfType<JObject>().FirstOrDefault(x => (string)x["key"] == id);
-            diffs = new List<string>();
-            ShapeSceneObject(diffs, recRest["state"] as JObject, o);
-            W2ReportShape(c, "scene.objects[]: HS2's members, order and kinds (anime)", diffs);
-        }
-        else c.Warn("scene is not registered yet (package W1): skipped");
+        diffs = new List<string>();
+        ShapeCamera(diffs, recRest["visual"]?["face"]?["camera"] as JObject, c.Ok(new { cmd = "camera.state" }, "camera.state")["camera"] as JObject);
+        W2ReportShape(c, "camera.state: HS2's members, order and kinds", diffs);
+        var sc = c.Ok(new { cmd = "scene" }, "scene");
+        var o = (sc["objects"] as JArray)?.OfType<JObject>().FirstOrDefault(x => (string)x["key"] == id);
+        diffs = new List<string>();
+        ShapeSceneObject(diffs, recRest["state"] as JObject, o);
+        W2ReportShape(c, "scene.objects[]: HS2's members, order and kinds (anime)", diffs);
     }
 
     // ================================================================ C16 number forms
@@ -1050,15 +995,11 @@ public static partial class BridgeCoreTest
             else if (x == null || W2D(x["rot"][0]) != (double)v.X || W2D(x["rot"][1]) != (double)v.Y || W2D(x["rot"][2]) != (double)v.Z) fbad++;
         }
         c.Check(fn >= 50 && fbad == 0, "fk.list rot: rounded to 4 decimals without exact, the exact double with exact", $"{fn} values, {fbad} different");
-        if (W2Has(c, "obj.transform") && W2Has(c, "scene"))
-        {
-            c.Ok(new { cmd = "obj.transform", key = id, pos = new[] { 1.23456789f, -0.00005f, 2.71828f } }, "obj.transform {pos}");
-            var o = (c.Ok(new { cmd = "scene" }, "scene")["objects"] as JArray)?.OfType<JObject>().FirstOrDefault(x => (string)x["key"] == id);
-            var p = o?["pos"];
-            c.Check(p != null && W2D(p[0]) == Math.Round((double)1.23456789f, 4) && W2D(p[1]) == Math.Round((double)-0.00005f, 4) && W2D(p[2]) == Math.Round((double)2.71828f, 4),
-                "scene positions = Math.Round((double)f, 4)", Ctx.Short(p?.ToString(Formatting.None)));
-        }
-        else c.Warn("obj.transform / scene are not registered yet (package W1): the scene position form is skipped");
+        c.Ok(new { cmd = "obj.transform", key = id, pos = new[] { 1.23456789f, -0.00005f, 2.71828f } }, "obj.transform {pos}");
+        var so = (c.Ok(new { cmd = "scene" }, "scene")["objects"] as JArray)?.OfType<JObject>().FirstOrDefault(x => (string)x["key"] == id);
+        var sp = so?["pos"];
+        c.Check(sp != null && W2D(sp[0]) == Math.Round((double)1.23456789f, 4) && W2D(sp[1]) == Math.Round((double)-0.00005f, 4) && W2D(sp[2]) == Math.Round((double)2.71828f, 4),
+            "scene positions = Math.Round((double)f, 4)", Ctx.Short(sp?.ToString(Formatting.None)));
     }
 
     // ================================================================ C17 timings
@@ -1073,19 +1014,13 @@ public static partial class BridgeCoreTest
         W2Timing(c, "face.dump", W2TimeCall(c, new { cmd = "face.dump", key = id }, 5, out _), 30);
         W2Timing(c, "fk.list exact", W2TimeCall(c, new { cmd = "fk.list", key = id, exact = true }, 5, out _), 20);
         W2Timing(c, "chara.motion (read)", W2TimeCall(c, new { cmd = "chara.motion", key = id }, 7, out _), 2);
-        if (W2Has(c, "scene.doc")) W2Timing(c, "scene.doc of the acceptance scene (one character)", W2TimeCall(c, new { cmd = "scene.doc" }, 5, out _), 50);
-        else c.Warn("scene.doc is not registered yet (package W1): skipped");
-        if (W2Has(c, "obj.transform")) W2Timing(c, "obj.transform", W2TimeCall(c, new { cmd = "obj.transform", key = id, pos = new[] { 0.5f, 0f, 0f } }, 7, out _), 2);
-        else c.Warn("obj.transform is not registered yet (package W1): skipped");
-        if (W2Has(c, "scene") && W2Has(c, "item.add"))
-        {
-            for (int i = 1; i < 10; i++) c.Ok(new { cmd = "chara.load", path = (i % 2 == 0 ? c.FemaleRel : c.MaleRel), sex = i % 2 == 0 ? "female" : "male" }, "chara.load " + (i + 1) + " of 10");
-            int items = 0;
-            for (int i = 0; i < 200; i++) if (c.Call(new { cmd = "item.add", no = 399 }).Value<bool?>("ok") == true) items++;
-            c.Check(items == 200, "200 items added", "" + items);
-            W2Timing(c, "scene of 10 characters + 200 items", W2TimeCall(c, new { cmd = "scene" }, 5, out var sc), 20);
-            c.Info("scene objects: " + ((sc?["objects"] as JArray)?.Count ?? -1));
-        }
-        else c.Warn("scene / item.add are not registered yet (package W1): the 10 characters + 200 items timing is skipped");
+        W2Timing(c, "scene.doc of the acceptance scene (one character)", W2TimeCall(c, new { cmd = "scene.doc" }, 5, out _), 50);
+        W2Timing(c, "obj.transform", W2TimeCall(c, new { cmd = "obj.transform", key = id, pos = new[] { 0.5f, 0f, 0f } }, 7, out _), 2);
+        for (int i = 1; i < 10; i++) c.Ok(new { cmd = "chara.load", path = (i % 2 == 0 ? c.FemaleRel : c.MaleRel), sex = i % 2 == 0 ? "female" : "male" }, "chara.load " + (i + 1) + " of 10");
+        int items = 0;
+        for (int i = 0; i < 200; i++) if (c.Call(new { cmd = "item.add", no = 399 }).Value<bool?>("ok") == true) items++;
+        c.Check(items == 200, "200 items added", "" + items);
+        W2Timing(c, "scene of 10 characters + 200 items", W2TimeCall(c, new { cmd = "scene" }, 5, out var sc), 20);
+        c.Info("scene objects: " + ((sc?["objects"] as JArray)?.Count ?? -1));
     }
 }

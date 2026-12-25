@@ -30,7 +30,7 @@ namespace HS2Next.Save
         public const string Limit = "bake.limit";
         /// <summary>Warning: nothing visible to bake; nothing is made.</summary>
         public const string Empty = "bake.empty";
-        /// <summary>Warning: a vertex weighed on more than four bones; the four largest kept, renormalized.</summary>
+        /// <summary>Info: a vertex weighed on more than four bones (counted); the four largest kept, renormalized.</summary>
         public const string WeightsCut = "bake.weightsCut";
         /// <summary>Warning: a cube, 3D or array texture is not stored; the slot keeps none.</summary>
         public const string TextureKind = "bake.textureKind";
@@ -40,7 +40,7 @@ namespace HS2Next.Save
         public const string FilmOmitted = "bake.filmOmitted";
         /// <summary>Warning: an unreadable skinned mesh stored posed, hung on its root bone.</summary>
         public const string MeshPosed = "bake.meshPosed";
-        /// <summary>Warning: an unreadable mesh left out.</summary>
+        /// <summary>Warning: an unreadable mesh left out; Info when only a skinned mesh's bone weights cannot be read.</summary>
         public const string MeshUnreadable = "bake.meshUnreadable";
         /// <summary>Warning (store): index.json missing or unreadable; the store reads as empty and the file is kept (copied to index.json.bad before the next write).</summary>
         public const string StoreUnreadable = "bake.storeUnreadable";
@@ -64,6 +64,8 @@ namespace HS2Next.Save
         public const string CutBadStep = "cut.badStep";
         /// <summary>Info (realization): a piece's result was missing and was computed again from its source.</summary>
         public const string CutRecomputed = "cut.recomputed";
+        /// <summary>Warning (cutting): a renderer's mesh blob was missing or did not decode; the renderer is not cut and goes whole, its mesh unchanged, to every piece the cut keeps.</summary>
+        public const string CutMeshMissing = "cut.meshMissing";
     }
 
     /// <summary>Limits of bakes and cuts. A command beyond one is refused; a file's excess is kept in the document, reported and not applied.</summary>
@@ -144,7 +146,7 @@ namespace HS2Next.Save
             Id = r.Id("id");
             Main = r.Res("main");
             Data = BakeBlocks.ReadResList(r, "data");
-            No = r.Has("no") ? r.Int("no") : (int?)null;
+            No = r.Optional("no", (int?)null, v => v.AsInt());
             if (Data.Count > BakeLimits.MaxData)
                 r.Report(FindingSeverity.Warning, BakeFindings.Limit, "data", Data.Count + " data entries are over the limit of " + BakeLimits.MaxData + "; kept, the excess not applied");
         }
@@ -231,7 +233,8 @@ namespace HS2Next.Save
         }
     }
 
-    /// <summary>The shapes of a cut and what a piece keeps.</summary>
+    /// <summary>The shapes of a cut and what a piece keeps. The cut kernel holds the same table (CutShapeInfo, CutShape.cs);
+    /// BakeTest BM6 checks they are equal.</summary>
     public static class CutShapes
     {
         public const string Plane = "plane", Box = "box", Tear = "tear", Hole = "hole";
@@ -239,11 +242,6 @@ namespace HS2Next.Save
 
         static readonly string[] shapes = { Plane, Box, Tear, Hole };
         static readonly string[] keeps = { Front, Back, Inside, Outside, Open };
-
-        /// <summary>The shapes, in the order the panel shows them.</summary>
-        public static IReadOnlyList<string> Shapes => shapes;
-        /// <summary>Every value of a step's <c>keep</c>.</summary>
-        public static IReadOnlyList<string> Keeps => keeps;
 
         public static bool IsShape(string s) => Array.IndexOf(shapes, s) >= 0;
         public static bool IsKeep(string s) => Array.IndexOf(keeps, s) >= 0;
@@ -262,7 +260,8 @@ namespace HS2Next.Save
         }
     }
 
-    /// <summary>The ranges of a ragged edge (1 unit = 10 cm). A command refuses nothing here; a file's value is kept and clamped when applied (<see cref="BakeFindings.CutRange"/>).</summary>
+    /// <summary>The ranges of a ragged edge (1 unit = 10 cm). A command refuses nothing here; a file's value is kept and clamped when applied (<see cref="BakeFindings.CutRange"/>).
+    /// The cut kernel holds the same ranges (CutRagParams, CutShape.cs); BakeTest BM6 checks they are equal.</summary>
     public static class CutRanges
     {
         public static readonly WetRange Amplitude = new WetRange(0f, 0.5f);
@@ -353,7 +352,7 @@ namespace HS2Next.Save
             if (!CutShapes.IsKeep(Keep)) r.Report(FindingSeverity.Warning, "json.unknownEnum", "keep", "unknown value \"" + Keep + "\" kept");
             Ragged = BakeBlocks.ReadOptional<CutRagged>(r, "ragged");
             ClothesOnly = r.Bool("clothesOnly", ClothesOnly);
-            Pose = r.Has("pose") ? r.Map("pose", v => v.AsV3()) : null;
+            Pose = r.Optional<SortedDictionary<string, Vec3>>("pose", null, v => v.AsMap(e => e.AsV3()));
         }
 
         internal override void WriteMembers(CanonicalJsonWriter w)
@@ -378,7 +377,8 @@ namespace HS2Next.Save
         }
     }
 
-    /// <summary>The section colours the panel offers.</summary>
+    /// <summary>The section colours the panel offers. The cut kernel holds the same table (CutShapeInfo.SectionPresets,
+    /// CutShape.cs); BakeTest BM6 checks they are equal.</summary>
     public static class CutSectionColors
     {
         public static readonly Vec3 DarkRed = new Vec3(0.35f, 0.03f, 0.03f);
@@ -440,7 +440,7 @@ namespace HS2Next.Save
         internal override void ReadMembers(DocReader r)
         {
             Source = ReadNew<CutSource>(r.ObjReq("source"));
-            Pose = r.Has("pose") ? r.Map("pose", v => v.AsV3()) : null;
+            Pose = r.Optional<SortedDictionary<string, Vec3>>("pose", null, v => v.AsMap(e => e.AsV3()));
             Steps = ReadList<CutStep>(r, "steps");
             Section.ReadFrom(r.Obj("section"));
             if (Steps.Count > BakeLimits.MaxSteps)

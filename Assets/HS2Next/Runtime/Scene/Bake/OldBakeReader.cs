@@ -163,7 +163,6 @@ namespace HS2Next.Scenes.Bake
         public int TexturesStored { get { int n = 0; foreach (var t in Textures) if (t.Stored) n++; return n; } }
         public int TexturesFromSource { get { int n = 0; foreach (var t in Textures) if (t.FromSource) n++; return n; } }
         public int TexturesFromList { get { int n = 0; foreach (var t in Textures) if (t.FromList) n++; return n; } }
-        public int SkinnedRenderers { get { int n = 0; foreach (var r in Renderers) if (r.Skinned) n++; return n; } }
         public int SectionRenderers { get { int n = 0; foreach (var r in Renderers) if (r.Inside == OldRenderer.InsideSection) n++; return n; } }
 
         /// <summary>The creation time in UTC: the stored ticks read as the local time of <paramref name="zone"/> (this machine's when null).</summary>

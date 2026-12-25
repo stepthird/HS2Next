@@ -62,10 +62,6 @@ namespace HS2Next.Chara.Edit
             public readonly List<MaterialState> Materials = new List<MaterialState>();
             /// <summary>Every slot of every rendAccessory renderer.</summary>
             public readonly List<DecorationState> Decoration = new List<DecorationState>();
-
-            /// <summary>HS2's row gates except the auto-colour and mesh-item parts, which read the document.</summary>
-            public bool AcsShown(int n) => HasCmpHair && n >= 1 && n <= 3 && n <= AcsDefColorCount && (n == 1 ? UseAcsColor01 : n == 2 ? UseAcsColor02 : UseAcsColor03);
-            public bool AnyBundleShown => HasCmpHair && Bundles.Any(b => b.Shown);
         }
 
         public sealed class Bundle

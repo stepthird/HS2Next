@@ -211,7 +211,7 @@ namespace HS2Next.Motion.Animation
         }
 
         public override string ToString() => Loaded
-            ? $"sway {Bundle}/{File} motion {MotionId}{(OwnerColumn ? " owner " + Owner : "")}: {lines.Count} lines of {TableRows} rows; applied {(Matched != null ? Matched.State : "-")} bust {B(BustL)}{B(BustR)} hip {B(HipL)}{B(HipR)} masks {MaskL:X2}/{MaskR:X2}"
+            ? $"sway {Bundle}/{File} motion {MotionId}{(OwnerColumn ? " owner " + Owner : "")}: {lines.Count} lines of {TableRows} rows{(ShortLines + BadCells > 0 ? $" ({ShortLines} short lines, {BadCells} bad flag cells, counted as enabled)" : "")}; applied {(Matched != null ? Matched.State : "-")} bust {B(BustL)}{B(BustR)} hip {B(HipL)}{B(HipR)} masks {MaskL:X2}/{MaskR:X2}"
             : $"sway: no table; applied bust {B(BustL)}{B(BustR)} hip {B(HipL)}{B(HipR)} masks {MaskL:X2}/{MaskR:X2}";
 
         static char B(bool b) => b ? '1' : '0';

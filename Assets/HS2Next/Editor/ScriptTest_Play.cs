@@ -5,6 +5,8 @@
 //   JR3  a recorded play: script play with record {320 x 180, 30 fps} of a 2 s script: frames = round(duration x fps), written = frames,
 //        stoppedBy "pass", the Timeline paused after the pass (no timed command after the last frame), record.json's timelineTimes k x dt.
 //        The frames are counted, never opened, and deleted at the end.
+//   JR7  a stop during a recorded play (2 s, 320 x 180, 30 fps; ScriptPlayer.Stop after 10 frames) stops the recording the play started:
+//        stoppedBy "stop", script status no longer reads recording; the frames are deleted.
 //   JD3  same playback after save and load in the Editor: a script with tracks, timed commands, a stain and a body played with a
 //        recorded pass, the scene saved and loaded, played again; digests at k x duration / 8 (k 1-7) compared with the bars. The
 //        numbers are printed; they are not acceptance numbers (the player's JD1 is).
@@ -31,7 +33,7 @@ public static partial class ScriptTest
 {
     static IEnumerator Play_P_Player()
     {
-        if (!WantAny("JP9", "JR3", "JD3", "JE2s", "JP8s")) yield break;
+        if (!WantAny("JP9", "JR3", "JR7", "JD3", "JE2s", "JP8s")) yield break;
         yield return PStartApp();
         var app = AppCore.Current;
         if (app == null || app.Stage != AppStage.Ready) yield break;
@@ -48,6 +50,7 @@ public static partial class ScriptTest
         yield return PFrames(5);
         if (POpen("JP9", "a failed step is reported, the play goes on; strict stops before the load")) yield return PJP9(app, a, b);
         if (POpen("JR3", "a recorded play: one pass, every frame written, the Timeline paused after it")) yield return PJR3(app, a, b);
+        if (POpen("JR7", "a stop during a recorded play stops its recording")) yield return PJR7(app, a, b);
         if (POpen("JE2s", "a stain made in the preparation: the undo of «Prepare script» removes it")) yield return PJE2s(app, a, b);
         if (POpen("JP8s", "stop and the cast's stain: dried with reset, kept with reset: false")) yield return PJP8s(app, a, b);
         if (POpen("JD3", "same playback after save and load (Editor; printed, not acceptance)")) yield return PJD3(app, a, b);
@@ -288,6 +291,39 @@ public static partial class ScriptTest
         ScriptPlayer.Stop(app, false);
     }
 
+    // ------------------------------------------------------------ JR7
+
+    static IEnumerator PJR7(AppCore app, string a, string b)
+    {
+        const float duration = 2f;
+        var s = NewScript("recorded, stopped", CharaRole("a", "female"), CharaRole("b", "male"));
+        s.Cast["a"] = a;
+        s.Cast["b"] = b;
+        s.Timeline = ScriptTimeline(duration, true, Track("pos", "$a", TimelineKey.OfVector(0f, new Vec3(0, 0, 0))));
+        s.Timeline.Tracks[0].Keys.Add(TimelineKey.OfVector(duration, new Vec3(0, 0, 3)));
+        PAddScripts(app, s);
+        string dir = PRecordDir("jr7");
+        PDeleteFrames(dir);
+        ScriptPlayRun run = null;
+        try { run = ScriptPlayer.Play(app, s.Id, new ScriptPlayOptions { Record = new JObject { ["path"] = dir, ["width"] = 320, ["height"] = 180, ["fps"] = 30 } }); }
+        catch (BridgeException e) { Check("JR7: the recorded play started", false, e.Error.ToString()); yield break; }
+        yield return PWaitRun(run);
+        var r = run.Result;
+        if (!Check("JR7: the play answered with record.start's reply", r.Ok && r.Record != null, r.Error?.ToString() ?? r.Record?.ToString(Formatting.None))) yield break;
+        var sp = app.Runtime.GetPart<ScriptPlayback>();
+        var rec = FrameRecorder.Current;
+        yield return PFrames(10);
+        Check("JR7 Present: the pass still records after 10 frames", rec != null && rec.IsActive && sp.Recording, rec == null ? "no recorder" : "active " + rec.IsActive);
+        ScriptPlayer.Stop(app, false);
+        float until = Time.realtimeSinceStartup + 60;
+        while (rec != null && !rec.IsDone && Time.realtimeSinceStartup < until) yield return null;
+        Check("JR7: the stop stopped the recording the play started (stoppedBy stop)", rec != null && rec.IsDone && rec.StoppedBy == FrameRecorder.ByStop,
+            rec == null ? "no recorder" : "done " + rec.IsDone + ", stoppedBy " + rec.StoppedBy + ", written " + rec.Written);
+        Check("JR7: script status no longer reads recording", !sp.Recording);
+        PDeleteFrames(dir);
+        Check("JR7: the frames were deleted", !Directory.Exists(dir));
+    }
+
     // ------------------------------------------------------------ JD3
 
     /// <summary>One digest: bones and holders of the cast characters, the camera, the slots, the stains, the ragdoll status.</summary>
@@ -296,6 +332,7 @@ public static partial class ScriptTest
         public double T;
         public readonly Dictionary<string, Vector3> Bones = new Dictionary<string, Vector3>(StringComparer.Ordinal);
         public readonly Dictionary<string, Vector3> Holders = new Dictionary<string, Vector3>(StringComparer.Ordinal);
+        public bool HasCam;
         public Vector3 CamPos;
         public Quaternion CamRot;
         public float Fov;
@@ -329,9 +366,10 @@ public static partial class ScriptTest
                 d.Stains[kv.Key] = ws;
             }
         }
-        var cam = Camera.main;
+        var cam = app.Runtime.GetPart<SceneViewCamera>()?.Camera;
         if (cam)
         {
+            d.HasCam = true;
             d.CamPos = cam.transform.position;
             d.CamRot = cam.transform.rotation;
             d.Fov = cam.fieldOfView;
@@ -419,7 +457,7 @@ public static partial class ScriptTest
     {
         double bones = 0, holders = 0, cam = 0;
         string worstBone = "";
-        int bonesCompared = 0, slotsEqual = 0, slotsCompared = 0, stainParts = 0, stainDiff = 0, ragdollEqual = 0;
+        int bonesCompared = 0, slotsEqual = 0, slotsCompared = 0, stainParts = 0, stainDiff = 0, ragdollEqual = 0, camSeen = 0;
         for (int i = 0; i < x.Count; i++)
         {
             var p = x[i];
@@ -432,7 +470,10 @@ public static partial class ScriptTest
                 if (d > bones) { bones = d; worstBone = kv.Key + " at " + F(p.T); }
             }
             foreach (var kv in p.Holders) if (q.Holders.TryGetValue(kv.Key, out var v)) holders = Math.Max(holders, (kv.Value - v).magnitude);
-            cam = Math.Max(cam, Math.Max((p.CamPos - q.CamPos).magnitude, Math.Abs(p.Fov - q.Fov)));
+            if (p.HasCam && q.HasCam) camSeen++;
+            // rotation as the displacement of the forward and up unit vectors (the angle in radians for small angles)
+            cam = Math.Max(cam, Math.Max((p.CamPos - q.CamPos).magnitude, Math.Max(Math.Abs(p.Fov - q.Fov),
+                Math.Max((p.CamRot * Vector3.forward - q.CamRot * Vector3.forward).magnitude, (p.CamRot * Vector3.up - q.CamRot * Vector3.up).magnitude))));
             slotsCompared++;
             if (JToken.DeepEquals(p.Slots, q.Slots)) slotsEqual++;
             foreach (var kv in p.Stains)
@@ -447,11 +488,11 @@ public static partial class ScriptTest
             ra.Remove("id"); rb.Remove("id");
             if (JToken.DeepEquals(ra, rb)) ragdollEqual++;
         }
-        Info(id + " Present: bones per character " + x[0].BonesPerChara + ", bone positions compared " + bonesCompared + ", slots at 7 times, stains in " + stainParts + " digests");
+        Info(id + " Present: bones per character " + x[0].BonesPerChara + ", bone positions compared " + bonesCompared + ", slots at 7 times, stains in " + stainParts + " digests, view camera in " + camSeen + "/" + x.Count + " digests");
         Measure(id + ": bones <= " + F(bones) + " units (" + worstBone + "), holders " + F(holders) + ", camera " + F(cam) + ", slots equal " + slotsEqual + "/" + slotsCompared +
             ", stain parts differing " + stainDiff + "/" + stainParts + ", ragdoll status equal " + ragdollEqual + "/" + x.Count);
         Check(id + ": bones <= 0.05 units", bones <= 0.05 && bonesCompared > 0, F(bones));
-        Check(id + ": holders and camera <= 1e-4", holders <= 1e-4 && cam <= 1e-4, F(holders) + ", " + F(cam));
+        Check(id + ": holders and camera <= 1e-4", holders <= 1e-4 && cam <= 1e-4 && camSeen == x.Count, F(holders) + ", " + F(cam) + ", camera in " + camSeen + "/" + x.Count);
         Check(id + ": slot values equal at every time", slotsEqual == slotsCompared);
         Check(id + ": stain clock, radius, running equal", stainDiff == 0 && stainParts > 0, stainDiff + "/" + stainParts);
         Check(id + ": ragdoll status equal", ragdollEqual == x.Count, ragdollEqual + "/" + x.Count);

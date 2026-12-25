@@ -105,7 +105,6 @@ ITEM_NO = 399
 MAP_NO = 10
 CREATE_NO_WINDOW = 0x08000000
 TCP_TABLE_OWNER_PID_LISTENER = 3
-LOOPBACK = ("127.0.0.1", "::1", "[::1]")
 T0 = time.perf_counter()
 
 
@@ -251,10 +250,6 @@ def png_size(path):
     if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
         return None
     return struct.unpack(">II", head[16:24])
-
-
-def sha256_text(s):
-    return hashlib.sha256(s.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def first_diff(a, b):
@@ -821,7 +816,6 @@ def t1_busy_chara(C):
     probe.finish()
     w = window(probe.samples, ta, tb)
     added = (r.get("added") or [{}])[0] if r.get("ok") else {}
-    C.chara = added.get("key")
     lat = w["latency"]
     ok = (r.get("ok") and added.get("state") == "Built" and w["failed"] == 0 and lat.get("n", 0) >= 3
           and lat.get("max", 1e9) <= 250)
@@ -1211,7 +1205,7 @@ def owned_processes(marker):
     """PIDs of processes whose command line contains <marker> (this run's Edge profile folder)."""
     try:
         rows = ps_json("$m = %s; ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process | Where-Object { "
-                       "$_.CommandLine -and $_.CommandLine.Contains($m) } | ForEach-Object { [int]$_.ProcessId })"
+                       "$_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine.Contains($m) } | ForEach-Object { [int]$_.ProcessId })"
                        % ps_quote(marker), timeout=60)
         return [int(x) for x in rows]
     except Exception:
@@ -1729,7 +1723,7 @@ def main(argv):
         if exit_code == 0:
             try:
                 if C.want("T1"):
-                    t1_listen_sample(C, "ready")
+                    guard(C, "T1.listen", lambda c: t1_listen_sample(c, "ready"))
                 if C.want("T4"):
                     guard(C, "T4", t4)
                 if C.want("T7"):
@@ -1747,8 +1741,8 @@ def main(argv):
                     guard(C, "T8.concurrent", t8_concurrent)
                     guard(C, "T8.mutate", t8_mutate)
                 if C.want("T1"):
-                    t1_listen_sample(C, "end")
-                    t1_listen_verdict(C)
+                    guard(C, "T1.listen", lambda c: t1_listen_sample(c, "end"))
+                    guard(C, "T1.listen", t1_listen_verdict)
             except Abort as e:
                 C.R.add("ABORT", "FAIL", "the run stopped: %s" % e)
     finally:

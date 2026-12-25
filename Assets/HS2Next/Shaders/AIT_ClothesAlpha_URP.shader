@@ -7,6 +7,10 @@ Shader "HS2Next/AIT Clothes Alpha"
 {
     Properties
     {
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         _DitherSwitch ("Dither Switch", Float) = 0
         _YabureDitherSwitch ("Yabure Dither Switch", Float) = 0
         _VertexColor ("VertexColor", Float) = 0
@@ -111,6 +115,8 @@ Shader "HS2Next/AIT Clothes Alpha"
             #define HS2_CLOTHES_ITEM
             #define HS2_CLOTHES_BLEND
             #define HS2_CLOTHES_CALPHA
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             ENDHLSL
         }
@@ -129,6 +135,8 @@ Shader "HS2Next/AIT Clothes Alpha"
             #define HS2_CLOTHES_ITEM
             #define HS2_CLOTHES_BLEND
             #define HS2_CLOTHES_CALPHA
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             ENDHLSL
         }
@@ -146,6 +154,8 @@ Shader "HS2Next/AIT Clothes Alpha"
             #define HS2_CLOTHES_ITEM
             #define HS2_CLOTHES_BLEND
             #define HS2_CLOTHES_CALPHA
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #include "HS2NextClothes.hlsl"
             ENDHLSL
         }

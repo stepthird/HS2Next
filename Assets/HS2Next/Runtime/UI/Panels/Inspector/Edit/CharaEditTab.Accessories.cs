@@ -102,8 +102,6 @@ namespace HS2Next.UI.Panels
         public LiveSections AccessoryLive => accLive;
         /// <summary>Accessory sections still waiting for the flush that realizes a change (tests).</summary>
         public int AccessoryPending => accLive?.PendingCount ?? 0;
-        /// <summary>Re-evaluates the Accessories page's marked live sections now (tests).</summary>
-        public void EvaluateAccessoriesNow() => accLive?.EvaluateNow();
         /// <summary>The last result of an Accessories page button or pick (tests).</summary>
         public OpResult LastAccessoryResult { get; private set; }
         /// <summary>True while the page is disabled because more than one character is selected.</summary>
@@ -158,7 +156,7 @@ namespace HS2Next.UI.Panels
             accNoSlots = InspectorUi.Note("maker.acc.noSlots");
             accNoSlots.name = "acc-no-slots";
             fo.Add(accNoSlots);
-            accAddPanel = new VisualElement { name = "acc-add-panel" };
+            accAddPanel = new VisualElement { name = "acc-add-panel", focusable = true };
             accAddPanel.AddToClassList("hs-acc-add");
             accAddPanel.style.display = DisplayStyle.None;
             accAddSlot = new AccessorySlotPicker("acc-add-slot", "maker.acc.addSlot");
@@ -581,6 +579,17 @@ namespace HS2Next.UI.Panels
                 rate.SetDisplay(AccessoryRate(set), false);
             };
             head.Add(rate);
+            // the rate is shared by every slot's set and is an app option: a kept group shown again, or a change made elsewhere
+            // while it is shown (another slot, the options panel), shows the current rate
+            Action<string> onRate = k => { if (k == AccessoryStepOptionPrefix + c) rate.SetDisplay(AccessoryRate(set), false); };
+            head.RegisterCallback<AttachToPanelEvent>(_ =>
+            {
+                rate.SetDisplay(AccessoryRate(set), false);
+                if (ctx.Options == null) return;
+                ctx.Options.Changed -= onRate;
+                ctx.Options.Changed += onRate;
+            });
+            head.RegisterCallback<DetachFromPanelEvent>(_ => { if (ctx.Options != null) ctx.Options.Changed -= onRate; });
             foreach (var (tool, key) in new[] { (GizmoTool.Move, "move"), (GizmoTool.Rotate, "rotate") })
             {
                 var t = tool;
@@ -712,7 +721,16 @@ namespace HS2Next.UI.Panels
             var table = StudioOps.AccessorySlotsOf(ctx.Model.Find(primary));
             if (table != null) accAddSlot.SetSlots(table.FreeSlots(), null, table.LowestFree());
             if (accAddCategory < 0) accAddTypes.SetDisplay(-1, false);
-            accAddPanel.Focus();
+            // the panel takes the keys (its Esc closes it) once its display is resolved: an element still laid out as none
+            // cannot take the focus; a focus taken inside the panel meanwhile is kept
+            var addPanel = accAddPanel;
+            UiDefer.Frames(2, () =>
+            {
+                if (addPanel.panel == null || addPanel.style.display != DisplayStyle.Flex) return;
+                var focused = addPanel.panel.focusController?.focusedElement as VisualElement;
+                if (focused != null && (focused == addPanel || addPanel.Contains(focused))) return;
+                addPanel.Focus();
+            });
         }
 
         /// <summary>Shows the item list of <paramref name="category"/> (351..363) in the add panel (built on first use, kept).</summary>

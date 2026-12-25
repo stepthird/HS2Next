@@ -20,8 +20,22 @@ namespace HS2Next.App.Setup
             if (string.IsNullOrEmpty(path) || !File.Exists(path)) return new JObject();
             string text = File.ReadAllText(path, Encoding.UTF8);
             if (string.IsNullOrWhiteSpace(text)) return new JObject();
-            try { return JObject.Parse(text); }
+            try { return ParseObject(text); }
             catch (Exception e) { throw new FormatException(path + ": not a JSON object (" + e.Message + ")"); }
+        }
+
+        /// <summary>
+        /// A JSON object as JObject.Parse reads it, but with strings kept as written (no date conversion). Throws for text that
+        /// is not one JSON object.
+        /// </summary>
+        public static JObject ParseObject(string text)
+        {
+            using (var r = new JsonTextReader(new StringReader(text)) { DateParseHandling = DateParseHandling.None })
+            {
+                var o = JObject.Load(r);
+                while (r.Read()) { }
+                return o;
+            }
         }
 
         /// <summary>The value of a key ("hs2Root", "bridge.port") in a settings object, or null when absent.</summary>

@@ -384,6 +384,7 @@ try {
     Say ("README plugin sections: {0} / {1}{2} (KT6)" -f $readmeOk.Count, $ReadmePluginHeading.Count, $(if ($readmeOk.Count) { ': ' + ($readmeOk -join ', ') } else { '' }))
 
     $leakOut = Join-Path $Dist 'leak_report.txt'
+    if (Test-Path -LiteralPath $leakOut) { Remove-Item -LiteralPath $leakOut -Force }
     $leak = & python -I (Join-Path $Project 'Tools\leak_check.py') --tree $Stage --manifest (Join-Path $Project 'Tools\dist\package_manifest.json') --allow (Join-Path $Project 'Tools\dist\package_allow.json') --out $leakOut 2>&1
     $leakCode = $LASTEXITCODE
     $leakSummary = if (Test-Path -LiteralPath $leakOut) { (Get-Content -LiteralPath $leakOut -TotalCount 1 -Encoding UTF8) } else { ($leak | Select-Object -Last 1) }

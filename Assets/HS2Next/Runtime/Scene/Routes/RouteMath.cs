@@ -15,7 +15,6 @@ namespace HS2Next.Scenes.Routes
 
         public static readonly Vec3d Zero = new Vec3d(0, 0, 0);
         public static readonly Vec3d Up = new Vec3d(0, 1, 0);
-        public static readonly Vec3d Forward = new Vec3d(0, 0, 1);
 
         public static Vec3d From(Vec3 v) => new Vec3d(v.X, v.Y, v.Z);
         public Vec3 ToVec3() => new Vec3((float)X, (float)Y, (float)Z);

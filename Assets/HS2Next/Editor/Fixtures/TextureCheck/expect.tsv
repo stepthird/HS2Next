@@ -13,3 +13,5 @@ tc_overlap.unity3d	LZ4	patch	2	node names=names CAB-14e6b05e40fe2d250b0f3edec829
 tc_longname.unity3d	LZ4HC	patch	2	longname_mip0=mips 0->6	
 tc_readable.unity3d	LZ4HC	patch	3	readable_streamed=readable off|readable_streamed_mip0=mips 0->1 readable off	
 tc_mesh.unity3d	LZ4HC	patch	1	tailless=mesh tail +24	assets/fx/broken.prefab|assets/fx/cut.asset
+tc_meshfail.unity3d	LZ4HC	unreadable	1		assets/fx/broken.prefab|assets/fx/cut.asset
+tc_meshfail_nobundle.unity3d	LZ4HC	malformed	1		

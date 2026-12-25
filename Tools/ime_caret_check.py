@@ -351,8 +351,8 @@ def main():
                 locks.append(lk)
         plugins = os.path.join(out, "plugins")
         os.makedirs(plugins, exist_ok=True)
-        r = subprocess.run(["pwsh", "-NoProfile", "-File", os.path.join(TOOLS, "plugins.ps1"), "-Build", PLUGIN, "-Stage", plugins, "-Only", PLUGIN_GUID],
-                           capture_output=True, text=True)
+        r = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File", os.path.join(TOOLS, "plugins.ps1"), "-Build", PLUGIN, "-Stage", plugins, "-Only", PLUGIN_GUID],
+                           capture_output=True, text=True, timeout=600)
         if r.returncode != 0:
             lines.append("ERROR plugins.ps1: " + (r.stdout + r.stderr)[-600:])
             code = 2

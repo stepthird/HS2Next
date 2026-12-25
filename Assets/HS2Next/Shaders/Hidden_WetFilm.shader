@@ -5,10 +5,12 @@
 //   (none)              HS2_CLOTHES_TRUE                                       AIT Clothes True
 //   _WETFILM_ITEM       HS2_CLOTHES_ITEM                                       AIT Clothes
 //   _WETFILM_CALPHA     HS2_CLOTHES_ITEM, HS2_CLOTHES_CALPHA, HS2_CLOTHES_BLEND   AIT Clothes Alpha
-//   _WETFILM_TRUEALPHA  HS2_CLOTHES_TRUE, HS2_CLOTHES_BLEND                    AIT Clothes Alpha True and its BackCull (no Fresnel term)
+//   _WETFILM_TRUEALPHA  HS2_CLOTHES_TRUE, HS2_CLOTHES_BLEND                    AIT Clothes Alpha True and its BackCull (no Fresnel term; the film culls back faces as that garment does, _WetFilmCull)
 // Properties: the union of the families', so a garment's values copy over by name, then the film's own. _ExGloss is the film's gloss,
 // so the family's wet terms act. A constant polygon offset keeps a tie with the garment's own depth on the film's side.
 // _WetFilmFlat (tests) draws the film's pixels flat (1, 0, 1).
+// The tear look (Phase 7.3a, HS2NextTearLook.hlsl): with the garment's _HS2_TEAR and its look values copied over (WetFilm.Refresh), the
+// film clips and tints like the garment, so it draws nothing over a torn pixel.
 Shader "HS2Next/Hidden/WetFilm"
 {
     Properties
@@ -18,8 +20,13 @@ Shader "HS2Next/Hidden/WetFilm"
         [HideInInspector] _WetFilmOpacity ("Film Opacity", Float) = 0.85
         [HideInInspector] _WetFilmFog ("Film Fog Modes", Float) = 0
         [HideInInspector] _WetFilmFlat ("Film Flat", Float) = 0
+        [HideInInspector] _WetFilmCull ("Film Cull", Float) = 0
         [HideInInspector] _WetFilmOffsetFactor ("Film Offset Factor", Float) = 0
         [HideInInspector] _WetFilmOffsetUnits ("Film Offset Units", Float) = -256
+        [HideInInspector] _HS2TearFray ("Tear Fray", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearRag ("Tear Ragged", Vector) = (0,0,0,0)
+        [HideInInspector] _HS2TearMisc ("Tear Misc", Vector) = (0,0,0,0)
+        [HideInInspector][NoScaleOffset] _HS2TearHoleTex ("Tear Holes", 2D) = "black" {}
         _Cutoff ("Mask Clip Value", Float) = 0.5
         _BitangentRim ("Bitangent Rim", Range(0, 1)) = 0
         _FresnelSetting ("Fresnel Setting", Vector) = (0.000,1.000,3.000,0.000)
@@ -121,7 +128,7 @@ Shader "HS2Next/Hidden/WetFilm"
         {
             Name "ForwardLit"
             Tags { "LightMode"="UniversalForward" }
-            Cull Off
+            Cull [_WetFilmCull]
             ZWrite Off
             ZTest LEqual
             Offset [_WetFilmOffsetFactor], [_WetFilmOffsetUnits]
@@ -140,6 +147,8 @@ Shader "HS2Next/Hidden/WetFilm"
             #pragma multi_compile_local _ _DITHERSWITCH_ON
             #pragma multi_compile_local _ _EMISSIONCOLORTEXBASE_ON
             #pragma multi_compile_local _ _WETFILM_ITEM _WETFILM_CALPHA _WETFILM_TRUEALPHA
+            #pragma dynamic_branch_local _HS2_TEAR
+            #define HS2_TEAR_LOOK
             #if defined(_WETFILM_ITEM)
                 #define HS2_CLOTHES_ITEM
             #elif defined(_WETFILM_CALPHA)
@@ -152,7 +161,8 @@ Shader "HS2Next/Hidden/WetFilm"
             #else
                 #define HS2_CLOTHES_TRUE
             #endif
-            // the blended families receive no main-light shadow
+            // the blended families receive no realtime shadow (main-light keywords dropped here, HS2ShadowReceive = 0 for the
+            // additional lights)
             #if defined(HS2_CLOTHES_BLEND)
                 #undef _MAIN_LIGHT_SHADOWS
                 #undef _MAIN_LIGHT_SHADOWS_CASCADE
@@ -169,10 +179,12 @@ Shader "HS2Next/Hidden/WetFilm"
             half4 WetFilmFrag(HS2ClothesVaryings i, bool front : SV_IsFrontFace) : SV_Target
             {
                 half alpha = HS2ClothesAlpha(i.uv, i.pos);
+                HS2TearResult tr = HS2TearApply(i.look, i.uv.xy, i.pos);
                 half m = SAMPLE_TEXTURE2D(_WetMask, sampler_WetMask, i.uv.xy).r;
                 clip(m - 0.004);
                 if (_WetFilmFlat > 0.5) return half4(1, 0, 1, 1);
-                HS2ClothesSurface cs = HS2ClothesSurf(i, front);
+                HS2ClothesSurface cs = HS2ClothesSurf(i);
+                if (_HS2_TEAR) cs.albedo = HS2TearTint(cs.albedo, tr);
                 cs.smoothness = max(cs.smoothness, _WetFilmSmooth);
                 HS2Surface s = HS2SurfaceMetallic(cs.albedo, cs.metallic, cs.smoothness, cs.occlusion, cs.normalWS);
                 s.emission = cs.emission;
@@ -182,6 +194,9 @@ Shader "HS2Next/Hidden/WetFilm"
             #endif
                 s.transScattering = _TransScattering; s.transDistortion = _TransNormalDistortion; s.transShadow = _TransShadow;
                 s.transmission = cs.albedo * (_TransmissionStrength * 0.25 * cs.transMask);
+            #if defined(HS2_CLOTHES_BLEND)
+                HS2ShadowReceive = 0;   // Built-in forward rendering: no realtime shadow of any light in the transparent queues
+            #endif
                 half3 c = HS2Shade(s, i.wpos, GetNormalizedScreenSpaceUV(i.pos));
                 half a = m * _WetFilmOpacity;
             #if defined(HS2_CLOTHES_BLEND)

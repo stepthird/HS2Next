@@ -79,7 +79,7 @@ namespace HS2Next.UI.Binding
         static object FromVector(Vector4 r, Type t, int n)
         {
             if (t == typeof(Vec2)) return new Vec2(r.x, r.y);
-            if (t == typeof(Vec3) || t == typeof(Vec3?)) return new Vec3(r.x, r.y, r.z);
+            if (t == typeof(Vec3)) return new Vec3(r.x, r.y, r.z);
             if (t == typeof(Vec4)) return new Vec4(r.x, r.y, r.z, r.w);
             if (t == typeof(Color4)) return new Color4(r.x, r.y, r.z, r.w);
             if (t == typeof(Quat4)) return new Quat4(r.x, r.y, r.z, r.w);

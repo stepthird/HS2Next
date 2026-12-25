@@ -1,7 +1,8 @@
 // The store of bakes in the user's data (Unity-free): `<UserData>/bakes/` with `index.json` (the rows) and `blobs/<sha256>.bin` (the same bytes as a
 // scene's `res/` entries). Nothing exists until the first bake. Writing puts the blobs first (a temporary name, then a rename; a blob already there is
 // not written again) and the index after them (a temporary file, then a replace), so a stop between the two leaves only blobs no row lists. Row numbers
-// only grow and are never given again, also after a delete or a purge. A delete marks a row and touches no file; a purge drops the marked rows and then
+// only grow and are never given again, also after a delete or a purge (Remove, for a row no one saw, gives its number back when it was the last; 7.4a).
+// A delete marks a row and touches no file; a purge drops the marked rows and then
 // every blob that no remaining row lists, the set to keep being read from the index alone, never from the files present; it waits while a bake is being
 // written or imported. A missing or unreadable index is an empty store: the file is left as it is until the next write, which first copies it to
 // `index.json.bad`, and a purge is refused until then. A scene never depends on the store: a bake added to a scene has its blobs copied into the scene.
@@ -164,7 +165,7 @@ namespace HS2Next.Scenes.Bake
         /// <summary>Blob files removed, and their bytes.</summary>
         public int Blobs;
         public long Bytes;
-        /// <summary>Temporary files of an interrupted write removed.</summary>
+        /// <summary>Temporary files of an interrupted write removed: beside a blob in blobs/, and beside index.json (only while index.json exists).</summary>
         public int Leftovers;
     }
 
@@ -184,6 +185,9 @@ namespace HS2Next.Scenes.Bake
         BakeStoreIndex index = new BakeStoreIndex { LastNumber = FirstNumber - 1 };
         int busy;
         bool unreadable;
+        // the index state a failed write rolls back to: taken when the write starts and renewed by each successful index write
+        byte[] committed;
+        bool committedUnreadable;
 
         /// <summary>The store folder.</summary>
         public string Folder { get; }
@@ -357,39 +361,55 @@ namespace HS2Next.Scenes.Bake
             var bytes = index.ToBytes();
             if (unreadable && File.Exists(IndexPath)) File.Copy(IndexPath, Path.Combine(Folder, BadName), true);
             string temp = IndexPath + TempMark + Guid.NewGuid().ToString("N");
-            File.WriteAllBytes(temp, bytes);
-            if (File.Exists(IndexPath))
+            try
             {
-                try { File.Replace(temp, IndexPath, null); }
-                catch (PlatformNotSupportedException)
+                File.WriteAllBytes(temp, bytes);
+                if (File.Exists(IndexPath))
                 {
-                    File.Delete(IndexPath);
-                    File.Move(temp, IndexPath);
+                    try { File.Replace(temp, IndexPath, null); }
+                    catch (PlatformNotSupportedException)
+                    {
+                        File.Delete(IndexPath);
+                        File.Move(temp, IndexPath);
+                    }
                 }
+                else File.Move(temp, IndexPath);
             }
-            else File.Move(temp, IndexPath);
+            catch
+            {
+                // the temporary file is removed only while the index file exists (otherwise it may be the only copy of the index)
+                if (File.Exists(IndexPath))
+                {
+                    try { File.Delete(temp); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+                throw;
+            }
             unreadable = false;
+            committed = bytes;
+            committedUnreadable = false;
         }
 
         /// <summary>Runs a write under the lock and the store's own error rule: a file error is <see cref="BakeFindings.StoreWrite"/>, and the index in memory is
-        /// what it was before.</summary>
+        /// what it was before, or what the write's last successful index write put on disk.</summary>
         T Write<T>(string what, Func<T> body)
         {
             lock (gate)
             {
-                var before = index.ToBytes();
-                bool wasUnreadable = unreadable;
+                committed = index.ToBytes();
+                committedUnreadable = unreadable;
                 try { return body(); }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is NotSupportedException)
                 {
-                    index = BakeStoreIndex.Parse(before);
-                    unreadable = wasUnreadable;
+                    index = BakeStoreIndex.Parse(committed);
+                    unreadable = committedUnreadable;
                     throw WriteError(what, e);
                 }
                 catch
                 {
-                    index = BakeStoreIndex.Parse(before);
-                    unreadable = wasUnreadable;
+                    index = BakeStoreIndex.Parse(committed);
+                    unreadable = committedUnreadable;
                     throw;
                 }
             }
@@ -484,6 +504,31 @@ namespace HS2Next.Scenes.Bake
             });
         }
 
+        /// <summary>
+        /// Takes row <paramref name="number"/> back out of the index, for an add no one saw: a bake whose scene entry failed after the add (7.4a). The
+        /// last number goes back to <paramref name="number"/> - 1 (what it was before an add without a given number) when it is this row's, and each
+        /// blob the row lists that no other row (deleted ones included) lists is removed, unless the store is busy (a purge removes it later, as a
+        /// file that cannot be removed). False when there is no such row. Throws <see cref="BakeStoreException"/> (bake.storeWrite) when the index
+        /// cannot be written: the row stays then.
+        /// </summary>
+        public bool Remove(int number)
+        {
+            return Write("taking a bake back out of the store", () =>
+            {
+                var row = index.Rows.Find(r => r.Number == number);
+                if (row == null) return false;
+                index.Rows.Remove(row);
+                if (index.LastNumber == number) index.LastNumber = Math.Max(number - 1, FirstNumber - 1);
+                WriteIndex();
+                if (busy > 0) return true;
+                var listed = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var r in index.Rows) foreach (var sha in r.Blobs()) listed.Add(sha);
+                foreach (var sha in row.Blobs())
+                    if (listed.Add(sha) && File.Exists(BlobPath(sha))) PurgeFile(BlobPath(sha), null);
+                return true;
+            });
+        }
+
         /// <summary>The rows and blobs a purge would remove now (nothing is removed).</summary>
         public BakePurgeResult PurgePreview()
         {
@@ -496,6 +541,7 @@ namespace HS2Next.Scenes.Bake
                     if (f.Value == null) res.Leftovers++;
                     else if (!keep.Contains(f.Value)) { res.Blobs++; res.Bytes += new FileInfo(f.Key).Length; }
                 }
+                res.Leftovers += IndexTemps().Count;
                 return res;
             }
         }
@@ -523,12 +569,26 @@ namespace HS2Next.Scenes.Bake
             return l;
         }
 
+        /// <summary>The temporary files of an interrupted index write (index.json.tmp-*), only while index.json exists: without it a temporary file may be
+        /// the only copy of the index. Other files of the store folder are not listed.</summary>
+        List<string> IndexTemps()
+        {
+            var l = new List<string>();
+            if (!Directory.Exists(Folder) || !File.Exists(IndexPath)) return l;
+            string prefix = IndexName + TempMark;
+            foreach (var f in Directory.GetFiles(Folder, prefix + "*"))
+                if (Path.GetFileName(f).StartsWith(prefix, StringComparison.Ordinal)) l.Add(f);
+            l.Sort(string.CompareOrdinal);
+            return l;
+        }
+
         /// <summary>
         /// Removes the deleted rows, then every blob that no remaining row lists in <c>main</c> or <c>data</c> (the set to keep is read from the index alone,
-        /// never from the files present), and the temporary files of an interrupted write. Refused while the store is busy (<see cref="BakeFindings.Busy"/>)
-        /// and while its index could not be read (<see cref="BakeFindings.StoreUnreadable"/>).
+        /// never from the files present), and the temporary files of an interrupted write (blobs/'s, and index.json's while index.json exists). Refused while the store is busy (<see cref="BakeFindings.Busy"/>)
+        /// and while its index could not be read (<see cref="BakeFindings.StoreUnreadable"/>). A file that cannot be removed (held open by another process) stays
+        /// and is not counted: the purge still stands, <paramref name="findings"/> gets a bake.storeWrite warning for it, and a later purge removes it.
         /// </summary>
-        public BakePurgeResult Purge()
+        public BakePurgeResult Purge(FindingList findings = null)
         {
             return Write("purging the store", () =>
             {
@@ -541,12 +601,25 @@ namespace HS2Next.Scenes.Bake
                 {
                     if (f.Value != null && keep.Contains(f.Value)) continue;
                     long len = new FileInfo(f.Key).Length;
-                    File.Delete(f.Key);
+                    if (!PurgeFile(f.Key, findings)) continue;
                     if (f.Value == null) res.Leftovers++;
                     else { res.Blobs++; res.Bytes += len; }
                 }
+                foreach (var f in IndexTemps())
+                    if (PurgeFile(f, findings)) res.Leftovers++;
                 return res;
             });
+        }
+
+        // Removes one file of a purge; false (with a warning) when it cannot be removed. No row lists it, so it stays harmlessly until a later purge.
+        static bool PurgeFile(string path, FindingList findings)
+        {
+            try { File.Delete(path); return true; }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                findings?.Warning(BakeFindings.StoreWrite, path, "the file could not be removed (" + e.Message + "); a later purge removes it");
+                return false;
+            }
         }
 
         // ---------- renames in a scene ----------

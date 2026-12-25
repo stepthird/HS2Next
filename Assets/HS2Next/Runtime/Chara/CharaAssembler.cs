@@ -6,8 +6,7 @@
 // mosaic stage (MosaicStageUnit, Runtime/Chara/Ext/CharaBuildHooks.cs) runs the Textures hooks, the mosaic and the
 // AfterMosaic hooks; the generic build hooks (CharaBuildHooks) run at BodyMesh, Textures, AfterMosaic and Final. The same units
 // apply every later edit of the character's documents (CharaContext.Editor). The units read the documents: the node's
-// stored CharaDocument / CoordDocument, or for a card build the documents converted from the card (CardDocuments, values
-// as the pre-4.0 code read them).
+// stored CharaDocument / CoordDocument.
 // The sex comes from the card's Parameter block; CharaSex holds the per-sex list categories and assets.
 // Male only: MainData02 prefab column, id range check (an id outside its list replaced by a default), bust/hip physics colliders off,
 // N_dan hidden, beard on the face draw material (_Texture5/_Color5), optional height pin 0.75 (MaleHeightPin075).
@@ -17,10 +16,8 @@
 // Textures whose mip chain Unity 6 cannot read are swapped for a neutral fallback by TextureGuard (catalog loads) and
 // listed in Context.Missing as "texture.badmip".
 // Input: every list row comes from the input's ICharaPartResolver with a part key
-// (CardPartResolver = the Phase 1 lookup for cards, DocumentPartResolver for stored characters, Runtime/Chara/Documents).
-// Test oracle: Build(Card) (the card input with CardDocuments and CardPartResolver) has no runtime caller since Phase 4.6
-// (a scene's card is imported and built from documents); the Editor's card rows and the smoke player keep it until the
-// test consolidation.
+// (DocumentPartResolver, Runtime/Chara/Documents). A card is always imported into documents first; the earlier build
+// straight from a card is retired.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -94,33 +91,24 @@ namespace HS2Next.Chara
         /// <summary>Builds from the input's documents, typed plugin data and part resolver (CharaDocumentInput.From).</summary>
         public GameObject Build(CharaBuildInput input)
         {
-            if (input?.Chara == null || input.Coord == null || input.Parts == null || input.Card == null)
-                throw new ArgumentException("a build needs the documents' input (CharaDocumentInput.From): documents, part resolver and vanilla trees");
-            var c = input.Card;
+            if (input?.Chara == null || input.Coord == null || input.Parts == null)
+                throw new ArgumentException("a build needs the documents' input (CharaDocumentInput.From): documents and part resolver");
             var parts = input.Parts;
             TextureGuard.BeginBuild();   // bad-mip textures replaced during this build (TextureGuard.cs)
-            bool male = c.Parameter.Get("sex").Int(1) == 0;
-            var S = male ? CharaSex.Male : CharaSex.Female;
             var chara = input.Chara; var coord = input.Coord;
-            var root = new GameObject(S.RootPrefix + EditContext.Safe(c.Name));
+            bool male = (chara.Profile?.Sex ?? 1) == 0;
+            var S = male ? CharaSex.Male : CharaSex.Female;
+            var root = new GameObject(S.RootPrefix + EditContext.Safe(chara.Profile?.Name ?? ""));
             var bodyTop = new GameObject("BodyTop");
             bodyTop.transform.SetParent(root.transform, false);
             var motion = root.AddComponent<HS2Next.Motion.CharaMotion>();   // stages register during the build (Runtime/Motion)
             motion.Log = Log;
             var ctx = Context = new CharaContext
             {
-                Card = c, Catalog = gd, Log = Log, IsMale = male, Options = ExtOptions, Input = input, Chara = chara, Coord = coord,
+                Catalog = gd, Log = Log, IsMale = male, Options = ExtOptions, Input = input, Chara = chara, Coord = coord,
                 Root = root, BodyTop = bodyTop, Motion = motion,
             };
-            if (ExtOptions != null && ExtOptions.Enabled)
-            {
-                if (input.Ext != null) ctx.Ext = input.Ext;
-                else
-                {
-                    try { ctx.Ext = CardExtensions.Decode(c); }
-                    catch (Exception e) { Log.Add($"ext: decode failed ({e.GetType().Name}: {e.Message})"); }
-                }
-            }
+            if (ExtOptions != null && ExtOptions.Enabled) ctx.Ext = input.Ext;
             var x = new EditContext
             {
                 Ctx = ctx, Catalog = gd, Log = Log, Male = male, S = S, Parts = parts,
@@ -129,7 +117,6 @@ namespace HS2Next.Chara
             var editor = x.Editor = new CharaEditor(x) { Factory = id => UnitMap.IsAccessory(id, out string accId) ? new AccessoryUnit(accId) : null };
             ctx.Edit = x;
             ctx.Editor = editor;
-            ctx.LoadAccessory = x.LoadAccessory;
             foreach (var u in StandardUnits()) editor.Register(u);
 
             BuildSkeleton(x);
@@ -140,6 +127,7 @@ namespace HS2Next.Chara
             HS2Next.Motion.MotionSetup.Attach(ctx);   // motion stages (Runtime/Motion): corrections, look, expression, dynamic bones
             x.DrainBadMip("build.end");
             x.UpdateBadMipMissing();   // per (source, texture) the first incident in build order, as one bracket over the build
+            x.BuildLogLines = Log.Count;   // the build's lines; edit flushes cap only the lines after them
             return root;
         }
 
@@ -151,7 +139,7 @@ namespace HS2Next.Chara
                              ?? gd.LoadAsset<GameObject>("chara/oo_base.unity3d", "p_cf_anim");
             var anim = ctx.Anim = EditContext.Spawn(animPrefab, "p_cf_anim", ctx.BodyTop.transform);
             var animator = anim.GetComponent<Animator>();
-            if (animator) animator.enabled = false;   // rest pose for now
+            if (animator) animator.enabled = false;   // never advanced by Unity: the animation stage (AnimationDriver) evaluates it by hand; until a load, the rest pose
             var jRoot = EditContext.Find(anim.transform, "cf_J_Root");
             var bodyDict = ctx.BodyBones = EditContext.BoneDict(jRoot);
             ctx.Hips = bodyDict.TryGetValue("cf_J_Hips", out var h) ? h : null;
@@ -224,9 +212,9 @@ namespace HS2Next.Chara
             };
         }
 
-        /// <summary>The body draw material the body renderer holds now. Since 4.0 (C2) the scene's URP mapping works in place,
-        /// so this is Context.BodyDraw; the renderer lookup by name stays for builds mapped with copies (OwnAllMaterials off).</summary>
-        [Obsolete("Context.BodyDraw is the drawn material since 4.0 (C2)")]
+        /// <summary>The body draw material the body renderer holds now: the material to write in every mode. Since 4.0 (C2) the
+        /// scene's URP mapping works in place, so by default this is Context.BodyDraw; with copies (CharaAssembler.OwnAllMaterials
+        /// or CharaBuilders.UrpInPlace off) the renderer lookup by name finds the copy.</summary>
         public Material LiveBodyDraw()
         {
             var stale = Context?.BodyDraw;
@@ -234,7 +222,6 @@ namespace HS2Next.Chara
         }
 
         /// <summary>The face draw material a head renderer holds now (see <see cref="LiveBodyDraw"/>).</summary>
-        [Obsolete("Context.FaceDraw is the drawn material since 4.0 (C2)")]
         public Material LiveFaceDraw()
         {
             var stale = Context?.FaceDraw;
@@ -272,6 +259,7 @@ namespace HS2Next.Chara
             void F(Material[] mats, string p, float v) { foreach (var m in mats) if (m && m.HasProperty(p)) { m.SetFloat(p, v); n++; } }
             for (int i = 0; i < 2; i++) { F(t[i].mats, "_alpha_a", a); F(t[i].mats, "_alpha_b", b); }
             foreach (int i in new[] { 0, 2, 3, 4 }) F(t[i].mats, "_alpha_d", d ? 1 : 0);
+            HS2Next.Scenes.Runtime.ClothMasks.Reapply(Context?.Root);   // the cloth's body masks over the game's (a character without them: nothing)
             return n;
         }
 

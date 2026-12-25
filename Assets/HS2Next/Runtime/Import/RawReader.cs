@@ -95,7 +95,7 @@ namespace HS2Next.Import
             return def;
         }
 
-        float[] Floats(object v, int n, string path, out bool ok)
+        float[] Floats(object v, int n, out bool ok)
         {
             ok = false;
             if (!(v is List<object> l) || l.Count < n) return null;
@@ -112,7 +112,7 @@ namespace HS2Next.Import
         public Color4 Col(object map, string key, Color4 def, string path)
         {
             if (!TryGet(map, key, out var v)) return def;
-            var f = Floats(v, 4, path, out bool ok);
+            var f = Floats(v, 4, out bool ok);
             if (!ok) { Bad(path, "not a colour (4 numbers)"); return def; }
             return new Color4(Finite(f[0], def.R, path), Finite(f[1], def.G, path), Finite(f[2], def.B, path), Finite(f[3], def.A, path));
         }
@@ -120,7 +120,7 @@ namespace HS2Next.Import
         public Vec4 V4(object map, string key, Vec4 def, string path)
         {
             if (!TryGet(map, key, out var v)) return def;
-            var f = Floats(v, 4, path, out bool ok);
+            var f = Floats(v, 4, out bool ok);
             if (!ok) { Bad(path, "not a Vector4"); return def; }
             return new Vec4(Finite(f[0], def.X, path), Finite(f[1], def.Y, path), Finite(f[2], def.Z, path), Finite(f[3], def.W, path));
         }
@@ -133,7 +133,7 @@ namespace HS2Next.Import
 
         public Vec3 V3Value(object v, Vec3 def, string path)
         {
-            var f = Floats(v, 3, path, out bool ok);
+            var f = Floats(v, 3, out bool ok);
             if (!ok) { Bad(path, "not a Vector3"); return def; }
             return new Vec3(Finite(f[0], def.X, path), Finite(f[1], def.Y, path), Finite(f[2], def.Z, path));
         }

@@ -161,10 +161,15 @@ namespace HS2Next.Content.Tests
         {
             try
             {
-                var p = Process.Start(new ProcessStartInfo("icacls", args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true });
-                p.StandardOutput.ReadToEnd();
-                p.StandardError.ReadToEnd();
-                return p.WaitForExit(15000) ? p.ExitCode : -1;
+                using (var p = Process.Start(new ProcessStartInfo("icacls", args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+                {
+                    // both pipes drained concurrently, so the time limit applies and neither pipe can fill up
+                    var so = p.StandardOutput.ReadToEndAsync();
+                    var se = p.StandardError.ReadToEndAsync();
+                    if (!p.WaitForExit(15000)) { try { p.Kill(); } catch (Exception) { } return -1; }
+                    p.WaitForExit();
+                    return p.ExitCode;
+                }
             }
             catch (Exception) { return -1; }
         }

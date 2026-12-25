@@ -205,6 +205,32 @@ namespace HS2Next.Bridge
             }
         }
 
+        /// <summary>Declares a stage, not ready and not required, only when it does not exist yet; true when this call created it.</summary>
+        public bool Claim(string stage)
+        {
+            if (string.IsNullOrEmpty(stage)) throw new ArgumentException("empty stage name", nameof(stage));
+            lock (gate)
+            {
+                if (stages.ContainsKey(stage)) return false;
+                stages[stage] = (false, false);
+                order.Add(stage);
+                return true;
+            }
+        }
+
+        /// <summary>Removes a stage, its state and its progress text; false when it does not exist.</summary>
+        public bool Remove(string stage)
+        {
+            if (stage == null) return false;
+            lock (gate)
+            {
+                if (!stages.Remove(stage)) return false;
+                order.Remove(stage);
+                details.Remove(stage);
+                return true;
+            }
+        }
+
         public bool IsReady(string stage)
         {
             if (stage == null) return false;

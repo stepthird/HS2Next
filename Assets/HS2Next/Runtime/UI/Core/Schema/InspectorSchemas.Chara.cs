@@ -59,7 +59,7 @@ namespace HS2Next.UI.Core
                 s.Button("ops.SetClothesAll:" + st, "clothesAll." + ClothesStates[st], OpLabels.Clothes).Group = "state.clothes";
             for (int k = 0; k < 8; k++)
             {
-                var f = s.Enum("chara.state.clothes[" + k + "]", "clothes." + ClothesKinds[k], ToArray(ClothesStates), "enum.clothesState.");
+                var f = s.Enum("chara.state.clothes[" + k + "]", "clothes." + ClothesKinds[k], ClothesStates, "enum.clothesState.");
                 f.Gate = SchemaGates.CharaClothes(k);
                 f.OpLabel = OpLabels.Clothes;
                 f.Group = "state.clothes";
@@ -71,7 +71,7 @@ namespace HS2Next.UI.Core
             s.Button("ops.SetAccessoriesAll:false", "accessoriesAllOff", OpLabels.Accessories).Group = "state.accessories";
             for (int p = 0; p < 5; p++)
             {
-                var f = s.Enum("chara.state.liquid[" + p + "]", "liquid." + LiquidParts[p], ToArray(LiquidLevels), "enum.liquidLevel.");
+                var f = s.Enum("chara.state.liquid[" + p + "]", "liquid." + LiquidParts[p], LiquidLevels, "enum.liquidLevel.");
                 f.Gate = SchemaGates.CharaFemale;
                 f.Group = "state.liquid";
             }
@@ -107,8 +107,8 @@ namespace HS2Next.UI.Core
             // Look (eye buttons 0..4, neck buttons {0, 1, 3, 4}, disabled while neck FK applies)
             var look = new SchemaSection("look", "inspector.tab.look");
             var lo = new B(look, "inspector.chara.look.", OpLabels.Look);
-            lo.Enum("chara.look.eyes", "eyes", ToArray(EyeLookPatterns), "enum.eyeLook.");
-            var neck = lo.Enum("chara.look.neck", "neck", ToArray(NeckLookButtons), "enum.neckLook.");
+            lo.Enum("chara.look.eyes", "eyes", EyeLookPatterns, "enum.eyeLook.");
+            var neck = lo.Enum("chara.look.neck", "neck", NeckLookButtons, "enum.neckLook.");
             neck.ChoiceValues = NeckLookValues;
             neck.Gate = SchemaGates.CharaNeckEditable;
             var tgt = lo.Vec3("chara.look.target", "target", new[] { 0.0, 0.0, 0.25 });
@@ -150,7 +150,7 @@ namespace HS2Next.UI.Core
             ik.Bool("chara.ik.enabled", "enabled").Group = "kinematics.ik";
             ik.Button("ops.SetIkGroups:all", "allGroups", OpLabels.Ik).Group = "kinematics.ik";
             foreach (var g in IkGroups) ik.Bool("chara.ik.groups." + g, "group." + g).Group = "kinematics.ik";
-            foreach (var g in new[] { "all" }) ik.Button("ops.IkFromAnimation:" + g, "fromAnimation." + g, OpLabels.IkFromAnimation).Group = "kinematics.ik";
+            ik.Button("ops.IkFromAnimation:all", "fromAnimation.all", OpLabels.IkFromAnimation).Group = "kinematics.ik";
             foreach (var g in IkGroups) ik.Button("ops.IkFromAnimation:" + g, "fromAnimation." + g, OpLabels.IkFromAnimation).Group = "kinematics.ik";
             ik.Button("ops.FkFromPose", "toFk", OpLabels.FkFromPose).Group = "kinematics.ik";
             ik.Button("ops.BakeIk", "bake", OpLabels.BakeIk).Group = "kinematics.ik";
@@ -166,11 +166,10 @@ namespace HS2Next.UI.Core
             trot.Group = "kinematics.ik.targets";
             tabs.Add(kin);
 
-            // Pose (the pose browser filtered to the sex + Save; load = one entry)
+            // Pose (the pose browser filtered to the sex + Save; a load from the browser = one entry)
             var pose = new SchemaSection("pose", "inspector.tab.pose");
             var po = new B(pose, "inspector.chara.pose.", OpLabels.LoadPose);
             po.Button("ui.pose.browse", "browse", "");
-            po.Button("ops.LoadPose", "load", OpLabels.LoadPose);
             po.Button("ops.SavePose", "save", "");
             tabs.Add(pose);
 
@@ -237,7 +236,7 @@ namespace HS2Next.UI.Core
             c.Float(AdvChainPrefix + "radius", "radius", 0, 1, null, 0);
             c.Vec3(AdvChainPrefix + "gravity", "gravity");
             c.Vec3(AdvChainPrefix + "force", "force");
-            c.Enum(AdvChainPrefix + "freezeAxis", "freezeAxis", ToArray(FreezeAxes), "enum.freezeAxis.");
+            c.Enum(AdvChainPrefix + "freezeAxis", "freezeAxis", FreezeAxes, "enum.freezeAxis.");
             c.Bool(AdvBustPrefix + "enabled", "enabled");
             c.Vec3(AdvBustPrefix + "gravity", "gravity");
             c.Vec3(AdvBustPrefix + "force", "force");
@@ -254,13 +253,6 @@ namespace HS2Next.UI.Core
 
             foreach (var f in adv.Fields) f.Applies = Applies.Primary;
             return adv;
-        }
-
-        static string[] ToArray(IReadOnlyList<string> l)
-        {
-            var a = new string[l.Count];
-            for (int i = 0; i < a.Length; i++) a[i] = l[i];
-            return a;
         }
     }
 }

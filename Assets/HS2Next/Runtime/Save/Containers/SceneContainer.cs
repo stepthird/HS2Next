@@ -2,7 +2,8 @@
 // character node under charas/<nodeId>/ (no nested ZIPs), node-scope ext files under
 // nodes/<nodeId>/ext/, scene-scope ext under ext/, and one res/ shared by everything. Character
 // provenance lives in manifest.charas[<nodeId>].import. Subtrees without a character node and node
-// ext data without a node are orphans: reported at load, dropped at save.
+// ext data without a node are orphans: reported at load, dropped at save. Node ids are
+// matched ignoring case and written in lower case.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -12,6 +13,10 @@ namespace HS2Next.Save
 {
     public sealed class SceneContainer : ContainerBase
     {
+        // Windows Unity/Mono: 259 UTF-16 units plus NUL, including the suffix for the next overwrite.
+        public static int SavePathExcess(string absolutePath) => Environment.OSVersion.Platform == PlatformID.Win32NT
+            ? Math.Max(0, absolutePath.Length + ".tmp".Length - 259) : 0;
+
         /// <summary>The item group of the character accessories offered as Studio items (an item node of it stores the
         /// accessory row's reference with this group and the accessory category).</summary>
         public const int AccessoryItemGroup = 647158;
@@ -48,6 +53,13 @@ namespace HS2Next.Save
 
         static bool IsOpaque(SceneNode n) => n.State is OpaqueNode;
 
+        /// <summary>Records <paramref name="id"/> as the spelling of its lowercase form; an exact lowercase spelling wins.</summary>
+        static void AddSpelling(Dictionary<string, string> spellingOf, string id)
+        {
+            string low = id.ToLowerInvariant();
+            if (id == low || !spellingOf.ContainsKey(low)) spellingOf[low] = id;
+        }
+
         static SceneContainer Bind(LoadSession s)
         {
             s.Doc(SceneDocument.EntryName, true);
@@ -56,10 +68,24 @@ namespace HS2Next.Save
             foreach (var e in s.Raw.Entries)
             {
                 if (!e.Name.StartsWith("charas/", StringComparison.Ordinal) || !e.Name.EndsWith("/" + CharaDocument.EntryName, StringComparison.Ordinal)) continue;
-                string id = e.Name.Substring(7, e.Name.Length - 7 - CharaDocument.EntryName.Length - 1);
-                if (id.Length > 0 && id.IndexOf('/') < 0) subtreeIds.Add(id);
+                int idLen = e.Name.Length - 7 - CharaDocument.EntryName.Length - 1;
+                if (idLen <= 0) continue;
+                string id = e.Name.Substring(7, idLen);
+                if (id.IndexOf('/') < 0) subtreeIds.Add(id);
             }
             foreach (var id in subtreeIds) CharaSubtree.ParseDocs(s, CharaRoot(id), false);
+            // A node id read in upper case is lowercased: its subtree and node ext folder are found ignoring case,
+            // an exact lowercase spelling winning (another spelling of the same id stays an orphan).
+            var subtreeOf = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var id in subtreeIds) AddSpelling(subtreeOf, id);
+            var nodeExtOf = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var e in s.Raw.Entries)
+            {
+                if (!e.Name.StartsWith("nodes/", StringComparison.Ordinal)) continue;
+                int slash = e.Name.IndexOf('/', 6);
+                if (slash <= 6 || string.CompareOrdinal(e.Name, slash + 1, EntryNames.ExtDir, 0, EntryNames.ExtDir.Length) != 0) continue;
+                AddSpelling(nodeExtOf, e.Name.Substring(6, slash - 6));
+            }
             s.Prepare();
 
             var c = new SceneContainer
@@ -71,22 +97,26 @@ namespace HS2Next.Save
                 if (c.Scene.Nodes[i].State is CharaNodeState cs) cs.Wet.ReportMissingMaps(s.Res, s.Findings, SceneDocument.EntryName, "nodes[" + i + "].chara." + CharaWet.MemberName);
             c.SceneExt = s.BuildScope(ExtScope.Scene, "scene", "", "", c.Scene.Ext, null);
             foreach (var n in c.Scene.Nodes)
-                c.NodeExt[n.Id] = s.BuildScope(ExtScope.Node, "node", "", NodeRoot(n.Id), n.Ext, null);
+                c.NodeExt[n.Id] = s.BuildScope(ExtScope.Node, "node", "", NodeRoot(nodeExtOf.TryGetValue(n.Id, out var spelled) ? spelled : n.Id), n.Ext, null);
+            var bound = new HashSet<string>(StringComparer.Ordinal);
             foreach (var n in c.Scene.Nodes)
             {
                 if (n.Kind != SceneNode.KindChara) continue;
-                s.Manifest.Charas.TryGetValue(n.Id, out var mc);
-                if (!subtreeIds.Contains(n.Id))
+                if (!subtreeOf.TryGetValue(n.Id, out var sid))
                 {
                     s.Findings.Error("scene.charaMissing", "nodes:" + n.Id, "character node without its charas/" + n.Id + "/ subtree; kept, not built");
                     continue;
                 }
-                var t = CharaSubtree.Bind(s, CharaRoot(n.Id), mc?.Import);
+                if (!s.Manifest.Charas.TryGetValue(sid, out var mc) && !s.Manifest.Charas.TryGetValue(n.Id, out mc))
+                    foreach (var kv in s.Manifest.Charas)
+                        if (string.Equals(kv.Key, n.Id, StringComparison.OrdinalIgnoreCase)) { mc = kv.Value; break; }
+                var t = CharaSubtree.Bind(s, CharaRoot(sid), mc?.Import);
                 t.ManifestCharaUnknown = mc?.Unknown;
                 c.Charas[n.Id] = t;
+                bound.Add(sid);
             }
             foreach (var id in subtreeIds)
-                if (!c.Charas.ContainsKey(id))
+                if (!bound.Contains(id))
                     s.Findings.Warning("scene.orphanSubtree", CharaRoot(id), "character subtree without a character node; dropped on save");
             c.TakeCommon(s);
             s.Dispatch(c.Instances());
@@ -119,6 +149,7 @@ namespace HS2Next.Save
             s.Covers(Scene.Constraints);
             s.Covers(Scene.Ragdoll);
             s.Covers(Scene.Scripts);
+            s.Covers(Scene.Cloth);
             s.Covers(Scene.Scene.Map);
             s.AddDoc(SceneDocument.EntryName, Scene.Write);
             foreach (var n in Scene.Nodes)

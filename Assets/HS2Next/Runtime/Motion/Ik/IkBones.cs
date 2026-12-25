@@ -120,7 +120,7 @@ namespace HS2Next.Motion.Ik
         static void BendFrameOf(IkLimb l)
         {
             if (!l.Available || !l.Root.parent) return;
-            Vector3 a = l.Root.position, m = l.Mid.position, e = l.End.position;
+            Vector3 a = l.Root.position, m = l.Mid.position;
             Vector3 bend = l.Root.parent.rotation * l.RestBend;             // world, perpendicular to root → end
             if (bend.sqrMagnitude < 1e-12f || (m - a).sqrMagnitude < 1e-12f) return;
             var iu = Quaternion.Inverse(l.Root.rotation);

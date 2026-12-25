@@ -1,10 +1,11 @@
 // The clip of one mesh, Unity-free. Per triangle and per face in order, the part on
 // each side is kept (Sutherland–Hodgman against one value per vertex: a vertex with f ≥ 0 belongs to the front part, f ≤ 0 to
 // the back part, so a vertex on the surface belongs to both). Where the value changes sign along an edge a new vertex is made
-// at the parameter where the face's value at the new vertex's own posed position is 0: first t = f(a) / (f(a) − f(b)), then a
-// bracketing search (Illinois) on the posed value of the interpolated vertex, so the vertex lies on the curved and ragged
-// surfaces too and not only between its ends. The new vertex is shared by the edge (keyed by its two ends and the face, the
-// lower index first), so neighbouring triangles and both pieces of one face use the same vertex.
+// at the parameter where the face's value at the new vertex's own posed position is 0, found by 24 halvings of [0, 1] decided
+// by the sign of the face's value at the interpolated vertex's posed position (signs only, so a re-cut gives equal vertices),
+// so the vertex lies on the curved and ragged surfaces too and not only between its ends. The new vertex is shared by the
+// edge (keyed by its two ends and the face, the lower index first), so neighbouring triangles and both pieces of one face use
+// the same vertex.
 //   Plane: one split; region 0 the front (f > 0), region 1 the back (f ≤ 0).
 //   Box, tear, hole: the part of a triangle behind faces 0 … k−1 is split by face k; its front part is labelled k and goes
 //   to region 1 (the outside, the union: f_k > 0 and f_j ≤ 0 for every j < k), what lies behind every face to
@@ -73,7 +74,6 @@ namespace HS2Next.Scenes.Cut
             var cur = new List<int>(64);
             var next = new List<int>(64);
             var polys = new List<List<int>>(16);
-            var labels = new List<int>(16);
             var polyPool = new Stack<List<int>>();
             foreach (var sub in subs)
             {
@@ -97,7 +97,7 @@ namespace HS2Next.Scenes.Cut
                             // the parts behind every face so far are split by the next face; a part in front of face j
                             // keeps label j and only takes the next faces' vertices on its edges that the rule cuts
                             cur.Clear(); cur.Add(ix[t]); cur.Add(ix[t + 1]); cur.Add(ix[t + 2]);
-                            polys.Clear(); labels.Clear();
+                            polys.Clear();
                             bool modified = false;
                             for (int k = 0; k < w.K; k++)
                             {
@@ -112,7 +112,7 @@ namespace HS2Next.Scenes.Cut
                                     {
                                         var poly = polyPool.Count > 0 ? polyPool.Pop() : new List<int>(8);
                                         poly.Clear(); poly.Add(a[z]); poly.Add(a[z + 1]); poly.Add(a[z + 2]);
-                                        polys.Add(poly); labels.Add(k);
+                                        polys.Add(poly);
                                     }
                                 }
                                 var tmp = cur; cur = next; next = tmp;

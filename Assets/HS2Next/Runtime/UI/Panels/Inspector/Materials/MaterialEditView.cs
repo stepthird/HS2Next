@@ -5,7 +5,7 @@
 // the refresh. On a panel it listens through one binding of the array's path and a refresh at most twice a second, which returns at once
 // while the view is hidden.
 //   the list      a virtualised list: renderers, with their materials under an open renderer. The map lists its materials by name first;
-//                 its mode Renderers lists nothing until a search of two characters, at most 200 rows, from names read 5,000 renderers a
+//                 its mode Renderers lists nothing until a search of two characters, at most 200 renderers, from names read 5,000 renderers a
 //                 frame the first time (MaterialEditView.Selected.cs holds what follows).
 //   the rows      only for the selected material: its shader, render queue, keywords and one row per property of the current shader. Each
 //                 row shows the live value, marks an item with ● and takes it away with ↺.
@@ -49,7 +49,7 @@ namespace HS2Next.UI.Panels
         public const string TabId = InspectorSchemas.MaterialsTabId;
         /// <summary>The refresh while shown.</summary>
         public const int RefreshMs = 500;
-        /// <summary>Characters a renderer search of the map needs, the rows it lists at most, the names read in a frame.</summary>
+        /// <summary>Characters a renderer search of the map needs, the renderers it lists at most, the names read in a frame.</summary>
         public const int SearchMin = 2, ResultCap = 200, NamesPerFrame = 5000;
         const float RowHeight = 24f, ListHeight = 220f;
 
@@ -100,6 +100,7 @@ namespace HS2Next.UI.Panels
         string[] rendererNames;
         int namesRead;
         MaterialTargets namesOf;
+        // an array change while an edit (of any panel) was open: Refresh applies it once no edit is open
         bool rowsPending;
 
         public IMaterialTarget Target { get; }
@@ -256,6 +257,13 @@ namespace HS2Next.UI.Panels
                 ReadList();
                 statusDirty = true;
             }
+            else if (rowsPending)
+            {
+                statusDirty = true;
+                ReadEdited();
+                if (state.EditedOnly) ReadList();
+            }
+            rowsPending = false;
             ShowSelected();
             ReadStatus();
             foreach (var l in lines) l.Show();
@@ -373,10 +381,11 @@ namespace HS2Next.UI.Panels
             }
         }
 
-        void AddRendererLine(MaterialRendererEntry e, SearchQuery q, bool self)
+        // A renderer's line, with its materials below while it is open, a search runs (unless openOnSearch is false) or Edited only is on.
+        void AddRendererLine(MaterialRendererEntry e, SearchQuery q, bool self, bool openOnSearch = true)
         {
             rows.Add(new MaterialListRow { Renderer = e });
-            if (!state.Open.Contains(OpenKey(e)) && q.IsEmpty && !state.EditedOnly) return;
+            if (!state.Open.Contains(OpenKey(e)) && (q.IsEmpty || !openOnSearch) && !state.EditedOnly) return;
             if (e.DrawsBody)
             {
                 rows.Add(new MaterialListRow { Renderer = e, Note = "inspector.materials.drawsBody", Depth = 1 });
@@ -412,8 +421,9 @@ namespace HS2Next.UI.Panels
             }
         }
 
-        // The map's renderers matching the search. False while there is nothing to search with: too short a text; names still being read
-        // list when they are all there.
+        // The map's renderers matching the search, at most ResultCap, each with its materials below while it is open or Edited only is on
+        // (the search itself opens none). False while there is nothing to search with: too short a text; names still being read list when
+        // they are all there.
         bool ReadMapRenderers()
         {
             string text = (state.Query ?? "").Trim();
@@ -434,11 +444,18 @@ namespace HS2Next.UI.Panels
                 if (rendererNames[i] == null || !q.Matches(rendererNames[i])) continue;
                 var r = all[i];
                 if (!r) continue;
-                if (rows.Count >= ResultCap) { Capped = true; break; }
                 var e = new MaterialRendererEntry { Renderer = r, Key = index.PathOf(r), Member = HS2Next.Chara.Mosaic.MaterialGuard.Renderer(r) };
                 MaterialTargetKit.NamesOf(r, e.Materials);
+                if (state.EditedOnly && !editedRenderers.Contains(e.Key))
+                {
+                    bool anyMaterial = false;
+                    foreach (var m in e.Materials)
+                        if (editedMaterials.Contains(m)) { anyMaterial = true; break; }
+                    if (!anyMaterial) continue;
+                }
+                if (renderers.Count >= ResultCap) { Capped = true; break; }
                 renderers.Add(e);
-                rows.Add(new MaterialListRow { Renderer = e });
+                AddRendererLine(e, q, true, false);
             }
             return true;
         }

@@ -193,12 +193,12 @@ namespace HS2Next.Import
         }
 
         /// <summary>resolve entries no field used.</summary>
-        public void ReportUnused(string pathPrefix)
+        public void ReportUnused()
         {
             for (int i = 0; i < entries.Count; i++)
             {
                 if (used[i]) continue;
-                report.Info("resolve.unusedEntry", pathPrefix + entries[i].Property, $"resolve entry {entries[i]} matched no field");
+                report.Info("resolve.unusedEntry", entries[i].Property ?? "", $"resolve entry {entries[i]} matched no field");
                 report.Count("ref.unusedEntry");
             }
         }

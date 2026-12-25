@@ -94,6 +94,8 @@ namespace HS2Next.Save
         public readonly SortedDictionary<string, byte[]> Files = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
         /// <summary>When index.json could not be read, its bytes are kept here and written back unchanged (the store is then opaque).</summary>
         public byte[] RawIndex;
+        /// <summary>Loaded without index.json: written back without one while no entry is added.</summary>
+        bool noIndex;
 
         public bool IsEmpty => Entries.Count == 0 && Files.Count == 0 && RawIndex == null;
 
@@ -108,13 +110,20 @@ namespace HS2Next.Save
             }
         }
 
+        /// <summary>Longest file name relative to <c>ext/hs2.kkex/</c> (ASCII after escaping): EntryNames.MaxBytes less the
+        /// longest scope root "charas/" + 32-hex node id + "/coord/ext/hs2.kkex/" (59 characters), so every entry name
+        /// fits that limit.</summary>
+        public const int MaxFileLength = EntryNames.MaxBytes - 59;
+
         /// <summary>
         /// Adds a raw copy (importer API, Phase 2.3). <paramref name="data"/> = the exact PluginData MessagePack bytes
-        /// (or the whole block for origin "block"). Replaces an entry with the same file.
+        /// (or the whole block for origin "block"). Replaces an entry with the same file. Returns null and stores nothing
+        /// when the file name would be longer than <see cref="MaxFileLength"/>.
         /// </summary>
         public KkexEntry Add(string id, string origin, string objectName, int? version, string form, string role, string reason, byte[] data)
         {
             string file = FileFor(origin, objectName, id);
+            if (file.Length > MaxFileLength) return null;
             Entries.RemoveAll(e => e.File == file);
             var entry = new KkexEntry
             {
@@ -143,6 +152,7 @@ namespace HS2Next.Save
         public KkexStore Clone()
         {
             var c = new KkexStore { IndexVersion = IndexVersion, Source = Source, BlockVersion = BlockVersion, Unknown = Unknown?.Clone(), RawIndex = RawIndex };
+            c.noIndex = noIndex;
             foreach (var e in Entries) c.Entries.Add(e.Clone());
             foreach (var kv in Files) c.Files[kv.Key] = kv.Value;
             return c;
@@ -159,6 +169,7 @@ namespace HS2Next.Save
             if (!files.TryGetValue(IndexFile, out var index))
             {
                 findings.Warning("kkex.noIndex", location, "hs2.kkex without index.json; files kept as they are");
+                s.noIndex = true;
                 return s;
             }
             try
@@ -201,13 +212,15 @@ namespace HS2Next.Save
             return s;
         }
 
-        /// <summary>Files to write (relative to <c>ext/hs2.kkex/</c>), index.json included; empty when the store is empty.</summary>
+        /// <summary>Files to write (relative to <c>ext/hs2.kkex/</c>), index.json included (not for a store loaded without one
+        /// that has no entry); empty when the store is empty.</summary>
         public SortedDictionary<string, byte[]> Save()
         {
             var o = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
             if (IsEmpty) return o;
             foreach (var kv in Files) o[kv.Key] = kv.Value;
             if (RawIndex != null) { o[IndexFile] = RawIndex; return o; }
+            if (noIndex && Entries.Count == 0) return o;
             var sorted = new List<KkexEntry>(Entries);
             sorted.Sort(KkexEntry.Compare);
             foreach (var e in sorted)

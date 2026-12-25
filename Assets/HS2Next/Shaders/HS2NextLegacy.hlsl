@@ -6,9 +6,9 @@
 //             HS2_LEG_CUTOUT (clip at _Cutoff), HS2_LEG_FADE (alpha:fade, the blend is in the shader file),
 //             HS2_LEG_ILLUM (emission albedo x _Illum.a, own tiling), HS2_LEG_REFL (emission _Cube(reflected view) x albedo
 //             alpha x _ReflectColor), HS2_LEG_MOBILE (no _Color, specular colour = the light colour), HS2_LEG_HALFASVIEW (the
-//             main light's half vector per vertex, interpolated: Mobile/Bumped Specular's halfasview), HS2_LEG_FLIPBACK
-//             (back faces use the flipped vertex normal; the shader file sets Cull Off), HS2_LEG_NOCOLOR (no _Color, the
-//             specular colour kept), HS2_LEG_RIM (emission _RimColor x (1 - saturate(dot(normalize(view), N)))^_RimPower with
+//             main light's half vector per vertex, interpolated: Mobile/Bumped Specular's halfasview), HS2_LEG_NOCOLOR
+//             (no _Color, the specular colour kept), HS2_LEG_RIM (emission _RimColor x
+//             (1 - saturate(dot(normalize(view), N)))^_RimPower with
 //             the view vector in the surface-shader tangent frame: Unity's documented rim example on BlinnPhong),
 //             HS2_LEG_SPECGAIN <k> (the specular term times k: Bunker/Rim's highlight is 5 x BlinnPhong's, measured),
 //             HS2_LEG_FOG (the transparent rows: the scene's height-fog term of HS2NextFog.hlsl, gated per material by
@@ -108,11 +108,8 @@ half3 LegLight(half3 albedo, half gloss, float3 n, float3 h, float3 l, half3 lc)
     return c;
 }
 
-half4 LegForwardFrag(LegVaryings i, FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC) : SV_Target
+half4 LegForwardFrag(LegVaryings i) : SV_Target
 {
-#if defined(HS2_LEG_FLIPBACK)
-    if (!IS_FRONT_VFACE(face, true, false)) i.n = -i.n;   // back faces: the vertex normal flipped
-#endif
     half4 tex = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv.xy);
 #if defined(HS2_LEG_MOBILE) || defined(HS2_LEG_NOCOLOR)
     half4 col = tex;

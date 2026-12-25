@@ -165,7 +165,7 @@ namespace HS2Next.UI.Panels
 
         void OnKeyDown(KeyDownEvent e)
         {
-            if (e.keyCode != KeyCode.Escape || e.modifiers != EventModifiers.None) return;
+            if (e.keyCode != KeyCode.Escape || ShortcutRouter.Mods(e.modifiers) != KeyMods.None) return;
             e.StopPropagation();
             panel?.focusController?.IgnoreEvent(e);
             Close();

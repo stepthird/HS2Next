@@ -40,7 +40,7 @@ namespace HS2Next.Motion.DynamicBones
             ctx.Motion.Add(dyn);
             // The Animator binds a new controller with the current pose as the defaults; HS2 has reset the chains by then.
             var anim = Animation.CharaAnimation.Of(ctx.Root);
-            if (anim) anim.BeforeBind += _ => dyn.ResetBeforeUpdate();
+            if (anim) anim.BeforeBind += _ => { dyn.ResetBeforeUpdate(); HS2Next.Scenes.Runtime.ChainInstance.RestoreFor(ctx.Root); };   // 7.4: and the hair physics' bones
             ctx.Log?.Add($"dynbone: {dyn.Chains.Count} chains (hair {stats.Hair}, clothes {stats.Clothes} incl. skirt {stats.Skirt}, accessories {stats.Accessory}, other {stats.Other}), " +
                          $"{dyn.ParticleCount} particles ({Tips(dyn)} tips), body colliders {stats.BodyColliders} ({stats.BodyCollidersOff} off), " +
                          $"noShake {stats.NoShake}, re-pointed {ctx.DynamicBonesRepointed}, without root {stats.Dead}, DBE weights {stats.DbeWeights}; " +
@@ -63,7 +63,7 @@ namespace HS2Next.Motion.DynamicBones
                 prefab = ctx.Catalog.LoadAsset<GameObject>("studio/base/00.unity3d", "p_cf_anim")
                          ?? ctx.Catalog.LoadAsset<GameObject>("chara/oo_base.unity3d", "p_cf_anim");
             var bust = new BustStage(ctx.Anim, Bust.Clone(), ctx.IsMale, prefab);
-            // The documents (card builds: converted from the card with the card tree's values).
+            // The documents (a card is imported into documents before its build).
             var body = ctx.Chara?.Body;
             if (body != null)
             {
@@ -72,15 +72,6 @@ namespace HS2Next.Motion.DynamicBones
                 size = ShapeEngine.CardValue(size, ctx.IsMale);   // male range check (the shape.body unit)
                 bust.BustSoftness = body.Bust.Softness;
                 bust.BustWeight = body.Bust.Weight;
-                bust.BustSize = size;
-            }
-            else if (ctx.Card?.Body is object cb)
-            {
-                var shape = cb.Get("shapeValueBody").Floats();
-                float size = shape != null && shape.Length > 1 ? shape[1] : 0.5f;
-                size = ShapeEngine.CardValue(size, ctx.IsMale);
-                bust.BustSoftness = cb.Get("bustSoftness").Float(0.5f);
-                bust.BustWeight = cb.Get("bustWeight").Float(0.5f);
                 bust.BustSize = size;
             }
             // End of Load: reSetupDynamicBoneBust -> ResetPosition on the breasts, then softness and weight.
@@ -217,20 +208,18 @@ namespace HS2Next.Motion.DynamicBones
             return false;
         }
 
-        // CmpHair.boneInfo[k].dynamicBone + card parts[kind].dictBundle[k].noShake.
+        // CmpHair.boneInfo[k].dynamicBone + the hair part's effective noShake of bundle k (HairUnit.EffectiveNoShake).
         static Dictionary<global::DynamicBone, (int bundle, bool noShake)> HairBundles(GameObject go, CharaContext ctx, int kind)
         {
             var r = new Dictionary<global::DynamicBone, (int, bool)>();
             var cmp = go.GetComponent<AIChara.CmpHair>();
             if (cmp == null || cmp.boneInfo == null) return r;
             var part = ctx.Chara?.Hair != null && kind >= 0 && kind < ctx.Chara.Hair.Parts.Length ? ctx.Chara.Hair.Parts[kind] : null;
-            var dict = part == null ? ctx.Card?.Hair?.Get("parts").At(kind).Get("dictBundle") as Dictionary<object, object> : null;
             for (int b = 0; b < cmp.boneInfo.Count; b++)
             {
                 var bi = cmp.boneInfo[b];
                 if (bi?.dynamicBone == null) continue;
-                bool ns = part != null ? HS2Next.Chara.Edit.Units.HairUnit.EffectiveNoShake(cmp, part, b)   // the count rule (Phase 4.3)
-                        : dict != null && dict.TryGetValue((long)b, out var d) && d.Get("noShake").Bool();
+                bool ns = part != null && HS2Next.Chara.Edit.Units.HairUnit.EffectiveNoShake(cmp, part, b);   // the count rule (Phase 4.3)
                 foreach (var db in bi.dynamicBone) if (db && !r.ContainsKey(db)) r[db] = (b, ns);
             }
             return r;
